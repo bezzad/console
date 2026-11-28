@@ -371,10 +371,35 @@ public sealed class TunnelClient(
         }
     }
 
-    private Task HandleAsync(TunnelRequest request, Dictionary<string, int> ports, Limits limits, AnswerSink send, CancellationToken cancellationToken) =>
-        ports.TryGetValue(request.Site, out var port)
-            ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, send, cancellationToken)
-            : send(LocalForwarder.Page(request.Id, HttpStatusCode.NotFound, $"This agent does not serve the site {request.Site}."), false, cancellationToken);
+    private Task HandleAsync(TunnelRequest request, Dictionary<string, int> ports, Limits limits, AnswerSink send, CancellationToken cancellationToken)
+    {
+        // AGT-17: one line per request, with the status of the answer's head (the first message), as the visitor gets it.
+        var logged = 0;
+        AnswerSink loggedSend = (message, isPart, token) =>
+        {
+            if (Interlocked.Exchange(ref logged, 1) == 0) WriteRequestLine(request.Method, request.Path, message.Status);
+            return send(message, isPart, token);
+        };
+        return ports.TryGetValue(request.Site, out var port)
+            ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken)
+            : loggedSend(LocalForwarder.Page(request.Id, HttpStatusCode.NotFound, $"This agent does not serve the site {request.Site}."), false, cancellationToken);
+    }
+
+    /// <summary>AGT-17: <c>[18:39:43] GET /projects 200</c> in local time; the query string stays out (it can hold a secret).</summary>
+    public static string RequestLine(DateTime time, string method, string path, int status)
+    {
+        var query = path.IndexOf('?', StringComparison.Ordinal);
+        return string.Create(CultureInfo.InvariantCulture, $"[{time:HH:mm:ss}] {method} {(query < 0 ? path : path[..query])} {status}");
+    }
+
+    private void WriteRequestLine(string method, string path, int status)
+    {
+        var line = RequestLine(DateTime.Now, method, path, status);
+        // Requests are answered side by side; one line at a time.
+        lock (_writing) output.WriteLine(line);
+    }
+
+    private readonly Lock _writing = new();
 
     /// <summary>What the server allows: one whole answer, the size of a part (0: no parts), parts on the way per answer.</summary>
     private sealed record Limits(long MaxBody, int ChunkBytes, int Window);
