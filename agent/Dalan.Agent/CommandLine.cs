@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace Dalan.Agent;
 
-public enum CommandKind { Help, Version, Login, Http, Demo, Start, Service, Status }
+public enum CommandKind { Help, Version, Login, Http, Demo, Start, Service, Status, Passkey }
 
 /// <summary>
 /// What the user asked for. <see cref="Sites"/> holds port and name pairs of "http"; a null name means "choose one".
@@ -15,6 +15,11 @@ public sealed record Command(
     bool NoOpen = false, bool Login = false)
 {
     public string? Config { get; init; }
+
+    /// <summary>AGT-19: the site of "passkey link|reset|on|off", and the fresh paths of "passkey on" (SITE-36).</summary>
+    public string? Site { get; init; }
+
+    public string[]? Fresh { get; init; }
 }
 
 /// <summary>AGT-02 to AGT-04, AGT-09, AGT-14 and AGT-15: reads the command line.</summary>
@@ -33,6 +38,13 @@ public static class CommandLine
           dalan status                            the service, and each site online or offline
           dalan demo <port>                       a test link, for a limited time, to show the app on this port; Ctrl+C ends it
           dalan start                             run every site saved in the config file
+          dalan passkey on <site> [--fresh /admin,/pay]
+                                                  only you can open this site, with Face ID, Touch ID or your device lock;
+                                                  paths after --fresh ask for the passkey again after a few minutes
+          dalan passkey off <site>                anyone can open the site again
+          dalan passkey link [<site>]             a one-time link to add a passkey on your phone or computer (works once, a few minutes)
+          dalan passkey list                      your passkeys
+          dalan passkey reset [<site>]            remove all your passkeys (everyone is logged out at once) and print a new link
           dalan version
 
           --server <url>   another Dalan server (also the environment DALAN_SERVER)
@@ -52,17 +64,47 @@ public static class CommandLine
         string? config = null;
         var noOpen = false;
         var login = false;
+        string[]? fresh = null;
         for (var i = 0; i < args.Count; i++)
         {
             if (args[i] == "--no-open") noOpen = true;
             else if (args[i] == "--login") login = true;
             else if (args[i] == "--server") server = i + 1 < args.Count ? args[++i] : throw new AgentStopException("--server needs an address.");
             else if (args[i] == "--config") config = i + 1 < args.Count ? args[++i] : throw new AgentStopException("--config needs a file.");
+            else if (args[i] == "--fresh") fresh = i + 1 < args.Count ? Fresh(args[++i]) : throw new AgentStopException("--fresh needs paths, like /admin,/pay");
             else rest.Add(args[i]);
         }
 
         if (rest.Count == 0) return new(CommandKind.Help, null, server, []) { Config = config };
-        return Read(rest, server, noOpen, login) with { Config = config };
+        var command = Read(rest, server, noOpen, login) with { Config = config };
+        if (fresh is not null && !(command.Kind == CommandKind.Passkey && command.Action == "on"))
+            throw new AgentStopException("--fresh goes only with: dalan passkey on <site> --fresh /admin");
+        return command with { Fresh = fresh };
+    }
+
+    /// <summary>AGT-19: "/admin,/pay" gives both paths; each starts with "/".</summary>
+    private static string[] Fresh(string value)
+    {
+        var paths = value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return paths.Length > 0 && paths.All(p => p.StartsWith('/'))
+            ? paths
+            : throw new AgentStopException("Each path after --fresh starts with \"/\", like: --fresh /admin,/pay");
+    }
+
+    /// <summary>AGT-19: "passkey link|reset [site]", "passkey list", "passkey on|off site".</summary>
+    private static Command Passkey(List<string> rest, string? server)
+    {
+        const string use = "Use: dalan passkey link [<site>], reset [<site>], list, on <site> [--fresh /admin], or off <site>";
+        var action = rest.Count > 1 ? rest[1] : throw new AgentStopException(use);
+        var ok = action switch
+        {
+            "link" or "reset" => rest.Count <= 3,
+            "list" => rest.Count == 2,
+            "on" or "off" => rest.Count == 3,
+            _ => false,
+        };
+        if (!ok) throw new AgentStopException(use);
+        return new(CommandKind.Passkey, null, server, [], action) { Site = rest.Count == 3 ? rest[2].ToLowerInvariant() : null };
     }
 
     private static Command Read(List<string> rest, string? server, bool noOpen, bool login)
@@ -79,6 +121,7 @@ public static class CommandLine
             "service" when rest.Count == 2 && rest[1] is "install" or "uninstall" => new(CommandKind.Service, null, server, [], rest[1]),
             "service" => throw new AgentStopException("Use: dalan service install, or dalan service uninstall"),
             "status" => new(CommandKind.Status, null, server, []),
+            "passkey" => Passkey(rest, server),
             "version" or "--version" => new(CommandKind.Version, null, server, []),
             "help" or "--help" or "-h" => new(CommandKind.Help, null, server, []),
             _ => throw new AgentStopException($"Unknown command \"{rest[0]}\". Run \"dalan help\"."),

@@ -26,7 +26,22 @@ public sealed record TunnelResponse(long Id, int Status, Dictionary<string, stri
 /// <summary>AGT-15: the builder's sites, as "My apps" lists them.</summary>
 public sealed record MySites(MySite[] Sites);
 
-public sealed record MySite(string Name, string Url, bool Online);
+/// <summary>AGT-19 also reads <see cref="Id"/> and <see cref="LoginMode"/> (SITE-29).</summary>
+public sealed record MySite(string Name, string Url, bool Online, long Id = 0, string? LoginMode = null);
+
+/// <summary>AGT-19: a one-time passkey link (SITE-31).</summary>
+public sealed record PasskeyLink(string Site, string Url, DateTimeOffset ExpiresAt);
+
+public sealed record PasskeyInfo(long Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt);
+
+public sealed record PasskeyList(PasskeyInfo[] Passkeys);
+
+public sealed record PasskeysRemoved(int Removed);
+
+/// <summary>AGT-19: the login mode of a site (SITE-29) and its fresh paths (SITE-36).</summary>
+public sealed record LoginChange(string Mode, string[]? Fresh);
+
+public sealed record LinkAsk([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Site);
 
 public sealed record PollAnswer(TunnelRequest[] Requests);
 
@@ -50,5 +65,10 @@ public sealed record AgentConfig(string? Server, string? Key, List<SiteEntry> Si
 [JsonSerializable(typeof(PollAnswer))]
 [JsonSerializable(typeof(ServerError))]
 [JsonSerializable(typeof(MySites))]
+[JsonSerializable(typeof(PasskeyLink))]
+[JsonSerializable(typeof(PasskeyList))]
+[JsonSerializable(typeof(PasskeysRemoved))]
+[JsonSerializable(typeof(LoginChange))]
+[JsonSerializable(typeof(LinkAsk))]
 [JsonSerializable(typeof(AgentConfig))]
 public sealed partial class AgentJson : JsonSerializerContext;

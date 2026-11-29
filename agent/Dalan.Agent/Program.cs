@@ -45,6 +45,9 @@ try
             Console.WriteLine(Installer(file).Status());
             return await StatusAsync(command, config);
 
+        case CommandKind.Passkey:
+            return await PasskeyAsync(command, config);
+
         case CommandKind.Demo:
             // AGT-11: a demo is not saved in the config file.
             return await RunAsync(command, config, [], command.Sites[0].Port);
@@ -74,6 +77,16 @@ static async Task<int> StatusAsync(Command command, AgentConfig config)
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
     using var http = new HttpClient { BaseAddress = new Uri(server), Timeout = TimeSpan.FromSeconds(20) };
     Console.WriteLine(await TunnelClient.StatusAsync(http, config.Key));
+    return 0;
+}
+
+// AGT-19: passkeys of the key's builder (SITE-29 to SITE-33).
+static async Task<int> PasskeyAsync(Command command, AgentConfig config)
+{
+    if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
+    var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
+    using var http = new HttpClient { BaseAddress = new Uri(server), Timeout = TimeSpan.FromSeconds(20) };
+    Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command));
     return 0;
 }
 
