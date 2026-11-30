@@ -32,18 +32,23 @@ public sealed class LocalForwarder(HttpMessageHandler handler) : IDisposable
     /// <summary>
     /// Forwards the request and sends the answer through <paramref name="send"/>. With <paramref name="chunkBytes"/> 0
     /// (an older server) the answer goes whole, up to <paramref name="maxBody"/>; else in parts (AGT-12).
+    /// AGT-20: <paramref name="added"/> replace the visitor's headers of the same names.
     /// </summary>
     public async Task ForwardAsync(
-        TunnelRequest request, int port, long maxBody, int chunkBytes, AnswerSink send, CancellationToken cancellationToken)
+        TunnelRequest request, int port, long maxBody, int chunkBytes, AnswerSink send, CancellationToken cancellationToken,
+        IReadOnlyList<KeyValuePair<string, string>>? added = null)
     {
         using var message = new HttpRequestMessage(new HttpMethod(request.Method), new Uri($"http://localhost:{port}{request.Path}"));
         if (request.Body is { } body) message.Content = new ByteArrayContent(Convert.FromBase64String(body));
         foreach (var (name, values) in request.Headers)
         {
+            if (added is not null && added.Any(header => header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
             if (message.Headers.TryAddWithoutValidation(name, values)) continue;
             message.Content ??= new ByteArrayContent([]);
             message.Content.Headers.TryAddWithoutValidation(name, values);
         }
+
+        foreach (var (name, value) in added ?? []) message.Headers.TryAddWithoutValidation(name, value);
 
         // Local development servers often refuse other hosts; the site's own name is in X-Forwarded-Host.
         message.Headers.Host = $"localhost:{port}";

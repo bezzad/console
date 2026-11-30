@@ -53,6 +53,10 @@ public static class CommandLine
           --login          with "dalan http": visitors log in with Dalan first, and your app gets X-Dalan-User and X-Dalan-Name
                            (it stays on; turn it off in "My apps")
 
+        In the config file (~/.config/dalan/dalan.json): "proxy": "socks5://host:port" reaches Dalan through a proxy (also
+        HTTPS_PROXY); a site's "headers": {"X-App-Key": "@/path/to/file"} are added to every visitor request on this
+        computer only, so your app can tell the request came through your own agent.
+
         The service on Windows starts when you log on (not at boot) and is not started again after a crash.
         Its log is %APPDATA%\dalan\dalan.log. Linux: journalctl --user -u dalan. macOS: ~/Library/Logs/dalan.log
         """;
@@ -142,7 +146,9 @@ public static class CommandLine
         var sites = new List<SiteEntry>();
         foreach (var (port, name) in pairs)
         {
-            var site = new SiteEntry(name?.ToLowerInvariant() ?? saved.FirstOrDefault(s => s.Port == port)?.Name ?? RandomName(), port);
+            var siteName = name?.ToLowerInvariant() ?? saved.FirstOrDefault(s => s.Port == port)?.Name ?? RandomName();
+            // AGT-20: the site keeps its saved headers.
+            var site = new SiteEntry(siteName, port, saved.FirstOrDefault(s => s.Name == siteName)?.Headers);
             saved.RemoveAll(s => s.Port == site.Port || s.Name == site.Name);
             saved.Add(site);
             sites.Add(site);

@@ -36,15 +36,35 @@ public sealed class TunnelClient(
     /// <summary>How the last connection was served: "websocket" or "polling" (for tests and the status line).</summary>
     public string? Transport { get; private set; }
 
-    public static WebSocketConnector RealWebSocket => async (address, key, cancellationToken) =>
+    /// <summary>AGT-21: a connect that gets no answer in this time fails, so a dropped network never hangs the agent.</summary>
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>AGT-22: what the agent says once when Dalan cannot be reached.</summary>
+    public const string ProxyHint =
+        "If a firewall blocks Dalan, put \"proxy\": \"socks5://host:port\" (or http://host:port) in the config file, or set HTTPS_PROXY.";
+
+    public static WebSocketConnector RealWebSocket => RealWebSocketVia(null);
+
+    /// <summary>The real WebSocket; AGT-22: through <paramref name="proxy"/> when set, else the system's proxy.</summary>
+    public static WebSocketConnector RealWebSocketVia(IWebProxy? proxy) => async (address, key, cancellationToken) =>
     {
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + key);
+        // AGT-21: a ping every 20 s, and a link with no pong for 20 s more is dead: the agent connects again.
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(20);
+        if (proxy is not null) socket.Options.Proxy = proxy;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(ConnectTimeout);
         try
         {
-            await socket.ConnectAsync(address, cancellationToken);
+            await socket.ConnectAsync(address, limit.Token);
             return socket;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            socket.Dispose();
+            throw new WebSocketException($"no answer in {ConnectTimeout.TotalSeconds:0} s");
         }
         catch
         {
@@ -52,6 +72,10 @@ public sealed class TunnelClient(
             throw;
         }
     };
+
+    /// <summary>AGT-20: site name: the headers this computer adds to its visitor requests.</summary>
+    public IReadOnlyDictionary<string, KeyValuePair<string, string>[]> AddedHeaders { get; init; } =
+        new Dictionary<string, KeyValuePair<string, string>[]>();
 
     /// <summary>AGT-11: the id of the demo this client keeps, once the server gave it.</summary>
     private string? _demoId;
@@ -75,6 +99,8 @@ public sealed class TunnelClient(
         var ports = sites.ToDictionary(s => s.Name.ToLowerInvariant(), s => s.Port);
         var wait = FirstWait;
         var first = true;
+        var lost = false;
+        var hinted = false;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -89,9 +115,12 @@ public sealed class TunnelClient(
                 }
 
                 if (first) PrintSites(session, sites, demoPort);
+                else if (lost) output.WriteLine("Online again."); // AGT-21: the log says when the sites are back.
                 first = false;
+                lost = false;
                 await ServeAsync(session, ports, cancellationToken);
                 output.WriteLine("Connection to Dalan ended. Connecting again...");
+                lost = true;
             }
             catch (Exception exception) when (cancellationToken.IsCancellationRequested && exception is OperationCanceledException
                 or HttpRequestException or WebSocketException or IOException)
@@ -102,6 +131,9 @@ public sealed class TunnelClient(
                 or WebSocketException or IOException or TaskCanceledException or JsonException)
             {
                 output.WriteLine($"Cannot reach Dalan ({exception.Message}). Trying again in {wait.TotalSeconds:0} s.");
+                lost = true;
+                if (!hinted) output.WriteLine(ProxyHint);
+                hinted = true;
             }
 
             try
@@ -183,8 +215,11 @@ public sealed class TunnelClient(
         }
     }
 
-    /// <summary>AGT-15: one line per site of the key's builder: name, address, online or offline.</summary>
-    public static async Task<string> StatusAsync(HttpClient server, string key)
+    /// <summary>
+    /// AGT-15: one line per site of the key's builder: name, address, online or offline. AGT-23: with <paramref name="served"/>
+    /// (the sites of this computer's config file), a site this computer does not serve says how to serve it here.
+    /// </summary>
+    public static async Task<string> StatusAsync(HttpClient server, string key, IReadOnlyCollection<string>? served = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/sites");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -194,11 +229,14 @@ public sealed class TunnelClient(
             if (!response.IsSuccessStatusCode) return await MessageAsync(response, CancellationToken.None);
             var mine = await response.Content.ReadFromJsonAsync(AgentJson.Default.MySites);
             if (mine is null || mine.Sites.Length == 0) return "No site yet. Run: dalan http <port> --name <name>";
-            return string.Join(Environment.NewLine, mine.Sites.Select(site => $"{site.Name}  {site.Url}  {(site.Online ? "online" : "offline")}"));
+            return string.Join(Environment.NewLine, mine.Sites.Select(site => $"{site.Name}  {site.Url}  {(site.Online ? "online" : "offline")}"
+                + (served is not null && !served.Contains(site.Name, StringComparer.OrdinalIgnoreCase)
+                    ? $"  (not on this computer: dalan http <port> --name {site.Name})"
+                    : "")));
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return $"Cannot reach Dalan ({exception.Message}).";
+            return $"Cannot reach Dalan ({exception.Message}).{Environment.NewLine}{ProxyHint}";
         }
     }
 
@@ -381,7 +419,8 @@ public sealed class TunnelClient(
             return send(message, isPart, token);
         };
         return ports.TryGetValue(request.Site, out var port)
-            ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken)
+            ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken,
+                AddedHeaders.GetValueOrDefault(request.Site))
             : loggedSend(LocalForwarder.Page(request.Id, HttpStatusCode.NotFound, $"This agent does not serve the site {request.Site}."), false, cancellationToken);
     }
 

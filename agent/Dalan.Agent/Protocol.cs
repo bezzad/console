@@ -47,11 +47,16 @@ public sealed record PollAnswer(TunnelRequest[] Requests);
 
 public sealed record ServerError(string Error, string Message);
 
-/// <summary>One site of the agent: its name and the local port of the app.</summary>
-public sealed record SiteEntry(string Name, int Port);
+/// <summary>
+/// One site of the agent: its name and the local port of the app. AGT-20: <see cref="Headers"/> are added to every visitor
+/// request of the site on this computer (a value "@file" is read from that file); they never go to Dalan.
+/// </summary>
+public sealed record SiteEntry(
+    string Name, int Port, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Headers = null);
 
-/// <summary>AGT-02: the config file.</summary>
-public sealed record AgentConfig(string? Server, string? Key, List<SiteEntry> Sites)
+/// <summary>AGT-02: the config file. AGT-22: <see cref="Proxy"/>, the proxy to reach Dalan through (http://, socks5://).</summary>
+public sealed record AgentConfig(
+    string? Server, string? Key, List<SiteEntry> Sites, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Proxy = null)
 {
     public static AgentConfig Empty => new(null, null, []);
 }

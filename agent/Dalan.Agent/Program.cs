@@ -70,13 +70,19 @@ static ServiceInstaller Installer(ConfigFile file) => new(ServiceInstaller.Curre
     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.ProcessPath!, Path.GetFullPath(file.Path),
     ServiceInstaller.RealRunner, ServiceInstaller.RealStarter, Console.Out);
 
+// AGT-22: through "proxy" of the config file, else the system's proxy.
+static HttpClient Client(string server, TimeSpan timeout, AgentConfig config) =>
+    AgentProxy.Of(config) is { } proxy
+        ? new HttpClient(new SocketsHttpHandler { Proxy = proxy, UseProxy = true }) { BaseAddress = new Uri(server), Timeout = timeout }
+        : new HttpClient { BaseAddress = new Uri(server), Timeout = timeout };
+
 // AGT-15: the sites of the key's builder, as "My apps" lists them.
 static async Task<int> StatusAsync(Command command, AgentConfig config)
 {
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = new HttpClient { BaseAddress = new Uri(server), Timeout = TimeSpan.FromSeconds(20) };
-    Console.WriteLine(await TunnelClient.StatusAsync(http, config.Key));
+    using var http = Client(server, TimeSpan.FromSeconds(20), config);
+    Console.WriteLine(await TunnelClient.StatusAsync(http, config.Key, [.. config.Sites.Select(s => s.Name)]));
     return 0;
 }
 
@@ -85,7 +91,7 @@ static async Task<int> PasskeyAsync(Command command, AgentConfig config)
 {
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = new HttpClient { BaseAddress = new Uri(server), Timeout = TimeSpan.FromSeconds(20) };
+    using var http = Client(server, TimeSpan.FromSeconds(20), config);
     Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command));
     return 0;
 }
@@ -108,16 +114,17 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
     });
 
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = new HttpClient { BaseAddress = new Uri(server), Timeout = TimeSpan.FromMinutes(2) };
+    using var http = Client(server, TimeSpan.FromMinutes(2), config);
     using var handler = LocalForwarder.RealHandler();
     using var local = new LocalForwarder(handler);
     // AGT-16: "dalan http" on a desktop opens the site once; the service, start and demo never do.
     var opener = BrowserOpener.ShouldOpen(command.Kind, command.NoOpen, Console.IsOutputRedirected, OperatingSystem.IsWindows(),
         OperatingSystem.IsMacOS(), Environment.GetEnvironmentVariable);
-    var client = new TunnelClient(http, config.Key, TunnelClient.RealWebSocket, local, Console.Out)
+    var client = new TunnelClient(http, config.Key, TunnelClient.RealWebSocketVia(AgentProxy.Of(config)), local, Console.Out)
     {
         OpenBrowser = opener ? BrowserOpener.OpenReal : null,
         Login = command.Login,
+        AddedHeaders = LocalHeaders.Of(sites, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
     };
     Console.WriteLine($"Connecting to {server} ...");
     await client.RunAsync(sites, stop.Token, demoPort);
