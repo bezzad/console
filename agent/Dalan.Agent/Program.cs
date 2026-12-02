@@ -4,9 +4,12 @@ using Dalan.Agent;
 
 // The Dalan agent: "dalan login <key>" once, then "dalan http 3000 --name mysite".
 // CON-01: "dalan console ..." is the web console, in this same file; it reads its own arguments.
-if (args is ["console", .. var consoleArgs]) return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
+// CON-28: "dalan console setup" also needs the agent's config and Dalan, so the agent runs it.
+if (args is ["console", .. var consoleArgs] && consoleArgs is not ["setup", ..]) return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
 try
 {
+    if (args is ["console", "setup", .. var setupArgs]) return await SetupAsync(setupArgs);
+
     var command = CommandLine.Parse(args);
     var file = command.Config is { Length: > 0 } path ? new ConfigFile(path) : ConfigFile.Default();
     var config = file.Load();
@@ -95,6 +98,49 @@ static async Task<int> LaunchAsync(string configFile, string? server)
     var version = typeof(CommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
     var launcher = new Launcher(Launcher.DefaultFolder, Environment.ProcessPath!, version, Launcher.Real, Console.Out);
     return await launcher.RunAsync(server is null ? ["--config", configFile] : ["--config", configFile, "--server", server], stop.Token);
+}
+
+// CON-28: the console site on Dalan, the console on, its site saved, the service installed.
+static async Task<int> SetupAsync(string[] args)
+{
+    string? name = null;
+    var service = true;
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (args[i] == "--no-service") service = false;
+        else if (args[i] == "--name" && i + 1 < args.Length) name = args[++i].ToLowerInvariant();
+        else throw new AgentStopException("Use: dalan console setup [--name <name>] [--no-service]");
+    }
+    if (!OperatingSystem.IsLinux())
+        throw new AgentStopException("\"dalan console setup\" works on Linux for now. On macOS and Windows see docs/CONSOLE.md (auth proxy).");
+    if (Dalan.WebConsole.Libc.GetEUid() == 0) throw new AgentStopException("Run it as your own user, not as root.");
+    var file = ConfigFile.Default();
+    var config = file.Load();
+    if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
+    name ??= ConsoleSetup.SavedName(config) ?? throw new AgentStopException("Name the console site once: dalan console setup --name <name>");
+    var server = CommandLine.ServerOf(new Command(CommandKind.Run, null, null, []), config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
+    using var http = Client(server, TimeSpan.FromSeconds(30), config);
+    var ready = await ConsoleSetup.ReserveAsync(http, config.Key, name);
+    int port;
+    string project;
+    try
+    {
+        (port, project) = Dalan.WebConsole.ConsoleCommand.Prepare(ready.Site.Url, Environment.CurrentDirectory);
+    }
+    catch (Exception exception) when (exception is ArgumentException or IOException or InvalidDataException)
+    {
+        throw new AgentStopException(exception.Message);
+    }
+    config = ConsoleSetup.WithConsole(config, ready.Site.Name, port);
+    file.Save(config);
+    Console.WriteLine($"The console site is {ready.Site.Url} (only you, with your passkey).");
+    if (project.Length > 0) Console.WriteLine($"Project \"{project}\": {Environment.CurrentDirectory} (more: dalan console projects add <name> <folder>)");
+    if (service) Installer(file).Install(config);
+    else Console.WriteLine("Start it with: dalan start (or dalan service install)");
+    if (ready.PasskeyLink is { } link)
+        Console.WriteLine($"Add your passkey once, on your phone (the link works once, for a few minutes):{Environment.NewLine}{link}");
+    Console.WriteLine($"Then open {ready.Site.Url}");
+    return 0;
 }
 
 // AGT-26: "dalan update": the newest checked version becomes current for the launcher.
@@ -195,6 +241,7 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
         };
     }
 
+    ConsoleSetup.StartInside(sites, Console.Out);
     Console.WriteLine($"Connecting to {server} ...");
     try
     {

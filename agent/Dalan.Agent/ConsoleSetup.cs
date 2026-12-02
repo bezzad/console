@@ -1,0 +1,65 @@
+using System.Net.Http.Json;
+
+namespace Dalan.Agent;
+
+/// <summary>
+/// CON-28: "dalan console setup": the console site on Dalan and the console on this PC in one command.
+/// CON-29: the agent runs the console's server itself for the console site.
+/// </summary>
+public static class ConsoleSetup
+{
+    public sealed record Ready(MySite Site, string? PasskeyLink);
+
+    /// <summary>The Dalan half: keep the site (SITE-24), only the owner with a passkey (SITE-29), and a one-time
+    /// passkey link (SITE-31) when the user has no passkey yet.</summary>
+    public static async Task<Ready> ReserveAsync(HttpClient server, string key, string name)
+    {
+        try
+        {
+            var site = await PasskeyCommands.SendAsync(server, key, HttpMethod.Post, "/api/sites",
+                JsonContent.Create(new SiteAsk(name), AgentJson.Default.SiteAsk), AgentJson.Default.MySite);
+            site = await PasskeyCommands.SendAsync(server, key, HttpMethod.Put, $"/api/sites/{site.Id}/login",
+                JsonContent.Create(new LoginChange("passkey", []), AgentJson.Default.LoginChange), AgentJson.Default.MySite);
+            var passkeys = await PasskeyCommands.SendAsync(server, key, HttpMethod.Get, "/api/sites/passkeys", null, AgentJson.Default.PasskeyList);
+            if (passkeys.Passkeys.Length > 0) return new Ready(site, null);
+            var link = await PasskeyCommands.SendAsync(server, key, HttpMethod.Post, "/api/sites/passkeys/links",
+                JsonContent.Create(new LinkAsk(site.Name), AgentJson.Default.LinkAsk), AgentJson.Default.PasskeyLink);
+            return new Ready(site, link.Url);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            throw new AgentStopException($"Cannot reach Dalan ({exception.Message}).");
+        }
+    }
+
+    /// <summary>The config half: this site becomes the one console site, on the console's port; another site on that
+    /// port or an older console site goes.</summary>
+    public static AgentConfig WithConsole(AgentConfig config, string name, int port)
+    {
+        var headers = config.Sites.FirstOrDefault(s => s.Name == name)?.Headers;
+        var sites = config.Sites.Where(s => s.Name != name && s.Port != port && s.Console != true).ToList();
+        sites.Add(new SiteEntry(name, port, headers, Console: true));
+        return config with { Sites = sites };
+    }
+
+    /// <summary>The console site saved before, if any.</summary>
+    public static string? SavedName(AgentConfig config) => config.Sites.FirstOrDefault(s => s.Console == true)?.Name;
+
+    /// <summary>CON-29: start the console's server inside the agent when a site is the console site. A console that
+    /// cannot start (root, port taken) only says so; the other sites go on.</summary>
+    public static void StartInside(IEnumerable<SiteEntry> sites, TextWriter output)
+    {
+        if (!sites.Any(s => s.Console == true)) return;
+        new Thread(() =>
+        {
+            try
+            {
+                if (Dalan.WebConsole.ConsoleCommand.Start(["serve"]) != 0) output.WriteLine("The console did not start (see above).");
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+            {
+                output.WriteLine($"The console did not start: {exception.Message}");
+            }
+        }) { IsBackground = true, Name = "console" }.Start();
+    }
+}

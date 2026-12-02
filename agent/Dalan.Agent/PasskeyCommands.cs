@@ -67,7 +67,7 @@ public static class PasskeyCommands
         return $"Only you can open {found.Url} now, with your passkey.{paths}{Environment.NewLine}No passkey yet? Run: dalan passkey link {site}";
     }
 
-    private static async Task<T> SendAsync<T>(
+    internal static async Task<T> SendAsync<T>(
         HttpClient server, string key, HttpMethod method, string path, HttpContent? content, JsonTypeInfo<T> type)
     {
         using var request = new HttpRequestMessage(method, path) { Content = content };

@@ -155,8 +155,9 @@ public static class CommandLine
         foreach (var (port, name) in pairs)
         {
             var siteName = name?.ToLowerInvariant() ?? saved.FirstOrDefault(s => s.Port == port)?.Name ?? RandomName();
-            // AGT-20: the site keeps its saved headers.
-            var site = new SiteEntry(siteName, port, saved.FirstOrDefault(s => s.Name == siteName)?.Headers);
+            // AGT-20: the site keeps its saved headers; CON-29: and stays the console site on the same port.
+            var before = saved.FirstOrDefault(s => s.Name == siteName);
+            var site = new SiteEntry(siteName, port, before?.Headers, before?.Port == port ? before.Console : null);
             saved.RemoveAll(s => s.Port == site.Port || s.Name == site.Name);
             saved.Add(site);
             sites.Add(site);

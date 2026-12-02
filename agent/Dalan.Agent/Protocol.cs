@@ -53,6 +53,9 @@ public sealed record PasskeysRemoved(int Removed);
 /// <summary>AGT-19: the login mode of a site (SITE-29) and its fresh paths (SITE-36).</summary>
 public sealed record LoginChange(string Mode, string[]? Fresh);
 
+/// <summary>CON-28: keep a site name (SITE-24).</summary>
+public sealed record SiteAsk(string Name);
+
 public sealed record LinkAsk([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Site);
 
 public sealed record PollAnswer(TunnelRequest[] Requests);
@@ -63,9 +66,11 @@ public sealed record ServerError(string Error, string Message, int HealthSeconds
 /// <summary>
 /// One site of the agent: its name and the local port of the app. AGT-20: <see cref="Headers"/> are added to every visitor
 /// request of the site on this computer (a value "@file" is read from that file); they never go to Dalan.
+/// CON-29: <see cref="Console"/> marks the console site: the agent runs the console's server on <see cref="Port"/>.
 /// </summary>
 public sealed record SiteEntry(
-    string Name, int Port, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Headers = null);
+    string Name, int Port, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Headers = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Console = null);
 
 /// <summary>AGT-02: the config file. AGT-22: <see cref="Proxy"/>, the proxy to reach Dalan through (http://, socks5://).</summary>
 public sealed record AgentConfig(
@@ -91,6 +96,8 @@ public sealed record UpdateReportJson(string AgentVersion, string FromVersion, s
 [JsonSerializable(typeof(PasskeysRemoved))]
 [JsonSerializable(typeof(LoginChange))]
 [JsonSerializable(typeof(LinkAsk))]
+[JsonSerializable(typeof(SiteAsk))]
+[JsonSerializable(typeof(MySite))]
 [JsonSerializable(typeof(AgentConfig))]
 [JsonSerializable(typeof(UpdateReportJson))]
 [JsonSerializable(typeof(ReleaseManifestJson))]

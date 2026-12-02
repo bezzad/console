@@ -8,7 +8,10 @@ public static class ConsoleCommand
     const string Help = """
         dalan console: a web page for the real Claude Code CLI on this PC (chat + terminal), behind the Dalan gateway.
 
-          serve                      run the server (the dalan service can run this)
+          setup [--name NAME] [--no-service]
+                                     all of it once, on Linux: the Dalan site (only you, with your passkey), on, a
+                                     project for this folder, and the dalan service runs the console (no serve needed)
+          serve                      run the server by hand (the dalan service runs it for the setup's site)
           init                       make the gateway secret and print it (give it to the gateway), once
           enable | disable           turn the console on / off (off by default)
           info [--json]              on/off, the address and the public URL (what a bot or Dalan shows as the link)
@@ -37,6 +40,31 @@ public static class ConsoleCommand
             System.Console.Error.WriteLine($"error: {e.Message}");
             return 1;
         }
+    }
+
+    /// <summary>CON-28: the console's half of `dalan console setup`: the site's address, `auth dalan`, on, and the
+    /// folder as a project when there is none. Returns the console's port and the project added ("" when none).</summary>
+    public static (int Port, string Project) Prepare(string url, string folder)
+    {
+        if (!url.StartsWith("https://", StringComparison.Ordinal)) throw new ArgumentException($"not an https address: {url}");
+        var cfg = Cfg.Load();
+        var project = "";
+        JsonArray? projects = null;
+        if (cfg.Projects().Count == 0)
+        {
+            project = Path.GetFileName(Policy.Real(folder).TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } n ? n : "home";
+            var (ps, why) = Policy.CheckProjects(new JsonArray(new Project(project, [folder]).Json()));
+            projects = ps ?? throw new ArgumentException(why);
+        }
+        Cfg.Set(c =>
+        {
+            c["public_url"] = url.TrimEnd('/');
+            c["auth"] = J.Merge(cfg.Auth, new JsonObject { ["provider"] = "dalan" });
+            c["enabled"] = true;
+            if (projects != null) c["projects"] = projects;
+        });
+        Audit.Write("setup", ("url", url.TrimEnd('/')), ("project", project));
+        return (cfg.Port, project);
     }
 
     static void Say(string s) => System.Console.WriteLine(s);
