@@ -1,0 +1,196 @@
+/* The Settings page: chat setup, AI accounts (usage and the default one), allowed folders, the activity log.
+   The shell switch and the public address are not here: they are set only with the CLI on the PC (dalan-console), never from
+   the page itself, so whoever reaches the page cannot widen its own access. */
+"use strict";
+const MODES = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
+
+/* ---- engine / model / effort / permissions: the pickers live in the Chat card, a summary in the header ---- */
+function renderPicks() {
+  const m = S.st?.models; if (!m) return;
+  if (S.engine === "codex" && !m.codex_installed) S.engine = "claude";
+  const ms = m[S.engine] || ["default"];
+  S.model = store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
+  const es = ["default", ...(m.efforts[S.engine] || [])];
+  S.effort = store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
+  // what the chat runs on, in short: the defaults are left out ("🤖 Claude · opus · high")
+  $("#top-setup").textContent = [`${MODE_ICON[S.mode] || ""} ${ENGINE_NAME[S.engine]}`,
+    S.model !== "default" && modelLabel(S.model), S.effort !== "default" && S.effort].filter(Boolean).join(" · ");
+  $("#input").placeholder = S.cwd ? t("messageTo", { engine: ENGINE_NAME[S.engine] }) : t("firstMessage", { engine: ENGINE_NAME[S.engine] });
+  chatBar(); healthPill(); usageRing();
+  if (S.view === "settings") renderChatCard();
+}
+function pickChanged() {
+  store.set("engine", S.engine); store.set("model." + S.engine, S.model); store.set("effort." + S.engine, S.effort); store.set("mode", S.mode);
+  renderPicks();
+  if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
+  toast(t("saved"));
+}
+function renderChatCard() {
+  const m = S.st.models;
+  const box = h("div", { class: "grid" },
+    field(t("engine"), choice([["claude", "Claude Code"], ["codex", "Codex", !m.codex_installed]], S.engine, (v) => {
+      S.engine = v; S.model = store.get("model." + v, "default"); S.effort = store.get("effort." + v, "default"); pickChanged(); })),
+    field(t("model"), choice((m[S.engine] || ["default"]).map((x) => [x, modelLabel(x)]), S.model, (v) => { S.model = v; pickChanged(); })),
+    field(t("effort"), choice(["default", ...(m.efforts[S.engine] || [])].map((x) => [x, effortLabel(x)]), S.effort, (v) => { S.effort = v; pickChanged(); })),
+    field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), S.mode, async (v) => {
+      if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
+      S.mode = v; pickChanged(); }, { disabled: S.engine !== "claude" })));
+  $("#card-chat").replaceChildren(foldHead(t("chat")), box, h("p", { class: "note" }, t("chatNote")));
+}
+
+/* ---- AI accounts: one list for usage, the default account of new sessions, add and remove ---- */
+function renderAccounts() {
+  const el = $("#card-accounts"); if (!el) return;
+  const accts = S.st.accounts, def = S.st.default_account || "pc";
+  const row = (a) => {
+    const usage = usageParts(a.name);
+    const detail = a.name === "pc" ? t("thisPcNote") : [a.label && a.label !== a.name ? a.name : "", a.note, a.added].filter(Boolean).join(" · ");
+    return h("div", { class: "acct-row" + (a.name === def ? " on" : "") },
+      h("label", { class: "acct-pick" },
+        h("input", { type: "radio", name: "default-account", value: a.name, checked: a.name === def, onchange: () => setDefault(a.name) }),
+        icon(a.name === "pc" ? "monitor" : "user", 18),
+        h("span", { class: "acct-name" }, h("b", { dir: "auto" }, acctLabel(a.name)), h("small", { class: "note", dir: "auto" }, detail))),
+      ...(usage.length > 1 ? usage : [h("div", { class: "acct-usage" }, ...usage)]),
+      a.name === "pc" ? h("span", { class: "acct-end" }) : iconButton("trash", t("remove"), async () => {
+        if (!await ask(t("removeAccountAsk", { name: acctLabel(a.name) }), t("remove"), true)) return;
+        try { S.st = { ...S.st, ...await api("/api/accounts/remove", { name: a.name }) }; toast(t("removed")); renderAccounts(); }
+        catch (e) { toast(e.message, "error"); }
+      }, "acct-end danger"));
+  };
+  const form = h("form", { class: "add-form", hidden: true, onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      S.st = { ...S.st, ...await api("/api/accounts/add", { name: form.elements.name.value.trim(), token: form.elements.token.value }) };
+      toast(t("accountAdded")); renderAccounts(); loadUsage(true);
+    } catch (err) { toast(err.message, "error"); }
+  } },
+    h("div", { class: "grid" },
+      field(t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "personal" })),
+      field(t("token"), h("input", { name: "token", dir: "ltr", type: "password", required: true, autocomplete: "off", placeholder: "sk-ant-oat01-…" }), t("tokenNote"))),
+    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, t("add"))));
+  el.replaceChildren(
+    foldHead(t("accounts"), "accounts-title",
+      iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); })),
+    h("p", { class: "note" }, t("accountsNote")),
+    h("div", { class: "acct-list", role: "radiogroup", "aria-labelledby": "accounts-title" },
+      h("div", { class: "acct-row head", "aria-hidden": "true" }, h("span", {}, t("defaultAccount")), h("span", {}, t("fiveHour")), h("span", {}, t("weekly")), h("span", {})),
+      ...accts.map(row)),
+    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "plus", onclick: () => { form.hidden = !form.hidden; if (!form.hidden) form.elements.name.focus(); } }, t("addAccount"))),
+    form);
+  drawIcons(el);
+}
+async function setDefault(name) {
+  try {
+    S.st = { ...S.st, ...await api("/api/settings", { default_account: name }) };
+    if (S.account !== name) { S.account = name; if (S.ws) send({ t: "account", name }); }
+    toast(t("defaultSet", { name: acctLabel(name) }));
+  } catch (e) { toast(e.message, "error"); }
+  renderAccounts(); usageRing();
+}
+
+/* ---- projects: a name and its folders; a session belongs to one, starts in its first folder, reaches only its folders ---- */
+function renderFolders() {
+  const ps = S.st.projects || [];
+  const save = async (list, done) => {
+    try { S.st = { ...S.st, ...await api("/api/settings", { projects: list }) }; toast(done); renderFolders(); }
+    catch (e) { toast(e.message, "error"); }
+  };
+  const swap = (i, p) => ps.map((x, j) => (j === i ? p : x)).filter(Boolean);
+  const block = (p, i) => {
+    const inp = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/repo" });
+    return h("div", { class: "project" },
+      h("div", { class: "card-head" }, h("h3", { class: "project-name", dir: "auto" }, icon("folder", 18), p.name),
+        iconButton("trash", t("remove"), async () => {
+          if (await ask(t("removeProjectAsk", { name: p.name }), t("remove"), true)) save(swap(i, null), t("removed"));
+        }, "danger")),
+      h("ul", { class: "rows" }, ...p.folders.map((f) => h("li", {},
+        h("span", { class: "row-main", dir: "ltr" }, f),
+        p.folders.length > 1 ? iconButton("x", t("remove"), () => save(swap(i, { ...p, folders: p.folders.filter((x) => x !== f) }), t("removed")), "danger") : null))),
+      h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save(swap(i, { ...p, folders: [...p.folders, inp.value.trim()] }), t("folderAdded")); } },
+        field(t("addFolder"), inp), h("button", { type: "submit" }, t("add"))));
+  };
+  const name = h("input", { name: "name", dir: "auto", required: true, maxlength: 60, placeholder: "trading" });
+  const path = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/project" });
+  $("#card-folders").replaceChildren(foldHead(t("folders")), h("p", { class: "note" }, t("foldersNote")),
+    ...(ps.length ? ps.map(block) : [h("p", { class: "bad" }, t("noFolders"))]),
+    h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
+      field(t("projectName"), name), field(t("firstFolder"), path), h("button", { type: "submit" }, t("addProject"))));
+}
+
+/** The project picker of a new session: [name, "name · N folders"]; kept per device. */
+function projectChoice(props = {}) {
+  const ps = S.st?.projects || [], keep = store.get("home.project", "");
+  return choice(ps.map((p) => [p.name, p.name]),
+    ps.some((p) => p.name === keep) ? keep : ps[0]?.name || "", (v) => store.set("home.project", v), props);
+}
+/** The same pick as a row of name chips (the folder path stays in the tooltip); the value lives in a hidden input. */
+function projectChips(id) {
+  const ps = S.st?.projects || [], keep = store.get("home.project", "");
+  const v = ps.some((p) => p.name === keep) ? keep : ps[0]?.name || "";
+  const val = h("input", { type: "hidden", id, value: v });
+  const box = h("div", { class: "chips", role: "radiogroup" });
+  const pick = (b, name) => {
+    val.value = name; store.set("home.project", name);
+    for (const c of box.children) c.setAttribute("aria-checked", c === b ? "true" : "false");
+  };
+  box.append(...ps.map((p) => {
+    const b = h("button", { type: "button", class: "chip", role: "radio", dir: "auto", "aria-checked": p.name === v ? "true" : "false",
+      title: p.folders.join("\n") }, p.name);
+    b.onclick = () => pick(b, p.name);
+    return b;
+  }), val);
+  return box;
+}
+function projectStart(name) {
+  const p = (S.st?.projects || []).find((x) => x.name === name);
+  return p ? { id: null, cwd: p.folders[0], project: p.name, title: t("newSession") } : null;
+}
+
+/* ---- activity log: closed, read only when opened ---- */
+function renderLog() {
+  const body = h("pre", { class: "audit", dir: "ltr" }), box = $("#card-log");
+  box.ontoggle = async () => {
+    if (!box.open) return;
+    body.textContent = t("reading");
+    try {
+      const a = await api("/api/audit?n=60");
+      body.textContent = a.reverse().map((e) => { const { t: at, event, ...r } = e; return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(r)}`; }).join("\n");
+    } catch (e) { body.textContent = e.message; }
+  };
+  box.replaceChildren(foldHead(t("log")), body);
+}
+
+/* ---- the Sessions tab: sessions outside the allowed folders shown (on by default), kept in this browser ---- */
+function renderSessionsCard() {
+  const box = h("input", { type: "checkbox", onchange: () => { store.set("showOutside", box.checked); toast(t("saved")); } });
+  box.checked = store.get("showOutside", true);
+  $("#card-sessions").replaceChildren(foldHead(t("sessions")),
+    h("label", { class: "check" }, box, h("span", {}, t("showOutside"))), h("p", { class: "note" }, t("showOutsideNote")));
+}
+
+/* ---- display: names under the bottom tab icons (on by default), kept in this browser ---- */
+function tabLabels() { document.body.classList.toggle("icon-tabs", !store.get("tabLabels", true)); }
+function renderDisplayCard() {
+  const box = h("input", { type: "checkbox", onchange: () => { store.set("tabLabels", box.checked); tabLabels(); toast(t("saved")); } });
+  box.checked = store.get("tabLabels", true);
+  $("#card-display").replaceChildren(foldHead(t("display")),
+    h("label", { class: "check" }, box, h("span", {}, t("tabLabels"))), h("p", { class: "note" }, t("tabLabelsNote")));
+}
+
+/** The always-visible head of a folding card: its title, extra buttons, the arrow. */
+function foldHead(title, id, ...extra) {
+  return h("summary", {}, h("h2", { class: "card-title", id }, title), h("span", { class: "fold-end" }, ...extra, icon("down", 18)));
+}
+
+function renderSettings() {
+  if (!S.st) return;
+  // every card folds; open/closed is kept per browser, Projects and the log start closed
+  const closed = ["folders", "log"];
+  $("#settings").replaceChildren(...["chat", "display", "sessions", "accounts", "folders", "log"].map((k) => {
+    const d = h("details", { class: "card fold", id: "card-" + k });
+    d.open = store.get("fold." + k, !closed.includes(k));
+    d.addEventListener("toggle", () => store.set("fold." + k, d.open));
+    return d;
+  }));
+  renderChatCard(); renderDisplayCard(); renderSessionsCard(); renderAccounts(); renderFolders(); renderLog();
+}

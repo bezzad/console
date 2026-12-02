@@ -1,0 +1,163 @@
+/* The console's words: Persian (right to left) first, English second; every text is in both lists. Like Dalan's
+   client (src/i18n.ts there): the language and the theme are kept on this device. Loaded in <head>, so the page is
+   drawn in the right direction and theme from the start. */
+"use strict";
+const TEXTS = {
+  fa: {
+    appName: "کنسول", language: "English", theme: "پوسته", settings: "تنظیمات", terminal: "ترمینال", sessions: "سشن‌ها",
+    ok: "تأیید", cancel: "انصراف", add: "افزودن", remove: "حذف", delete: "حذف", refresh: "به‌روزرسانی", start: "شروع",
+    saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…", default: "پیش‌فرض",
+    // Claude tab
+    newSession: "سشن جدید", homeHint: "اولین پیام را پایین بنویسید؛ سشن جدید در همین پروژه شروع می‌شود.",
+    folder: "پوشه", noFolders: "هیچ پروژه‌ای تعریف نشده؛ در تنظیمات یک پروژه بسازید.", project: "پروژه", foldersShort: "پوشه",
+    firstMessage: "متن پیام…", messageTo: "متن پیام…",
+    attach: "پیوست فایل یا عکس", send: "ارسال", stop: "توقف",
+    thinking: "در حال فکر…", working: "در حال کار", ready: "آماده", offline: "قطع",
+    usage: "مصرف اکانت", activeAccount: "اکانت فعال", context: "کانتکست سشن", ctxTokens: "{n} از {m} توکن", fiveHour: "۵ ساعته", weekly: "هفتگی",
+    usedPct: "{n}٪ مصرف", resetsIn: "شروع دوباره تا {t}", noUsage: "برای این اکانت آماری نیست.", manageAccounts: "مدیریت اکانت‌ها", usageClick: "برای تغییر اکانت کلیک کنید.",
+    claudeMissing: "Claude Code پیدا نشد", healthOk: "Claude Code سالم است",
+    permAsk: "Claude می‌خواهد {tool} را اجرا کند", allow: "اجازه", deny: "رد", allowed: "✅ اجازه داده شد", denied: "❌ رد شد",
+    policyDenied: "{tool} رد شد", rateLimit: "محدودیت مصرف ({type}): {n}٪", exited: "Claude بسته شد (کد {code})",
+    closedHere: "سشن در کنسول بسته شد.", continued: "ادامه‌ی سشن",
+    endSession: "پایان سشن", archiveSession: "پایان و بایگانی سشن", sessionEnded: "سشن بسته شد.",
+    endBusyAsk: "Claude هنوز در حال کار است. جوابش قطع شود و سشن بسته شود؟", endedByClaude: "Claude سشن را بست.",
+    archivedByClaude: "Claude سشن را بست و بایگانی کرد.",
+    locked: "این سشن الان روی PC باز است.", lockedWaiting: "این سشن الان روی PC باز است و آنجا منتظر جواب شماست.",
+    lockedWhy: "هر سشن هم‌زمان فقط از یک جا کار می‌کند؛ برای همین اینجا فقط خواندنی است.",
+    takeOver: "بستن روی PC و ادامه اینجا", takeOverAsk: "سشن در حال اجرا روی PC بسته شود و اینجا ادامه پیدا کند؟",
+    stopping: "در حال بستن…", tookOver: "روی PC بسته شد؛ ادامه اینجا.",
+    forkCopy: "ادامه در یک کپی جدید", forked: "🍴 کپی جدید از این سشن؛ اصل آن روی PC دست نمی‌خورد.",
+    stillUploading: "پیوست هنوز در حال ارسال است.", notConnected: "سشن وصل نیست", textKept: "پیام نگه داشته شد.",
+    // Sessions tab
+    searchSessions: "جستجو در سشن‌ها", activeSessions: "سشن‌های فعال", waitingSessions: "منتظر جواب شما", waitingAnswer: "منتظر جواب شما", otherSessions: "سشن‌های دیگر", noSessions: "سشنی پیدا نشد.",
+    active_console: "باز در کنسول", active_pc: "در حال کار روی PC", active_recent: "همین الان فعال",
+    archive: "بایگانی", unarchive: "خروج از بایگانی", archived: "بایگانی‌شده", archivedDone: "بایگانی شد.", unarchivedDone: "از بایگانی خارج شد.",
+    outsideFolders: "بیرون از پوشه‌های مجاز", deleteAsk: "سشن «{title}» برای همیشه حذف شود؟", deleted: "سشن حذف شد.",
+    showOutside: "نمایش سشن‌های بیرون از پوشه‌های مجاز (فقط مشاهده)", archivedSessions: "سشن‌های بایگانی‌شده", outOfAccess: "بیرون از دسترس (فقط مشاهده)",
+    display: "نمایش", tabLabels: "نام زیر آیکون‌های منوی پایین", tabLabelsNote: "خاموش: منوی پایین فقط آیکون دارد (نام در راهنمای آیکون).",
+    showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
+    // Terminal tab
+    shell: "شل", reconnect: "اتصال دوباره", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
+    shellOff: "شل خاموش است: روی PC با دستور dalan-console shell on روشنش کنید.",
+    shellReauth: "باز کردن شل ورود دوباره می‌خواهد.", logInAgain: "ورود دوباره",
+    // Settings
+    chat: "چت", chatNote: "روی پیام بعدی سشن باز هم اعمال می‌شود.",
+    engine: "موتور", model: "مدل", effort: "Effort", permissions: "دسترسی",
+    mode_default: "هر بار بپرسد", mode_auto: "خودکار", mode_acceptEdits: "ویرایش فایل بدون پرسیدن",
+    mode_plan: "فقط برنامه", mode_bypassPermissions: "دسترسی کامل",
+    bypassAsk: "با دسترسی کامل، Claude هر دستوری را بدون پرسیدن اجرا می‌کند (فقط قانون‌های deny می‌مانند). ادامه می‌دهید؟",
+    accounts: "اکانت‌های AI", defaultAccount: "اکانت پیش‌فرض",
+    accountsNote: "اکانت انتخاب‌شده فقط برای سشن‌های همین کنسول (جدید و باز) به کار می‌رود.",
+    thisPc: "همین PC", thisPcNote: "ورود خود Claude Code روی همین PC",
+    defaultSet: "اکانت پیش‌فرض: {name}", addAccount: "افزودن اکانت", accountName: "نام", token: "توکن",
+    tokenNote: "با claude setup-token بسازید؛ فقط روی همین PC نگه داشته می‌شود.", accountAdded: "اکانت اضافه شد.",
+    removeAccountAsk: "اکانت {name} حذف شود؟",
+    folders: "پروژه‌ها", foldersNote: "هر پروژه یک نام و چند پوشه (رپو) دارد. سشن جدید در یک پروژه و در اولین پوشه‌اش شروع می‌شود و ابزارهای فایل بیرون از پوشه‌های همان پروژه بدون پرسیدن رد می‌شوند.",
+    addFolder: "افزودن پوشه به این پروژه", folderAdded: "پوشه اضافه شد.", projectName: "نام پروژه‌ی جدید", firstFolder: "اولین پوشه",
+    addProject: "ساخت پروژه", projectAdded: "پروژه ساخته شد.", removeProjectAsk: "پروژه‌ی «{name}» حذف شود؟ (پوشه‌ها و سشن‌ها دست نمی‌خورند)",
+    log: "گزارش فعالیت",
+    // time
+    now: "الان", justNow: "همین الان", minAgo: "{n} دقیقه پیش", hourAgo: "{n} ساعت پیش", dayAgo: "{n} روز پیش",
+    leftD: "{d} روز و {h} ساعت", leftH: "{h} ساعت و {m} دقیقه", leftM: "{m} دقیقه",
+  },
+  en: {
+    appName: "Console", language: "فارسی", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
+    ok: "OK", cancel: "Cancel", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
+    saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…", default: "Default",
+    newSession: "New session", homeHint: "Write the first message below; a new session starts in this project.",
+    folder: "Folder", noFolders: "No project yet; make one in Settings.", project: "Project", foldersShort: "folders",
+    firstMessage: "Message text…", messageTo: "Message text…",
+    attach: "Attach a file or photo", send: "Send", stop: "Stop",
+    thinking: "Thinking…", working: "Working", ready: "Ready", offline: "Offline",
+    usage: "Account usage", activeAccount: "Active account", context: "Session context", ctxTokens: "{n} of {m} tokens", fiveHour: "5-hour", weekly: "Weekly",
+    usedPct: "{n}% used", resetsIn: "resets in {t}", noUsage: "No usage data for this account.", manageAccounts: "Manage accounts", usageClick: "Click to switch account.",
+    claudeMissing: "Claude Code not found", healthOk: "Claude Code is healthy",
+    permAsk: "Claude wants to run {tool}", allow: "Allow", deny: "Deny", allowed: "✅ Allowed", denied: "❌ Denied",
+    policyDenied: "{tool} denied", rateLimit: "Usage limit ({type}): {n}%", exited: "Claude exited (code {code})",
+    closedHere: "The session was closed in the console.", continued: "Session continues",
+    endSession: "End session", archiveSession: "End and archive the session", sessionEnded: "Session ended.",
+    endBusyAsk: "Claude is still working. Stop its answer and end the session?", endedByClaude: "Claude ended the session.",
+    archivedByClaude: "Claude ended and archived the session.",
+    locked: "This session is open on the PC now.", lockedWaiting: "This session is open on the PC now and waits for your answer there.",
+    lockedWhy: "A session works from one place at a time, so here it is read only.",
+    takeOver: "Stop it on the PC and continue here", takeOverAsk: "Stop the session running on the PC and continue here?",
+    stopping: "Stopping…", tookOver: "Stopped on the PC; continuing here.",
+    forkCopy: "Continue in a new copy", forked: "🍴 A new copy of this session; the original on the PC is untouched.",
+    stillUploading: "An attachment is still uploading.", notConnected: "The session is not connected", textKept: "Your message was kept.",
+    searchSessions: "Search sessions", activeSessions: "Active sessions", waitingSessions: "Waiting for you", waitingAnswer: "waiting for your answer", otherSessions: "Other sessions", noSessions: "No session found.",
+    active_console: "open in the console", active_pc: "working on the PC", active_recent: "active just now",
+    archive: "Archive", unarchive: "Unarchive", archived: "Archived", archivedDone: "Archived.", unarchivedDone: "Unarchived.",
+    outsideFolders: "outside the allowed folders", deleteAsk: "Delete the session “{title}” for good?", deleted: "Session deleted.",
+    showOutside: "Show sessions outside the allowed folders (view only)", archivedSessions: "Archived sessions", outOfAccess: "Out of access (view only)",
+    display: "Display", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
+    showOutsideNote: "Shown faded in the session list, in their own section below the others.",
+    shell: "Shell", reconnect: "Reconnect", paste: "Paste", photo: "Photo or file (its path is typed)",
+    shellOff: "The shell is off: turn it on on the PC with dalan-console shell on.",
+    shellReauth: "Opening the shell needs a fresh login.", logInAgain: "Log in again",
+    chat: "Chat", chatNote: "Applies to the next message of an open session too.",
+    engine: "Engine", model: "Model", effort: "Effort", permissions: "Permissions",
+    mode_default: "Ask every time", mode_auto: "Auto", mode_acceptEdits: "Edit files without asking",
+    mode_plan: "Plan only", mode_bypassPermissions: "Full access",
+    bypassAsk: "With full access Claude runs every command without asking (only deny rules stay). Continue?",
+    accounts: "AI accounts", defaultAccount: "Default account",
+    accountsNote: "The chosen account is used only by this console's sessions (new ones and the open one).",
+    thisPc: "This PC", thisPcNote: "Claude Code's own sign-in on this PC",
+    defaultSet: "Default account: {name}", addAccount: "Add account", accountName: "Name", token: "Token",
+    tokenNote: "Make it with claude setup-token; it is kept on this PC only.", accountAdded: "Account added.",
+    removeAccountAsk: "Remove the account {name}?",
+    folders: "Projects", foldersNote: "A project is a name and its folders (repos). A new session starts in a project, in its first folder, and file tools outside that project's folders are refused without asking.",
+    addFolder: "Add a folder to this project", folderAdded: "Folder added.", projectName: "New project name", firstFolder: "First folder",
+    addProject: "Make project", projectAdded: "Project made.", removeProjectAsk: "Remove the project “{name}”? (its folders and sessions are kept)",
+    log: "Activity log",
+    now: "now", justNow: "just now", minAgo: "{n} min ago", hourAgo: "{n} h ago", dayAgo: "{n} d ago",
+    leftD: "{d}d {h}h", leftH: "{h}h {m}m", leftM: "{m}m",
+  },
+};
+
+const L = {
+  lang: (() => { try { return localStorage.getItem("dalan.lang") === "en" ? "en" : "fa"; } catch { return "fa"; } })(),
+  /** A text in the current language; {name} parts are filled from vars. */
+  t(key, vars) {
+    const s = TEXTS[L.lang][key] ?? TEXTS.fa[key] ?? key;
+    return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : s;
+  },
+  apply() {
+    const root = document.documentElement;
+    root.lang = L.lang; root.dir = L.lang === "fa" ? "rtl" : "ltr";
+    let theme = null; try { theme = localStorage.getItem("dalan.theme"); } catch {}
+    if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+  },
+  toggle() { L.lang = L.lang === "fa" ? "en" : "fa"; try { localStorage.setItem("dalan.lang", L.lang); } catch {} L.apply(); },
+  toggleTheme() {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("dalan.theme", root.dataset.theme); } catch {}
+  },
+  /** The static texts of index.html: data-t (text), data-t-ph (placeholder), data-t-title (tooltip and label). */
+  paint(root = document) {
+    document.title = L.t("appName");
+    root.querySelectorAll("[data-t]").forEach((el) => { el.textContent = L.t(el.dataset.t); });
+    root.querySelectorAll("[data-t-ph]").forEach((el) => { el.placeholder = L.t(el.dataset.tPh); });
+    root.querySelectorAll("[data-t-label]").forEach((el) => { el.setAttribute("aria-label", L.t(el.dataset.tLabel)); });
+    root.querySelectorAll("[data-t-title]").forEach((el) => { el.title = L.t(el.dataset.tTitle); el.setAttribute("aria-label", el.title); });
+  },
+  num(n) { return new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB").format(n); },
+  /** How long ago a Unix time (seconds) was. */
+  ago(ts) {
+    const s = Date.now() / 1000 - ts;
+    if (s < 60) return L.t("justNow");
+    if (s < 3600) return L.t("minAgo", { n: L.num(Math.round(s / 60)) });
+    if (s < 86400) return L.t("hourAgo", { n: L.num(Math.round(s / 3600)) });
+    return L.t("dayAgo", { n: L.num(Math.round(s / 86400)) });
+  },
+  /** How long until an ISO time. */
+  left(at) {
+    if (!at) return "—";
+    const s = (new Date(at) - Date.now()) / 1000; if (!(s > 0)) return L.t("now");
+    const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? L.t("leftD", { d: L.num(d), h: L.num(hh) }) : hh ? L.t("leftH", { h: L.num(hh), m: L.num(m) }) : L.t("leftM", { m: L.num(m) });
+  },
+};
+const t = L.t;
+L.apply();

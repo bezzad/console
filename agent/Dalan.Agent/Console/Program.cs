@@ -1,0 +1,205 @@
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+/// <summary>`dalan console ...`: the web console's commands.</summary>
+public static class ConsoleCommand
+{
+    const string Help = """
+        dalan console: a web page for the real Claude Code CLI on this PC (chat + terminal), behind the Dalan gateway.
+
+          serve                      run the server (the dalan service can run this)
+          init                       make the gateway secret and print it (give it to the gateway), once
+          enable | disable           turn the console on / off (off by default)
+          info [--json]              on/off, the address and the public URL (what a bot or Dalan shows as the link)
+          health [--live] [--json]   Claude Code version vs the tested one; --live also tests the stream-json protocol
+          accounts list | add NAME | remove NAME
+                                     add reads the setup-token (`claude setup-token`) from stdin
+          projects list | add NAME PATH... | remove NAME [PATH...]
+                                     a project: a name and its folders; a session belongs to one project (add appends folders)
+          shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); only here, never the page
+          auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
+                                     with my passkey" (it can add no header: local agent + forwarded host + passkey check)
+          url https://HOST           the public address (the link, and the host Dalan forwards for); only here, never the page
+          name [TEXT]                the installed app's name; no TEXT = Console
+          port N                     the loopback port (default 8792)
+          audit [N]                  the last N audit lines
+          sessions SID... [--json]   how the Sessions page shows them: {sid: {title, allowed, archived}}
+          sessions archive SID on|off
+          wipe                       delete the console's whole folder (settings, accounts, key, log)
+        """;
+
+    public static int Start(string[] argv)
+    {
+        try { return Run(argv); }
+        catch (Exception e) when (e is ArgumentException or InvalidDataException or PlatformNotSupportedException or IOException)
+        {
+            System.Console.Error.WriteLine($"error: {e.Message}");
+            return 1;
+        }
+    }
+
+    static void Say(string s) => System.Console.WriteLine(s);
+
+    static int Usage()
+    {
+        Say(Help.Trim());
+        return 1;
+    }
+
+    static void SetCfg(string what, JsonNode? value, Action<JsonObject> change)
+    {
+        Cfg.Set(change);
+        Audit.Write("settings_changed", (what, value), ("via", "cli"));
+    }
+
+    static int Run(string[] argv)
+    {
+        if (argv.Length == 0 || argv[0] is "-h" or "--help" or "help") { Say(Help.Trim()); return 0; }
+        var (cmd, args) = (argv[0], argv[1..]);
+        var json = args.Contains("--json");
+        var cfg = Cfg.Load();
+        switch (cmd)
+        {
+            case "serve":
+                return Api.Serve();
+            case "init":
+            {
+                var had = Store.Secret("gateway", create: false).Length > 0;
+                var v = Store.Secret("gateway");
+                Store.Secret("cookie");
+                Audit.Write("init", ("new_secret", !had));
+                Say($"gateway secret ({(had ? "kept" : "new")}). The gateway must send it on every request as {cfg.Auth.Str("header", "X-Console-Auth")}: {v}");
+                return 0;
+            }
+            case "enable" or "disable":
+                if (cmd == "enable" && Store.Secret("gateway", create: false).Length == 0 && cfg.Auth.Str("provider") != "dalan")
+                {
+                    Say("run `dalan console init` first (no gateway secret)");
+                    return 1;
+                }
+                Cfg.Set(c => c["enabled"] = cmd == "enable");
+                Audit.Write(cmd);
+                Say($"console {(cmd == "enable" ? "on" : "off")}");
+                return 0;
+            case "info":
+            {
+                var info = new JsonObject
+                {
+                    ["enabled"] = cfg.Enabled, ["url"] = cfg.PublicUrl, ["shell"] = cfg.ShellEnabled, ["local"] = $"http://{cfg.Bind}:{cfg.Port}",
+                    ["secret_set"] = Store.Secret("gateway", create: false).Length > 0,
+                };
+                Say(json ? J.Dump(info, true) : $"{(cfg.Enabled ? "on" : "OFF")} · {info.Str("local")} · {(cfg.PublicUrl.Length > 0 ? cfg.PublicUrl : "(no public URL)")}");
+                return 0;
+            }
+            case "health":
+            {
+                var r = Health.Check(cfg, args.Contains("--live"));
+                if (json) Say(J.Dump(r, true));
+                else
+                {
+                    Say($"{r.Str("status").ToUpperInvariant()}: {r.O("version").Str("message")}");
+                    if (r["live"] is JsonObject l) Say($"live: {l.Str("status")}: {l.Str("message")}");
+                }
+                return r.Str("status") == "error" ? 2 : 0;
+            }
+            case "accounts":
+                switch (args.FirstOrDefault() ?? "list")
+                {
+                    case "list":
+                        foreach (var a in Accounts.List()) Say($"{a.Str("name")} {a.Str("added")} {a.Str("note")}".TrimEnd());
+                        return 0;
+                    case "add" when args.Length > 1:
+                        Accounts.Add(args[1], System.Console.In.ReadToEnd());
+                        Audit.Write("account_added", ("name", args[1]), ("via", "cli"));
+                        Say($"{args[1]} added");
+                        return 0;
+                    case "remove" when args.Length > 1:
+                        Say(Accounts.Remove(args[1]) ? "removed" : "no such account");
+                        Audit.Write("account_removed", ("name", args[1]), ("via", "cli"));
+                        return 0;
+                }
+                return Usage();
+            case "projects":
+                return Projects(cfg, args);
+            case "shell" when args.Length == 1 && args[0] is "on" or "off":
+                SetCfg("shell_enabled", args[0] == "on", c => c["shell_enabled"] = args[0] == "on");
+                Say($"shell {args[0]}");
+                return 0;
+            case "auth" when args.Length == 1 && args[0] is "proxy" or "dalan":
+                SetCfg("auth_provider", args[0], c => c["auth"] = J.Merge(cfg.Auth, new JsonObject { ["provider"] = args[0] }));
+                Say($"auth {args[0]}");
+                return 0;
+            case "url" when args.Length == 1 && args[0].StartsWith("https://"):
+                SetCfg("public_url", args[0].TrimEnd('/'), c => c["public_url"] = args[0].TrimEnd('/'));
+                Say($"public url {args[0].TrimEnd('/')}");
+                return 0;
+            case "name":
+            {
+                var n = string.Join(' ', args).Trim();
+                n = n.Length > 40 ? n[..40] : n;
+                SetCfg("app_name", n, c => c["app_name"] = n);
+                Say($"app name {(n.Length > 0 ? n : "Console")}");
+                return 0;
+            }
+            case "port" when args.Length == 1 && int.TryParse(args[0], out var port) && port is > 0 and < 65536:
+                SetCfg("port", port, c => c["port"] = port);
+                Say($"port {port} (restart the service)");
+                return 0;
+            case "sessions" when args.Length == 3 && args[0] == "archive" && args[2] is "on" or "off":
+                Sessions.SetArchived(args[1], args[2] == "on");
+                Audit.Write("session_archived", ("sid", args[1]), ("archived", args[2] == "on"), ("via", "cli"));
+                Say($"{args[1]} archived {args[2]}");
+                return 0;
+            case "sessions":
+            {
+                var arch = Sessions.Archived();
+                var res = new JsonObject();
+                foreach (var sid in args.Where(a => Sessions.Sid().IsMatch(a)))
+                {
+                    var s = Sessions.Find(cfg, sid);
+                    res[sid] = new JsonObject { ["title"] = s?.Str("title") ?? "", ["allowed"] = s?.Bool("allowed") ?? false, ["archived"] = arch.Contains(sid) };
+                }
+                Say(J.Dump(res));
+                return 0;
+            }
+            case "audit":
+                foreach (var e in Audit.Tail(args.Length > 0 && int.TryParse(args[0], out var n2) ? n2 : 50)) Say(J.Dump(e));
+                return 0;
+            case "wipe":
+                if (Directory.Exists(Paths.Home)) Directory.Delete(Paths.Home, true);
+                Say($"deleted {Paths.Home}");
+                return 0;
+        }
+        return Usage();
+    }
+
+    static int Projects(Cfg cfg, string[] args)
+    {
+        var sub = args.FirstOrDefault() ?? "list";
+        var ps = cfg.Projects();
+        if (sub is "add" or "remove" && args.Length > 1)
+        {
+            var (name, paths) = (args[1], args[2..].Select(Policy.Real).ToList());
+            var p = ps.FirstOrDefault(x => x.Name == name);
+            if (sub == "add")
+            {
+                if (p != null) p.Folders.AddRange(paths);
+                else ps.Add(new Project(name, paths));
+            }
+            else if (p != null)
+            {
+                var left = paths.Count > 0 ? p.Folders.Where(f => !paths.Contains(f)).ToList() : [];
+                if (left.Count > 0) ps[ps.IndexOf(p)] = p with { Folders = left };
+                else ps.Remove(p);
+            }
+            var (checkedPs, why) = Policy.CheckProjects(new JsonArray(ps.Select(x => (JsonNode?)x.Json()).ToArray()));
+            if (checkedPs == null) { Say(why); return 1; }
+            SetCfg("projects", checkedPs, c => c["projects"] = checkedPs.DeepClone());
+            ps = Cfg.Load().Projects();
+        }
+        else if (sub != "list") return Usage();
+        Say(ps.Count > 0 ? string.Join("\n", ps.Select(p => $"{p.Name}: {string.Join("  ", p.Folders)}")) : "(none: no session can be opened)");
+        return 0;
+    }
+}

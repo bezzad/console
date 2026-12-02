@@ -1,0 +1,76 @@
+/* The page's state and its two ways to the server: JSON calls and event streams. */
+"use strict";
+const S = {
+  st: null, usage: [], sid: null, cwd: null, title: "", account: "pc", ws: null, lastSeq: 0,
+  engine: store.get("engine", "claude"), mode: store.get("mode", "auto"),
+  model: store.get("model.claude", "default"), effort: store.get("effort.claude", "default"), thinking: false,
+  busy: false, tools: {}, perms: {}, stream: null, view: "chat", term: null, tws: null, kind: "shell",
+  ctrl: false, shift: false, sessions: [], files: [],
+};
+
+/* Every address is relative to the page: the same app works on any host and under any path a gateway gives it
+   (one console per bot, each its own installed app). "/api/x" -> "api/x". */
+const rel = (path) => path.replace(/^\//, "");
+
+async function api(path, body) {
+  const r = await fetch(rel(path), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify(body) }
+    : { headers: { Accept: "application/json" } });
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (r.status === 401 || (r.redirected && new URL(r.url).pathname !== new URL(rel(path).split("?")[0], location.href).pathname)) { location.reload(); throw new Error("reload"); }  // login expired (here or at the gateway)
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+/* A connection shaped like a WebSocket, made of an event stream (down) and POSTs (up): Dalan relays no visitor
+   WebSocket, but it streams an answer at once. Messages up are sent in order, batched while one POST is out. */
+function socket(path, q) {
+  const c = { readyState: 0, onopen: null, onmessage: null, onclose: null, id: null, out: [], busy: false, binaryType: "" };
+  const es = new EventSource(rel(path.replace(/^\/ws\//, "/sse/")) + "?" + new URLSearchParams(q));
+  es.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "stream") { c.id = m.id; c.readyState = 1; c.onopen?.(); c.pump(); return; }
+    if (m.t === "o") { const b = atob(m.b); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); c.onmessage?.({ data: u.buffer }); return; }
+    c.onmessage?.({ data: e.data });
+  };
+  es.onerror = () => { c.close(); checkPage(); };
+  c.pump = async () => {
+    if (c.busy || c.readyState !== 1 || !c.out.length) return;
+    c.busy = true; const msgs = c.out; c.out = [];
+    try {
+      const r = await fetch("api/stream", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify({ id: c.id, msgs }) });
+      if (r.status === 410 || r.status === 401) c.close();
+    } catch { c.out = msgs.concat(c.out); setTimeout(() => { c.busy = false; c.pump(); }, 1000); return; }
+    c.busy = false; c.pump();
+  };
+  c.send = (s) => { if (c.readyState > 1) return; c.out.push(JSON.parse(s)); c.pump(); };
+  c.close = () => { if (c.readyState === 3) return; c.readyState = 3; es.close(); c.onclose?.(); };
+  return c;
+}
+
+/** /api/upload: the saved path. */
+async function putFile(file) {
+  const r = await fetch("api/upload?name=" + encodeURIComponent(file.name || "paste.png"), { method: "POST", headers: { "X-CSRF": S.st?.csrf || "" }, body: file });
+  const d = await r.json().catch(() => ({ error: "HTTP " + r.status }));
+  if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+  return d.path;
+}
+/** A pasted image has no real name: give it one. */
+const pasteName = (x, i = 0) => x.name && x.name !== "image.png" ? x
+  : new File([x], `paste-${Date.now()}-${i}.${(x.type.split("/")[1] || "bin").replace(/[^\w]/g, "")}`, { type: x.type });
+
+/* Reload the page when a new build is out or the login has expired (api() reloads on 401 or a gateway redirect).
+   Checked every minute, when the page comes back to the front, and when a stream drops. A new build waits while
+   something is typed in the message box, so no draft is lost. */
+const BUILD = document.querySelector('meta[name="build"]')?.content;
+let checking = 0;
+async function checkPage() {
+  if (Date.now() - checking < 5000) return;
+  checking = Date.now();
+  try {
+    const b = (await api("/api/build")).build;
+    if (b && BUILD && b !== BUILD && !$("#input")?.value.trim()) location.reload();
+  } catch {}
+}
+setInterval(checkPage, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkPage(); });
+addEventListener("online", checkPage);

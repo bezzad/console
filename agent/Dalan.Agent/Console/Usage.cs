@@ -1,0 +1,198 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+/// <summary>Calls to Claude's API with an account's own token (never one from ~/.claude/settings.json): the pc login's
+/// usage, a token account's limits (one 1-token Haiku call), a session title.</summary>
+static class ClaudeApi
+{
+    public static string CredsPath => Path.Combine(Paths.Claude, ".credentials.json");
+
+    public static JsonObject PcOauth() => J.Obj(Net.ReadOr(CredsPath)).O("claudeAiOauth");
+
+    /// <summary>The token of an account for a direct API call: a token account's own, or the pc login's.</summary>
+    public static string Token(string? account) => account is { Length: > 0 } a && a != Accounts.PC ? Accounts.Token(a) : PcOauth().Str("accessToken");
+
+    public static HttpResponseMessage? Post(string token, string path, JsonObject body, TimeSpan timeout)
+    {
+        try
+        {
+            using var c = Net.Claude(timeout);
+            var m = new HttpRequestMessage(HttpMethod.Post, Net.ApiBase() + path) { Content = new StringContent(J.Dump(body), Encoding.UTF8, "application/json") };
+            m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            m.Headers.Add("anthropic-beta", "oauth-2025-04-20");
+            m.Headers.Add("anthropic-version", "2023-06-01");
+            var r = c.Send(m);
+            r.Content.LoadIntoBufferAsync().GetAwaiter().GetResult();
+            return r;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException) { return null; }
+    }
+
+    public const string System = "You are Claude Code, Anthropic's official CLI for Claude.";
+}
+
+/// <summary>How much of each account's 5-hour and weekly limit is used and when each resets. Kept a minute, read in
+/// parallel; every answer of an open chat updates its account at once (<see cref="Note"/>).</summary>
+static class Usage
+{
+    const string UsageUrl = "https://api.anthropic.com/api/oauth/usage";
+    const int Ttl = 60;
+    static readonly ConcurrentDictionary<string, (double At, JsonObject Data)> Cache = new();
+    static readonly ConcurrentDictionary<string, Task> Reading = new();
+
+    static JsonObject Pc(Cfg cfg)
+    {
+        var oauth = ClaudeApi.PcOauth();
+        if (oauth.Str("accessToken").Length > 0 && oauth.Num("expiresAt") / 1000 < Sessions.Now + 60)
+        {
+            // an expired login is refreshed by the CLI itself, with no call to a model
+            Proc.Run([cfg.Claude, "auth", "status"], 30000, env => env["CLAUDE_CODE_OAUTH_TOKEN"] = "", Paths.User);
+            oauth = ClaudeApi.PcOauth();
+        }
+        if (oauth.Str("accessToken").Length == 0) return new JsonObject { ["error"] = "no Claude login on the PC" };
+        try
+        {
+            using var c = Net.Claude(TimeSpan.FromSeconds(15));
+            var m = new HttpRequestMessage(HttpMethod.Get, UsageUrl);
+            m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauth.Str("accessToken"));
+            m.Headers.Add("anthropic-beta", "oauth-2025-04-20");
+            using var r = c.Send(m);
+            var data = J.Obj(r.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            var res = new JsonObject();
+            foreach (var k in new[] { "five_hour", "seven_day" })
+                if (data?[k] is JsonObject v) res[k] = new JsonObject { ["used"] = Math.Round(v.Num("utilization")), ["resets_at"] = v["resets_at"]?.DeepClone() };
+            return res;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException) { return new JsonObject { ["error"] = "no answer" }; }
+    }
+
+    static JsonObject Tokened(string token)
+    {
+        var body = new JsonObject
+        {
+            ["model"] = "claude-haiku-4-5", ["max_tokens"] = 1, ["system"] = ClaudeApi.System,
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }),
+        };
+        using var r = ClaudeApi.Post(token, "/v1/messages", body, TimeSpan.FromSeconds(15));
+        var res = new JsonObject();
+        foreach (var (name, key) in new[] { ("5h", "five_hour"), ("7d", "seven_day") })
+        {
+            if (r == null || !r.Headers.TryGetValues($"anthropic-ratelimit-unified-{name}-utilization", out var u) ||
+                !r.Headers.TryGetValues($"anthropic-ratelimit-unified-{name}-reset", out var at) ||
+                !double.TryParse(u.First(), NumberStyles.Float, CultureInfo.InvariantCulture, out var used) ||
+                !long.TryParse(at.First(), out var reset)) continue;
+            res[key] = new JsonObject { ["used"] = Math.Round(used * 100), ["resets_at"] = DateTimeOffset.FromUnixTimeSeconds(reset).ToString("yyyy-MM-dd'T'HH:mm:sszzz") };
+        }
+        return res.Count > 0 ? res : new JsonObject { ["error"] = "no limits in the answer" };
+    }
+
+    static void Read(Cfg cfg, string name)
+    {
+        JsonObject data;
+        try { data = name == Accounts.PC ? Pc(cfg) : Tokened(Accounts.Token(name)); }
+        catch (Exception e) { data = new JsonObject { ["error"] = e.GetType().Name }; }
+        Cache[name] = (Sessions.Now, data);
+    }
+
+    /// <summary>An open chat's rate_limit_event {rateLimitType, utilization 0-1, resetsAt, status} updates that
+    /// account's numbers (a rejected answer means the limit is full).</summary>
+    public static void Note(string name, JsonObject info)
+    {
+        var key = info.Str("rateLimitType") is "five_hour" or "seven_day" ? info.Str("rateLimitType") : null;
+        var rejected = info.Str("status") == "rejected";
+        if (key == null || (info["utilization"] == null && !rejected)) return;
+        var pct = rejected ? 100 : Math.Round(info.Num("utilization") * 100);
+        string? at = info["resetsAt"] is JsonValue v && v.TryGetValue(out double s)
+            ? DateTimeOffset.FromUnixTimeMilliseconds((long)(s * 1000)).ToString("yyyy-MM-dd'T'HH:mm:sszzz") : info.Str("resetsAt") is { Length: > 0 } t ? t : null;
+        Cache.AddOrUpdate(name, _ => (0, Entry(new JsonObject(), key, pct, at)),
+            (_, old) => (old.At, Entry(old.Data.ContainsKey("error") ? new JsonObject() : (JsonObject)old.Data.DeepClone(), key, pct, at)));
+    }
+
+    static JsonObject Entry(JsonObject d, string key, double pct, string? at)
+    {
+        var old = d.O(key);
+        d[key] = new JsonObject { ["used"] = Math.Clamp(pct, 0, 100), ["resets_at"] = at ?? old["resets_at"]?.DeepClone() };
+        return d;
+    }
+
+    /// <summary>[{name, five_hour: {used, resets_at}, seven_day} or {name, error}] for every account.</summary>
+    public static JsonArray All(Cfg cfg, bool fresh = false, int waitSec = 12)
+    {
+        var names = Accounts.Names().ToList();
+        var tasks = new List<Task>();
+        foreach (var n in names)
+            if (fresh || !Cache.TryGetValue(n, out var hit) || Sessions.Now - hit.At >= Ttl)
+                tasks.Add(Reading.GetOrAdd(n, x => Task.Run(() => { try { Read(cfg, x); } finally { Reading.TryRemove(x, out _); } })));
+        Task.WaitAll(tasks.ToArray(), TimeSpan.FromSeconds(waitSec));  // a slow read shows "…" and fills in next time
+        return new JsonArray(names.Select(n =>
+        {
+            var o = Cache.TryGetValue(n, out var hit) ? (JsonObject)hit.Data.DeepClone() : new JsonObject { ["error"] = "…" };
+            o.Insert(0, "name", n);
+            return (JsonNode?)o;
+        }).ToArray());
+    }
+}
+
+/// <summary>Session titles for `claude -p` sessions (Claude Code names only its own): one short Haiku call from the
+/// first message, kept in the store. One at a time, in the background; never in tests (CLAUDE_PROJECTS set).</summary>
+static class Titles
+{
+    const string Ask = "Write a short title (3 to 7 words) for a coding session that starts with the request below. Name the task, " +
+                       "not the person; same language as the request; no quotes, no final period. Reply with the title only.\n\nRequest:\n";
+    static readonly BlockingCollection<(string, string, string)> Jobs = new();
+    static readonly HashSet<string> Queued = new(), Failed = new();
+    static Thread? worker;
+
+    public static string Get(string sid) => Store.Doc.O("titles").Str(sid);
+
+    public static void Want(string sid, string account, string text)
+    {
+        if (Environment.GetEnvironmentVariable("CLAUDE_PROJECTS") != null || sid.Length == 0 || text.Trim().Length == 0) return;
+        lock (Queued)
+        {
+            if (Queued.Contains(sid) || Failed.Contains(sid) || Get(sid).Length > 0) return;
+            Queued.Add(sid);
+            worker ??= new Thread(Work) { IsBackground = true, Name = "titles" };
+            if (!worker.IsAlive) worker.Start();
+        }
+        Jobs.Add((sid, account, text));
+    }
+
+    static void Work()
+    {
+        foreach (var (sid, account, text) in Jobs.GetConsumingEnumerable())
+        {
+            var t = "";
+            try { t = AskTitle(account, text); }
+            catch (Exception e) { Health.Error($"title: {e.Message}"); }
+            lock (Queued)
+            {
+                Queued.Remove(sid);
+                if (t.Length == 0) Failed.Add(sid);
+            }
+            if (t.Length > 0) Store.Update(d => ((JsonObject)d["titles"]!)[sid] = t);
+        }
+    }
+
+    static string AskTitle(string account, string text)
+    {
+        var token = ClaudeApi.Token(account);
+        if (token.Length == 0) return "";
+        var body = new JsonObject
+        {
+            ["model"] = "claude-haiku-4-5", ["max_tokens"] = 40, ["system"] = ClaudeApi.System,
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = Ask + (text.Length > 3000 ? text[..3000] : text) }),
+        };
+        using var r = ClaudeApi.Post(token, "/v1/messages", body, TimeSpan.FromSeconds(20));
+        if (r == null) return "";
+        var o = J.Obj(r.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+        var t = string.Concat(o.A("content").OfType<JsonObject>().Select(b => b.Str("text")));
+        t = string.Join(' ', t.Replace('\n', ' ').Trim().Trim('"', '\'', '«', '»', '“', '”').TrimEnd('.').Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return t.Length > 80 ? t[..80] : t;
+    }
+}

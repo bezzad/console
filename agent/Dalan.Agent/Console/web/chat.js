@@ -1,0 +1,336 @@
+/* The Claude tab: its bar (usage ring, session, state, Claude Code health), the new-session home and the chat. */
+"use strict";
+const ENGINE_NAME = { claude: "Claude", codex: "Codex" };
+const MODE_ICON = { default: "🔐", auto: "🤖", acceptEdits: "✏️", plan: "📝", bypassPermissions: "⚡" };
+const TOOL_ICON = { Bash: "⌘", Read: "📄", Edit: "✏️", Write: "📝", MultiEdit: "✏️", Grep: "🔎", Glob: "🗂", WebFetch: "🌐", WebSearch: "🌐", Task: "🤖", TodoWrite: "☑️" };
+const chatQuery = (extra) => ({ sid: S.sid || "", account: S.account, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
+
+function modelLabel(m) {
+  if (m === "default") return t("default");
+  if (m.startsWith("ollama:")) return "💻 " + m.slice(7) + " (local)";
+  return m.replace(/^claude-/, "");
+}
+const effortLabel = (e) => e === "default" ? t("default") : e;
+function acctLabel(name) {  // the account's label (often the email), else the id; "pc" is this PC's own sign-in
+  if (name === "pc") return t("thisPc");
+  return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
+}
+const unmark = (text) => String(text).replace(/\s*\[\[console:(end|archive)\]\]\s*/g, "\n").trim();  // Claude's end markers
+const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
+
+/* ---- the bar on top of the Claude tab ---- */
+function chatBar() {
+  const home = !S.cwd;
+  $("#chat-title").textContent = home ? "" : S.title || "";
+  $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
+  ctxPill();
+  $("#btn-home").hidden = home;
+  $("#btn-end").hidden = home;
+  $("#btn-archive").hidden = home || !S.sid;
+  const st = $("#chat-state");
+  st.hidden = home;
+  st.textContent = S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
+  st.className = "chat-state " + (S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
+  $("#btn-stop").hidden = !S.busy;
+}
+/** Claude Code's health as a small status pill: its version, green; orange or red with the reason when not ok. */
+function healthPill() {
+  const v = S.st?.version, b = $("#health");
+  b.hidden = !v || S.engine !== "claude";
+  if (!v) return;
+  b.className = "status-pill " + (v.status === "ok" ? "ok" : v.status === "warn" ? "warn" : "bad");
+  b.replaceChildren(h("i", { class: "dot" }), v.installed ? `Claude Code ${v.installed}` : t("claudeMissing"));
+  b.title = v.status === "ok" ? t("healthOk") : v.message;
+  b.onclick = () => toast(v.status === "ok" ? `${t("healthOk")} (Claude Code ${v.installed})` : v.message, v.status === "ok" ? "info" : "error");
+}
+/** An account's usage: its two limit meters, or one line saying why there are none (the reason in the tooltip). */
+function usageParts(name) {
+  const u = S.usage.find((a) => a.name === name);
+  if (u && !u.error && (u.five_hour || u.seven_day)) return [meter(t("fiveHour"), u.five_hour), meter(t("weekly"), u.seven_day)];
+  return [h("span", { class: "note", title: u?.error && u.error !== "…" ? u.error : null }, !u || u.error === "…" ? t("reading") : t("noUsage"))];
+}
+/** Used % of an account's limit ("five_hour" or "seven_day"), or null. */
+function usedOf(name, key) {
+  const u = S.usage.find((a) => a.name === name);
+  return u && !u.error && u[key] ? u[key].used : null;
+}
+/** Tokens in short: 45k, 1M, 1.5M. */
+const tokens = (n) => n >= 1e6 ? L.num(+(n / 1e6).toFixed(1)) + "M" : L.num(Math.round(n / 1000)) + "k";
+/** The session's context: {used %, note "45k of 1M tokens"} or null before its first reply. */
+function ctxOf() {
+  const c = S.ctx;
+  return c?.used ? { used: Math.round(c.used * 100 / c.max), note: t("ctxTokens", { n: tokens(c.used), m: tokens(c.max) }) } : null;
+}
+/** The session bar shows only how full its context is: a ring and "45k / 1M". */
+function ctxPill() {
+  const el = $("#ctx"), c = ctxOf();
+  el.hidden = !S.cwd || !usesAccount() || !c;
+  if (el.hidden) return;
+  el.className = "ctx " + level(c.used);
+  el.replaceChildren(ring([c.used]), h("span", { dir: "ltr" }, `${tokens(S.ctx.used)} / ${tokens(S.ctx.max)}`));
+  el.title = `${t("context")}: ${c.note} (${L.num(c.used)}%)`;
+  el.setAttribute("aria-label", el.title);
+}
+/** The account's limits in the app header (every tab): two rings, outer 5-hour, inner weekly; hover shows both,
+    a click opens ⚙︎ Settings → AI accounts to switch. */
+function usageRing() {
+  ctxPill();
+  const b = $("#btn-usage"), h5 = usedOf(S.account, "five_hour"), wk = usedOf(S.account, "seven_day");
+  const pct = (v) => v == null ? "–" : L.num(v) + "%";
+  b.className = "usage-btn " + (h5 == null ? "" : level(Math.max(h5, wk ?? 0)));
+  b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, pct(h5)));
+  b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
+  $("#usage-pop").replaceChildren(
+    h("div", { class: "pop-head" }, h("b", { dir: "auto" }, acctLabel(S.account)), h("span", { class: "note" }, t("activeAccount"))),
+    ...usageParts(S.account),
+    h("small", { class: "note" }, t("usageClick")));
+}
+function popUsage(open) {
+  const pop = $("#usage-pop"), b = $("#btn-usage");
+  pop.hidden = !open; b.setAttribute("aria-expanded", String(open));
+}
+/** ⚙︎ Settings with the AI accounts card open and in view. */
+function openAccounts() {
+  popUsage(false);
+  store.set("fold.accounts", true);
+  show("settings");
+  setTimeout(() => $("#card-accounts")?.scrollIntoView({ block: "start", behavior: "smooth" }), 0);
+}
+$("#btn-usage").onclick = (e) => { e.stopPropagation(); openAccounts(); };
+$("#usage-anchor").addEventListener("mouseenter", () => matchMedia("(pointer: fine)").matches && popUsage(true));
+$("#usage-anchor").addEventListener("mouseleave", () => popUsage(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") popUsage(false); });
+async function loadUsage(fresh) {
+  try { S.usage = await api("/api/usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); }
+  usageRing();
+  if (S.view === "settings") renderAccounts();
+  if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // the server is still reading
+}
+// the server reads each account at most once a minute, and every answer of an open chat updates it at once
+setInterval(() => { if (!document.hidden) loadUsage(false); }, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadUsage(false); });
+
+/* ---- messages ---- */
+function add(html, cls) {
+  const box = $("#messages"); $(".empty", box)?.remove();
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const el = document.createElement("div"); el.className = cls; el.innerHTML = html; box.append(el);
+  if (near) box.scrollTop = box.scrollHeight;
+  return el;
+}
+const note = (text, bad) => add(esc(text), "note" + (bad ? " bad" : ""));
+function toolDetail(name, input) {
+  if (!input) return "";
+  if ((name === "Edit" || name === "MultiEdit") && input.old_string !== undefined)
+    return `--- ${input.file_path}\n- ${String(input.old_string).split("\n").join("\n- ")}\n+ ${String(input.new_string).split("\n").join("\n+ ")}`;
+  if (name === "Write" && input.content !== undefined) return `${input.file_path}\n\n${String(input.content).slice(0, 4000)}`;
+  if (name === "Bash") return "$ " + input.command;
+  return JSON.stringify(input, null, 2);
+}
+function addTool(ev) {
+  S.tools[ev.id] = add(`<details class="tool"><summary><span>${TOOL_ICON[ev.name] || "🔧"}</span><span class="name">${esc(ev.name)}</span>
+    <span class="sum">${esc(ev.summary)}</span><span class="st">…</span></summary><pre class="in">${esc(toolDetail(ev.name, ev.input))}</pre></details>`, "msg");
+}
+function addResult(ev) {
+  const el = S.tools[ev.id]; if (!el) return;
+  const d = $(".tool", el); d.classList.toggle("err", ev.error);
+  $(".st", el).textContent = ev.error ? "✗" : "✓";
+  if (ev.text) d.insertAdjacentHTML("beforeend", `<pre class="out">${esc(ev.text)}</pre>`);
+}
+function addPerm(ev) {
+  if (S.perms[ev.id]) return;
+  const el = add(`<div class="q" dir="auto">🔐 ${esc(t("permAsk", { tool: "⁨" + ev.tool + "⁩" }))}${ev.description ? ": " + esc(ev.description) : ""}</div>
+    <pre>${esc(toolDetail(ev.tool, ev.input) || ev.summary)}</pre>
+    <div class="actions"><button class="primary allow">${esc(t("allow"))}</button><button class="danger deny">${esc(t("deny"))}</button></div>`, "perm");
+  S.perms[ev.id] = el;
+  $(".allow", el).onclick = () => send({ t: "perm", id: ev.id, allow: true });
+  $(".deny", el).onclick = () => send({ t: "perm", id: ev.id, allow: false });
+  if (navigator.vibrate) navigator.vibrate(80);
+}
+function permDone(ev) {
+  const el = S.perms[ev.id]; if (!el) return;
+  el.classList.add("done");
+  $(".actions", el).outerHTML = `<div class="note">${esc(ev.allow ? t("allowed") : t("denied"))}${ev.by && ev.by !== "owner" ? " (" + esc(ev.by) + ")" : ""}</div>`;
+}
+function streamText(ev) {
+  if (S.thinking) { S.thinking = false; chatBar(); }
+  if (!S.stream) S.stream = add("", "msg assistant");
+  S.stream.dataset.raw = (S.stream.dataset.raw || "") + ev.text;
+  S.stream.innerHTML = md(unmark(S.stream.dataset.raw));
+  const box = $("#messages"); if (box.scrollHeight - box.scrollTop - box.clientHeight < 200) box.scrollTop = box.scrollHeight;
+}
+function onEvent(ev) {
+  if (ev.n && ev.n <= S.lastSeq) return;
+  if (ev.n) S.lastSeq = ev.n;
+  switch (ev.t) {
+    case "hello": if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0; S.run = ev.run; S.fresh = false; break;
+    case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
+    case "state": S.busy = ev.busy; if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
+      if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort)) {
+        S.engine = ev.engine; store.set("engine", S.engine); if (ev.mode) { S.mode = ev.mode; store.set("mode", S.mode); }
+        store.set("model." + S.engine, ev.model); store.set("effort." + S.engine, ev.effort); renderPicks(); }
+      if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); }
+      chatBar(); break;
+    case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); } break;
+    case "user": add(esc(ev.text), "msg user"); $("#messages").scrollTop = 1e9; break;
+    case "delta": streamText(ev); break;
+    case "assistant": if (S.stream) { S.stream.remove(); S.stream = null; } add(md(ev.text), "msg assistant"); break;
+    case "ended": S.closing = true;
+      toast(t(ev.by === "Claude" ? (ev.archived ? "archivedByClaude" : "endedByClaude") : ev.archived ? "archivedDone" : "sessionEnded"));
+      goHome("sessions"); break;
+    case "tool": S.thinking = false; if (S.stream) { S.stream.innerHTML = md(unmark(S.stream.dataset.raw || "")); S.stream = null; } addTool(ev); break;
+    case "result": addResult(ev); break;
+    case "ctx": S.ctx = { used: ev.used, max: ev.max }; ctxPill(); break;
+    case "permission": addPerm(ev); break;
+    case "permission_done": permDone(ev); break;
+    case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
+    case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
+      add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : `✓ ${ev.ms ? (ev.ms / 1000).toFixed(1) + "s" : ""}${ev.cost ? " · $" + ev.cost.toFixed(3) : ""}`, "note" + (ev.error ? " bad" : ""));
+      loadUsage(false); break;
+    case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
+      note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
+    case "exit": S.busy = false; chatBar(); if (ev.code) add(`${esc(t("exited", { code: ev.code }))}<pre dir="ltr">${esc(ev.stderr || "")}</pre>`, "note bad"); break;
+    case "closed": note(t("closedHere")); S.closing = true; break;
+    case "error": if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
+      if (ev.locked && S.sid) lockBox(ev); else note("⚠ " + ev.text, true); break;
+  }
+}
+function send(m) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(m)); else (S.outbox ||= []).push(m); }
+function flush() { const q = S.outbox || []; S.outbox = []; q.forEach(send); }
+function connectChat(q, fresh) {
+  S.fresh = fresh; S.closing = false;
+  const w = socket("/ws/chat", q); S.ws = w;
+  w.onmessage = (e) => onEvent(JSON.parse(e.data));
+  w.onopen = () => { S.why = ""; chatBar(); flush(); };
+  w.onclose = () => {
+    if (S.ws !== w) return;
+    S.ws = null; chatBar();
+    if (!S.closing) setTimeout(() => { if (!S.ws && S.cwd) connectChat(chatQuery(), false); }, 1500);
+  };
+}
+function lockBox(ev) {  // the session is busy on the PC: say so and offer what works
+  const waiting = /waiting for your answer/.test(ev.text);
+  const el = add(`<b>🔒 ${esc(t(waiting ? "lockedWaiting" : "locked"))}</b><div>${esc(t("lockedWhy"))}</div>
+    <div class="actions">${ev.stoppable ? `<button class="primary take">${esc(t("takeOver"))}</button>` : ""}<button class="fork">${esc(t("forkCopy"))}</button></div>
+    <div class="why" dir="ltr">${esc(ev.text)}</div>`, "lockbox");
+  const off = (on = true) => el.querySelectorAll("button").forEach((b) => (b.disabled = on));
+  $(".fork", el).onclick = () => { off(); forkSession(); };
+  const take = $(".take", el);
+  if (take) take.onclick = async () => {
+    if (!await ask(t("takeOverAsk"), t("takeOver"))) return;
+    off(); take.textContent = t("stopping");
+    try { await api("/api/sessions/takeover", { sid: S.sid }); }
+    catch (e) { toast(e.message, "error"); off(false); take.textContent = t("takeOver"); return; }
+    S.why = ""; note(t("tookOver"));
+    connectChat(chatQuery(), true); chatBar();
+  };
+}
+function forkSession() {  // a session busy on the PC: continue in a copy (claude --fork-session), the original is untouched
+  if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
+  const from = S.sid; S.sid = null; S.why = ""; S.title = "🍴 " + (S.title || "");
+  note(t("forked"));
+  connectChat(chatQuery({ sid: from, fork: "1" }), true);
+  chatBar();
+}
+
+/* ---- the home of the Claude tab: a new session in a picked folder, and the active ones ---- */
+function renderHome() {
+  const home = !S.cwd;
+  $("#home").hidden = !home; $("#messages").hidden = home;
+  chatBar();
+  if (!home) return;
+  $("#home-field").replaceChildren(h("div", { class: "field" }, h("span", { class: "field-label" }, t("project")), projectChips("home-project"), S.st?.projects?.length ? null : h("small", { class: "note" }, t("noFolders"))));
+  $("#input").placeholder = t("firstMessage", { engine: ENGINE_NAME[S.engine] });
+  api("/api/sessions").then((all) => {
+    S.sessions = all;
+    const live = all.filter((s) => s.allowed && (s.active || s.waiting) && !s.archived), out = [];
+    for (const [title, items] of [[t("waitingSessions"), live.filter((s) => s.waiting)], [t("activeSessions"), live.filter((s) => !s.waiting)]])
+      if (items.length) out.push(h("div", { class: "list-title" }, title), ...items.map((s) => sessCard(s, true)));
+    $("#home-active").replaceChildren(...out);
+  }).catch(() => {});
+}
+/** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
+function goHome(view) {
+  if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
+  Object.assign(S, { sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc" });
+  $("#messages").innerHTML = ""; store.set("last", null);
+  renderPicks(); show(view === "sessions" ? "sessions" : "chat");
+}
+$("#btn-home").onclick = () => goHome();
+async function openSession(s) {
+  if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
+  closeTerm();
+  Object.assign(S, { sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null });
+  $("#messages").innerHTML = "";
+  show("chat");
+  renderPicks();
+  if (s.id) {
+    try {
+      const hist = await api("/api/history?sid=" + encodeURIComponent(s.id));
+      for (const it of hist.items) {
+        if (it.kind === "user") add(esc(it.text), "msg user");
+        else if (it.kind === "assistant") { if (unmark(it.text)) add(md(unmark(it.text)), "msg assistant"); }
+        else if (it.kind === "tool") addTool(it);
+        else if (it.kind === "result") addResult(it);
+      }
+      note(t("continued"));
+      $("#messages").scrollTop = 1e9;
+    } catch (e) { note("⚠ " + e.message, true); }
+  }
+  store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
+  connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), true);
+  chatBar();
+}
+
+/* ---- the message box and attachments ---- */
+const input = $("#input");
+input.oninput = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + "px"; };
+input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
+function renderAttach() {
+  const box = $("#attach"); box.hidden = !S.files.length;
+  box.replaceChildren(...S.files.map((f, i) => h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name,
+    iconButton("x", t("remove"), () => { S.files.splice(i, 1); renderAttach(); }, "tiny"))));
+}
+async function upload(file) {
+  const f = { name: file.name || "paste.png", busy: true }; S.files.push(f); renderAttach();
+  try { Object.assign(f, { path: await putFile(file), busy: false }); }
+  catch (e) { S.files = S.files.filter((x) => x !== f); toast(`📎 ${f.name}: ${e.message}`, "error"); }
+  renderAttach();
+}
+const uploadAll = (files) => [...files].forEach((x) => upload(x));
+$("#btn-attach").onclick = () => $("#file").click();
+$("#file").onchange = (e) => { uploadAll(e.target.files); e.target.value = ""; };
+input.addEventListener("paste", (e) => {  // a pasted photo or file (a screenshot): sent as a file
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+  uploadAll(files.map(pasteName));
+});
+const chatView = $("#view-chat");
+chatView.addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); chatView.classList.add("drop"); } });
+chatView.addEventListener("dragleave", (e) => { if (e.target === chatView || !chatView.contains(e.relatedTarget)) chatView.classList.remove("drop"); });
+chatView.addEventListener("drop", (e) => { chatView.classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); uploadAll(e.dataTransfer.files); } });
+$("#composer").onsubmit = async (e) => {
+  e.preventDefault(); let text = input.value.trim();
+  if (S.files.some((f) => f.busy)) { toast(t("stillUploading"), "info"); return; }
+  const files = S.files.filter((f) => f.path);
+  if (!text && !files.length) return;
+  if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
+  if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
+    const s = projectStart($("#home-project")?.value); if (!s) { show("settings"); return; }
+    await openSession(s);
+  } else if (!S.ws || S.ws.readyState !== 1) {  // keep the text: a refused or dropped session would lose it
+    note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return; }
+  send({ t: "send", text }); input.value = ""; input.oninput(); S.files = []; renderAttach();
+};
+$("#btn-stop").onclick = () => send({ t: "interrupt" });
+/** ⏻ End / 🗄 Archive: the server ends the session (its "ended" takes the page to Sessions); offline, just leave it. */
+async function endSession(archive) {
+  if (S.busy && !await ask(t("endBusyAsk"), t(archive ? "archiveSession" : "endSession"), true)) return;
+  if (S.ws && S.ws.readyState === 1) return send({ t: "end", archive });
+  try { if (archive && S.sid) await api("/api/sessions/archive", { sid: S.sid, archived: true }); }
+  catch (e) { toast(e.message, "error"); return; }
+  toast(t(archive && S.sid ? "archivedDone" : "sessionEnded")); goHome("sessions");
+}
+$("#btn-end").onclick = () => endSession(false);
+$("#btn-archive").onclick = () => endSession(true);

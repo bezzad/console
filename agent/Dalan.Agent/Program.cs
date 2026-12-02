@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using Dalan.Agent;
 
 // The Dalan agent: "dalan login <key>" once, then "dalan http 3000 --name mysite".
+// CON-01: "dalan console ..." is the web console, in this same file; it reads its own arguments.
+if (args is ["console", .. var consoleArgs]) return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
 try
 {
     var command = CommandLine.Parse(args);

@@ -48,6 +48,7 @@ public static class CommandLine
           dalan passkey reset [<site>]            remove all your passkeys (everyone is logged out at once) and print a new link
           dalan update                            download the newest version from Dalan, check its signature, and use it from the
                                                   next "dalan start" (the service updates by itself when idle)
+          dalan console help                      the web console for Claude Code on this PC (chat and terminal)
           dalan version
 
           --server <url>   another Dalan server (also the environment DALAN_SERVER)

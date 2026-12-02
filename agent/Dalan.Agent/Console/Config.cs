@@ -1,0 +1,173 @@
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+/// <summary>A project of ⚙︎ Settings: a name and its folders (resolved). A session starts in the first folder and its
+/// file tools reach only these folders.</summary>
+sealed record Project(string Name, List<string> Folders)
+{
+    public JsonObject Json() => new() { ["name"] = Name, ["folders"] = J.Arr(Folders) };
+}
+
+/// <summary>The settings (the "config" part of the store, over the defaults) and the folder policy.</summary>
+sealed class Cfg(JsonObject raw)
+{
+    public const int DefaultPort = 8792;  // not 8791 or 8790, so it runs beside an older console on the same PC
+
+    static JsonObject Defaults() => new()
+    {
+        ["enabled"] = false,               // off: every request gets 503 until `dalan console enable`
+        ["bind"] = "127.0.0.1",            // loopback only: the Dalan agent is the only way in
+        ["port"] = DefaultPort,
+        ["public_url"] = "",               // the Dalan address (https://…)
+        ["app_name"] = "",                 // the installed app's name; "" = Console
+        ["owner"] = "",                    // when set, the gateway's user header must equal it
+        ["auth"] = new JsonObject { ["provider"] = "proxy", ["header"] = "X-Console-Auth", ["user_header"] = "X-Console-User", ["auth_time_header"] = "X-Console-Auth-Time" },
+        ["cookie_ttl"] = 12 * 3600,
+        ["projects"] = new JsonArray(),
+        ["claude"] = "claude",
+        ["codex"] = "codex",
+        ["default_account"] = Accounts.PC,
+        ["shell_enabled"] = false,         // the 🐚 Shell: only from the CLI, never from the page
+        ["shell_reauth"] = 600,            // seconds: a new shell needs a login newer than this
+        ["shell_idle"] = 900,              // seconds: a shell no page watches is closed after this
+        ["shell"] = OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash",
+        ["upload_mb"] = 20,
+        ["deny_rules"] = J.Arr(["Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.gnupg/**)", "Edit(~/.gnupg/**)",
+                                "Read(~/.claude/.credentials.json)", "Edit(~/.claude/settings.json)"]),  // + the console folder (DenyRules)
+        ["claude_models"] = new JsonArray(),
+        ["codex_models"] = J.Arr(["gpt-5.6-sol", "gpt-5.6-astra", "gpt-5.6-luna"]),
+        ["codex_sandbox"] = "workspace-write",
+        ["ollama"] = "",
+    };
+
+    public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
+
+    public readonly JsonObject Raw = raw;
+
+    public static Cfg Load()
+    {
+        var d = Defaults();
+        var mine = Store.Doc.O("config");
+        foreach (var (k, v) in mine) if (d.ContainsKey(k)) d[k] = v?.DeepClone();
+        d["auth"] = J.Merge(Defaults().O("auth"), mine.O("auth"));
+        return new Cfg(d);
+    }
+
+    /// <summary>Change saved settings (only known keys are kept).</summary>
+    public static void Set(Action<JsonObject> change) => Store.Update(d =>
+    {
+        var c = d.O("config");
+        change(c);
+        foreach (var k in c.Select(kv => kv.Key).Where(k => !Keys.Contains(k)).ToList()) c.Remove(k);
+    });
+
+    public bool Enabled => Raw.Bool("enabled");
+    public string Bind => Raw.Str("bind", "127.0.0.1");
+    public int Port => (int)Raw.Long("port", DefaultPort);
+    public string PublicUrl => Raw.Str("public_url").Trim();
+    public string AppName => Raw.Str("app_name").Trim() is { Length: > 0 } n ? n[..Math.Min(40, n.Length)] : "Console";
+    public string Owner => Raw.Str("owner");
+    public JsonObject Auth => Raw.O("auth");
+    public long CookieTtl => Raw.Long("cookie_ttl", 43200);
+    public string Claude => Raw.Str("claude", "claude");
+    public string Codex => Raw.Str("codex", "codex");
+    public bool ShellEnabled => Raw.Bool("shell_enabled");
+    public long ShellReauth => Raw.Long("shell_reauth", 600);
+    public long ShellIdle => Raw.Long("shell_idle", 900);
+    public string Shell => Raw.Str("shell", "/bin/bash");
+    public long UploadMb => Raw.Long("upload_mb", 20);
+    public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
+    public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
+        : Environment.GetEnvironmentVariable("OLLAMA_URL") is { Length: > 0 } e ? e : "http://127.0.0.1:11434").TrimEnd('/');
+
+    /// <summary>The deny rules of every Claude process: the configured ones and the console's own folder.</summary>
+    public List<string> DenyRules()
+    {
+        var home = Paths.Home.StartsWith(Paths.User + "/") ? "~" + Paths.Home[Paths.User.Length..] : "/" + Paths.Home;
+        return Raw.Strings("deny_rules").Concat([$"Read({home}/**)", $"Edit({home}/**)"]).Distinct().ToList();
+    }
+
+    // ---- projects and the folder policy ---------------------------------------------------------------------
+    public List<Project> Projects()
+    {
+        var res = new List<Project>();
+        foreach (var p in Raw.A("projects").OfType<JsonObject>())
+        {
+            var name = p.Str("name").Trim();
+            var folders = p.Strings("folders").Select(Policy.Real).Distinct().ToList();
+            if (name.Length > 0 && folders.Count > 0) res.Add(new Project(name, folders));
+        }
+        return res;
+    }
+
+    public List<string> Roots() => Projects().SelectMany(p => p.Folders).Distinct().ToList();
+
+    /// <summary>The project of a session in cwd: the named one when cwd is inside it, else the first holding cwd.</summary>
+    public Project? ProjectOf(string? cwd, string? name = null)
+    {
+        if (string.IsNullOrEmpty(cwd)) return null;
+        var ps = Projects().Where(p => Policy.Inside(cwd, p.Folders)).ToList();
+        return ps.FirstOrDefault(p => p.Name == name) ?? ps.FirstOrDefault();
+    }
+
+    /// <summary>The folders a session may use: its project's (every allowed folder when cwd is in no project).</summary>
+    public List<string> ProjectRoots(string? cwd, string? name = null) => ProjectOf(cwd, name)?.Folders ?? Roots();
+}
+
+static class Policy
+{
+    static string Expand(string p) => p == "~" ? Paths.User : p.StartsWith("~/") ? Path.Combine(Paths.User, p[2..]) : p;
+
+    /// <summary>The path with every symlink resolved, like Python's os.path.realpath (a missing tail is kept as is).</summary>
+    public static string Real(string path)
+    {
+        var full = Path.GetFullPath(Expand(path));
+        if (OperatingSystem.IsWindows()) return full.TrimEnd('\\', '/') is { Length: > 0 } w ? w : full;
+        var r = Libc.RealPath(full);
+        if (r != null) return r;
+        var parent = Path.GetDirectoryName(full);
+        return parent == null || parent == full ? full : Path.Combine(Real(parent), Path.GetFileName(full));
+    }
+
+    /// <summary>True when path (relative to baseDir) resolves inside one of the allowed folders.</summary>
+    public static bool Inside(string? path, IEnumerable<string> allowed, string? baseDir = null)
+    {
+        if (string.IsNullOrEmpty(path)) return true;
+        var p = Expand(path);
+        if (baseDir != null && !Path.IsPathRooted(p)) p = Path.Combine(baseDir, p);
+        var real = Real(p);
+        return allowed.Any(r => real == r || real.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal));
+    }
+
+    static readonly string[] PathKeys = ["file_path", "path", "notebook_path"];
+
+    /// <summary>"" when the tool call may go to the owner, else why it is denied without asking.</summary>
+    public static string CheckTool(Cfg cfg, string cwd, JsonObject input, string? blocked, string? project)
+    {
+        var allowed = cfg.ProjectRoots(cwd, project).Append(Real(Paths.Uploads)).ToList();
+        var paths = PathKeys.Select(k => input.Str(k)).Where(p => p.Length > 0).ToList();
+        if (!string.IsNullOrEmpty(blocked)) paths.Add(blocked);
+        var bad = paths.FirstOrDefault(p => !Inside(p, allowed, cwd));
+        return bad == null ? "" : $"{bad} is outside the folders of this session's project";
+    }
+
+    /// <summary>(projects, "") from the page or the CLI, folders resolved; (null, why) when a name or folder is bad.</summary>
+    public static (JsonArray?, string) CheckProjects(JsonNode? raw)
+    {
+        var res = new JsonArray();
+        var names = new HashSet<string>();
+        foreach (var item in raw as JsonArray ?? [])
+        {
+            var name = item.Str("name").Trim();
+            if (name.Length == 0 || name.Length > 60) return (null, "a project needs a name (at most 60 characters)");
+            if (!names.Add(name)) return (null, $"two projects named {name}");
+            var folders = item.Strings("folders").Select(f => f.Trim()).Where(f => f.Length > 0).Select(Real).Distinct().ToList();
+            if (folders.Count == 0) return (null, $"project {name} has no folder");
+            var bad = folders.FirstOrDefault(f => !Directory.Exists(f) || f == "/");
+            if (bad != null) return (null, $"not a folder (or /): {bad}");
+            res.Add((JsonNode)new Project(name, folders).Json());
+        }
+        return (res, "");
+    }
+}

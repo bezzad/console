@@ -1,0 +1,767 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Dalan.WebConsole;
+
+/// <summary>Fan-out to the open pages, with a backlog so a page that reconnects sees what it missed.</summary>
+class Hub
+{
+    const int Backlog = 400;
+    protected readonly object Gate = new();
+    readonly List<JsonNode> backlog = new();
+    public readonly HashSet<Sse> Subs = new();
+    public double Seen = Sessions.Now;
+    long seq;
+    readonly string run = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
+
+    public void Emit(JsonObject ev)
+    {
+        List<Sse> subs;
+        lock (Gate)
+        {
+            ev["n"] = ++seq;
+            backlog.Add(ev);
+            if (backlog.Count > Backlog) backlog.RemoveAt(0);
+            subs = Subs.ToList();
+        }
+        foreach (var s in subs) if (!s.Send(ev)) Leave(s);
+    }
+
+    /// <summary>A page joins: hello (the last event number, so a fresh page skips what the transcript shows), the
+    /// backlog, then the prompts still waiting (always shown; the page drops repeats).</summary>
+    public virtual void Join(Sse s)
+    {
+        List<JsonNode> back;
+        long last;
+        lock (Gate)
+        {
+            Subs.Add(s);
+            back = backlog.ToList();
+            last = seq;
+        }
+        s.Send(new JsonObject { ["t"] = "hello", ["last"] = last, ["run"] = run });
+        foreach (var ev in back) s.Send(ev);
+        foreach (var ev in Waiting()) s.Send(ev);
+    }
+
+    protected virtual IEnumerable<JsonObject> Waiting() => [];
+
+    public void Leave(Sse s)
+    {
+        lock (Gate)
+        {
+            Subs.Remove(s);
+            Seen = Sessions.Now;
+        }
+    }
+
+    public bool Watched { get { lock (Gate) return Subs.Count > 0; } }
+}
+
+/// <summary>One session driven by `claude -p --input-format stream-json --output-format stream-json
+/// --permission-prompt-tool stdio`: one long-lived process, its stream turned into small page events; every permission
+/// request goes through the folder policy, then to the owner (✅/❌ on the page). Codex turns use `codex exec --json`.</summary>
+sealed partial class Chat : Hub
+{
+    public static readonly Dictionary<string, Chat> All = new();
+    public const int IdleClose = 30 * 60;  // a chat nobody watches is closed after this (a waiting prompt is denied)
+    public static readonly string[] Modes = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
+    const string EndPrompt = "You run inside a web console. When the user says they are done and asks you to close or end this " +
+        "session, answer in one short line and put [[console:end]] on its own last line; when they ask to archive " +
+        "it, use [[console:archive]] instead. The console then ends the session after your reply. Never use these " +
+        "markers otherwise.";
+    const string ResumeText = "The account was switched (the last one hit its usage limit). Continue where you stopped.";
+    static readonly Dictionary<string, long> Windows = new();  // model -> its context window, from the last result
+
+    [GeneratedRegex(@"\s*\[\[console:(end|archive)\]\]\s*")]
+    private static partial Regex EndMark();
+
+    [GeneratedRegex("usage limit|rate.?limit|limit reached", RegexOptions.IgnoreCase)]
+    private static partial Regex LimitText();
+
+    readonly Cfg cfg;
+    public readonly string Cwd, Who;
+    public readonly string? Project;
+    public string Account;
+    public string? Sid;
+    public string Engine, Model, Effort, Mode;
+    public bool Busy, Closed;
+    public string? Fork;  // a session busy elsewhere: the first start copies it (--fork-session) into a new id
+    readonly Dictionary<string, JsonObject> pending = new();
+    Process? proc, codex;
+    string? settings;
+    readonly List<string> stderr = new();
+    readonly List<(string Engine, string User, string Reply)> turns = new();  // this visit, for the other engine
+    readonly Dictionary<string, int> caughtUp = new() { ["claude"] = 0, ["codex"] = 0 };
+    double thinking;
+    readonly long[] ctx = [0, 200000];
+    string? endAfter, nextAccount;
+    bool limited;
+    readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
+
+    Chat(Cfg cfg, string cwd, string account, string? sid, string who, string engine, string model, string effort, string mode, string? project)
+    {
+        (this.cfg, Cwd, Account, Sid, Who, Project) = (cfg, cwd, account, sid, who, project);
+        (Engine, Model, Effort) = (engine, model, effort);
+        Mode = Modes.Contains(mode) ? mode : "default";
+        if (model.Contains("[1m]")) ctx[1] = 1000000;
+        lock (Windows) if (Windows.TryGetValue(model, out var w)) ctx[1] = w;
+    }
+
+    public bool HasPending { get { lock (Gate) return pending.Count > 0; } }
+
+    JsonObject SetupJson() => new() { ["engine"] = Engine, ["model"] = Model, ["effort"] = Effort, ["mode"] = Mode, ["project"] = Project };
+
+    public JsonObject State(bool? busy = null)
+    {
+        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy };
+        foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
+        return o;
+    }
+
+    public override void Join(Sse s)
+    {
+        base.Join(s);
+        s.Send(State());
+    }
+
+    // ---- process -------------------------------------------------------------------------------------------------
+    List<string> Argv()
+    {
+        var a = new List<string> { cfg.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt };
+        if (Model.StartsWith(Accounts.Local)) a.AddRange(["--model", Model[Accounts.Local.Length..]]);
+        else if (Model is { Length: > 0 } and not "default") a.AddRange(["--model", Model]);
+        if (Accounts.ClaudeEfforts.Contains(Effort)) a.AddRange(["--effort", Effort]);
+        if (Mode != "default") a.AddRange(["--permission-mode", Mode]);
+        if (Sid != null) a.AddRange(["--resume", Sid]);
+        else if (Fork != null) a.AddRange(["--resume", Fork, "--fork-session"]);
+        return a;
+    }
+
+    void Start()
+    {
+        settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
+        var argv = Argv();
+        var psi = new ProcessStartInfo(argv[0])
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            WorkingDirectory = Cwd, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+            StandardInputEncoding = new System.Text.UTF8Encoding(false),
+        };
+        foreach (var x in argv.Skip(1)) psi.ArgumentList.Add(x);
+        Accounts.ChildEnv(psi.Environment, Account, cfg, Model);
+        Process p;
+        try { p = Process.Start(psi)!; }
+        catch { Accounts.Delete(settings); settings = null; throw; }
+        proc = p;
+        new Thread(() => ReadOut(p)) { IsBackground = true, Name = "chat-out" }.Start();
+        new Thread(() => ReadErr(p)) { IsBackground = true, Name = "chat-err" }.Start();
+        Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"init-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "initialize" } });
+        Emit(State(false));
+        if (ctx[0] == 0 && (Sid ?? Fork) != null) ctx[0] = Sessions.ContextUsed(Sid ?? Fork);  // a resumed session: how full it is already
+        if (ctx[0] > 0) Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = ctx[1] });
+    }
+
+    bool Running => proc is { } p && !p.HasExited;
+
+    void Stop()
+    {
+        var p = proc;
+        proc = null;
+        if (p != null)
+        {
+            try { p.StandardInput.Close(); } catch (IOException) { }
+            try
+            {
+                if (!p.HasExited)
+                {
+                    p.Kill(true);
+                    p.WaitForExit(5000);
+                }
+            }
+            catch (InvalidOperationException) { }
+            p.Dispose();
+        }
+        Accounts.Delete(settings);
+        settings = null;
+    }
+
+    bool Write(JsonObject o)
+    {
+        lock (Gate)
+        {
+            if (!Running) return false;
+            try
+            {
+                proc!.StandardInput.WriteLine(J.Dump(o));
+                proc.StandardInput.Flush();
+                return true;
+            }
+            catch (IOException e)
+            {
+                Health.Error($"write: {e.Message}");
+                return false;
+            }
+        }
+    }
+
+    void ReadErr(Process p)
+    {
+        try
+        {
+            string? line;
+            while ((line = p.StandardError.ReadLine()) != null)
+                lock (stderr)
+                {
+                    stderr.Add(line);
+                    if (stderr.Count > 30) stderr.RemoveAt(0);
+                }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+    }
+
+    void ReadOut(Process p)
+    {
+        try
+        {
+            string? line;
+            while ((line = p.StandardOutput.ReadLine()) != null)
+            {
+                if (J.Obj(line) is not { } o) { Health.Error("not JSON from claude: " + (line.Length > 120 ? line[..120] : line)); continue; }
+                try { lock (Gate) OnMessage(o); }
+                catch (Exception e) { Health.Error($"{o.Str("type")}: {e.GetType().Name}: {e.Message}"); }  // a changed format must never kill the reader
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+        int code;
+        try { p.WaitForExit(); code = p.ExitCode; }
+        catch (InvalidOperationException) { code = -1; }
+        lock (Gate)
+        {
+            if ((p != proc && proc != null) || Closed) return;
+            Busy = false;
+            string err;
+            lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
+            Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
+        }
+    }
+
+    // ---- stream-json -> page events ---------------------------------------------------------------------------------
+    void OnMessage(JsonObject o)
+    {
+        var t = o.Str("type");
+        Health.Seen(t);
+        if (t is "stream_event" or "assistant" && !Busy)  // a message sent just as a turn ended: its own turn
+        {
+            Busy = true;
+            Emit(State(true));
+        }
+        switch (t)
+        {
+            case "system" when o.Str("subtype") == "init":
+                if (o.Str("session_id") is { Length: > 0 } sid && Sid == null) Adopt(sid);
+                Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid, ["model"] = o["model"]?.DeepClone(), ["cwd"] = o["cwd"]?.DeepClone(), ["mode"] = o["permissionMode"]?.DeepClone() });
+                break;
+            case "stream_event":
+            {
+                if (o.Str("parent_tool_use_id").Length > 0) return;
+                var ev = o.O("event");
+                var d = ev.O("delta");
+                if (ev.Str("type") != "content_block_delta") return;
+                if (d.Str("type") == "text_delta") Emit(new JsonObject { ["t"] = "delta", ["i"] = ev["index"]?.DeepClone(), ["text"] = d.Str("text") });
+                else if (d.Str("type") == "thinking_delta" && Sessions.Now - thinking > 1)  // a sign of life while it thinks, once a second
+                {
+                    thinking = Sessions.Now;
+                    Emit(new JsonObject { ["t"] = "activity", ["what"] = "thinking" });
+                }
+                break;
+            }
+            case "assistant":
+            {
+                if (o.Str("parent_tool_use_id").Length > 0) return;
+                var msg = o.O("message");
+                if (msg["usage"] is JsonObject u && Sessions.UsageTokens(u) is var n && n > 0 && n != ctx[0])  // the prompt of the last call
+                {
+                    ctx[0] = n;
+                    Emit(new JsonObject { ["t"] = "ctx", ["used"] = n, ["max"] = ctx[1] });
+                }
+                foreach (var b in msg.A("content").OfType<JsonObject>())
+                {
+                    if (b.Str("type") == "text" && b.Str("text").Length > 0)
+                    {
+                        var text = b.Str("text");
+                        foreach (Match m in EndMark().Matches(text))
+                            endAfter = endAfter == "archive" || m.Groups[1].Value == "archive" ? "archive" : "end";
+                        text = EndMark().Replace(text, "\n").Trim();
+                        if (text.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = text });
+                        if (turns.Count > 0 && turns[^1].Engine == "claude") turns[^1] = turns[^1] with { Reply = text };
+                    }
+                    else if (b.Str("type") == "tool_use")
+                    {
+                        var summary = Sessions.ShortInput(b["input"]);
+                        Emit(new JsonObject { ["t"] = "tool", ["id"] = b.Str("id"), ["name"] = b.Str("name"), ["summary"] = summary, ["input"] = Audit.Scrub(b["input"] ?? new JsonObject()) });
+                        Audit.Write("tool_call", ("sid", Sid), ("account", Account), ("tool", b.Str("name")), ("input", summary));
+                    }
+                }
+                break;
+            }
+            case "user":
+                foreach (var b in o.O("message").A("content").OfType<JsonObject>().Where(b => b.Str("type") == "tool_result"))
+                {
+                    var c = b["content"];
+                    var text = c is JsonValue ? c.Text() : Sessions.TextOf(c);
+                    Emit(new JsonObject { ["t"] = "result", ["id"] = b.Str("tool_use_id"), ["error"] = b.Bool("is_error"), ["text"] = text.Length > 3000 ? text[..3000] : text });
+                }
+                break;
+            case "control_request":
+                OnControl(o);
+                break;
+            case "control_cancel_request":
+                if (pending.Remove(o.Str("request_id")))
+                    Emit(new JsonObject { ["t"] = "permission_done", ["id"] = o.Str("request_id"), ["allow"] = false, ["by"] = "cancelled" });
+                break;
+            case "result":
+                OnResult(o);
+                break;
+            case "rate_limit_event":
+            {
+                var info = o.O("rate_limit_info");
+                Usage.Note(Account, info);  // the header's limits follow every answer, not only the 1-minute reads
+                if (info.Str("status") == "rejected") limited = true;
+                if (info.Str("status") is { Length: > 0 } st && st != "allowed")
+                    Emit(new JsonObject { ["t"] = "rate", ["status"] = st, ["type"] = info["rateLimitType"]?.DeepClone(), ["used"] = info["utilization"]?.DeepClone(), ["resets"] = info["resetsAt"]?.DeepClone() });
+                break;
+            }
+        }
+    }
+
+    void OnResult(JsonObject o)
+    {
+        Busy = false;
+        var w = o.O("modelUsage").Select(kv => kv.Value.Long("contextWindow")).DefaultIfEmpty(0).Max();
+        if (w > 0) lock (Windows) Windows[Model] = w;
+        if (w > 0 && w != ctx[1])
+        {
+            ctx[1] = w;
+            Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = w });
+        }
+        var isError = o.Bool("is_error");
+        if (isError && LimitText().IsMatch(o["result"]?.ToString() ?? "")) limited = true;
+        Health.Ok();
+        Emit(new JsonObject
+        {
+            ["t"] = "done", ["subtype"] = o["subtype"]?.DeepClone(), ["error"] = isError, ["cost"] = o["total_cost_usd"]?.DeepClone(),
+            ["ms"] = o["duration_ms"]?.DeepClone(), ["turns"] = o["num_turns"]?.DeepClone(), ["text"] = isError ? o["result"]?.DeepClone() : null,
+        });
+        if (Sid != null && Titles.Get(Sid).Length == 0 && turns.Count > 0 && Sessions.Find(cfg, Sid) is { } s && !s.Bool("named"))
+            Titles.Want(Sid, Account, turns[0].User);
+        if (endAfter != null) End(endAfter == "archive", "Claude");
+        else if (nextAccount != null)
+        {
+            var name = nextAccount;
+            nextAccount = null;
+            SwitchAccount(name);
+        }
+    }
+
+    protected override IEnumerable<JsonObject> Waiting()
+    {
+        lock (Gate)
+            return pending.Select(kv => new JsonObject
+            {
+                ["t"] = "permission", ["id"] = kv.Key, ["tool"] = kv.Value.Str("tool"), ["summary"] = Sessions.ShortInput(kv.Value["input"]),
+                ["input"] = Audit.Scrub(kv.Value["input"]),
+            }).ToList();
+    }
+
+    /// <summary>A new session got its id: take its place in the registry and remember its project.</summary>
+    void Adopt(string sid)
+    {
+        Sid = sid;
+        lock (All) All[sid] = this;
+        Sessions.Adopt(sid, "chat");
+        Sessions.SetProject(sid, Project);
+        Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
+        var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
+        if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
+            Store.Update(d => { var c = (JsonObject)d["codex_threads"]!; c.Remove(key); c[sid] = th; });
+    }
+
+    void OnControl(JsonObject o)
+    {
+        var rid = o.Str("request_id");
+        var req = o.O("request");
+        if (req.Str("subtype") != "can_use_tool")
+        {
+            Write(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "error", ["request_id"] = rid, ["error"] = $"unsupported: {req.Str("subtype")}" } });
+            return;
+        }
+        var tool = req.Str("tool_name");
+        var input = req.O("input");
+        var blocked = req.Str("blocked_path");
+        var why = Policy.CheckTool(cfg, Cwd, input, blocked, Project);
+        var summary = Sessions.ShortInput(input);
+        if (why.Length > 0)
+        {
+            Audit.Write("tool_denied_policy", ("sid", Sid), ("tool", tool), ("input", summary), ("why", why));
+            Answer(rid, false, $"Denied by the web console: {why}. Stay inside this project's folders.");
+            Emit(new JsonObject { ["t"] = "policy_denied", ["tool"] = tool, ["summary"] = summary, ["why"] = why });
+            return;
+        }
+        pending[rid] = new JsonObject { ["tool"] = tool, ["input"] = input.DeepClone() };
+        Audit.Write("permission_asked", ("sid", Sid), ("tool", tool), ("input", summary));
+        Emit(new JsonObject
+        {
+            ["t"] = "permission", ["id"] = rid, ["tool"] = tool, ["summary"] = summary, ["input"] = Audit.Scrub(input),
+            ["description"] = req.Str("description"), ["path"] = blocked.Length > 0 ? blocked : null,
+        });
+    }
+
+    void Answer(string rid, bool allow, string message = "", string by = "owner")
+    {
+        var known = pending.Remove(rid, out var p);
+        var resp = allow && known
+            ? new JsonObject { ["behavior"] = "allow", ["updatedInput"] = p!["input"]?.DeepClone() }
+            : new JsonObject { ["behavior"] = "deny", ["message"] = message.Length > 0 ? message : "The owner denied this in the web console." };
+        Write(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = rid, ["response"] = resp } });
+        if (!known) return;
+        Audit.Write("permission_" + (allow ? "allowed" : "denied"), ("sid", Sid), ("tool", p!.Str("tool")), ("input", Sessions.ShortInput(p!["input"])), ("by", by));
+        Emit(new JsonObject { ["t"] = "permission_done", ["id"] = rid, ["allow"] = allow, ["by"] = by });
+    }
+
+    void DenyAll(string message, string by)
+    {
+        foreach (var rid in pending.Keys.ToList()) Answer(rid, false, message, by);
+    }
+
+    // ---- from the page ---------------------------------------------------------------------------------------------
+    public void OnClient(JsonObject msg)
+    {
+        lock (Gate)
+        {
+            switch (msg.Str("t"))
+            {
+                case "send": Send(msg.Str("text").Trim()); break;
+                case "config": Configure(msg); break;
+                case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
+                case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
+                case "interrupt" when codex != null:
+                    try { codex.Kill(true); } catch (InvalidOperationException) { }
+                    Audit.Write("interrupt", ("sid", Sid), ("engine", "codex"));
+                    break;
+                case "interrupt":
+                    Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"int-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
+                    Audit.Write("interrupt", ("sid", Sid));
+                    break;
+                case "account":
+                    var name = msg.Str("name");
+                    if (!Accounts.Exists(name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown account {name}" });
+                    else SwitchAccount(name);
+                    break;
+            }
+        }
+    }
+
+    void Send(string text)
+    {
+        if (text.Length == 0) return;
+        var head = text.Length > 500 ? text[..500] : text;
+        if (Busy && Engine == "claude" && Write(UserMessage(text)))
+        {
+            // like the CLI: Claude reads a message sent mid-answer at its next step, in the same turn
+            Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true));
+            if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + text };
+            Emit(new JsonObject { ["t"] = "user", ["text"] = text });
+            return;
+        }
+        if (Busy)
+        {
+            Emit(new JsonObject { ["t"] = "error", ["text"] = "still answering: wait, or stop it (■) first" });
+            return;
+        }
+        Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head));
+        (Busy, limited) = (true, false);
+        Emit(new JsonObject { ["t"] = "user", ["text"] = text });
+        Emit(State(true));
+        var prompt = Missed(Engine) + text;
+        turns.Add((Engine, text, ""));
+        caughtUp[Engine] = turns.Count;
+        if (Engine == "codex") { CodexTurn(prompt); return; }
+        if (!Running)
+        {
+            try { Start(); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+            {
+                Busy = false;
+                Emit(new JsonObject { ["t"] = "done", ["subtype"] = "start", ["error"] = true, ["text"] = $"cannot start claude: {e.Message}" });
+                return;
+            }
+        }
+        Write(UserMessage(prompt));
+    }
+
+    static JsonObject UserMessage(string text) => new() { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } };
+
+    /// <summary>🔀 engine, model, effort, mode from the page: the next message uses them (a Claude restarts, --resume).</summary>
+    void Configure(JsonObject msg)
+    {
+        var engine = msg.Str("engine") is "claude" or "codex" ? msg.Str("engine") : Engine;
+        var model = msg.Str("model") is { Length: > 0 } m ? m : Model;
+        var effort = msg.Str("effort") is { Length: > 0 } e ? e : Effort;
+        var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
+        if ((engine, model, effort, mode) == (Engine, Model, Effort, Mode)) return;
+        if (Busy) { Emit(new JsonObject { ["t"] = "error", ["text"] = "answering now: stop it (■) before switching" }); return; }
+        DenyAll("switch", "switch");
+        Stop();
+        Audit.Write("setup_switch", ("sid", Sid), ("old", SetupJson()),
+            ("new", new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode }));
+        (Engine, Model, Effort, Mode) = (engine, model, effort, mode);
+        Emit(State(false));
+    }
+
+    /// <summary>Go on with the session on another account: its Claude restarts on it (--resume), and a turn the usage
+    /// limit stopped goes on by itself. While Claude answers, the switch waits for the end of the turn.</summary>
+    public void SwitchAccount(string name, string by = "owner")
+    {
+        lock (Gate)
+        {
+            if (Closed || name == Account) return;
+            if (Busy && codex == null) { nextAccount = name; return; }
+            DenyAll("account switch", "switch");
+            var running = Running;
+            Stop();
+            Audit.Write("account_switch", ("sid", Sid), ("old", Account), ("new", name), ("by", by), ("resumed", limited));
+            Account = name;
+            var resume = limited && Engine == "claude";
+            limited = false;
+            if (Engine == "claude" && (running || resume))
+            {
+                try { Start(); }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"cannot start claude: {e.Message}" }); return; }
+            }
+            else Emit(State(false));
+            if (resume) Send(ResumeText);
+        }
+    }
+
+    // ---- the other engine --------------------------------------------------------------------------------------------
+    /// <summary>What the other engine said since this one last ran (and, on Codex's first turn, the Claude session so
+    /// far), as a context block before the prompt: the two engines keep separate memories.</summary>
+    string Missed(string engine)
+    {
+        var lines = new List<string>();
+        if (engine == "codex" && CodexThread() == null && Sid != null)
+            foreach (var it in Sessions.History(Sid, 40).OfType<JsonObject>().Where(i => i.Str("kind") is "user" or "assistant"))
+                lines.Add($"{(it.Str("kind") == "user" ? "User" : "Claude")}: {Cut(it.Str("text"), 1500)}");
+        foreach (var turn in turns.Skip(caughtUp.GetValueOrDefault(engine)).Where(x => x.Engine != engine))
+        {
+            lines.Add($"User: {Cut(turn.User, 1500)}");
+            lines.Add($"{(turn.Engine == "claude" ? "Claude Code" : "Codex")}: {Cut(turn.Reply, 3000)}");
+        }
+        if (lines.Count == 0) return "";
+        var all = string.Join("\n", lines);
+        if (all.Length > 12000) all = all[^12000..];
+        return $"[Context: this conversation went on in {(engine == "claude" ? "Codex" : "Claude Code")} meanwhile (same folder, same task). " +
+               $"What was said there:]\n{all}\n[End of context. My new message:]\n";
+    }
+
+    static string Cut(string s, int n) => s.Length > n ? s[..n] : s;
+
+    string CodexKey => Sid ?? newKey;
+    string? CodexThread() => Store.Doc.O("codex_threads").Str(CodexKey) is { Length: > 0 } t ? t : null;
+
+    /// <summary>One `codex exec --json` turn on this session's Codex thread. Codex asks no permissions: its sandbox
+    /// (codex_sandbox) decides, with the project's other folders writable too.</summary>
+    void CodexTurn(string prompt)
+    {
+        var psi = new ProcessStartInfo(cfg.Codex)
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = Cwd,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardInputEncoding = new System.Text.UTF8Encoding(false),
+        };
+        var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", cfg.CodexSandbox };
+        foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r]))) argv.AddRange(["--add-dir", r]);
+        if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
+        if (Accounts.CodexEfforts.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
+        if (CodexThread() is { } th) argv.AddRange(["resume", th]);
+        argv.Add("-");
+        foreach (var a in argv) psi.ArgumentList.Add(a);
+        Accounts.NoClaudeEnv(psi.Environment);
+        try { codex = Process.Start(psi)!; }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            Busy = false;
+            Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = true, ["text"] = $"cannot start codex: {e.Message}" });
+            return;
+        }
+        codex.StandardInput.Write(prompt);
+        codex.StandardInput.Close();
+        var p = codex;
+        new Thread(() => CodexRead(p, Sessions.Now)) { IsBackground = true, Name = "codex" }.Start();
+    }
+
+    void CodexRead(Process p, double t0)
+    {
+        var errTask = p.StandardError.ReadToEndAsync();
+        var reply = "";
+        string? line;
+        while ((line = p.StandardOutput.ReadLine()) != null)
+        {
+            if (J.Obj(line) is not { } o) continue;
+            var t = o.Str("type");
+            var item = o.O("item");
+            var kind = item.Str("type") is { Length: > 0 } k ? k : item.Str("item_type");
+            if (t == "thread.started" && o.Str("thread_id").Length > 0)
+            {
+                var key = CodexKey;
+                Store.Update(d => ((JsonObject)d["codex_threads"]!)[key] = o.Str("thread_id"));
+            }
+            else if (t == "item.started" && kind == "command_execution")
+                Emit(new JsonObject { ["t"] = "tool", ["id"] = item.Str("id"), ["name"] = "Bash", ["summary"] = Cut(item.Str("command"), 200), ["input"] = new JsonObject { ["command"] = item.Str("command") } });
+            else if (t == "item.completed" && kind == "command_execution")
+                Emit(new JsonObject { ["t"] = "result", ["id"] = item.Str("id"), ["error"] = item.Long("exit_code") != 0, ["text"] = Cut(item.Str("aggregated_output"), 3000) });
+            else if (t == "item.completed" && kind == "file_change")
+            {
+                var paths = string.Join(", ", item.A("changes").Select(c => c.Str("path")));
+                Emit(new JsonObject { ["t"] = "tool", ["id"] = item.Str("id"), ["name"] = "Edit", ["summary"] = Cut(paths, 200), ["input"] = new JsonObject() });
+                Emit(new JsonObject { ["t"] = "result", ["id"] = item.Str("id"), ["error"] = item.Str("status") == "failed", ["text"] = "" });
+            }
+            else if (t == "item.completed" && kind is "agent_message" or "assistant_message")
+            {
+                reply = item.Str("text");
+                Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply });
+            }
+            else if (t is "item.started" or "item.updated" && kind == "reasoning")
+                Emit(new JsonObject { ["t"] = "activity", ["what"] = "thinking" });
+            else if (t == "turn.failed" || (t == "error" && !o.Str("message").StartsWith("Reconnecting")))
+            {
+                var m = o.O("error").Str("message") is { Length: > 0 } em ? em : o.Str("message") is { Length: > 0 } om ? om : "failed";
+                Emit(new JsonObject { ["t"] = "error", ["text"] = $"Codex: {Cut(m, 400)}" });
+            }
+        }
+        p.WaitForExit();
+        var code = p.ExitCode;
+        var err = errTask.Wait(2000) ? errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(4) : [];
+        lock (Gate)
+        {
+            if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
+            codex = null;
+            Busy = false;
+            Audit.Write("codex_turn", ("sid", Sid), ("model", Model), ("code", code));
+            Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
+            Emit(State(false));
+        }
+        p.Dispose();
+    }
+
+    /// <summary>End the session (⏻ on the page, or Claude asked to), archived too when asked; the pages go to Sessions.</summary>
+    void End(bool archive, string by = "owner")
+    {
+        if (archive && Sid != null)
+        {
+            Sessions.SetArchived(Sid, true);
+            Audit.Write("session_archived", ("user", by), ("sid", Sid));
+        }
+        Close($"ended by {by}");
+        Emit(new JsonObject { ["t"] = "ended", ["archived"] = archive && Sid != null, ["by"] = by });
+    }
+
+    public void Close(string why = "closed")
+    {
+        lock (Gate)
+        {
+            if (Closed) return;
+            Closed = true;
+            DenyAll("The web console closed this session.", "close");
+            if (codex != null) try { codex.Kill(true); } catch (InvalidOperationException) { }
+            Stop();
+        }
+        if (Sid != null)
+        {
+            lock (All) if (All.TryGetValue(Sid, out var c) && c == this) All.Remove(Sid);
+            Sessions.Release(Sid);
+        }
+        Audit.Write("chat_closed", ("sid", Sid), ("why", why));
+        Emit(new JsonObject { ["t"] = "closed", ["why"] = why });
+    }
+
+    // ---- open / registry ------------------------------------------------------------------------------------------------
+    /// <summary>The session's chat (an open one joined, or a new one): (chat, "") or (null, why not). fork: a copy of
+    /// sid under a new id (for a session busy on the PC). project: a new session's project (it starts in cwd when that
+    /// is one of its folders, else in its first folder); an old session keeps its own.</summary>
+    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string? cwd, string who, JsonObject setup, bool fork, string? project)
+    {
+        if (sid != null && !fork) lock (All) if (All.TryGetValue(sid, out var open)) return (open, "");
+        string? source = null;
+        if (sid != null && fork)
+        {
+            var s = Sessions.Find(cfg, sid);
+            if (s == null || !s.Bool("allowed") || !Directory.Exists(s.Str("cwd"))) return (null, "no such session in the allowed workspace folders");
+            (source, sid, cwd, project) = (sid, null, s.Str("cwd"), s.Str("project"));
+        }
+        if (sid != null)
+        {
+            var s = Sessions.Find(cfg, sid);
+            if (s == null) return (null, "no such session");
+            if (!s.Bool("allowed"))
+            {
+                Audit.Write("session_refused", ("sid", sid), ("cwd", s.Str("cwd")), ("why", "outside workspaces"));
+                return (null, $"{s.Str("cwd")} is outside the allowed workspace folders");
+            }
+            if (!Directory.Exists(s.Str("cwd"))) return (null, $"{s.Str("cwd")} no longer exists");
+            if (Term.HasSession(sid)) return (null, "open in the console's terminal tab");
+            var why = Sessions.Acquire(cfg, sid, "chat");
+            if (why.Length > 0)
+            {
+                Audit.Write("session_locked", ("sid", sid), ("why", why));
+                return (null, why);
+            }
+            (cwd, project) = (s.Str("cwd"), s.Str("project"));
+        }
+        else if (source == null)
+        {
+            var p = cfg.Projects().FirstOrDefault(x => x.Name == project);
+            if (p != null && !(cwd != null && Policy.Inside(cwd, p.Folders))) cwd = p.Folders[0];
+            if (string.IsNullOrEmpty(cwd) || !Policy.Inside(cwd, cfg.Roots()) || !Directory.Exists(cwd)) return (null, "pick a folder inside the allowed workspaces");
+            cwd = Policy.Real(cwd);
+        }
+        project = cfg.ProjectOf(cwd, project)?.Name;
+        var c = new Chat(cfg, cwd!, account, sid, who, setup.Str("engine") is { Length: > 0 } e ? e : "claude", setup.Str("model") is { Length: > 0 } m ? m : "default",
+            setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project) { Fork = source };
+        if (sid != null) lock (All) All[sid] = c;
+        Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
+        if (c.Engine != "claude") { c.Emit(c.State(false)); return (c, ""); }
+        try { lock (c.Gate) c.Start(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+        {
+            c.Close($"start failed: {ex.Message}");
+            return (null, $"cannot start claude: {ex.Message}");
+        }
+        return (c, "");
+    }
+
+    public static List<Chat> Open() { lock (All) return All.Values.ToList(); }
+
+    /// <summary>Every open chat goes on with the account picked now on the page's ⚙︎.</summary>
+    public static void SwitchAll(string name, string by)
+    {
+        foreach (var c in Open())
+        {
+            try { c.SwitchAccount(name, by); }
+            catch (Exception e) { Health.Error($"account switch: {e.GetType().Name}: {e.Message}"); }  // one chat must not keep the others back
+        }
+    }
+
+    /// <summary>Close chats nobody has watched for IdleClose seconds (a dropped phone gets that long to come back).</summary>
+    public static void Reaper()
+    {
+        while (true)
+        {
+            Thread.Sleep(60000);
+            foreach (var c in Open().Where(c => !c.Watched && !c.Busy && Sessions.Now - c.Seen > IdleClose)) c.Close("idle");
+            Term.Reap();
+        }
+    }
+}

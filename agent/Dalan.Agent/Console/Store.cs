@@ -1,0 +1,229 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+/// <summary>CON-03: the console's one folder: Linux ~/.config/dalan/console (XDG_CONFIG_HOME), macOS ~/Library/Application
+/// Support/dalan/console, Windows %APPDATA%\dalan\console; DALAN_CONSOLE_HOME moves it.</summary>
+static class Paths
+{
+    public static string Home => Environment.GetEnvironmentVariable("DALAN_CONSOLE_HOME") is { Length: > 0 } env
+        ? Path.GetFullPath(env) : Path.Combine(ConfigRoot, "dalan", "console");
+
+    static string ConfigRoot =>
+        OperatingSystem.IsWindows() ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+        : OperatingSystem.IsMacOS() ? Path.Combine(User, "Library", "Application Support")
+        : Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(User, ".config");
+
+    public static string User => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    public static string Data => Path.Combine(Home, "store");
+    public static string Key => Path.Combine(Home, "key");
+    public static string AuditLog => Path.Combine(Home, "audit.sealed");
+    public static string Runtime => Path.Combine(Home, "runtime");
+    public static string Locks => Path.Combine(Home, "locks");
+
+    /// <summary>Files from the page (📎, paste, drop), which Claude may read: outside the console folder, which it may not.</summary>
+    public static string Uploads => Environment.GetEnvironmentVariable("DALAN_CONSOLE_UPLOADS") is { Length: > 0 } u ? Path.GetFullPath(u)
+        : OperatingSystem.IsLinux() ? Path.Combine(Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { Length: > 0 } c ? c : Path.Combine(User, ".cache"), "dalan", "console-uploads")
+        : Path.Combine(Path.GetTempPath(), "dalan-console-uploads");
+
+    /// <summary>The PC's own Claude Code folder (the "pc" account), and its transcripts (shared by every account).</summary>
+    public static string Claude => Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } c ? c : Path.Combine(User, ".claude");
+    public static string Projects => Environment.GetEnvironmentVariable("CLAUDE_PROJECTS") is { Length: > 0 } p ? p : Path.Combine(Claude, "projects");
+
+    /// <summary>A folder only this user can open (0700).</summary>
+    public static string Dir(string path)
+    {
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
+        else
+        {
+            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    }
+
+    /// <summary>Write a file only this user can read (0600), atomically: a temp file, flushed, then renamed over.</summary>
+    public static void WriteAtomic(string path, ReadOnlySpan<byte> data)
+    {
+        Dir(Path.GetDirectoryName(path)!);
+        var tmp = $"{path}.{Environment.ProcessId}.tmp";  // the CLI and the server may write at once
+        var opts = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        try
+        {
+            using (var f = new FileStream(tmp, opts))
+            {
+                f.Write(data);
+                f.Flush(true);
+            }
+            File.Move(tmp, path, true);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+}
+
+/// <summary>Who holds the data key. The key never lives in the binary: a random key per PC, kept by the OS.</summary>
+interface IKeyStore
+{
+    /// <summary>The key, or null when none was made yet.</summary>
+    byte[]? Load();
+    void Save(byte[] key);
+}
+
+/// <summary>Linux: a 0600 key file in the console folder (macOS: Keychain, Windows: DPAPI go behind this same
+/// interface later). A copy of the data file without this key opens nowhere.</summary>
+sealed class KeyFile : IKeyStore
+{
+    public byte[]? Load()
+    {
+        if (!File.Exists(Paths.Key)) return null;
+        var k = File.ReadAllBytes(Paths.Key);
+        if (k.Length != 32) throw new InvalidDataException($"{Paths.Key} is not a 32-byte key");
+        return k;
+    }
+
+    public void Save(byte[] key) => Paths.WriteAtomic(Paths.Key, key);
+
+    public static IKeyStore ForThisOs() => OperatingSystem.IsLinux() || OperatingSystem.IsFreeBSD()
+        ? new KeyFile()
+        : throw new PlatformNotSupportedException("this OS's key store (DPAPI / Keychain) is not built yet");
+}
+
+/// <summary>Seals bytes with AES-GCM (built into .NET): magic + nonce(12) + tag(16) + ciphertext, the magic as
+/// associated data so a log line cannot pass for the data file.</summary>
+static class Seal
+{
+    public static byte[] Lock(byte[] key, ReadOnlySpan<byte> plain, ReadOnlySpan<byte> magic)
+    {
+        var outp = new byte[magic.Length + 28 + plain.Length];
+        magic.CopyTo(outp);
+        var nonce = outp.AsSpan(magic.Length, 12);
+        RandomNumberGenerator.Fill(nonce);
+        using var gcm = new AesGcm(key, 16);
+        gcm.Encrypt(nonce, plain, outp.AsSpan(magic.Length + 28), outp.AsSpan(magic.Length + 12, 16), magic);
+        return outp;
+    }
+
+    /// <summary>The plain bytes, or null when the magic, the key or the bytes are wrong.</summary>
+    public static byte[]? Open(byte[] key, ReadOnlySpan<byte> sealedBytes, ReadOnlySpan<byte> magic)
+    {
+        if (sealedBytes.Length < magic.Length + 28 || !sealedBytes[..magic.Length].SequenceEqual(magic)) return null;
+        var plain = new byte[sealedBytes.Length - magic.Length - 28];
+        try
+        {
+            using var gcm = new AesGcm(key, 16);
+            gcm.Decrypt(sealedBytes.Slice(magic.Length, 12), sealedBytes[(magic.Length + 28)..],
+                sealedBytes.Slice(magic.Length + 12, 16), plain, magic);
+            return plain;
+        }
+        catch (AuthenticationTagMismatchException) { return null; }
+    }
+}
+
+/// <summary>The console's whole state in one sealed JSON document (<c>data</c>), schema version "v". Readers get an
+/// immutable snapshot; writers copy, change and save it atomically (copy on write), so a reader never sees a half
+/// change. A change made by the CLI while the server runs is seen on the next read (size and time are checked).</summary>
+static class Store
+{
+    public const int Version = 1;
+    static readonly byte[] Magic = "DLC1"u8.ToArray();
+    static readonly object Gate = new();
+    static JsonObject? doc;
+    static (DateTime, long) stamp;
+    static byte[]? key;
+    static readonly IKeyStore Keys = KeyFile.ForThisOs();
+
+    static byte[] Key()
+    {
+        if (key != null) return key;
+        var k = Keys.Load();
+        if (k == null)
+        {
+            if (File.Exists(Paths.Data)) throw new InvalidDataException($"{Paths.Data} exists but its key is gone: it cannot be opened");
+            k = RandomNumberGenerator.GetBytes(32);
+            Keys.Save(k);
+        }
+        return key = k;
+    }
+
+    static (DateTime, long) Stamp()
+    {
+        var f = new FileInfo(Paths.Data);
+        return f.Exists ? (f.LastWriteTimeUtc, f.Length) : (default, -1);
+    }
+
+    /// <summary>The current document. Never change it: use <see cref="Update"/>.</summary>
+    public static JsonObject Doc
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (doc == null || Stamp() != stamp) Load();
+                return doc!;
+            }
+        }
+    }
+
+    static void Load()
+    {
+        stamp = Stamp();
+        if (stamp.Item2 < 0) { doc = Migrate(new JsonObject()); return; }
+        var plain = Seal.Open(Key(), File.ReadAllBytes(Paths.Data), Magic)
+                    ?? throw new InvalidDataException($"{Paths.Data} cannot be opened with this PC's key");
+        doc = Migrate(J.Obj(Encoding.UTF8.GetString(plain)) ?? throw new InvalidDataException($"{Paths.Data} is not JSON"));
+    }
+
+    /// <summary>An older document brought to <see cref="Version"/>; a newer one is refused, never overwritten.</summary>
+    static JsonObject Migrate(JsonObject d)
+    {
+        var v = d.Long("v", Version);
+        if (v > Version) throw new InvalidDataException($"{Paths.Data} is schema v{v}; this binary knows v{Version}: update it");
+        d["v"] = Version;
+        foreach (var k in new[] { "config", "secrets", "accounts", "titles", "session_projects", "codex_threads" })
+            if (d[k] is not JsonObject) d[k] = new JsonObject();
+        if (d["archived"] is not JsonArray) d["archived"] = new JsonArray();
+        return d;
+    }
+
+    /// <summary>Change the document and save it, atomically; returns what change returns.</summary>
+    public static T Update<T>(Func<JsonObject, T> change)
+    {
+        lock (Gate)
+        {
+            _ = Doc;
+            var next = (JsonObject)doc!.DeepClone();
+            var r = change(next);
+            Paths.Dir(Paths.Home);
+            Paths.WriteAtomic(Paths.Data, Seal.Lock(Key(), Encoding.UTF8.GetBytes(J.Dump(next)), Magic));
+            doc = next;
+            stamp = Stamp();
+            return r;
+        }
+    }
+
+    public static void Update(Action<JsonObject> change) => Update(d => { change(d); return 0; });
+
+    /// <summary>A random secret kept in the document ("gateway", "cookie"); made on first use unless create is false.</summary>
+    public static string Secret(string name, bool create = true)
+    {
+        var s = Doc.O("secrets").Str(name);
+        if (s.Length > 0 || !create) return s;
+        return Update(d =>
+        {
+            var have = d.O("secrets").Str(name);
+            if (have.Length > 0) return have;
+            var v = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            ((JsonObject)d["secrets"]!)[name] = v;
+            return v;
+        });
+    }
+
+    /// <summary>The key for the audit log's lines (the same per-PC key).</summary>
+    public static byte[] AuditKey() { lock (Gate) return Key(); }
+}

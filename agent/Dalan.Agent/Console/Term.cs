@@ -1,0 +1,170 @@
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+/// <summary>A terminal on a pty: `claude --resume ID` (kind claude), the Codex TUI (kind codex) or the owner's shell
+/// (kind shell). It lives on when the page disconnects, and its screen is replayed when a page joins again. A shell no
+/// page watches is closed after shell_idle seconds.</summary>
+sealed class Term : Hub
+{
+    static readonly Dictionary<string, Term> All = new();
+    const int Screen = 256 * 1024;
+    readonly Cfg cfg;
+    readonly string key, kind, cwd, account;
+    readonly string? sid;
+    readonly JsonObject setup;
+    IPty? pty;
+    string? settings;
+    readonly double opened = Sessions.Now;
+    byte[] screen = [];
+
+    Term(Cfg cfg, string key, string kind, string cwd, string account, string? sid, JsonObject setup) =>
+        (this.cfg, this.key, this.kind, this.cwd, this.account, this.sid, this.setup) = (cfg, key, kind, cwd, account, sid, setup);
+
+    public static bool Exists(string key) { lock (All) return All.ContainsKey(key); }
+    public static bool HasSession(string sid) { lock (All) return All.Values.Any(t => t.kind == "claude" && t.sid == sid); }
+    public static List<string> Keys() { lock (All) return All.Keys.ToList(); }
+    public static Term? Get(string key) { lock (All) return All.GetValueOrDefault(key); }
+
+    void Start(int cols, int rows)
+    {
+        var model = setup.Str("model") is { Length: > 0 } m ? m : "default";
+        var effort = setup.Str("effort");
+        var env = new Dictionary<string, string?>();
+        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) env[(string)e.Key] = (string?)e.Value;
+        List<string> argv;
+        if (kind == "claude")
+        {
+            settings = Accounts.RunSettings(cfg, cwd, account, model, setup.Str("project"));
+            argv = [cfg.Claude, "--settings", settings];
+            if (sid != null) argv.AddRange(["--resume", sid]);
+            if (model != "default") argv.AddRange(["--model", model.StartsWith(Accounts.Local) ? model[Accounts.Local.Length..] : model]);
+            if (Accounts.ClaudeEfforts.Contains(effort)) argv.AddRange(["--effort", effort]);
+            Accounts.ChildEnv(env, account, cfg, model);
+        }
+        else if (kind == "codex")  // the Codex TUI, on this session's Codex thread when it has one
+        {
+            argv = [cfg.Codex, "-C", cwd];
+            if (model != "default") argv.InsertRange(1, ["-m", model]);
+            if (Accounts.CodexEfforts.Contains(effort)) argv.InsertRange(1, ["-c", $"model_reasoning_effort={effort}"]);
+            if (sid != null && Store.Doc.O("codex_threads").Str(sid) is { Length: > 0 } th) argv.AddRange(["resume", th]);
+            Accounts.NoClaudeEnv(env);
+        }
+        else
+        {
+            argv = [cfg.Shell, "-l"];
+            Accounts.NoClaudeEnv(env);
+        }
+        env["TERM"] = "xterm-256color";
+        env["COLORTERM"] = "truecolor";
+        try { pty = IPty.Start(argv, cwd, env, cols, rows); }
+        catch { Accounts.Delete(settings); throw; }
+        var p = pty;
+        new Thread(() => ReadLoop(p)) { IsBackground = true, Name = "pty" }.Start();
+    }
+
+    public void Resize(int cols, int rows) => pty?.Resize(cols, rows);
+    public void Write(string data) => pty?.Write(Encoding.UTF8.GetBytes(data));
+    public void Kill() => pty?.Kill();
+
+    void EmitBytes(byte[] data)
+    {
+        List<Sse> subs;
+        lock (Gate)
+        {
+            var all = new byte[screen.Length + data.Length];
+            screen.CopyTo(all, 0);
+            data.CopyTo(all, screen.Length);
+            screen = all.Length > Screen ? all[^Screen..] : all;
+            subs = Subs.ToList();
+        }
+        foreach (var s in subs) if (!s.Send(data)) Leave(s);
+    }
+
+    public override void Join(Sse s)
+    {
+        byte[] back;
+        lock (Gate)
+        {
+            Subs.Add(s);
+            back = screen;
+        }
+        if (back.Length > 0) s.Send(back);
+    }
+
+    void ReadLoop(IPty p)
+    {
+        var buf = new byte[65536];
+        int n;
+        while ((n = p.Read(buf)) > 0) EmitBytes(buf[..n]);
+        var code = p.Wait();
+        Emit(new JsonObject { ["t"] = "exit", ["code"] = code });
+        Finish(p, "exited");
+    }
+
+    void Finish(IPty p, string why)
+    {
+        lock (All) if (All.GetValueOrDefault(key) == this) All.Remove(key);
+        if (sid != null && kind == "claude") Sessions.Release(sid);  // a codex terminal never took the Claude session's lock
+        Accounts.Delete(settings);
+        p.Close();
+        Audit.Write($"{kind}_terminal_closed", ("key", key), ("sid", sid), ("why", why), ("seconds", (long)(Sessions.Now - opened)));
+    }
+
+    /// <summary>(term, "") or (null, why not). Kind claude needs an allowed session; shell needs shell_enabled and a
+    /// user that is not root; codex an allowed folder (the session's, or the one picked).</summary>
+    public static (Term?, string) Open(Cfg cfg, string kind, string? sid, string account, string name, string who, JsonObject setup, int cols, int rows)
+    {
+        var key = kind switch { "claude" => $"claude:{sid}", "codex" => $"codex:{sid ?? setup.Str("cwd")}", _ => $"shell:{name}" };
+        lock (All) if (All.TryGetValue(key, out var open)) return (open, "");
+        string cwd;
+        if (kind == "shell")
+        {
+            if (!cfg.ShellEnabled) return (null, "the shell is off (dalan console shell on)");
+            if (!OperatingSystem.IsWindows() && Libc.GetEUid() == 0) return (null, "the shell never runs as root");
+            cwd = Paths.User;
+        }
+        else if (kind == "codex")
+        {
+            var s = sid != null ? Sessions.Find(cfg, sid) : null;
+            cwd = s?.Str("cwd") ?? setup.Str("cwd");
+            if (cwd.Length == 0 || !Policy.Inside(cwd, cfg.Roots()) || !Directory.Exists(cwd))
+                return (null, "open a session (or pick a folder) inside the allowed workspaces first");
+        }
+        else
+        {
+            var s = Sessions.Find(cfg, sid);
+            if (s == null) return (null, "no such session");
+            if (!s.Bool("allowed")) return (null, $"{s.Str("cwd")} is outside the allowed workspace folders");
+            lock (Chat.All) if (Chat.All.ContainsKey(sid!)) return (null, "open in the console's chat tab: close it there first");
+            var why = Sessions.Acquire(cfg, sid!, "terminal");
+            if (why.Length > 0) return (null, why);
+            cwd = s.Str("cwd");
+            setup = J.Merge(setup, new JsonObject { ["project"] = s.Str("project") });
+        }
+        var t = new Term(cfg, key, kind, cwd, account, kind is "claude" or "codex" ? sid : null, setup);
+        try { t.Start(cols, rows); }
+        catch (Exception e) when (e is IOException or PlatformNotSupportedException)
+        {
+            if (sid != null && kind == "claude") Sessions.Release(sid);
+            return (null, e.Message);
+        }
+        lock (All) All[key] = t;
+        Audit.Write($"{kind}_terminal_opened", ("key", key), ("sid", sid), ("cwd", cwd), ("account", kind == "claude" ? account : null), ("who", who));
+        return (t, "");
+    }
+
+    /// <summary>Close shells no page has watched for shell_idle seconds.</summary>
+    public static void Reap()
+    {
+        var idle = Cfg.Load().ShellIdle;
+        List<Term> old;
+        lock (All) old = All.Values.Where(t => t.kind == "shell" && !t.Watched && Sessions.Now - t.Seen > idle).ToList();
+        foreach (var t in old)
+        {
+            Audit.Write("shell_idle_closed", ("key", t.key));
+            t.Kill();
+        }
+    }
+}

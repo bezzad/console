@@ -1,0 +1,459 @@
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Dalan.WebConsole;
+
+/// <summary>The page (embedded web/ files) and its routes.</summary>
+static partial class Api
+{
+    static readonly Dictionary<string, byte[]> Web = LoadWeb();
+    static readonly Dictionary<string, (string User, Action<JsonObject> On)> Streams = new();
+    static readonly object FailGate = new();
+    static int fails;
+    static double failAt;
+    const int PingSec = 15;
+
+    static Dictionary<string, byte[]> LoadWeb()
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        var d = new Dictionary<string, byte[]>();
+        foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("web/")))
+        {
+            using var s = asm.GetManifestResourceStream(name)!;
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            d[name[4..]] = ms.ToArray();
+        }
+        return d;
+    }
+
+    // ---- the page's build, name, manifest ---------------------------------------------------------------------------
+    static readonly string BuildId = Convert.ToHexStringLower(SHA256.HashData(Web.Where(kv => kv.Key == "index.html" || kv.Key == "sw.js" ||
+            (!kv.Key.Contains('/') && (kv.Key.EndsWith(".js") || kv.Key.EndsWith(".css")))).OrderBy(kv => kv.Key, StringComparer.Ordinal)
+        .SelectMany(kv => kv.Value).ToArray()))[..7];
+    static readonly string BuildDate = File.GetLastWriteTime(Environment.ProcessPath ?? "").ToString("yyyy-MM-dd HH:mm");
+    public static readonly string Version = typeof(Api).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
+
+    static string Mime(string name) => Path.GetExtension(name) switch
+    {
+        ".html" => "text/html; charset=utf-8", ".js" => "text/javascript", ".css" => "text/css", ".svg" => "image/svg+xml",
+        ".png" => "image/png", ".woff2" => "font/woff2", ".webmanifest" => "application/manifest+json", ".txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+
+    static string IconUri(string rel) => $"data:{Mime(rel)};base64,{Convert.ToBase64String(Web[rel])}";
+
+    static string Esc(string t) => t.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+
+    /// <summary>The manifest with this console's name and its icons inline (iOS fetches them without the gateway's cookie).</summary>
+    static JsonObject Manifest(Cfg cfg)
+    {
+        var m = J.Obj(Encoding.UTF8.GetString(Web["manifest.webmanifest"]))!;
+        m["name"] = cfg.AppName;
+        m["short_name"] = cfg.AppName.Length > 12 ? cfg.AppName[..12] : cfg.AppName;
+        foreach (var i in m.A("icons").Concat(m.A("shortcuts").SelectMany(s => s.A("icons"))).OfType<JsonObject>())
+            i["src"] = IconUri(i.Str("src").Replace("static/", ""));
+        return m;
+    }
+
+    /// <summary>The manifest as a data: URI for the page (absolute addresses: public_url, else this Host; no shortcuts).</summary>
+    static string ManifestUri(Cfg cfg, string host)
+    {
+        var b = (cfg.PublicUrl.Length > 0 ? cfg.PublicUrl : $"https://{host}").TrimEnd('/') + "/";
+        var m = Manifest(cfg);
+        foreach (var k in new[] { "id", "start_url", "scope" }) m[k] = b;
+        m.Remove("shortcuts");
+        var icons = m.A("icons").OfType<JsonObject>()
+            .Where(i => !(i.Str("purpose") == "any" && i.Str("type").Contains("png") && i.Str("sizes") == "512x512")).Select(i => (JsonObject)i.DeepClone()).ToList();
+        foreach (var i in icons.Where(i => i.Str("sizes") == "512x512")) i["purpose"] = "any maskable";
+        m["icons"] = new JsonArray(icons.ToArray<JsonNode?>());
+        return "data:application/manifest+json," + Uri.EscapeDataString(J.Dump(m));
+    }
+
+    // ---- gate ----------------------------------------------------------------------------------------------------
+    static void Deny(Request r, int code, string why)
+    {
+        var now = Sessions.Now;
+        lock (FailGate)
+        {
+            if (code == 401 && now - failAt < 60) fails++;
+            else
+            {
+                if (fails > 0) Audit.Write("auth_refused_more", ("count", fails));
+                (fails, failAt) = (0, now);
+                Audit.Write("auth_refused", ("why", why), ("path", r.Path.Length > 80 ? r.Path[..80] : r.Path), ("code", code));
+            }
+        }
+        r.Error(code, why);
+    }
+
+    /// <summary>True when the request may go on (else it was answered). Every request needs the gateway's word; API
+    /// calls and streams also need the signed cookie of the same user, and same-origin.</summary>
+    static bool Gate(Request r, bool needCookie = true)
+    {
+        var cfg = r.Cfg = Cfg.Load();
+        if (!cfg.Enabled) { r.Error(503, "the web console is off (dalan console enable)"); return false; }
+        var (user, at, why) = Auth.Identify(r, cfg);
+        if (user == null) { Deny(r, 401, why); return false; }
+        (r.User, r.AuthTime) = (user, at);
+        if (!needCookie) return true;
+        var c = Auth.ReadCookie(r);
+        if (c == null || c.Str("u") != user)
+        {
+            r.Reply(401, new JsonObject { ["error"] = "session expired: reload the page", ["reload"] = true });
+            return false;
+        }
+        var origin = r.H("Origin");
+        if (origin.Length > 0)
+        {
+            var host = Uri.TryCreate(origin, UriKind.Absolute, out var o) ? o.Authority : "";
+            var pub = Uri.TryCreate(cfg.PublicUrl, UriKind.Absolute, out var p) ? p.Authority : "";
+            if (host != r.H("Host") && host != pub) { Deny(r, 403, $"cross-origin request from {(origin.Length > 80 ? origin[..80] : origin)}"); return false; }
+        }
+        r.Cookie = c;
+        return true;
+    }
+
+    static void Page(Request r, bool reauth)
+    {
+        if (!Gate(r, false)) return;
+        var cfg = r.Cfg;
+        var cookie = Auth.MakeCookie(cfg, r.User, r.AuthTime);
+        Audit.Write(reauth ? "reauth" : "login", ("user", r.User), ("ua", r.H("User-Agent") is var ua && ua.Length > 120 ? ua[..120] : ua));
+        var secure = r.H("X-Forwarded-Proto") == "https" || cfg.PublicUrl.StartsWith("https") ? "; Secure" : "";
+        var set = ("Set-Cookie", $"{Auth.CookieName}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={cfg.CookieTtl}{secure}");
+        if (reauth) { r.Redirect("./#term", set); return; }
+        var html = Encoding.UTF8.GetString(Web["index.html"]).Replace("{{NAME}}", Esc(cfg.AppName)).Replace("{{V}}", BuildId)
+            .Replace("{{BUILD}}", $"{BuildId} · {BuildDate}").Replace("{{VERSION}}", Version).Replace("{{TOUCH_ICON}}", IconUri("apple-touch-icon.png"))
+            .Replace("{{MANIFEST}}", Esc(ManifestUri(cfg, r.H("Host") is { Length: > 0 } h ? h : "localhost")));
+        r.Reply(200, Encoding.UTF8.GetBytes(html), "text/html; charset=utf-8", set);
+    }
+
+    // ---- routes --------------------------------------------------------------------------------------------------
+    public static void Handle(Request r)
+    {
+        try
+        {
+            if (r.Method is "GET" or "HEAD") Get(r);
+            else if (r.Method == "POST") Post(r);
+            else r.Error(404, "not found");
+        }
+        catch (Exception e) when (e is not IOException)
+        {
+            Health.Error($"{r.Path}: {e.GetType().Name}: {e.Message}");
+            System.Console.Error.WriteLine($"{r.Method} {r.Path}: {e}");
+            if (!r.Sent) r.Error(500, "internal error");
+        }
+    }
+
+    static void Get(Request r)
+    {
+        var path = r.Path;
+        if (path is "/" or "/index.html") { Page(r, false); return; }
+        if (path == "/reauth") { Page(r, true); return; }
+        if (path.StartsWith("/static/") || path is "/manifest.webmanifest" or "/sw.js")
+        {
+            if (!Gate(r, false)) return;
+            if (path == "/manifest.webmanifest")
+            {
+                r.Reply(200, Encoding.UTF8.GetBytes(J.Dump(Manifest(r.Cfg))), "application/manifest+json", ("Cache-Control", "no-cache"));
+                return;
+            }
+            var rel = path.StartsWith("/static/") ? path["/static/".Length..] : path[1..];
+            // only the embedded files by exact name: no path is ever opened, so nothing can escape web/
+            if (rel == "index.html" || !Web.TryGetValue(rel, out var body)) { r.Error(404, "not found"); return; }
+            r.Reply(200, body, Mime(rel), ("Cache-Control", rel == "sw.js" ? "no-cache" : "private, max-age=300"));
+            return;
+        }
+        if (!Gate(r)) return;
+        var cfg = r.Cfg;
+        switch (path)
+        {
+            case "/api/state": r.Reply(200, State(r)); return;
+            case "/api/build": r.Reply(200, new JsonObject { ["build"] = BuildId }); return;  // the page reloads on a new build
+            case "/api/sessions":
+            {
+                var all = Sessions.All(cfg);
+                var wait = Chat.Open().Where(c => c.HasPending && c.Sid != null).Select(c => c.Sid!).ToHashSet();
+                wait.UnionWith(Sessions.Running(cfg).Where(kv => kv.Value.Str("state") == "blocked").Select(kv => kv.Key));
+                foreach (var x in all.OfType<JsonObject>()) x["waiting"] = wait.Contains(x.Str("id"));
+                r.Reply(200, all);
+                return;
+            }
+            case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
+            case "/api/history":
+            {
+                var s = Sessions.Find(cfg, r.Q1("sid"));
+                if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
+                r.Reply(200, new JsonObject { ["session"] = s, ["items"] = Sessions.History(s.Str("id")) });
+                return;
+            }
+            case "/api/health": r.Reply(200, Health.Check(cfg, r.Q1("live") == "1")); return;
+            case "/api/audit":
+                r.Reply(200, new JsonArray(Audit.Tail(int.TryParse(r.Q1("n"), out var n) ? Math.Clamp(n, 1, 1000) : 100).ToArray<JsonNode?>()));
+                return;
+            case "/sse/chat": SseChat(r); return;
+            case "/sse/term": SseTerm(r); return;
+        }
+        r.Error(404, "not found");
+    }
+
+    static void Post(Request r)
+    {
+        if (!Gate(r)) return;
+        if (r.H("X-CSRF") != Auth.Csrf(r.Cookie!)) { Deny(r, 403, "bad csrf token"); return; }
+        if (r.Path == "/api/upload") { Upload(r); return; }
+        var data = r.JsonBody();
+        if (data == null) { r.Error(400, "bad body"); return; }
+        var cfg = r.Cfg;
+        try
+        {
+            switch (r.Path)
+            {
+                case "/api/stream":  // the page's messages to its event stream, in order
+                {
+                    (string User, Action<JsonObject> On) s;
+                    lock (Streams) if (!Streams.TryGetValue(data.Str("id"), out s) || s.User != r.User) { r.Error(410, "stream gone"); return; }
+                    foreach (var m in data.A("msgs").OfType<JsonObject>()) s.On(m);
+                    r.Reply(200, new JsonObject { ["ok"] = true });
+                    return;
+                }
+                case "/api/settings": Settings(r, data); return;
+                case "/api/accounts/add":
+                    Accounts.Add(data.Str("name"), data.Str("token"), data.Str("note"));
+                    Audit.Write("account_added", ("user", r.User), ("name", data.Str("name")));
+                    r.Reply(200, State(r));
+                    return;
+                case "/api/accounts/remove":
+                    var ok = Accounts.Remove(data.Str("name"));
+                    Audit.Write("account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", ok));
+                    r.Reply(200, State(r));
+                    return;
+                case "/api/sessions/archive":
+                {
+                    var (sid, on) = (data.Str("sid"), data.Bool("archived", true));
+                    Sessions.SetArchived(sid, on);
+                    Audit.Write(on ? "session_archived" : "session_unarchived", ("user", r.User), ("sid", sid));
+                    r.Reply(200, new JsonObject { ["ok"] = true });
+                    return;
+                }
+                case "/api/sessions/remove":
+                {
+                    var sid = data.Str("sid");
+                    var why = Sessions.Remove(cfg, sid);
+                    Audit.Write("session_removed", ("user", r.User), ("sid", sid), ("ok", why.Length == 0), ("why", why));
+                    OkOr(r, why);
+                    return;
+                }
+                case "/api/sessions/takeover":  // stop the background agent on the PC that holds the session
+                {
+                    var sid = data.Str("sid");
+                    var why = Sessions.StopAgent(cfg, sid);
+                    Audit.Write("session_takeover", ("user", r.User), ("sid", sid), ("ok", why.Length == 0), ("why", why));
+                    OkOr(r, why);
+                    return;
+                }
+                case "/api/close":
+                    Chat.Open().FirstOrDefault(c => c.Sid == data.Str("sid"))?.Close("closed by owner");
+                    Term.Get(data.Str("term"))?.Kill();
+                    r.Reply(200, new JsonObject { ["ok"] = true });
+                    return;
+            }
+        }
+        catch (ArgumentException e) { r.Error(400, e.Message); return; }
+        r.Error(404, "not found");
+    }
+
+    static void OkOr(Request r, string why)
+    {
+        if (why.Length > 0) r.Error(409, why);
+        else r.Reply(200, new JsonObject { ["ok"] = true });
+    }
+
+    static void Settings(Request r, JsonObject data)
+    {
+        if (data.ContainsKey("shell_enabled") || data.ContainsKey("public_url"))  // only the CLI sets these, never the page
+        {
+            r.Error(403, "the shell and the public address are set only with dalan console on the PC");
+            return;
+        }
+        var changed = new JsonObject();
+        if (data.ContainsKey("projects"))
+        {
+            var (ps, why) = Policy.CheckProjects(data["projects"]);
+            if (ps == null) { r.Error(400, why); return; }
+            changed["projects"] = ps;
+        }
+        if (data.ContainsKey("default_account"))
+        {
+            var name = data["default_account"]?.ToString() ?? "";
+            if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
+            changed["default_account"] = name;
+            var by = r.User;
+            new Thread(() => Chat.SwitchAll(name, by)) { IsBackground = true }.Start();
+        }
+        Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
+        r.Cfg = Cfg.Load();
+        Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
+        r.Reply(200, State(r));
+    }
+
+    [GeneratedRegex(@"[^\w.\-]+")]
+    private static partial Regex Unsafe();
+
+    /// <summary>📎 a file, photo or pasted image as the raw body: kept 7 days in the uploads folder for Claude to read.</summary>
+    static void Upload(Request r)
+    {
+        var n = r.ContentLength;
+        var mb = r.Cfg.UploadMb;
+        if (n <= 0 || n > mb * 1024 * 1024) { r.Error(413, $"empty, or bigger than {mb} MB"); return; }
+        var name = Unsafe().Replace(Path.GetFileName(r.Q1("name") is { Length: > 0 } q ? q : "file"), "_");
+        name = (name.Length > 80 ? name[^80..] : name).TrimStart('.');
+        if (name.Length == 0) name = "file";
+        var dir = Paths.Dir(Paths.Uploads);
+        foreach (var old in Directory.EnumerateFiles(dir))
+        {
+            try { if (DateTime.UtcNow - File.GetLastWriteTimeUtc(old) > TimeSpan.FromDays(7)) File.Delete(old); }
+            catch (IOException) { }
+        }
+        var path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-{name}");
+        var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        bool whole;
+        using (var f = new FileStream(path, opts)) whole = r.CopyBody(f, n);
+        if (!whole) { File.Delete(path); r.Error(400, "upload cut short"); return; }
+        Audit.Write("upload", ("user", r.User), ("name", name), ("size", n));
+        r.Reply(200, new JsonObject { ["path"] = path, ["name"] = name, ["size"] = n });
+    }
+
+    static JsonObject State(Request r)
+    {
+        var cfg = r.Cfg;
+        return new JsonObject
+        {
+            ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["workspaces"] = J.Arr(cfg.Roots()),
+            ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
+            ["default_account"] = Accounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
+            ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
+            ["terms"] = J.Arr(Term.Keys()),
+        };
+    }
+
+    // ---- event streams ---------------------------------------------------------------------------------------------
+    /// <summary>Register the stream, tell the page its id, join the hub, keep it open (pings) until the page goes.</summary>
+    static void Stream(Request r, Sse sse, Action<JsonObject> on, Hub hub)
+    {
+        var id = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        lock (Streams) Streams[id] = (r.User, on);
+        try
+        {
+            if (!sse.Send(new JsonObject { ["t"] = "stream", ["id"] = id })) return;
+            hub.Join(sse);
+            while (!sse.Wait(TimeSpan.FromSeconds(PingSec))) if (!sse.Ping()) break;
+        }
+        finally
+        {
+            lock (Streams) Streams.Remove(id);
+            hub.Leave(sse);
+        }
+    }
+
+    static JsonObject Setup(Request r, params string[] keys)
+    {
+        var o = new JsonObject();
+        foreach (var k in keys) if (r.Q1(k).Length > 0) o[k] = r.Q1(k);
+        return o;
+    }
+
+    static string Account(Request r) => Accounts.Exists(r.Q1("account")) ? r.Q1("account") : Accounts.PC;
+
+    static void SseChat(Request r)
+    {
+        var sid = r.Q1("sid") is { Length: > 0 } s ? s : null;
+        var (chat, why) = Chat.Open(r.Cfg, sid, Account(r), r.Q1("cwd") is { Length: > 0 } c ? c : null, r.User,
+            Setup(r, "engine", "model", "effort", "mode"), r.Q1("fork") == "1", r.Q1("project") is { Length: > 0 } p ? p : null);
+        var sse = r.Sse();
+        if (chat == null)
+        {
+            var ev = new JsonObject { ["t"] = "error", ["text"] = why, ["fatal"] = true };
+            if (sid != null && (why.Contains("running") || why.Contains("another process")))  // the page offers a copy, and stopping a background agent
+                (ev["locked"], ev["stoppable"]) = (true, Sessions.Stoppable(r.Cfg, sid) != 0);
+            sse.Send(ev);
+            sse.Wait(TimeSpan.FromSeconds(15));  // the page closes it: a gateway can drop the last event when the server closes at once
+            return;
+        }
+        Stream(r, sse, m =>
+        {
+            if (m.Str("t") == "close") { chat.Close("closed by owner"); sse.Close(); }
+            else chat.OnClient(m);
+        }, chat);
+    }
+
+    static void SseTerm(Request r)
+    {
+        var kind = r.Q1("kind") is "shell" or "codex" ? r.Q1("kind") : "claude";
+        var name = r.Q1("name") is { Length: > 0 } nm ? nm : "main";
+        if (kind == "shell")
+        {
+            var fresh = Math.Max(r.Cookie!.Num("at"), r.Cookie.Num("iat"));
+            if (Sessions.Now - fresh > r.Cfg.ShellReauth && !Term.Exists("shell:" + name))
+            {
+                var s = r.Sse();
+                s.Send(new JsonObject { ["t"] = "reauth", ["text"] = "the shell needs a fresh login" });
+                return;
+            }
+        }
+        _ = int.TryParse(r.Q1("cols"), out var cols);
+        _ = int.TryParse(r.Q1("rows"), out var rows);
+        var (term, why) = Term.Open(r.Cfg, kind, r.Q1("sid") is { Length: > 0 } sid ? sid : null, Account(r), name, r.User,
+            Setup(r, "model", "effort", "cwd"), cols > 0 ? cols : 100, rows > 0 ? rows : 30);
+        var sse = r.Sse();
+        if (term == null) { sse.Send(new JsonObject { ["t"] = "error", ["text"] = why }); return; }
+        if (cols > 0 && rows > 0) term.Resize(cols, rows);
+        Stream(r, sse, m =>
+        {
+            switch (m.Str("t"))
+            {
+                case "in": term.Write(m.Str("d")); break;
+                case "resize": term.Resize((int)m.Long("cols", 100), (int)m.Long("rows", 30)); break;
+                case "kill": term.Kill(); break;
+            }
+        }, term);
+    }
+
+    // ---- serve -------------------------------------------------------------------------------------------------------
+    public static int Serve()
+    {
+        var cfg = Cfg.Load();
+        if (!IPAddress.TryParse(cfg.Bind, out var ip) || !IPAddress.IsLoopback(ip))
+        {
+            System.Console.Error.WriteLine($"refusing to bind {cfg.Bind}: the console listens on loopback only (Dalan forwards to it)");
+            return 2;
+        }
+        if (!OperatingSystem.IsWindows() && Libc.GetEUid() == 0)
+        {
+            System.Console.Error.WriteLine("refusing to run as root: run it as your own user");
+            return 2;
+        }
+        Store.Secret("cookie");
+        if (Directory.Exists(Paths.Runtime))  // settings files of a previous run (tokens): gone
+            foreach (var f in Directory.EnumerateFiles(Paths.Runtime)) File.Delete(f);
+        var srv = new HttpServer(ip, cfg.Port, Handle);
+        try { srv.Start(); }
+        catch (System.Net.Sockets.SocketException e)
+        {
+            System.Console.Error.WriteLine($"cannot listen on {cfg.Bind}:{cfg.Port}: {e.Message}");
+            return 2;
+        }
+        new Thread(Chat.Reaper) { IsBackground = true, Name = "reaper" }.Start();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var c in Chat.Open()) c.Close("server stopped"); };
+        Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
+        System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
+        srv.Run();
+        return 0;
+    }
+}

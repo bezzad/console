@@ -1,0 +1,49 @@
+# dalan console
+
+A web page for the real Claude Code CLI on this PC (chat and terminal), inside the agent file (CON-01): no package,
+the page (`web/`) embedded. `dalan console help` lists the commands. Rules: `openspec/changes/m116-dalan-console-command`.
+Tests: `tests/console/run` (black-box, a fake `claude`; run as a normal user, the console refuses root).
+
+```sh
+dalan console init              # the gateway secret (once); give it to the gateway
+dalan console projects add work ~/src/app
+dalan console enable
+dalan console serve             # http://127.0.0.1:8792
+```
+
+## Data: one folder, sealed
+
+`~/.config/dalan/console/` (macOS `~/Library/Application Support/dalan/console`, Windows `%APPDATA%\dalan\console`;
+`DALAN_CONSOLE_HOME` moves it), 0700, every file 0600:
+
+| File | What |
+|---|---|
+| `store` | settings, gateway secret, cookie key, accounts and their tokens, archive, titles, session projects, Codex threads. One JSON document (`"v": 1`), AES-GCM sealed (`DLC1` + nonce + tag + ciphertext), written to a temp file, flushed, renamed |
+| `key` | the 32-byte key of this PC (DPAPI on Windows and the Keychain on macOS come later). Never in the binary; a copied `store` opens nowhere else |
+| `audit.sealed` | the audit log: one sealed line per event, appended; `dalan console audit` reads it |
+| `runtime/` | the 0600 `--settings` file of each running Claude (it holds the account's token), deleted when that Claude ends and at every start |
+| `locks/` | one lock file per open session |
+
+Uploads go to `~/.cache/dalan/console-uploads` (`DALAN_CONSOLE_UPLOADS`), kept 7 days: Claude may read them, while
+the console folder is in every Claude's deny rules.
+
+## Token isolation (CON-27)
+
+Every Claude the console starts (chat, terminal, `health --live`) gets `CLAUDE_CODE_OAUTH_TOKEN` in its environment
+and in its own 0600 `--settings` file: the account's token, or `""` for the PC's own login and for a local Ollama
+model. `--settings` beats `~/.claude/settings.json` key by key, so another token there never leaks in. Codex and the
+shell get no Claude token. The console never writes `~/.claude/settings.json`.
+
+## Shell (CON-19)
+
+Off by default; only `dalan console shell on` turns it on (the page gets 403). Refused for root. A new shell needs a
+login newer than `shell_reauth` (600 s). A shell no page has watched for `shell_idle` (900 s) is closed. A real pty:
+`posix_openpt` + `posix_spawn` with `POSIX_SPAWN_SETSID`, behind `IPty`; Windows ConPTY goes behind the same interface.
+
+## Code
+
+`Program` (the `dalan console` commands), `Store` (paths, key, seal, store), `Audit`, `Config` (settings, folder
+policy), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
+SSE), `Auth` (gateway secret, Dalan passkey guard, cookie, CSRF), `Api` (routes), `Sessions`, `Chat`, `Term`, `Pty`,
+`Usage` (limits and titles), `Health`, `Json`, `Libc`. JSON is `JsonNode` only (no reflection); P/Invoke is source
+generated. Warnings are errors, so an AOT or trimming warning fails the build.

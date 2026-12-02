@@ -13,4 +13,8 @@
     <!-- AGT-14: LibraryImport (FreeConsole on Windows) makes its stub with unsafe code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- `dalan console`: the console page is inside the agent; nothing loads from another host (rule 7). -->
+    <EmbeddedResource Include="Console/web/**" Exclude="Console/web/fonts/README.md" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

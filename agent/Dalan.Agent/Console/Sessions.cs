@@ -1,0 +1,421 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Dalan.WebConsole;
+
+/// <summary>Claude Code sessions on this PC: listed from the transcripts (~/.claude/projects/SLUG/ID.jsonl, shared by
+/// every account), a session's history, and the lock that keeps one session driven from one place at a time.</summary>
+static partial class Sessions
+{
+    [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+    public static partial Regex Sid();
+
+    [GeneratedRegex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")]
+    private static partial Regex SidIn();
+
+    [GeneratedRegex("\"(customTitle|aiTitle)\":\"((?:[^\"\\\\]|\\\\.)*)\"")]
+    private static partial Regex NameRe();
+
+    const int HeadBytes = 96 * 1024, TailBytes = 64 * 1024;
+    public const int Recent = 120;  // seconds: a transcript written this recently counts as active
+    static readonly object CacheGate = new();
+    static readonly Dictionary<string, (DateTime, long, JsonObject)> Cache = new();
+    static readonly Dictionary<string, (long, string, string)> NamesSeen = new();
+
+    public static double Unix(DateTime utc) => (utc - DateTime.UnixEpoch).TotalSeconds;
+    public static double Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+
+    public static string TextOf(JsonNode? content) => content switch
+    {
+        JsonValue v => v.Text(),
+        JsonArray a => string.Join("\n", a.OfType<JsonObject>().Where(b => b.Str("type") == "text").Select(b => b.Str("text"))),
+        _ => "",
+    };
+
+    static IEnumerable<JsonObject> Lines(string raw)
+    {
+        foreach (var line in raw.Split('\n'))
+            if (line.Length > 1 && J.Obj(line) is { } o) yield return o;
+    }
+
+    /// <summary>(custom title, ai title) Claude Code wrote anywhere in the transcript; read once, then only what was added.</summary>
+    static (string, string) Names(string path, long size)
+    {
+        var (done, custom, ai) = NamesSeen.GetValueOrDefault(path, (0L, "", ""));
+        if (size < done) (done, custom, ai) = (0, "", "");
+        if (size > done)
+        {
+            byte[] chunk;
+            using (var f = File.OpenRead(path))
+            {
+                f.Seek(done, SeekOrigin.Begin);
+                chunk = new byte[size - done];
+                f.ReadAtLeast(chunk, chunk.Length, false);
+            }
+            var cut = Array.LastIndexOf(chunk, (byte)'\n') + 1;  // whole lines only: the rest is read next time
+            foreach (Match m in NameRe().Matches(Encoding.UTF8.GetString(chunk, 0, cut)))
+            {
+                var v = J.Parse("\"" + m.Groups[2].Value + "\"").Text();
+                if (m.Groups[1].Value == "customTitle") custom = v; else ai = v;
+            }
+            NamesSeen[path] = (done + cut, custom, ai);
+        }
+        return (custom, ai);
+    }
+
+    static double When(string stamp) =>
+        stamp.Length >= 19 && DateTime.TryParseExact(stamp[..19], "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? Unix(t) : 0;
+
+    /// <summary>{id, cwd, title, named, first, last, created, last_activity, size} of a transcript, cached by time and size.</summary>
+    static JsonObject Info(string path)
+    {
+        var st = new FileInfo(path);
+        lock (CacheGate)
+        {
+            if (Cache.TryGetValue(path, out var hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
+            string cwd = "", first = "", title = "", lastPrompt = "";
+            double created = 0;
+            string head, tail;
+            using (var f = File.OpenRead(path))
+            {
+                var hb = new byte[Math.Min(HeadBytes, st.Length)];
+                f.ReadAtLeast(hb, hb.Length, false);
+                head = Encoding.UTF8.GetString(hb);
+                f.Seek(Math.Max(0, st.Length - TailBytes), SeekOrigin.Begin);
+                var tb = new byte[st.Length - f.Position];
+                f.ReadAtLeast(tb, tb.Length, false);
+                tail = Encoding.UTF8.GetString(tb);
+            }
+            foreach (var o in Lines(head))
+            {
+                if (cwd.Length == 0) cwd = o.Str("cwd");
+                if (created == 0) created = When(o.Str("timestamp"));
+                if (first.Length == 0 && o.Str("type") == "user" && !o.Bool("isMeta") && !o.Bool("isSidechain"))
+                {
+                    var t = TextOf(o.O("message")["content"]);
+                    if (t.Length > 0 && !t.StartsWith('<')) first = t;
+                }
+                if (cwd.Length > 0 && first.Length > 0 && created > 0) break;
+            }
+            foreach (var o in Lines(tail))
+            {
+                var type = o.Str("type");
+                if (type is "custom-title" or "ai-title" or "summary")
+                    title = FirstOf(o.Str("customTitle"), o.Str("aiTitle"), o.Str("title"), o.Str("summary"), title);
+                if (type == "last-prompt" && o.Str("lastPrompt").Length > 0) lastPrompt = o.Str("lastPrompt");
+                if (cwd.Length == 0) cwd = o.Str("cwd");
+            }
+            var (custom, ai) = Names(path, st.Length);
+            title = custom.Length > 0 ? custom : ai.Length > 0 ? ai : title;
+            var id = Path.GetFileNameWithoutExtension(path);
+            var shown = FirstOf(title, first, lastPrompt, id[..8]);
+            var res = new JsonObject
+            {
+                ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000),
+                ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc),
+                ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length,
+            };
+            Cache[path] = (st.LastWriteTimeUtc, st.Length, res);
+            return res;
+        }
+    }
+
+    static string Cut(string s, int n) => s.Length > n ? s[..n] : s;
+
+    /// <summary>The first non-empty text (Python's a or b or c).</summary>
+    static string FirstOf(params string[] xs) => xs.FirstOrDefault(x => x.Length > 0) ?? "";
+
+    static IEnumerable<string> Transcripts() =>
+        Directory.Exists(Paths.Projects)
+            ? Directory.EnumerateDirectories(Paths.Projects).SelectMany(d => Directory.EnumerateFiles(d, "*.jsonl"))
+                .Where(p => Sid().IsMatch(Path.GetFileNameWithoutExtension(p)))
+            : [];
+
+    /// <summary>The `limit` sessions last used, newest created first (opening one never moves it). Up to `name` allowed
+    /// sessions Claude Code did not name get a title asked for.</summary>
+    public static JsonArray All(Cfg cfg, int limit = 200, int name = 5)
+    {
+        var found = new List<(DateTime, string)>();
+        foreach (var p in Transcripts())
+        {
+            try { found.Add((File.GetLastWriteTimeUtc(p), p)); }
+            catch (IOException) { }
+        }
+        var allowed = cfg.Roots();
+        var picked = Store.Doc.O("session_projects");
+        var arch = Archived();
+        var act = Active(cfg);
+        var now = Now;
+        var res = new List<JsonObject>();
+        foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
+        {
+            JsonObject i;
+            try { i = (JsonObject)Info(p).DeepClone(); }
+            catch (IOException) { continue; }
+            var id = i.Str("id");
+            i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), allowed);
+            i["project"] = cfg.ProjectOf(i.Str("cwd"), picked.Str(id))?.Name;
+            i["archived"] = arch.Contains(id);
+            i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
+            Named(cfg, i, name > 0);
+            if (i.Bool("allowed") && !i.Bool("named")) name--;
+            res.Add(i);
+        }
+        foreach (var i in res) i.Remove("first");
+        return new JsonArray(res.OrderByDescending(i => i.Num("created")).ToArray<JsonNode?>());
+    }
+
+    /// <summary>The console's title on a session Claude Code did not name; one is asked for when there is none yet.</summary>
+    static void Named(Cfg cfg, JsonObject i, bool ask)
+    {
+        if (i.Bool("named")) return;
+        var t = Titles.Get(i.Str("id"));
+        if (t.Length > 0) { i["title"] = t; i["named"] = true; }
+        else if (ask && i.Bool("allowed"))
+            Titles.Want(i.Str("id"), Accounts.Default(cfg), i.Str("first") is { Length: > 0 } f ? f : i.Str("last"));
+    }
+
+    /// <summary>{sid: "console" | "pc"}: open in this console, or a claude on the PC has it (its id on a command line,
+    /// or `claude agents` lists it). One /proc scan for the whole list.</summary>
+    static Dictionary<string, string> Active(Cfg cfg)
+    {
+        var res = new Dictionary<string, string>();
+        foreach (var (_, cmd) in Proc.All())
+            if (cmd.Contains("claude"))
+                foreach (Match m in SidIn().Matches(cmd)) res[m.Value] = "pc";
+        foreach (var sid in Running(cfg).Keys) res[sid] = "pc";
+        lock (Held) foreach (var sid in Held.Keys) res[sid] = "console";
+        return res;
+    }
+
+    // ---- archive / remove ----------------------------------------------------------------------------------------
+    public static HashSet<string> Archived() => Store.Doc.Strings("archived").ToHashSet();
+
+    public static void SetArchived(string sid, bool on)
+    {
+        if (!Sid().IsMatch(sid ?? "")) throw new ArgumentException("bad session id");
+        Store.Update(d =>
+        {
+            var ids = d.Strings("archived").ToHashSet();
+            if (on) ids.Add(sid!); else ids.Remove(sid!);
+            d["archived"] = J.Arr(ids.Order(StringComparer.Ordinal));
+        });
+    }
+
+    /// <summary>Delete a session for good (transcript, side folder, file history). Only inside the allowed folders and
+    /// not open anywhere. "" or why not.</summary>
+    public static string Remove(Cfg cfg, string sid)
+    {
+        var s = Find(cfg, sid);
+        if (s == null) return "no such session";
+        if (!s.Bool("allowed")) return "session outside the allowed workspace folders";
+        lock (Held) if (Held.TryGetValue(sid, out var h)) return $"open in the console ({h.What}): close it first";
+        var busy = LiveElsewhere(cfg, sid);
+        if (busy.Length > 0) return busy;
+        var p = Transcript(sid)!;
+        File.Delete(p);
+        lock (CacheGate) Cache.Remove(p);
+        foreach (var d in new[] { p[..^".jsonl".Length], Path.Combine(Paths.Claude, "file-history", sid) })
+            if (Directory.Exists(d) && new DirectoryInfo(d).LinkTarget == null) Directory.Delete(d, true);
+        if (Archived().Contains(sid)) SetArchived(sid, false);
+        return "";
+    }
+
+    public static string? Transcript(string? sid) =>
+        sid == null || !Sid().IsMatch(sid) || !Directory.Exists(Paths.Projects) ? null
+            : Directory.EnumerateDirectories(Paths.Projects).Select(d => Path.Combine(d, sid + ".jsonl")).FirstOrDefault(File.Exists);
+
+    public static JsonObject? Find(Cfg cfg, string? sid)
+    {
+        var p = Transcript(sid);
+        if (p == null) return null;
+        var i = (JsonObject)Info(p).DeepClone();
+        i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Roots());
+        i["project"] = cfg.ProjectOf(i.Str("cwd"), Store.Doc.O("session_projects").Str(sid!))?.Name;
+        Named(cfg, i, false);
+        i.Remove("first");
+        return i;
+    }
+
+    public static void SetProject(string sid, string? name)
+    {
+        if (string.IsNullOrEmpty(name) || Store.Doc.O("session_projects").Str(sid) == name) return;
+        Store.Update(d => ((JsonObject)d["session_projects"]!)[sid] = name);
+    }
+
+    static long Tokens(JsonObject u) =>
+        u.Long("input_tokens") + u.Long("cache_read_input_tokens") + u.Long("cache_creation_input_tokens");
+
+    /// <summary>Context tokens of the session's last main-thread answer, from the transcript's end; 0 if none.</summary>
+    public static long ContextUsed(string? sid)
+    {
+        var p = Transcript(sid);
+        if (p == null) return 0;
+        string tail;
+        using (var f = File.OpenRead(p))
+        {
+            f.Seek(Math.Max(0, f.Length - 512 * 1024), SeekOrigin.Begin);
+            tail = new StreamReader(f, Encoding.UTF8).ReadToEnd();
+        }
+        long n = 0;
+        foreach (var o in Lines(tail))
+            if (o.Str("type") == "assistant" && !o.Bool("isSidechain") && o.O("message")["usage"] is JsonObject u && Tokens(u) is var t && t > 0) n = t;
+        return n;
+    }
+
+    public static long UsageTokens(JsonObject u) => Tokens(u);
+
+    public static string ShortInput(JsonNode? input)
+    {
+        if (input is not JsonObject o) return Cut(input?.ToJsonString() ?? "", 300);
+        foreach (var k in new[] { "command", "file_path", "path", "pattern", "url", "query", "description", "prompt" })
+        {
+            var text = o[k] switch
+            {
+                JsonValue v when v.TryGetValue(out string? s) => s ?? "",
+                JsonValue v => v.ToJsonString() is "false" or "0" ? "" : v.ToJsonString(),
+                JsonObject { Count: > 0 } or JsonArray { Count: > 0 } => J.Dump(o[k]),
+                _ => "",
+            };
+            if (text.Length > 0) return Cut(text, 400);
+        }
+        return Cut(J.Dump(o), 300);
+    }
+
+    /// <summary>The visible conversation: [{kind: user|assistant|tool|result, ...}], the last `limit` items.</summary>
+    public static JsonArray History(string sid, int limit = 300)
+    {
+        var p = Transcript(sid);
+        var items = new List<JsonObject>();
+        if (p == null) return [];
+        foreach (var line in File.ReadLines(p, Encoding.UTF8))
+        {
+            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
+            var type = o.Str("type");
+            var content = o.O("message")["content"];
+            if (type == "user")
+            {
+                if (content is JsonValue cv)
+                {
+                    if (!cv.Text().StartsWith('<')) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
+                    continue;
+                }
+                foreach (var b in (content as JsonArray ?? []).OfType<JsonObject>())
+                {
+                    if (b.Str("type") == "text" && !b.Str("text").StartsWith('<')) items.Add(new JsonObject { ["kind"] = "user", ["text"] = b.Str("text") });
+                    else if (b.Str("type") == "tool_result")
+                        items.Add(new JsonObject
+                        {
+                            ["kind"] = "result", ["id"] = b.Str("tool_use_id"), ["error"] = b.Bool("is_error"),
+                            ["text"] = Cut(b["content"] is JsonValue s ? s.Text() : TextOf(b["content"]), 1500),
+                        });
+                }
+            }
+            else if (type == "assistant")
+            {
+                foreach (var b in (content as JsonArray ?? []).OfType<JsonObject>())
+                {
+                    if (b.Str("type") == "text" && b.Str("text").Length > 0) items.Add(new JsonObject { ["kind"] = "assistant", ["text"] = b.Str("text") });
+                    else if (b.Str("type") == "tool_use")
+                        items.Add(new JsonObject
+                        {
+                            ["kind"] = "tool", ["id"] = b.Str("id"), ["name"] = b.Str("name"), ["summary"] = ShortInput(b["input"]),
+                            ["input"] = Audit.Scrub(b["input"]),
+                        });
+                }
+            }
+        }
+        return new JsonArray(items.TakeLast(limit).ToArray<JsonNode?>());
+    }
+
+    // ---- lock: one session is driven from one place ----------------------------------------------------------------
+    sealed record Hold(FileStream? File, string What);
+    static readonly Dictionary<string, Hold> Held = new();
+    static readonly object AgentsGate = new();
+    static double agentsAt;
+    static Dictionary<string, JsonObject> agents = new();
+
+    public static bool IsHeld(string sid) { lock (Held) return Held.ContainsKey(sid); }
+
+    /// <summary>Why sid is busy outside this console ("" when free): a process with the id on its command line, or
+    /// `claude agents` lists it as running.</summary>
+    public static string LiveElsewhere(Cfg cfg, string sid, ICollection<int>? own = null)
+    {
+        foreach (var (pid, cmd) in Proc.All())
+            if (own?.Contains(pid) != true && cmd.Contains(sid) && cmd.Contains("claude"))
+                return $"open in another process (pid {pid}): {Cut(cmd, 120)}";
+        if (!Running(cfg).TryGetValue(sid, out var a)) return "";
+        return "running on the PC (claude agents" + (a.Str("state") == "blocked" ? ", waiting for your answer there)" : ")");
+    }
+
+    /// <summary>{sid: entry} of what `claude agents --json` lists as running (asked at most every 5 seconds).</summary>
+    public static Dictionary<string, JsonObject> Running(Cfg cfg)
+    {
+        lock (AgentsGate)
+        {
+            if (Now - agentsAt <= 5) return agents;
+            var ids = new Dictionary<string, JsonObject>();
+            if (J.Parse(Proc.Run([cfg.Claude, "agents", "--json"], 10000)) is JsonArray list)
+                foreach (var s in list.OfType<JsonObject>())
+                    if (s.Str("sessionId").Length > 0 && s.Str("state") is not ("stopped" or "exited" or "done")) ids[s.Str("sessionId")] = s;
+            (agents, agentsAt) = (ids, Now);
+            return agents;
+        }
+    }
+
+    /// <summary>The pid of the background `claude agents` session holding sid (one the console may stop), else 0.</summary>
+    public static int Stoppable(Cfg cfg, string sid) =>
+        Running(cfg).TryGetValue(sid, out var a) && a.Str("kind") == "background" && a["pid"] is JsonValue v && v.TryGetValue(out int pid) ? pid : 0;
+
+    /// <summary>Stop the background agent holding sid so the console can resume it: "" or why not.</summary>
+    public static string StopAgent(Cfg cfg, string sid)
+    {
+        lock (AgentsGate) agentsAt = 0;
+        var pid = Stoppable(cfg, sid);
+        if (pid == 0) return "not a background agent on the PC";
+        var cmd = Net.ReadOr($"/proc/{pid}/cmdline") ?? "";
+        if (!cmd.Contains("claude")) return "that process is not claude";
+        if (Libc.Kill(pid, Libc.SIGTERM) != 0) return "cannot stop it";
+        for (var i = 0; i < 50 && Directory.Exists($"/proc/{pid}"); i++) Thread.Sleep(100);
+        if (Directory.Exists($"/proc/{pid}")) return "it did not stop in 5 seconds";
+        lock (AgentsGate) agentsAt = 0;
+        return "";
+    }
+
+    /// <summary>Take the session's lock for "chat" or "terminal": "" or why not. The lock file (locks/SID.lock, kept)
+    /// keeps another console process off it too.</summary>
+    public static string Acquire(Cfg cfg, string sid, string what, ICollection<int>? own = null)
+    {
+        lock (Held)
+        {
+            if (Held.TryGetValue(sid, out var h)) return $"already open in the console ({h.What})";
+            var busy = LiveElsewhere(cfg, sid, own);
+            if (busy.Length > 0) return busy;
+            var dir = Paths.Dir(Paths.Locks);
+            try
+            {
+                var f = new FileStream(Path.Combine(dir, sid + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);  // flock
+                Held[sid] = new Hold(f, what);
+                return "";
+            }
+            catch (IOException) { return "locked by another console process"; }
+        }
+    }
+
+    /// <summary>A new session got its id while this console drives it: mark it held (its process is ours).</summary>
+    public static void Adopt(string sid, string what)
+    {
+        lock (Held) Held.TryAdd(sid, new Hold(null, what));
+    }
+
+    public static void Release(string sid)
+    {
+        lock (Held)
+        {
+            if (Held.Remove(sid, out var h)) h.File?.Dispose();
+        }
+    }
+}

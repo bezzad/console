@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#141716">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="{{NAME}}">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="application-name" content="{{NAME}}">
+<meta name="build" content="{{V}}">
+<title>{{NAME}}</title>
+<link rel="manifest" href="{{MANIFEST}}">
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="{{TOUCH_ICON}}">
+<script src="static/i18n.js?v={{V}}"></script>
+<link rel="stylesheet" href="static/vendor/xterm.css">
+<link rel="stylesheet" href="static/app.css?v={{V}}">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <a class="brand" href="#chat"><img src="static/icon.svg" alt=""><span data-t="appName"></span><small class="build" dir="ltr" title="{{BUILD}}">v{{VERSION}}</small></a>
+    <span id="top-setup" class="top-setup" dir="ltr"></span>
+    <div class="anchor" id="usage-anchor">
+      <button id="btn-usage" class="usage-btn" type="button" aria-haspopup="true" aria-expanded="false" data-t-title="usage"></button>
+      <div id="usage-pop" class="popover" hidden></div>
+    </div>
+    <button id="btn-lang" class="icon-btn" type="button" data-icon="globe" data-t-title="language"></button>
+    <button id="btn-theme" class="icon-btn" type="button" data-t-title="theme"></button>
+    <button id="btn-settings" class="icon-btn" type="button" data-icon="cog" data-t-title="settings"></button>
+  </header>
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <main>
+    <section id="view-chat" class="view">
+      <div class="chat-bar">
+        <span id="ctx" class="ctx" role="img"></span>
+        <div class="chat-what">
+          <div id="chat-title" class="chat-title" dir="auto"></div>
+        </div>
+        <span id="chat-state" class="chat-state" role="status"></span>
+        <button id="health" class="status-pill" type="button"></button>
+        <button id="btn-end" class="icon-btn" type="button" data-icon="power" data-t-title="endSession" hidden></button>
+        <button id="btn-archive" class="icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
+        <button id="btn-home" class="icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
+      </div>
+      <div id="home" class="home scroll">
+        <div>
+          <h1 data-t="newSession"></h1>
+          <div id="home-field"></div>
+          <p class="note" data-t="homeHint"></p>
+          <div id="home-active" class="list"></div>
+        </div>
+      </div>
+      <div id="messages" class="messages scroll" hidden></div>
+      <div id="attach" class="attach" hidden></div>
+      <form id="composer" class="composer">
+        <input type="file" id="file" multiple hidden>
+        <button type="button" id="btn-attach" class="round" data-icon="clip" data-t-title="attach"></button>
+        <textarea id="input" dir="auto" rows="1" enterkeyhint="send"></textarea>
+        <button type="button" id="btn-stop" class="round stop" data-icon="stop" data-t-title="stop" hidden></button>
+        <button type="submit" id="btn-send" class="round send" data-icon="send" data-t-title="send"></button>
+      </form>
+    </section>
+
+    <section id="view-term" class="view" hidden>
+      <div class="term-bar">
+        <span class="term-title" data-icon="terminal"><span data-t="shell"></span></span>
+        <span id="term-note" class="term-note"></span>
+        <button id="term-reconnect" class="icon-btn" type="button" data-icon="refresh" data-t-title="reconnect"></button>
+      </div>
+      <div id="term" class="term" dir="ltr"></div>
+      <div class="keys" dir="ltr">
+        <div class="kgrid"><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="shift" class="sticky">Shift</button><button data-k="ctrl" class="sticky">Ctrl</button>
+          <button data-k="up" class="arrow">↑</button>
+          <button data-k="enter">Enter</button><button data-k="cc">^C</button><button data-k="paste" data-icon="paste" data-t-title="paste"></button><button data-k="photo" data-icon="image" data-t-title="photo"></button>
+          <button data-k="left" class="arrow">←</button><button data-k="down" class="arrow">↓</button><button data-k="right" class="arrow">→</button></div>
+        <input type="file" id="term-file" multiple hidden>
+      </div>
+    </section>
+
+    <section id="view-sessions" class="view" hidden>
+      <div class="list-head">
+        <input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions">
+        <button id="btn-new" class="icon-btn square brand" type="button" data-icon="plus" data-t-title="newSession" aria-pressed="false"></button>
+        <button id="btn-archived" class="icon-btn square" type="button" data-icon="archive" data-t-title="archivedSessions" aria-pressed="false"></button>
+      </div>
+      <div id="new-box" class="new-box" hidden></div>
+      <div id="sessions" class="sessions scroll"></div>
+    </section>
+
+    <section id="view-settings" class="view scroll" hidden>
+      <div class="page">
+        <h1 data-t="settings"></h1>
+        <div id="settings" class="cols"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button type="button" data-view="chat" data-icon="tab-chat" data-t-title="chat"><span data-t="chat"></span></button>
+    <button type="button" data-view="term" data-icon="tab-term" data-t-title="terminal"><span data-t="terminal"></span></button>
+    <button type="button" data-view="sessions" data-icon="tab-sessions" data-t-title="sessions"><span data-t="sessions"></span></button>
+  </nav>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="static/vendor/xterm.js"></script>
+<script src="static/vendor/addon-fit.js"></script>
+<script src="static/ui.js?v={{V}}"></script>
+<script src="static/markdown.js?v={{V}}"></script>
+<script src="static/net.js?v={{V}}"></script>
+<script src="static/chat.js?v={{V}}"></script>
+<script src="static/sessions.js?v={{V}}"></script>
+<script src="static/term.js?v={{V}}"></script>
+<script src="static/settings.js?v={{V}}"></script>
+<script src="static/app.js?v={{V}}"></script>
+</body>
+</html>

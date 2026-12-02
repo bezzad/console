@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Dalan.WebConsole;
+
+/// <summary>The Claude accounts: "pc" (this PC's own sign-in) and token accounts (`claude setup-token`). A token lives
+/// in the sealed store, and while a Claude runs, in its environment and its own 0600 --settings file (deleted when it
+/// ends). The token key is always set, "" for pc, so a token in ~/.claude/settings.json (another tool's pick) never
+/// reaches the console's processes: --settings beats the user settings key by key.</summary>
+static partial class Accounts
+{
+    public const string PC = "pc";
+
+    [GeneratedRegex(@"^[\w.\-]{1,40}$")]
+    private static partial Regex NameRe();
+
+    [GeneratedRegex(@"^sk-ant-[A-Za-z0-9_\-]{20,}$")]
+    private static partial Regex TokenRe();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    public static bool ValidName(string? n) => n != null && NameRe().IsMatch(n);
+
+    /// <summary>[{name, label, added, note}] (never the token); pc first.</summary>
+    public static JsonArray List()
+    {
+        var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own sign-in" });
+        foreach (var (name, v) in Store.Doc.O("accounts").OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note") });
+        return res;
+    }
+
+    public static IEnumerable<string> Names() => List().Select(a => a.Str("name"));
+
+    public static bool Exists(string? name) => name == PC || (name != null && Store.Doc.O("accounts").ContainsKey(name));
+
+    public static void Add(string name, string token, string note = "", string label = "")
+    {
+        if (!ValidName(name) || name == PC) throw new ArgumentException("name: letters, digits, _ . - (1-40), not 'pc'");
+        token = Spaces().Replace(token ?? "", "");  // a pasted token often wraps
+        if (!TokenRe().IsMatch(token)) throw new ArgumentException("token: paste the sk-ant-… line `claude setup-token` prints");
+        Store.Update(d => ((JsonObject)d["accounts"]!)[name] = new JsonObject
+        {
+            ["token"] = token, ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note, 200),
+            ["label"] = Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80),
+        });
+    }
+
+    static string Cut(string? s, int n) => (s ?? "").Length > n ? s![..n] : s ?? "";
+
+    public static bool Remove(string name)
+    {
+        if (!ValidName(name) || name == PC || !Exists(name)) return false;
+        Store.Update(d => ((JsonObject)d["accounts"]!).Remove(name));
+        return true;
+    }
+
+    public static string Token(string? name) =>
+        name == null || name == PC ? "" : Store.Doc.O("accounts").O(name).Str("token");
+
+    /// <summary>The account of new sessions: the saved one when it still exists, else pc.</summary>
+    public static string Default(Cfg cfg) => cfg.Raw.Str("default_account", PC) is var n && Exists(n) ? n : PC;
+
+    // ---- what a spawned Claude gets -----------------------------------------------------------------------------
+    public const string Local = "ollama:";  // a model id starting with this runs on the local Ollama (no account)
+    public static readonly string[] ClaudeModels = ["default", "claude-fable-5-2", "opus", "sonnet", "haiku"];
+    public static readonly string[] ClaudeEfforts = ["low", "medium", "high", "xhigh", "max"];
+    public static readonly string[] CodexEfforts = ["minimal", "low", "medium", "high", "xhigh"];
+
+    static Dictionary<string, string> LocalEnv(Cfg cfg, string model)
+    {
+        var name = model[Local.Length..];
+        return new()
+        {
+            ["ANTHROPIC_BASE_URL"] = cfg.Ollama, ["ANTHROPIC_AUTH_TOKEN"] = "ollama", ["ANTHROPIC_API_KEY"] = "",
+            ["ANTHROPIC_MODEL"] = name, ["ANTHROPIC_DEFAULT_OPUS_MODEL"] = name, ["ANTHROPIC_DEFAULT_SONNET_MODEL"] = name,
+            ["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = name, ["CLAUDE_CODE_SUBAGENT_MODEL"] = name, ["NO_PROXY"] = "127.0.0.1,localhost",
+            ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1", ["CLAUDE_CODE_OAUTH_TOKEN"] = "",
+        };
+    }
+
+    /// <summary>The environment of a spawned Claude: this process's, with the account's token always set ("" for pc),
+    /// or the local model's Ollama settings (token "" too).</summary>
+    public static void ChildEnv(IDictionary<string, string?> env, string account, Cfg cfg, string model = "default")
+    {
+        env.Remove("ANTHROPIC_API_KEY");
+        env.Remove("CLAUDECODE");
+        if (model.StartsWith(Local))
+        {
+            foreach (var (k, v) in LocalEnv(cfg, model)) env[k] = v;
+            env.Remove("ANTHROPIC_API_KEY");
+        }
+        else env["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account);
+        if (!env.ContainsKey("LANG")) env["LANG"] = "C.UTF-8";
+    }
+
+    /// <summary>The environment of a Codex or shell process: no Claude token at all.</summary>
+    public static void NoClaudeEnv(IDictionary<string, string?> env)
+    {
+        foreach (var k in new[] { "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE" }) env.Remove(k);
+        if (!env.ContainsKey("LANG")) env["LANG"] = "C.UTF-8";
+    }
+
+    /// <summary>The --settings file of one spawned Claude (0600 in runtime/, deleted when it ends): the token key
+    /// (always), deny rules and the project's other folders. A local model gets the Ollama env instead.</summary>
+    public static string RunSettings(Cfg cfg, string cwd, string account, string model, string? project)
+    {
+        var others = cfg.ProjectRoots(cwd, project).Where(r => !Policy.Inside(cwd, [r])).Append(Policy.Real(Paths.Dir(Paths.Uploads)));
+        var env = model.StartsWith(Local) ? LocalEnv(cfg, model) : new() { ["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account) };
+        var o = new JsonObject
+        {
+            ["permissions"] = new JsonObject
+            {
+                ["deny"] = J.Arr(cfg.DenyRules()), ["additionalDirectories"] = J.Arr(others), ["defaultMode"] = "default",
+            },
+            ["env"] = new JsonObject(env.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+        };
+        return SettingsFile(o);
+    }
+
+    /// <summary>A 0600 settings file in runtime/ with a random name; the caller deletes it when its process ends.</summary>
+    public static string SettingsFile(JsonObject o)
+    {
+        var path = Path.Combine(Paths.Dir(Paths.Runtime), $"settings-{Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6))}.json");
+        Paths.WriteAtomic(path, System.Text.Encoding.UTF8.GetBytes(J.Dump(o)));
+        return path;
+    }
+
+    public static void Delete(string? path)
+    {
+        try { if (path != null) File.Delete(path); }
+        catch (IOException) { }
+    }
+
+    static readonly string[] DefaultCodex = ["default"];
+
+    /// <summary>What the page's pickers offer: each engine's models (Claude's with the local ones) and efforts.</summary>
+    public static JsonObject Models(Cfg cfg)
+    {
+        var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(LocalModels(cfg));
+        var codex = DefaultCodex.Concat(cfg.Raw.Strings("codex_models")).Distinct();
+        return new JsonObject
+        {
+            ["claude"] = J.Arr(claude), ["codex"] = J.Arr(codex),
+            ["efforts"] = new JsonObject { ["claude"] = J.Arr(ClaudeEfforts), ["codex"] = J.Arr(CodexEfforts) },
+            ["codex_installed"] = Proc.Which(cfg.Codex) != null,
+        };
+    }
+
+    static List<string> LocalModels(Cfg cfg)
+    {
+        try
+        {
+            using var c = Net.Direct(TimeSpan.FromSeconds(2));
+            var o = J.Obj(c.GetStringAsync(cfg.Ollama + "/api/tags").GetAwaiter().GetResult());
+            return o.A("models").Select(m => m.Str("name")).Where(n => n.Length > 0).Select(n => Local + n).ToList();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException) { return []; }
+    }
+}
+
+/// <summary>Processes: PATH lookup, a short command's output, and (Linux) the command lines of every process.</summary>
+static class Proc
+{
+    public static string? Which(string cmd)
+    {
+        if (cmd.Contains('/')) return File.Exists(cmd) ? cmd : null;
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            var p = Path.Combine(dir, cmd);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    /// <summary>The stdout of argv (stderr when stdout is empty), or null when it cannot run or takes too long.</summary>
+    public static string? Run(IEnumerable<string> argv, int timeoutMs = 20000, Action<IDictionary<string, string?>>? env = null, string? cwd = null)
+    {
+        var a = argv.ToList();
+        var psi = new ProcessStartInfo(a[0]) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false };
+        foreach (var x in a.Skip(1)) psi.ArgumentList.Add(x);
+        if (cwd != null) psi.WorkingDirectory = cwd;
+        env?.Invoke(psi.Environment);
+        try
+        {
+            using var p = Process.Start(psi)!;
+            p.StandardInput.Close();
+            var err = p.StandardError.ReadToEndAsync();
+            var outp = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch (InvalidOperationException) { } return null; }
+            var o = outp.GetAwaiter().GetResult();
+            return o.Length > 0 ? o : err.GetAwaiter().GetResult();
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    /// <summary>(pid, command line) of every process but this one (Linux /proc; empty elsewhere for now).</summary>
+    public static IEnumerable<(int Pid, string Cmd)> All()
+    {
+        if (!Directory.Exists("/proc/self")) yield break;
+        var me = Environment.ProcessId;
+        foreach (var d in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(d), out var pid) || pid == me) continue;
+            string cmd;
+            try { cmd = File.ReadAllText(Path.Combine(d, "cmdline")).Replace('\0', ' '); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            if (cmd.Length > 0) yield return (pid, cmd);
+        }
+    }
+}
+
+/// <summary>HTTP clients. Direct: no proxy (Dalan and Ollama are local or inside the country). Claude: the user's
+/// proxy settings (env, then Claude Code's settings.json env), as the CLI itself would use.</summary>
+static class Net
+{
+    public static HttpClient Direct(TimeSpan timeout) =>
+        new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = timeout };
+
+    public static HttpClient Claude(TimeSpan timeout)
+    {
+        var settings = J.Obj(ReadOr(Path.Combine(Paths.Claude, "settings.json"))).O("env");
+        var proxy = settings.Str("HTTPS_PROXY") is { Length: > 0 } s ? s : Environment.GetEnvironmentVariable("HTTPS_PROXY");
+        var h = new SocketsHttpHandler();
+        if (!string.IsNullOrEmpty(proxy)) h.Proxy = new System.Net.WebProxy(proxy);
+        return new HttpClient(h) { Timeout = timeout };
+    }
+
+    public static string? ReadOr(string path)
+    {
+        try { return File.ReadAllText(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Claude's API address (ANTHROPIC_BASE_URL from env or settings.json).</summary>
+    public static string ApiBase() =>
+        (J.Obj(ReadOr(Path.Combine(Paths.Claude, "settings.json"))).O("env").Str("ANTHROPIC_BASE_URL") is { Length: > 0 } b ? b
+            : Environment.GetEnvironmentVariable("ANTHROPIC_BASE_URL") is { Length: > 0 } e ? e : "https://api.anthropic.com").TrimEnd('/');
+}
