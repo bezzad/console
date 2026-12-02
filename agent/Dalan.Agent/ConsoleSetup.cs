@@ -28,7 +28,9 @@ public static class ConsoleSetup
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
-            throw new AgentStopException($"Cannot reach Dalan ({exception.Message}).");
+            // The inner error names the real cause (refused, reset, timeout); the outer one is generic.
+            var why = exception is HttpRequestException { HttpRequestError: var error } ? $"{error}: {exception.InnerException?.Message ?? exception.Message}" : exception.Message;
+            throw new AgentStopException($"Cannot reach Dalan ({why}).");
         }
     }
 
