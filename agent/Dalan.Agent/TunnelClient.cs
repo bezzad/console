@@ -30,6 +30,9 @@ public sealed class TunnelClient(
 
     private bool _opened;
 
+    /// <summary>SITE-43: the version sent when a session opens.</summary>
+    public string Version { get; set; } = AgentVersion.Current;
+
     /// <summary>SITE-26: "dalan http --login": the server requires Dalan's login on these sites.</summary>
     public bool Login { get; init; }
 
@@ -169,7 +172,7 @@ public sealed class TunnelClient(
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/tunnel/sessions")
         {
-            Content = JsonContent.Create(new OpenSession([.. sites.Select(s => s.Name)], demo, Login ? true : null), AgentJson.Default.OpenSession),
+            Content = JsonContent.Create(new OpenSession([.. sites.Select(s => s.Name)], demo, Login ? true : null, Version), AgentJson.Default.OpenSession),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var response = await server.SendAsync(request, cancellationToken);
@@ -214,6 +217,8 @@ public sealed class TunnelClient(
         }
 
         if (Login) output.WriteLine("Visitors log in with Dalan first; your app gets X-Dalan-User and X-Dalan-Name.");
+        if (session.Update is { } update)
+            output.WriteLine($"A new version of the agent is out: {update.Version}. Install it with the same command you installed this one.");
         output.WriteLine(_demoId is null ? "Press Ctrl+C to stop." : "Press Ctrl+C to stop and end the demo.");
 
         // AGT-16: the first time only, never again after a reconnect.

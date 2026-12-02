@@ -5,16 +5,27 @@ namespace Dalan.Agent;
 // The tunnel protocol of the server (openspec change l2-site-tunnel, design.md). The agent shares no code with the server;
 // the end-to-end tests in tests/Dalan.Sites.Tests run this agent against the real server, so both sides stay the same.
 
-/// <summary><see cref="Login"/> true (SITE-26, "--login") asks the server to require Dalan's login on these sites; null leaves it.</summary>
-public sealed record OpenSession(string[] Sites, string? Demo = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Login = null);
+/// <summary>
+/// <see cref="Login"/> true (SITE-26, "--login") asks the server to require Dalan's login on these sites; null leaves it.
+/// <see cref="Version"/>: this agent's version (SITE-43).
+/// </summary>
+public sealed record OpenSession(
+    string[] Sites, string? Demo = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Login = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null);
 
 public sealed record SiteAddress(string Name, string Url);
 
 public sealed record DemoAddress(string Id, string Url, DateTimeOffset ExpiresAt);
 
-/// <summary>SITE-22: with <see cref="StreamChunkKb"/> 0 (an older server) the agent sends every answer whole.</summary>
+/// <summary>
+/// SITE-22: with <see cref="StreamChunkKb"/> 0 (an older server) the agent sends every answer whole.
+/// SITE-43: <see cref="Update"/>, a newer agent is out.
+/// </summary>
 public sealed record SessionOpened(
-    string Session, SiteAddress[] Sites, int MaxBodyMb, DemoAddress? Demo = null, int StreamChunkKb = 0, int StreamWindow = 0);
+    string Session, SiteAddress[] Sites, int MaxBodyMb, DemoAddress? Demo = null, int StreamChunkKb = 0, int StreamWindow = 0,
+    AgentUpdate? Update = null);
+
+public sealed record AgentUpdate(string Version, string? MinVersion);
 
 /// <summary>A visitor request; or, over WebSocket, "ack" or "cancel" for a streamed answer (AGT-12), with only the id.</summary>
 public sealed record TunnelRequest(
