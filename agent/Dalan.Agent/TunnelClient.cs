@@ -77,6 +77,22 @@ public sealed class TunnelClient(
     public IReadOnlyDictionary<string, KeyValuePair<string, string>[]> AddedHeaders { get; init; } =
         new Dictionary<string, KeyValuePair<string, string>[]>();
 
+    /// <summary>
+    /// AGT-24: site name: a handler inside the agent that serves it (the console), with no local port.
+    /// Its answer goes through the same forwarder, so parts, streaming and the request line work as for a forwarded site.
+    /// </summary>
+    public IReadOnlyDictionary<string, HttpMessageHandler> InProcess
+    {
+        get;
+        init
+        {
+            field = value;
+            _inside = value.ToDictionary(site => site.Key.ToLowerInvariant(), site => new LocalForwarder(site.Value));
+        }
+    } = new Dictionary<string, HttpMessageHandler>();
+
+    private Dictionary<string, LocalForwarder> _inside = [];
+
     /// <summary>AGT-11: the id of the demo this client keeps, once the server gave it.</summary>
     private string? _demoId;
 
@@ -418,6 +434,8 @@ public sealed class TunnelClient(
             if (Interlocked.Exchange(ref logged, 1) == 0) WriteRequestLine(request.Method, request.Path, message.Status);
             return send(message, isPart, token);
         };
+        if (_inside.TryGetValue(request.Site, out var inside))
+            return inside.ForwardAsync(request, 0, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken);
         return ports.TryGetValue(request.Site, out var port)
             ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken,
                 AddedHeaders.GetValueOrDefault(request.Site))
