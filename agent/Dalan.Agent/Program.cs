@@ -184,9 +184,10 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
         };
         client.OnUpdate = update => auto.OnUpdateAsync(update, stop.Token);
         var self = Path.GetFileName(Path.GetDirectoryName(Environment.ProcessPath!))!;
-        client.OnOnline = () =>
+        client.OnOnline = session =>
         {
             Launcher.MarkHealthy(Environment.ProcessPath!);
+            UpdateReports.SetChannel(folder, session.Channel);
             // AGT-28: this version's success, and the launcher's notes.
             _ = Task.Run(() => UpdateReports.SendAsync(http, key, folder, self, stop.Token), stop.Token);
         };

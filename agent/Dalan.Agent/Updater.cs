@@ -101,7 +101,7 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
         {
             if (await updater.DownloadAsync(current, cancellationToken) is not { } version)
             {
-                if (updater.Failed && Report is { } report) await report(UpdateReports.Json("failure", current, update.Version));
+                if (updater.Failed && Report is { } report) await report(UpdateReports.Json("failure", current, update.Version, UpdateReports.ChannelOf(folder)));
                 return;
             }
             var idle = TimeSpan.FromSeconds(update.IdleSeconds);

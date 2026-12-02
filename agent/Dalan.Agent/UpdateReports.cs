@@ -11,15 +11,24 @@ namespace Dalan.Agent;
 /// </summary>
 public static class UpdateReports
 {
-    /// <summary>Until beta and stable channels (ADM-32), every agent is on stable.</summary>
-    public const string Channel = "stable";
+    /// <summary>ADM-32: the channel the server named when the last session opened; "stable" before any.</summary>
+    public static string ChannelOf(string folder) =>
+        File.Exists(ChannelFile(folder)) && File.ReadAllText(ChannelFile(folder)).Trim() is "beta" ? "beta" : "stable";
+
+    public static void SetChannel(string folder, string channel)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(ChannelFile(folder), (channel == "beta" ? "beta" : "stable") + "\n");
+    }
+
+    private static string ChannelFile(string folder) => Path.Combine(folder, "channel");
 
     public static string Os => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
 
     public static string Arch => RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";
 
-    public static UpdateReportJson Json(string result, string from, string to) =>
-        new(AgentVersion.Of(to), AgentVersion.Of(from), Os, Arch, Channel, result);
+    public static UpdateReportJson Json(string result, string from, string to, string channel = "stable") =>
+        new(AgentVersion.Of(to), AgentVersion.Of(from), Os, Arch, channel, result);
 
     private static string ReportFile(string folder) => Path.Combine(folder, "report");
 
@@ -36,7 +45,7 @@ public static class UpdateReports
 
     public static IReadOnlyList<UpdateReportJson> Read(string folder) => File.Exists(ReportFile(folder))
         ? [.. File.ReadAllLines(ReportFile(folder)).Select(line => line.Split(' '))
-            .Where(parts => parts.Length == 3).Select(parts => Json(parts[0], parts[1], parts[2]))]
+            .Where(parts => parts.Length == 3).Select(parts => Json(parts[0], parts[1], parts[2], ChannelOf(folder)))]
         : [];
 
     /// <summary>AGT-30: the launcher switched from <paramref name="from"/> to <paramref name="to"/>; the new version reports success.</summary>

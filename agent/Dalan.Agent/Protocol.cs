@@ -19,11 +19,11 @@ public sealed record DemoAddress(string Id, string Url, DateTimeOffset ExpiresAt
 
 /// <summary>
 /// SITE-22: with <see cref="StreamChunkKb"/> 0 (an older server) the agent sends every answer whole.
-/// SITE-43: <see cref="Update"/>, a newer agent is out.
+/// SITE-43: <see cref="Update"/>, a newer agent is out. ADM-32: <see cref="Channel"/>, "beta" or "stable".
 /// </summary>
 public sealed record SessionOpened(
     string Session, SiteAddress[] Sites, int MaxBodyMb, DemoAddress? Demo = null, int StreamChunkKb = 0, int StreamWindow = 0,
-    AgentUpdate? Update = null);
+    AgentUpdate? Update = null, string Channel = "stable");
 
 /// <summary>SITE-43, SITE-44: a newer agent is out, and how the update goes (AGT-26, AGT-30).</summary>
 public sealed record AgentUpdate(string Version, string? MinVersion, int IdleSeconds = 120, int HealthSeconds = 60);

@@ -37,7 +37,7 @@ public sealed class TunnelClient(
     public Func<AgentUpdate, Task>? OnUpdate { get; set; }
 
     /// <summary>AGT-30: called each time a session opens.</summary>
-    public Action? OnOnline { get; set; }
+    public Action<SessionOpened>? OnOnline { get; set; }
 
     private long _lastRequest = DateTimeOffset.UtcNow.UtcTicks;
 
@@ -145,7 +145,7 @@ public sealed class TunnelClient(
                 }
 
                 if (first) PrintSites(session, sites, demoPort);
-                OnOnline?.Invoke();
+                OnOnline?.Invoke(session);
                 if (session.Update is { } update && OnUpdate is { } onUpdate) _ = Task.Run(() => onUpdate(update), cancellationToken);
                 else if (lost) output.WriteLine("Online again."); // AGT-21: the log says when the sites are back.
                 first = false;
