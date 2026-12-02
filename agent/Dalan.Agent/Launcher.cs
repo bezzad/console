@@ -23,22 +23,58 @@ public sealed partial class Launcher(string folder, string self, string version,
     public static string DefaultFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "dalan", "versions");
 
+    /// <summary>AGT-26: set for "dalan run" started by the launcher.</summary>
+    public const string LaunchedVariable = "DALAN_LAUNCHED";
+
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     private string CurrentFile => Path.Combine(folder, "current");
 
+    /// <summary>AGT-26: "dalan run" ends with this code when an update waits in <c>pending</c>.</summary>
+    public const int UpdateExitCode = 75;
+
+    private string PendingFile => Path.Combine(folder, "pending");
+
     public async Task<int> RunAsync(IReadOnlyList<string> arguments, CancellationToken stop)
     {
         AddSelf();
         var wait = FirstWait;
+        Trial? trial = null;
         while (!stop.IsCancellationRequested)
         {
             var file = Current();
             var started = Time.GetUtcNow();
-            var code = await runAgent(file, ["run", .. arguments], stop);
+            using var run = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            var running = runAgent(file, ["run", .. arguments], run.Token);
+            if (trial is { } switched)
+            {
+                trial = null;
+                if (!await HealthyAsync(file, running, switched.Health, stop))
+                {
+                    await run.CancelAsync();
+                    await running;
+                    if (stop.IsCancellationRequested) return 0;
+                    WriteCurrent(switched.Before);
+                    output.WriteLine($"Version {switched.Version} did not open its tunnel in {switched.Health.TotalSeconds:0} s. Going back to {switched.Before}.");
+                    continue;
+                }
+            }
+
+            var code = await running;
             if (stop.IsCancellationRequested || code == 0) return 0;
+
+            // AGT-30: the switch to a checked update; the new version gets its time to open the tunnel.
+            if (code == UpdateExitCode && TakePending() is { } pending)
+            {
+                var before = CurrentName();
+                trial = new Trial(pending.Version, before, pending.Health);
+                File.Delete(Healthy(FileOf(Safe(pending.Version))));
+                WriteCurrent(Safe(pending.Version));
+                output.WriteLine($"Switching from {before} to {pending.Version}.");
+                continue;
+            }
 
             if (Time.GetUtcNow() - started >= GoodRun) wait = FirstWait;
             output.WriteLine($"The agent stopped with exit code {code}. Starting it again in {wait.TotalSeconds:0} s.");
@@ -56,6 +92,68 @@ public sealed partial class Launcher(string folder, string self, string version,
 
         return 0;
     }
+
+    private sealed record Trial(string Version, string Before, TimeSpan Health);
+
+    /// <summary>AGT-30: true when the new version marked itself healthy within its time (or before it ended).</summary>
+    private async Task<bool> HealthyAsync(string file, Task<int> running, TimeSpan health, CancellationToken stop)
+    {
+        try
+        {
+            await Task.WhenAny(running, Delay(health, stop));
+        }
+        catch (OperationCanceledException)
+        {
+            return true;
+        }
+
+        return stop.IsCancellationRequested || File.Exists(Healthy(file));
+    }
+
+    /// <summary>AGT-26: a checked version waits for the switch; health is the time it gets to open its tunnel.</summary>
+    public static void WritePending(string folder, string version, TimeSpan health)
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "pending");
+        File.WriteAllText(path + ".tmp", $"{version} {(int)health.TotalSeconds}\n");
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    public static (string Version, TimeSpan Health)? ReadPending(string folder)
+    {
+        var path = Path.Combine(folder, "pending");
+        if (!File.Exists(path)) return null;
+        var parts = File.ReadAllText(path).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && int.TryParse(parts[1], out var seconds) && seconds > 0
+            ? (parts[0], TimeSpan.FromSeconds(seconds))
+            : null;
+    }
+
+    /// <summary>The pending update whose file is there; the pending note is gone after.</summary>
+    private (string Version, TimeSpan Health)? TakePending()
+    {
+        var pending = ReadPending(folder);
+        if (File.Exists(PendingFile)) File.Delete(PendingFile);
+        if (pending is not { } found) return null;
+        if (File.Exists(FileOf(Safe(found.Version)))) return found;
+        output.WriteLine($"The file of version {found.Version} is gone; keeping {CurrentName()}.");
+        return null;
+    }
+
+    /// <summary>AGT-26: "dalan update" makes a checked version current; the launcher runs it from its next start.</summary>
+    public static void MakeCurrent(string folder, string version)
+    {
+        var path = Path.Combine(folder, "current");
+        File.WriteAllText(path + ".tmp", Safe(version) + "\n");
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    /// <summary>AGT-30: "dalan run" of a launched version calls this when its tunnel opens.</summary>
+    public static void MarkHealthy(string file) => File.WriteAllText(Healthy(file), "");
+
+    private static string Healthy(string file) => Path.Combine(Path.GetDirectoryName(file)!, "healthy");
+
+    private string CurrentName() => File.Exists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : Safe(version);
 
     /// <summary>The file of the current version; this launcher's own copy when current is missing or names no file.</summary>
     private string Current()
@@ -94,7 +192,7 @@ public sealed partial class Launcher(string folder, string self, string version,
     private string FileOf(string name) => Path.Combine(folder, name, Path.GetFileName(self));
 
     /// <summary>A version as a folder name: letters, digits, '.', '-', '+' and '_' only.</summary>
-    private static string Safe(string text)
+    public static string Safe(string text)
     {
         var name = new string([.. text.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+' or '_' ? c : '-')]);
         return name.Trim('.').Length == 0 ? "unknown" : name;
@@ -110,6 +208,8 @@ public sealed partial class Launcher(string folder, string self, string version,
         {
             StartInfo = new ProcessStartInfo(file, arguments)
             {
+                // AGT-26: the agent updates itself only under the launcher.
+                Environment = { [LaunchedVariable] = "1" },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,

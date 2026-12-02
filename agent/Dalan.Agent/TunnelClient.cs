@@ -33,6 +33,17 @@ public sealed class TunnelClient(
     /// <summary>SITE-43: the version sent when a session opens.</summary>
     public string Version { get; set; } = AgentVersion.Current;
 
+    /// <summary>AGT-26: called in the background with the server's <c>update</c>, each time a session opens with one.</summary>
+    public Func<AgentUpdate, Task>? OnUpdate { get; set; }
+
+    /// <summary>AGT-30: called each time a session opens.</summary>
+    public Action? OnOnline { get; set; }
+
+    private long _lastRequest = DateTimeOffset.UtcNow.UtcTicks;
+
+    /// <summary>AGT-26: when the last visitor request came (the start, before any).</summary>
+    public DateTimeOffset LastRequestAt => new(Interlocked.Read(ref _lastRequest), TimeSpan.Zero);
+
     /// <summary>SITE-26: "dalan http --login": the server requires Dalan's login on these sites.</summary>
     public bool Login { get; init; }
 
@@ -134,6 +145,8 @@ public sealed class TunnelClient(
                 }
 
                 if (first) PrintSites(session, sites, demoPort);
+                OnOnline?.Invoke();
+                if (session.Update is { } update && OnUpdate is { } onUpdate) _ = Task.Run(() => onUpdate(update), cancellationToken);
                 else if (lost) output.WriteLine("Online again."); // AGT-21: the log says when the sites are back.
                 first = false;
                 lost = false;
@@ -183,21 +196,29 @@ public sealed class TunnelClient(
         // AGT-06: a refused key or name is for the user to fix; trying again does not help.
         if (response.StatusCode is HttpStatusCode.Unauthorized)
             throw new AgentStopException("Dalan did not accept your key. Make a new one in \"My apps\" and run \"dalan login <key>\".");
+        // AGT-26: too old for the server; under the launcher the agent updates at once.
+        if (response.StatusCode is HttpStatusCode.UpgradeRequired)
+        {
+            var required = await ErrorAsync(response, cancellationToken);
+            throw new UpdateRequiredException(required?.Message ?? "Dalan needs a newer agent.", TimeSpan.FromSeconds(required?.HealthSeconds ?? 0));
+        }
         if ((int)response.StatusCode is >= 400 and < 500)
             throw new AgentStopException(await MessageAsync(response, cancellationToken));
         throw new HttpRequestException($"server answered {(int)response.StatusCode}");
     }
 
-    private static async Task<string> MessageAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task<string> MessageAsync(HttpResponseMessage response, CancellationToken cancellationToken) =>
+        (await ErrorAsync(response, cancellationToken))?.Message ?? $"Dalan refused ({(int)response.StatusCode}).";
+
+    private static async Task<ServerError?> ErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         try
         {
-            var error = await response.Content.ReadFromJsonAsync(AgentJson.Default.ServerError, cancellationToken);
-            return error?.Message ?? $"Dalan refused ({(int)response.StatusCode}).";
+            return await response.Content.ReadFromJsonAsync(AgentJson.Default.ServerError, cancellationToken);
         }
         catch (JsonException)
         {
-            return $"Dalan refused ({(int)response.StatusCode}).";
+            return null;
         }
     }
 
@@ -432,6 +453,7 @@ public sealed class TunnelClient(
 
     private Task HandleAsync(TunnelRequest request, Dictionary<string, int> ports, Limits limits, AnswerSink send, CancellationToken cancellationToken)
     {
+        Interlocked.Exchange(ref _lastRequest, DateTimeOffset.UtcNow.UtcTicks);
         // AGT-17: one line per request, with the status of the answer's head (the first message), as the visitor gets it.
         var logged = 0;
         AnswerSink loggedSend = (message, isPart, token) =>

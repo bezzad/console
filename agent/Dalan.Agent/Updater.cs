@@ -1,0 +1,112 @@
+using System.Runtime.InteropServices;
+
+namespace Dalan.Agent;
+
+/// <summary>
+/// AGT-26: downloads a release from the agent's own Dalan server (<c>/downloads</c>, never a foreign host), checks the
+/// signed manifest (DEL-11) and the file's SHA-256, and puts the file in the versions folder (AGT-25). Nothing unchecked stays.
+/// </summary>
+public sealed class Updater(HttpClient server, string folder, string fileName, TextWriter output)
+{
+    public string PublicKey { get; init; } = ReleaseManifest.PublicKey;
+
+    /// <summary>The name of this system's file on the server.</summary>
+    public string FileName { get; init; } = FileFor(
+        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux", RuntimeInformation.OSArchitecture);
+
+    public static string FileFor(string system, Architecture architecture) =>
+        $"dalan-{system}-{(architecture == Architecture.Arm64 ? "arm64" : "x64")}{(system == "windows" ? ".exe" : "")}";
+
+    /// <summary>The version now in the versions folder, checked; null when there is none newer than <paramref name="current"/> or a check failed.</summary>
+    public async Task<string?> DownloadAsync(string current, CancellationToken cancellationToken)
+    {
+        output.WriteLine("Reading the newest release from Dalan ...");
+        var manifest = await server.GetByteArrayAsync("/downloads/manifest.json", cancellationToken);
+        var signature = await server.GetByteArrayAsync("/downloads/manifest.sig", cancellationToken);
+        if (ReleaseManifest.Verify(manifest, signature, PublicKey) is not { } release)
+        {
+            output.WriteLine("The release's signature is wrong: nothing was installed.");
+            return null;
+        }
+
+        if (!AgentVersion.IsOlder(current, release.Version))
+        {
+            output.WriteLine($"This agent ({current}) is the newest version.");
+            return null;
+        }
+
+        if (!release.Files.ContainsKey(FileName))
+        {
+            output.WriteLine($"Release {release.Version} has no {FileName}.");
+            return null;
+        }
+
+        output.WriteLine($"Downloading {FileName} {release.Version} ...");
+        var file = Path.Combine(folder, Launcher.Safe(release.Version), fileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var download = file + ".download";
+        using (var response = await server.GetAsync($"/downloads/{FileName}", HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+        {
+            response.EnsureSuccessStatusCode();
+            await using var stream = File.Create(download);
+            await response.Content.CopyToAsync(stream, cancellationToken);
+        }
+
+        if (!ReleaseManifest.Matches(release, FileName, download))
+        {
+            File.Delete(download);
+            if (!Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(file)!).Any()) Directory.Delete(Path.GetDirectoryName(file)!);
+            output.WriteLine("The downloaded file is not the signed one: it was deleted.");
+            return null;
+        }
+
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(download, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        File.Move(download, file, overwrite: true);
+        output.WriteLine($"Checked the signature and the file of {release.Version}.");
+        return release.Version;
+    }
+}
+
+/// <summary>
+/// AGT-26: under the launcher, an <c>update</c> from the server is downloaded in the background; when no visitor request came for
+/// <c>idle_seconds</c>, it is named in <c>pending</c> and the agent stops (exit code 75) so the launcher switches (AGT-30).
+/// </summary>
+public sealed class AutoUpdate(Updater updater, string folder, string current, Func<DateTimeOffset> lastRequest, Action restart, TextWriter output)
+{
+    private int _busy;
+
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
+    /// <summary>True once the update waits in <c>pending</c>: the agent ends with <see cref="Launcher.UpdateExitCode"/>.</summary>
+    public bool Ready { get; private set; }
+
+    public async Task OnUpdateAsync(AgentUpdate update, CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _busy, 1) == 1) return;
+        try
+        {
+            if (await updater.DownloadAsync(current, cancellationToken) is not { } version) return;
+            var idle = TimeSpan.FromSeconds(update.IdleSeconds);
+            TimeSpan wait;
+            while ((wait = idle - (Time.GetUtcNow() - lastRequest())) > TimeSpan.Zero)
+                await Delay(wait, cancellationToken);
+            Launcher.WritePending(folder, version, TimeSpan.FromSeconds(update.HealthSeconds));
+            output.WriteLine($"Installing version {version} now: the agent starts again.");
+            Ready = true;
+            restart();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException
+            or OperationCanceledException)
+        {
+            if (!cancellationToken.IsCancellationRequested) output.WriteLine($"The update could not be downloaded ({exception.Message}).");
+        }
+        finally
+        {
+            if (!Ready) Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+}

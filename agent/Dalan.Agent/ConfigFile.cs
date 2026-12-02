@@ -36,4 +36,11 @@ public sealed class ConfigFile(string path)
 }
 
 /// <summary>An error the user must fix; the agent stops with this message.</summary>
-public sealed class AgentStopException(string message) : Exception(message);
+public class AgentStopException(string message) : Exception(message);
+
+/// <summary>AGT-26: the server answered 426 update_required (SITE-43).</summary>
+public sealed class UpdateRequiredException(string message, TimeSpan health) : AgentStopException(message)
+{
+    /// <summary>SITE-44: the time the new version gets to open its tunnel.</summary>
+    public TimeSpan Health { get; } = health;
+}

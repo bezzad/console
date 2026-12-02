@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace Dalan.Agent;
 
-public enum CommandKind { Help, Version, Login, Http, Demo, Start, Run, Service, Status, Passkey }
+public enum CommandKind { Help, Version, Login, Http, Demo, Start, Run, Service, Status, Passkey, Update }
 
 /// <summary>
 /// What the user asked for. <see cref="Sites"/> holds port and name pairs of "http"; a null name means "choose one".
@@ -46,6 +46,8 @@ public static class CommandLine
           dalan passkey link [<site>]             a one-time link to add a passkey on your phone or computer (works once, a few minutes)
           dalan passkey list                      your passkeys
           dalan passkey reset [<site>]            remove all your passkeys (everyone is logged out at once) and print a new link
+          dalan update                            download the newest version from Dalan, check its signature, and use it from the
+                                                  next "dalan start" (the service updates by itself when idle)
           dalan version
 
           --server <url>   another Dalan server (also the environment DALAN_SERVER)
@@ -128,6 +130,8 @@ public static class CommandLine
             "service" when rest.Count == 2 && rest[1] is "install" or "uninstall" => new(CommandKind.Service, null, server, [], rest[1]),
             "service" => throw new AgentStopException("Use: dalan service install, or dalan service uninstall"),
             "status" => new(CommandKind.Status, null, server, []),
+            "update" when rest.Count == 1 => new(CommandKind.Update, null, server, []),
+            "update" => throw new AgentStopException("Use: dalan update"),
             "passkey" => Passkey(rest, server),
             "version" or "--version" => new(CommandKind.Version, null, server, []),
             "help" or "--help" or "-h" => new(CommandKind.Help, null, server, []),
