@@ -74,6 +74,9 @@ public sealed record AgentConfig(
     public static AgentConfig Empty => new(null, null, []);
 }
 
+/// <summary>AGT-28: one update try, and nothing else: no user, no PC name, no path.</summary>
+public sealed record UpdateReportJson(string AgentVersion, string FromVersion, string Os, string Arch, string Channel, string Result);
+
 /// <summary>AGT-01: JSON by source generation, so Native AOT needs no reflection.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, WriteIndented = false)]
 [JsonSerializable(typeof(OpenSession))]
@@ -89,5 +92,6 @@ public sealed record AgentConfig(
 [JsonSerializable(typeof(LoginChange))]
 [JsonSerializable(typeof(LinkAsk))]
 [JsonSerializable(typeof(AgentConfig))]
+[JsonSerializable(typeof(UpdateReportJson))]
 [JsonSerializable(typeof(ReleaseManifestJson))]
 public sealed partial class AgentJson : JsonSerializerContext;

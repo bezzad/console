@@ -10,6 +10,9 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
 {
     public string PublicKey { get; init; } = ReleaseManifest.PublicKey;
 
+    /// <summary>AGT-28: the last download failed a check (signature, missing file, hash): a <c>failure</c>, not "nothing newer".</summary>
+    public bool Failed { get; private set; }
+
     /// <summary>The name of this system's file on the server.</summary>
     public string FileName { get; init; } = FileFor(
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux", RuntimeInformation.OSArchitecture);
@@ -20,12 +23,14 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
     /// <summary>The version now in the versions folder, checked; null when there is none newer than <paramref name="current"/> or a check failed.</summary>
     public async Task<string?> DownloadAsync(string current, CancellationToken cancellationToken)
     {
+        Failed = false;
         output.WriteLine("Reading the newest release from Dalan ...");
         var manifest = await server.GetByteArrayAsync("/downloads/manifest.json", cancellationToken);
         var signature = await server.GetByteArrayAsync("/downloads/manifest.sig", cancellationToken);
         if (ReleaseManifest.Verify(manifest, signature, PublicKey) is not { } release)
         {
             output.WriteLine("The release's signature is wrong: nothing was installed.");
+            Failed = true;
             return null;
         }
 
@@ -38,6 +43,7 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
         if (!release.Files.ContainsKey(FileName))
         {
             output.WriteLine($"Release {release.Version} has no {FileName}.");
+            Failed = true;
             return null;
         }
 
@@ -57,6 +63,7 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
             File.Delete(download);
             if (!Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(file)!).Any()) Directory.Delete(Path.GetDirectoryName(file)!);
             output.WriteLine("The downloaded file is not the signed one: it was deleted.");
+            Failed = true;
             return null;
         }
 
@@ -81,6 +88,9 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
 
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 
+    /// <summary>AGT-28: posts a <c>failure</c> of the version the server offered (null: none).</summary>
+    public Func<UpdateReportJson, Task>? Report { get; init; }
+
     /// <summary>True once the update waits in <c>pending</c>: the agent ends with <see cref="Launcher.UpdateExitCode"/>.</summary>
     public bool Ready { get; private set; }
 
@@ -89,7 +99,11 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
         if (Interlocked.Exchange(ref _busy, 1) == 1) return;
         try
         {
-            if (await updater.DownloadAsync(current, cancellationToken) is not { } version) return;
+            if (await updater.DownloadAsync(current, cancellationToken) is not { } version)
+            {
+                if (updater.Failed && Report is { } report) await report(UpdateReports.Json("failure", current, update.Version));
+                return;
+            }
             var idle = TimeSpan.FromSeconds(update.IdleSeconds);
             TimeSpan wait;
             while ((wait = idle - (Time.GetUtcNow() - lastRequest())) > TimeSpan.Zero)

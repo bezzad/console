@@ -43,6 +43,8 @@ try
 
         case CommandKind.Status:
             Console.WriteLine(Installer(file).Status());
+            // AGT-27: an update an antivirus may have removed.
+            if (UpdateReports.BlockedWarning(Launcher.DefaultFolder) is { } blocked) Console.WriteLine(blocked);
             return await StatusAsync(command, config);
 
         case CommandKind.Passkey:
@@ -175,9 +177,19 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
     AutoUpdate? auto = null;
     if (launched)
     {
-        auto = new AutoUpdate(updater, folder, client.Version, () => client.LastRequestAt, stop.Cancel, Console.Out);
+        var key = config.Key;
+        auto = new AutoUpdate(updater, folder, client.Version, () => client.LastRequestAt, stop.Cancel, Console.Out)
+        {
+            Report = report => UpdateReports.PostAsync(http, key, report, stop.Token),
+        };
         client.OnUpdate = update => auto.OnUpdateAsync(update, stop.Token);
-        client.OnOnline = () => Launcher.MarkHealthy(Environment.ProcessPath!);
+        var self = Path.GetFileName(Path.GetDirectoryName(Environment.ProcessPath!))!;
+        client.OnOnline = () =>
+        {
+            Launcher.MarkHealthy(Environment.ProcessPath!);
+            // AGT-28: this version's success, and the launcher's notes.
+            _ = Task.Run(() => UpdateReports.SendAsync(http, key, folder, self, stop.Token), stop.Token);
+        };
     }
 
     Console.WriteLine($"Connecting to {server} ...");

@@ -57,6 +57,8 @@ public sealed partial class Launcher(string folder, string self, string version,
                     await running;
                     if (stop.IsCancellationRequested) return 0;
                     WriteCurrent(switched.Before);
+                    UpdateReports.EndTrial(folder);
+                    UpdateReports.Add(folder, "rollback", switched.Before, switched.Version);
                     output.WriteLine($"Version {switched.Version} did not open its tunnel in {switched.Health.TotalSeconds:0} s. Going back to {switched.Before}.");
                     continue;
                 }
@@ -72,6 +74,7 @@ public sealed partial class Launcher(string folder, string self, string version,
                 trial = new Trial(pending.Version, before, pending.Health);
                 File.Delete(Healthy(FileOf(Safe(pending.Version))));
                 WriteCurrent(Safe(pending.Version));
+                UpdateReports.StartTrial(folder, before, Safe(pending.Version));
                 output.WriteLine($"Switching from {before} to {pending.Version}.");
                 continue;
             }
@@ -136,7 +139,9 @@ public sealed partial class Launcher(string folder, string self, string version,
         if (File.Exists(PendingFile)) File.Delete(PendingFile);
         if (pending is not { } found) return null;
         if (File.Exists(FileOf(Safe(found.Version)))) return found;
+        // AGT-27: an antivirus may have removed it.
         output.WriteLine($"The file of version {found.Version} is gone; keeping {CurrentName()}.");
+        UpdateReports.Block(folder, CurrentName(), found.Version);
         return null;
     }
 
