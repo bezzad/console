@@ -237,7 +237,7 @@ public sealed class ServiceInstaller(
                 "Fix it and run \"dalan service install\" again, or run \"dalan start\" to see it here. To remove the Run key: dalan service uninstall");
 
         output.WriteLine("Done: your sites now run in the background.");
-        output.WriteLine("They start when you log on to Windows (not at boot), and are not started again after a crash.");
+        output.WriteLine("They start when you log on to Windows (not at boot), and start again after a crash.");
         output.WriteLine("Log: " + WindowsLogFile);
         output.WriteLine("Check with: dalan status. Remove with: dalan service uninstall");
     }
@@ -273,6 +273,6 @@ public sealed class ServiceInstaller(
         var others = OtherAgents();
         if (others.Count == 0) return;
         output.WriteLine($"Stopping {others.Count} other Dalan agent(s) of this file, also any \"dalan http\" open in a terminal.");
-        foreach (var id in others) run("taskkill", "/PID", id.ToString(CultureInfo.InvariantCulture), "/F");
+        foreach (var id in others) run("taskkill", "/PID", id.ToString(CultureInfo.InvariantCulture), "/T", "/F"); // AGT-25: the launcher with its agent.
     }
 }

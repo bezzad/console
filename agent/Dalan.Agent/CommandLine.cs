@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace Dalan.Agent;
 
-public enum CommandKind { Help, Version, Login, Http, Demo, Start, Service, Status, Passkey }
+public enum CommandKind { Help, Version, Login, Http, Demo, Start, Run, Service, Status, Passkey }
 
 /// <summary>
 /// What the user asked for. <see cref="Sites"/> holds port and name pairs of "http"; a null name means "choose one".
@@ -37,7 +37,8 @@ public static class CommandLine
           dalan service uninstall                 stop that and remove it
           dalan status                            the service, and each site online or offline
           dalan demo <port>                       a test link, for a limited time, to show the app on this port; Ctrl+C ends it
-          dalan start                             run every site saved in the config file
+          dalan start                             run every site saved in the config file, and start it again after a crash
+          dalan run                               the same with no restart (what "dalan start" runs)
           dalan passkey on <site> [--fresh /admin,/pay]
                                                   only you can open this site, with Face ID, Touch ID or your device lock;
                                                   paths after --fresh ask for the passkey again after a few minutes
@@ -57,7 +58,7 @@ public static class CommandLine
         HTTPS_PROXY); a site's "headers": {"X-App-Key": "@/path/to/file"} are added to every visitor request on this
         computer only, so your app can tell the request came through your own agent.
 
-        The service on Windows starts when you log on (not at boot) and is not started again after a crash.
+        The service on Windows starts when you log on (not at boot); on every system a crash is started again.
         Its log is %APPDATA%\dalan\dalan.log. Linux: journalctl --user -u dalan. macOS: ~/Library/Logs/dalan.log
         """;
 
@@ -122,6 +123,8 @@ public static class CommandLine
             "start" when rest.Count == 1 => new(CommandKind.Start, null, server, []),
             "start" when rest.Count == 2 && rest[1] == "--background" => new(CommandKind.Start, null, server, [], Background: true),
             "start" => throw new AgentStopException("Use: dalan start"),
+            "run" when rest.Count == 1 => new(CommandKind.Run, null, server, []),
+            "run" => throw new AgentStopException("Use: dalan run"),
             "service" when rest.Count == 2 && rest[1] is "install" or "uninstall" => new(CommandKind.Service, null, server, [], rest[1]),
             "service" => throw new AgentStopException("Use: dalan service install, or dalan service uninstall"),
             "status" => new(CommandKind.Status, null, server, []),

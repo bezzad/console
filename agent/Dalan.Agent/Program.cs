@@ -52,8 +52,14 @@ try
             // AGT-11: a demo is not saved in the config file.
             return await RunAsync(command, config, [], command.Sites[0].Port);
 
-        default:
+        case CommandKind.Start:
+            // AGT-25: the launcher; the agent it runs is "dalan run" with the same config file.
+            if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
+            if (config.Sites.Count == 0) throw new AgentStopException($"No site in {file.Path} yet. Run once: dalan http <port> --name <name>");
             if (command.Background) Background.Start(file);
+            return await LaunchAsync(Path.GetFullPath(file.Path), command.Server);
+
+        default:
             return config.Sites.Count > 0
                 ? await RunAsync(command, config, config.Sites)
                 : throw new AgentStopException($"No site in {file.Path} yet. Run once: dalan http <port> --name <name>");
@@ -63,6 +69,25 @@ catch (AgentStopException stop)
 {
     Console.Error.WriteLine(stop.Message);
     return 1;
+}
+
+// AGT-25: runs "dalan run" from the versions folder until Ctrl+C or SIGTERM; starts it again after a crash.
+static async Task<int> LaunchAsync(string configFile, string? server)
+{
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        stop.Cancel();
+    };
+    using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+    {
+        context.Cancel = true;
+        stop.Cancel();
+    });
+    var version = typeof(CommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+    var launcher = new Launcher(Launcher.DefaultFolder, Environment.ProcessPath!, version, Launcher.Real, Console.Out);
+    return await launcher.RunAsync(server is null ? ["--config", configFile] : ["--config", configFile, "--server", server], stop.Token);
 }
 
 // AGT-14: the service runs this same file with "start" and the same config file.
