@@ -92,7 +92,7 @@ function openTerm() {
     const m = JSON.parse(e.data);
     if (m.t === "reauth") {
       S.closingTerm = true; term.reset(); term.write(`\x1b[33m${t("shellReauth")}\x1b[0m\r\n`);
-      tnote.replaceChildren(h("a", { href: "reauth?to=shell" }, "🔑 " + t("logInAgain")));
+      tnote.replaceChildren(h("a", { class: "button small primary", href: "reauth?to=shell" }, "🔑 " + t("logInAgain")));
     } else if (m.t === "error") { S.closingTerm = true; term.write(`\r\n\x1b[31m${m.text}\x1b[0m\r\n`); }
     else if (m.t === "exit") { S.closingTerm = true; term.write(`\r\n\x1b[90m[exited ${m.code}]\x1b[0m\r\n`); }
   };
