@@ -288,6 +288,10 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .round { width: var(--compose-row); height: var(--compose-row); min-height: var(--compose-row); padding: 0; border-radius: 50%; border-color: var(--line); color: var(--muted); }
 .round.send { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
 :root[dir="rtl"] .round.send .icon { transform: scaleX(-1); }
+.round.mic[aria-pressed="true"] { border-color: var(--danger); background: var(--danger); color: var(--on-danger); }
+@media (prefers-reduced-motion: no-preference) { .round.mic[aria-pressed="true"] { animation: mic-pulse 1.2s ease-in-out infinite; } }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger) 25%, transparent); } }
+.round.dict-lang { font-size: 12px; font-weight: 700; direction: ltr; }
 .round.stop { border-color: var(--danger); background: var(--danger); color: var(--on-danger); }
 .attach { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; border-top: 1px solid var(--line); background: var(--surface); }
 .attach .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); font-size: 12.5px; }
