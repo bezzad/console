@@ -292,9 +292,7 @@ static partial class Api
         {
             var name = data["default_account"]?.ToString() ?? "";
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
-            changed["default_account"] = name;
-            var by = r.User;
-            new Thread(() => Chat.SwitchAll(name, by)) { IsBackground = true }.Start();
+            changed["default_account"] = name;  // CON-30: new sessions only; an open one keeps its own
         }
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();

@@ -32,7 +32,47 @@ function chatBar() {
   st.textContent = S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
   st.className = "chat-state " + (S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
   $("#btn-stop").hidden = !S.busy;
+  acctChip();
 }
+/* ---- CON-30: the session's own account, beside its state; a pick switches only this session ---- */
+function acctChip() {
+  const b = $("#chat-acct");
+  $("#acct-anchor").hidden = !usesAccount() || !(S.st?.accounts?.length > 1);
+  b.replaceChildren(icon(S.account === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, acctLabel(S.account)), icon("down", 14));
+  b.title = `${t("sessionAccount")}: ${acctLabel(S.account)}`;
+  b.setAttribute("aria-label", b.title);
+}
+function popAcct(open) {
+  const pop = $("#acct-pop"), b = $("#chat-acct");
+  pop.hidden = !open; b.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const pct = (v) => v == null ? "–" : L.num(v) + "%";
+  pop.replaceChildren(
+    h("div", { class: "pop-head" }, h("b", {}, t("sessionAccount"))),
+    h("div", { class: "acct-menu", role: "menu" }, ...(S.st?.accounts || []).map((a) => h("button", {
+      type: "button", role: "menuitemradio", "aria-checked": String(a.name === S.account), class: a.name === S.account ? "on" : "",
+      onclick: () => pickAccount(a.name) },
+      icon(a.name === "pc" ? "monitor" : "user", 18), h("span", { class: "acct-label", dir: "auto" }, acctLabel(a.name)),
+      h("small", { class: "note", dir: "ltr", title: t("fiveHour") }, pct(usedOf(a.name, "five_hour")))))),
+    h("small", { class: "note" }, S.cwd ? t("acctPopNote") : t("acctPopNew")),
+    h("button", { type: "button", onclick: openAccounts }, t("manageAccounts")));
+  // under the chip, kept inside the screen (the bar is full on a phone)
+  const r = b.getBoundingClientRect(), w = Math.min(300, innerWidth - 32);
+  const x = document.documentElement.dir === "rtl" ? r.right - w : r.left;
+  Object.assign(pop.style, { position: "fixed", top: r.bottom + 6 + "px", left: Math.max(16, Math.min(x, innerWidth - 16 - w)) + "px", right: "auto", width: w + "px" });
+  pop.querySelector("[aria-checked=true]")?.focus();
+}
+function pickAccount(name) {
+  popAcct(false);
+  if (name === S.account) return;
+  if (!S.cwd) { S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) })); return; }
+  send({ t: "account", name });  // the server answers with the new state (after the current answer, when busy)
+  toast(t(S.busy ? "acctAfter" : "acctSwitched", { name: acctLabel(name) }), "info");
+}
+$("#chat-acct").onclick = (e) => { e.stopPropagation(); popAcct($("#acct-pop").hidden); };
+$("#acct-pop").onclick = (e) => e.stopPropagation();
+document.addEventListener("click", () => { if (!$("#acct-pop").hidden) popAcct(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#acct-pop").hidden) { popAcct(false); $("#chat-acct").focus(); } });
 /** Claude Code's health as a small status pill: its version, green; orange or red with the reason when not ok. */
 function healthPill() {
   const v = S.st?.version, b = $("#health");
@@ -91,7 +131,7 @@ function popUsage(open) {
 }
 /** ⚙︎ Settings with the AI accounts card open and in view. */
 function openAccounts() {
-  popUsage(false);
+  popUsage(false); popAcct(false);
   store.set("fold.accounts", true);
   show("settings");
   setTimeout(() => $("#card-accounts")?.scrollIntoView({ block: "start", behavior: "smooth" }), 0);
@@ -169,7 +209,7 @@ function onEvent(ev) {
       if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort)) {
         S.engine = ev.engine; store.set("engine", S.engine); if (ev.mode) { S.mode = ev.mode; store.set("mode", S.mode); }
         store.set("model." + S.engine, ev.model); store.set("effort." + S.engine, ev.effort); renderPicks(); }
-      if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); }
+      if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); if (S.sid) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       chatBar(); break;
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); } break;
     case "user": add(esc(ev.text), "msg user"); $("#messages").scrollTop = 1e9; break;
@@ -260,7 +300,8 @@ $("#btn-home").onclick = () => goHome();
 async function openSession(s) {
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null });
+  Object.assign(S, { sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null,
+    account: s.id ? s.account || S.st?.default_account || "pc" : S.account });  // CON-30: a session reopens on its own account
   $("#messages").innerHTML = "";
   show("chat");
   renderPicks();

@@ -224,6 +224,16 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .chat-state { white-space: nowrap; font-size: 12px; color: var(--muted); }
 .chat-state::before { content: "● "; }
 .chat-state.ok { color: var(--ok); } .chat-state.busy { color: var(--brand); } .chat-state.think { color: var(--think); }
+/* CON-30: the session's account beside its state, and its menu */
+.acct-chip { min-height: 26px; height: 26px; max-width: 180px; padding: 0 8px; gap: 4px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: 12px; color: var(--muted); }
+.acct-chip:hover, .acct-chip[aria-expanded="true"] { color: var(--text); border-color: var(--control-line); }
+.acct-chip .acct-label, .acct-menu .acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-menu { display: flex; flex-direction: column; gap: 4px; }
+.acct-menu button { justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; border-color: transparent; background: transparent; text-align: start; }
+.acct-menu button .acct-label { flex: 1; }
+.acct-menu button:hover { background: var(--brand-soft); }
+.acct-menu button.on { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+@media (max-width: 640px) { .acct-chip .acct-label { display: none; } }  /* a phone: the icon only; the menu names it */
 .chat-bar .icon-btn { width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
 .home { flex: 1; padding: 24px 16px; }
 .home > div { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }

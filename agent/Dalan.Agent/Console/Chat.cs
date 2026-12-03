@@ -383,6 +383,7 @@ sealed partial class Chat : Hub
         lock (All) All[sid] = this;
         Sessions.Adopt(sid, "chat");
         Sessions.SetProject(sid, Project);
+        Sessions.SetAccount(sid, Account);
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
@@ -534,6 +535,7 @@ sealed partial class Chat : Hub
             Stop();
             Audit.Write("account_switch", ("sid", Sid), ("old", Account), ("new", name), ("by", by), ("resumed", limited));
             Account = name;
+            Sessions.SetAccount(Sid, name);
             var resume = limited && Engine == "claude";
             limited = false;
             if (Engine == "claude" && (running || resume))
@@ -719,6 +721,7 @@ sealed partial class Chat : Hub
                 return (null, why);
             }
             (cwd, project) = (s.Str("cwd"), s.Str("project"));
+            account = Sessions.AccountOf(sid) ?? account;  // CON-30: it reopens on the account it last ran on
         }
         else if (source == null)
         {
@@ -743,16 +746,6 @@ sealed partial class Chat : Hub
     }
 
     public static List<Chat> Open() { lock (All) return All.Values.ToList(); }
-
-    /// <summary>Every open chat goes on with the account picked now on the page's ⚙︎.</summary>
-    public static void SwitchAll(string name, string by)
-    {
-        foreach (var c in Open())
-        {
-            try { c.SwitchAccount(name, by); }
-            catch (Exception e) { Health.Error($"account switch: {e.GetType().Name}: {e.Message}"); }  // one chat must not keep the others back
-        }
-    }
 
     /// <summary>Close chats nobody has watched for IdleClose seconds (a dropped phone gets that long to come back).</summary>
     public static void Reaper()

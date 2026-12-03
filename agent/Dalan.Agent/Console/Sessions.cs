@@ -158,6 +158,7 @@ static partial class Sessions
             var id = i.Str("id");
             i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), allowed);
             i["project"] = cfg.ProjectOf(i.Str("cwd"), picked.Str(id))?.Name;
+            i["account"] = AccountOf(id);
             i["archived"] = arch.Contains(id);
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
@@ -238,6 +239,16 @@ static partial class Sessions
         Named(cfg, i, false);
         i.Remove("first");
         return i;
+    }
+
+    /// <summary>CON-30: the account the session last ran on, while it still exists; else null (the default one).</summary>
+    public static string? AccountOf(string? sid) =>
+        sid != null && Store.Doc.O("session_accounts").Str(sid) is { Length: > 0 } a && Accounts.Exists(a) ? a : null;
+
+    public static void SetAccount(string? sid, string name)
+    {
+        if (sid == null || Store.Doc.O("session_accounts").Str(sid) == name) return;
+        Store.Update(d => ((JsonObject)d["session_accounts"]!)[sid] = name);
     }
 
     public static void SetProject(string sid, string? name)

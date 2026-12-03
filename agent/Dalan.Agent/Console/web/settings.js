@@ -82,10 +82,10 @@ function renderAccounts() {
 async function setDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_account: name }) };
-    if (S.account !== name) { S.account = name; if (S.ws) send({ t: "account", name }); }
+    if (!S.cwd) S.account = name;  // CON-30: new sessions only; an open session keeps its own (its chip switches it)
     toast(t("defaultSet", { name: acctLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
-  renderAccounts(); usageRing();
+  renderAccounts(); usageRing(); chatBar();
 }
 
 /* ---- projects: a name and its folders; a session belongs to one, starts in its first folder, reaches only its folders ---- */
