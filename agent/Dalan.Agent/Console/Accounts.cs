@@ -43,8 +43,21 @@ static partial class Accounts
         if (!TokenRe().IsMatch(token)) throw new ArgumentException("token: paste the sk-ant-… line `claude setup-token` prints");
         Store.Update(d => ((JsonObject)d["accounts"]!)[name] = new JsonObject
         {
-            ["token"] = token, ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note, 200),
-            ["label"] = Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80),
+            ["token"] = token, ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note, 200), ["label"] = CleanLabel(label),
+        });
+    }
+
+    static string CleanLabel(string? label) => Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80);
+
+    /// <summary>CON-45: change an account's display name and note (null = keep); never its id or token.</summary>
+    public static void Edit(string name, string? label, string? note)
+    {
+        if (name == PC || !Exists(name)) throw new ArgumentException($"no account {name} to edit");
+        Store.Update(d =>
+        {
+            var a = (JsonObject)((JsonObject)d["accounts"]!)[name]!;
+            if (label != null) a["label"] = CleanLabel(label);
+            if (note != null) a["note"] = Cut(note.Trim(), 200);
         });
     }
 
@@ -62,6 +75,13 @@ static partial class Accounts
 
     /// <summary>The account of new sessions: the saved one when it still exists, else pc.</summary>
     public static string Default(Cfg cfg) => cfg.Raw.Str("default_account", PC) is var n && Exists(n) ? n : PC;
+
+    public static void SetDefault(string name)
+    {
+        if (!Exists(name) || Default(Cfg.Load()) == name) return;
+        Cfg.Set(c => c["default_account"] = name);
+        Audit.Write("settings_changed", ("user", "chat"), ("default_account", name));
+    }
 
     // ---- what a spawned Claude gets -----------------------------------------------------------------------------
     public const string Local = "ollama:";  // a model id starting with this runs on the local Ollama (no account)

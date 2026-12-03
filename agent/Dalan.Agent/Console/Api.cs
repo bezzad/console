@@ -225,8 +225,13 @@ static partial class Api
                 }
                 case "/api/settings": Settings(r, data); return;
                 case "/api/accounts/add":
-                    Accounts.Add(data.Str("name"), data.Str("token"), data.Str("note"));
+                    Accounts.Add(data.Str("name"), data.Str("token"), data.Str("note"), data.Str("label"));
                     Audit.Write("account_added", ("user", r.User), ("name", data.Str("name")));
+                    r.Reply(200, State(r));
+                    return;
+                case "/api/accounts/edit":
+                    Accounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString());
+                    Audit.Write("account_edited", ("user", r.User), ("name", data.Str("name")));
                     r.Reply(200, State(r));
                     return;
                 case "/api/accounts/remove":

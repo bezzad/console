@@ -351,7 +351,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 
 /* ---- Settings: accounts ---- */
 .acct-list { display: flex; flex-direction: column; }
-.acct-row { display: grid; grid-template-columns: minmax(180px, 1.3fr) 1fr 1fr var(--header-btn); align-items: center; gap: 8px 20px; padding: 12px 8px; border-top: 1px solid var(--line); border-radius: var(--radius-m); }
+.acct-row { display: grid; grid-template-columns: minmax(180px, 1.3fr) 1fr 1fr calc(var(--header-btn) * 2 + 4px); align-items: center; gap: 8px 20px; padding: 12px 8px; border-top: 1px solid var(--line); border-radius: var(--radius-m); }
 .acct-row.head { padding-block: 0 6px; border-top: 0; font-size: 12px; color: var(--muted); }
 .acct-row.on { background: var(--brand-soft); border-top-color: transparent; }
 .acct-row.on + .acct-row { border-top-color: transparent; }
@@ -361,9 +361,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .acct-name b, .acct-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-usage { grid-column: span 2; }
 .acct-row .meter-label { display: none; }  /* the column titles say it; a phone has none, so it shows there */
-.acct-end { justify-self: end; }
+.acct-end { justify-self: end; display: flex; gap: 4px; }
 @media (max-width: 640px) {
-  .acct-row { grid-template-columns: 1fr 1fr var(--header-btn); gap: 10px 12px; }
+  .acct-row { grid-template-columns: 1fr 1fr calc(var(--header-btn) * 2 + 4px); gap: 10px 12px; }
   .acct-row .meter { grid-column: span 1; align-self: start; }  /* both bars on one line even when one reset text wraps */
   .acct-row .meter:last-of-type { grid-column: 2 / 4; }
   .acct-row.head { display: none; }

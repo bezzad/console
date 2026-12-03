@@ -5,7 +5,7 @@
 const TEXTS = {
   fa: {
     appName: "کنسول", language: "English", theme: "پوسته", settings: "تنظیمات", terminal: "ترمینال", sessions: "سشن‌ها",
-    ok: "تأیید", cancel: "انصراف", add: "افزودن", remove: "حذف", delete: "حذف", refresh: "به‌روزرسانی", start: "شروع",
+    ok: "تأیید", cancel: "انصراف", save: "ذخیره", add: "افزودن", remove: "حذف", delete: "حذف", refresh: "به‌روزرسانی", start: "شروع",
     saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…", default: "پیش‌فرض",
     // Claude tab
     copy: "کپی", copied: "کپی شد.", copyFailed: "کپی نشد.",
@@ -68,7 +68,7 @@ const TEXTS = {
     acctNew: "سشن جدید با {name} شروع می‌شود.", acctPopNote: "فقط همین سشن متوقف می‌شود و با اکانت جدید ادامه می‌دهد؛ گفتگو همان می‌ماند.",
     acctPopNew: "سشن جدید با این اکانت شروع می‌شود.",
     thisPc: "همین PC", thisPcNote: "ورود خود هوش مصنوعی روی همین PC",
-    defaultSet: "اکانت پیش‌فرض: {name}", addAccount: "افزودن اکانت", accountName: "نام", token: "توکن",
+    defaultSet: "اکانت پیش‌فرض: {name}", addAccount: "افزودن اکانت", accountName: "نام (شناسه)", accountLabel: "نام نمایشی", accountNote: "توضیحات", token: "توکن",
     tokenNote: "با claude setup-token بسازید؛ فقط روی همین PC نگه داشته می‌شود.", accountAdded: "اکانت اضافه شد.",
     removeAccountAsk: "اکانت {name} حذف شود؟",
     folders: "پروژه‌ها", foldersNote: "هر پروژه یک نام و چند پوشه (رپو) دارد. سشن جدید در یک پروژه و در اولین پوشه‌اش شروع می‌شود و ابزارهای فایل بیرون از پوشه‌های همان پروژه بدون پرسیدن رد می‌شوند.",
@@ -81,7 +81,7 @@ const TEXTS = {
   },
   en: {
     appName: "Console", language: "فارسی", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
-    ok: "OK", cancel: "Cancel", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
+    ok: "OK", cancel: "Cancel", save: "Save", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
     saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…", default: "Default",
     copy: "Copy", copied: "Copied.", copyFailed: "Could not copy.",
     newSession: "New session", homeHint: "Write the first message below; a new session starts in this project.",
@@ -140,7 +140,7 @@ const TEXTS = {
     acctNew: "The new session starts with {name}.", acctPopNote: "Only this session stops and goes on with the new account; the conversation stays.",
     acctPopNew: "The new session starts with this account.",
     thisPc: "This PC", thisPcNote: "the AI's own sign-in on this PC",
-    defaultSet: "Default account: {name}", addAccount: "Add account", accountName: "Name", token: "Token",
+    defaultSet: "Default account: {name}", addAccount: "Add account", accountName: "Name (id)", accountLabel: "Display name", accountNote: "Note", token: "Token",
     tokenNote: "Make it with claude setup-token; it is kept on this PC only.", accountAdded: "Account added.",
     removeAccountAsk: "Remove the account {name}?",
     folders: "Projects", foldersNote: "A project is a name and its folders (repos). A new session starts in a project, in its first folder, and file tools outside that project's folders are refused without asking.",

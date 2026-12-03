@@ -497,7 +497,11 @@ sealed partial class Chat : Hub
                 case "account":
                     var name = msg.Str("name");
                     if (!Accounts.Exists(name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown account {name}" });
-                    else SwitchAccount(name);
+                    else
+                    {
+                        SwitchAccount(name);
+                        if (Engine == "claude") Accounts.SetDefault(name);  // CON-32: the pick is also the default of new sessions
+                    }
                     break;
             }
         }

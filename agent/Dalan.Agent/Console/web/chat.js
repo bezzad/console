@@ -65,8 +65,13 @@ function popAcct(open) {
 function pickAccount(name) {
   popAcct(false);
   if (name === S.account) return;
-  if (!S.cwd) { S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) })); return; }
-  send({ t: "account", name });  // the server answers with the new state (after the current answer, when busy)
+  S.st = { ...S.st, default_account: name };  // CON-32: the pick is also the default of new sessions
+  if (!S.cwd) {
+    S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) }));
+    api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; }).catch((e) => toast(e.message, "error"));
+    return;
+  }
+  send({ t: "account", name });  // the server answers with the new state (after the current answer, when busy) and saves the default
   toast(t(S.busy ? "acctAfter" : "acctSwitched", { name: acctLabel(name) }), "info");
 }
 $("#chat-acct").onclick = (e) => { e.stopPropagation(); popAcct($("#acct-pop").hidden); };

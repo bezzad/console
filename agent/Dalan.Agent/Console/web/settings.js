@@ -38,10 +38,51 @@ function renderChatCard() {
   $("#card-chat").replaceChildren(foldHead(t("chat")), box, h("p", { class: "note" }, t("chatNote")));
 }
 
-/* ---- AI accounts: one list for usage, the default account of new sessions, add and remove ---- */
+/* ---- AI accounts: one list for usage, the default account of new sessions, add, edit (CON-45) and remove ---- */
+/* The two forms are built once and only re-attached: the usage refresh redraws the card every 20 s, and a rebuilt form lost
+   its text and closed under the owner's fingers. */
+let acctForms = null;
+function accountForms() {
+  if (acctForms) return acctForms;
+  const add = h("form", { class: "add-form", hidden: true, onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      S.st = { ...S.st, ...await api("/api/accounts/add", { name: add.elements.name.value.trim(), label: add.elements.label.value.trim(),
+        note: add.elements.note.value.trim(), token: add.elements.token.value }) };
+      add.reset(); add.hidden = true;
+      toast(t("accountAdded")); renderAccounts(); loadUsage(true);
+    } catch (err) { toast(err.message, "error"); }
+  } },
+    h("div", { class: "grid" },
+      field(t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "personal" })),
+      field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
+      field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" })),
+      field(t("token"), h("input", { name: "token", dir: "ltr", type: "password", required: true, autocomplete: "off", placeholder: "sk-ant-oat01-…" }), t("tokenNote"))),
+    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, t("add"))));
+  const edit = h("form", { class: "add-form edit-form", hidden: true, onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      S.st = { ...S.st, ...await api("/api/accounts/edit", { name: edit.dataset.name, label: edit.elements.label.value.trim(), note: edit.elements.note.value.trim() }) };
+      edit.hidden = true; toast(t("saved")); renderAccounts();
+    } catch (err) { toast(err.message, "error"); }
+  } },
+    h("b", { class: "edit-title", dir: "auto" }),
+    h("div", { class: "grid" },
+      field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
+      field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))),
+    h("div", { class: "actions" },
+      h("button", { type: "submit", class: "primary" }, t("save")),
+      h("button", { type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
+  return (acctForms = { add, edit });
+}
 function renderAccounts() {
   const el = $("#card-accounts"); if (!el) return;
   const accts = S.st.accounts, def = S.st.default_account || "pc";
+  const { add, edit } = accountForms();
+  const openEdit = (a) => {
+    edit.dataset.name = a.name; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
+    edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; edit.elements.label.focus();
+  };
   const row = (a) => {
     const usage = usageParts(a.name);
     const detail = a.name === "pc" ? t("thisPcNote") : [a.label && a.label !== a.name ? a.name : "", a.note, a.added].filter(Boolean).join(" · ");
@@ -51,23 +92,14 @@ function renderAccounts() {
         icon(a.name === "pc" ? "monitor" : "user", 18),
         h("span", { class: "acct-name" }, h("b", { dir: "auto" }, acctLabel(a.name)), h("small", { class: "note", dir: "auto" }, detail))),
       ...(usage.length > 1 ? usage : [h("div", { class: "acct-usage" }, ...usage)]),
-      a.name === "pc" ? h("span", { class: "acct-end" }) : iconButton("trash", t("remove"), async () => {
-        if (!await ask(t("removeAccountAsk", { name: acctLabel(a.name) }), t("remove"), true)) return;
-        try { S.st = { ...S.st, ...await api("/api/accounts/remove", { name: a.name }) }; toast(t("removed")); renderAccounts(); }
-        catch (e) { toast(e.message, "error"); }
-      }, "acct-end danger"));
+      a.name === "pc" ? h("span", { class: "acct-end" }) : h("span", { class: "acct-end" },
+        iconButton("edit", t("edit"), () => openEdit(a), "edit-account"),
+        iconButton("trash", t("remove"), async () => {
+          if (!await ask(t("removeAccountAsk", { name: acctLabel(a.name) }), t("remove"), true)) return;
+          try { S.st = { ...S.st, ...await api("/api/accounts/remove", { name: a.name }) }; toast(t("removed")); renderAccounts(); }
+          catch (e) { toast(e.message, "error"); }
+        }, "danger")));
   };
-  const form = h("form", { class: "add-form", hidden: true, onsubmit: async (e) => {
-    e.preventDefault();
-    try {
-      S.st = { ...S.st, ...await api("/api/accounts/add", { name: form.elements.name.value.trim(), token: form.elements.token.value }) };
-      toast(t("accountAdded")); renderAccounts(); loadUsage(true);
-    } catch (err) { toast(err.message, "error"); }
-  } },
-    h("div", { class: "grid" },
-      field(t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "personal" })),
-      field(t("token"), h("input", { name: "token", dir: "ltr", type: "password", required: true, autocomplete: "off", placeholder: "sk-ant-oat01-…" }), t("tokenNote"))),
-    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, t("add"))));
   el.replaceChildren(
     foldHead(t("accounts"), "accounts-title",
       iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); })),
@@ -76,8 +108,9 @@ function renderAccounts() {
     h("div", { class: "acct-list", role: "radiogroup", "aria-labelledby": "accounts-title" },
       h("div", { class: "acct-row head", "aria-hidden": "true" }, h("span", {}, t("defaultAccount")), h("span", {}, t("fiveHour")), h("span", {}, t("weekly")), h("span", {})),
       ...accts.map(row)),
-    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "plus", onclick: () => { form.hidden = !form.hidden; if (!form.hidden) form.elements.name.focus(); } }, t("addAccount"))),
-    form);
+    edit,
+    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
+    add);
   drawIcons(el);
 }
 async function setDefault(name) {

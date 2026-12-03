@@ -20,7 +20,7 @@ public static class ConsoleCommand
           enable | disable           turn the console on / off (off by default)
           info [--json]              on/off, the address and the public URL (what a bot or Dalan shows as the link)
           health [--live] [--json]   the AI CLI version vs the tested one; --live also tests the stream-json protocol
-          accounts list | add NAME | remove NAME
+          accounts list | add NAME | edit NAME [--label T] [--note T] | remove NAME
                                      add reads the setup-token (`claude setup-token`) from stdin
           projects list | add NAME PATH... | remove NAME [PATH...]
                                      a project: a name and its folders; a session belongs to one project (add appends folders)
@@ -191,6 +191,14 @@ public static class ConsoleCommand
                         Audit.Write("account_added", ("name", args[1]), ("via", "cli"));
                         Say($"{args[1]} added to {Paths.Home}");
                         return 0;
+                    case "edit" when args.Length > 1:
+                    {
+                        string? Opt(string f) => Array.IndexOf(args, f) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+                        Accounts.Edit(args[1], Opt("--label"), Opt("--note"));
+                        Audit.Write("account_edited", ("name", args[1]), ("via", "cli"));
+                        Say($"{args[1]} edited");
+                        return 0;
+                    }
                     case "remove" when args.Length > 1:
                         Say(Accounts.Remove(args[1]) ? "removed" : "no such account");
                         Audit.Write("account_removed", ("name", args[1]), ("via", "cli"));
