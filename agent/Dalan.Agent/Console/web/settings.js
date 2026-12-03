@@ -100,7 +100,7 @@ function renderAccounts() {
           catch (e) { toast(e.message, "error"); }
         }, "danger")));
   };
-  el.replaceChildren(
+  el.replaceChildren(...[  // replaceChildren writes a null as the text "null": leave the empty parts out
     foldHead(t("accounts"), "accounts-title",
       iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); })),
     h("p", { class: "note" }, t("accountsNote")),
@@ -110,7 +110,7 @@ function renderAccounts() {
       ...accts.map(row)),
     edit,
     h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
-    add);
+    add].filter(Boolean));
   drawIcons(el);
 }
 async function setDefault(name) {
