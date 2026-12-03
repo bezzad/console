@@ -63,8 +63,10 @@
       <form id="composer" class="composer">
         <input type="file" id="file" multiple hidden>
         <button type="button" id="btn-attach" class="round" data-icon="clip" data-t-title="attach"></button>
-        <button type="button" id="btn-lang-dict" class="round dict-lang" data-t-title="dictLang" hidden></button>
-        <button type="button" id="btn-mic" class="round mic" data-icon="mic" data-t-title="dictate" aria-pressed="false" hidden></button>
+        <div class="anchor" id="mic-anchor" hidden>
+          <button type="button" id="btn-mic" class="round mic" data-icon="mic" data-t-title="dictate" aria-pressed="false" aria-haspopup="menu"><b id="mic-lang" class="mic-lang" aria-hidden="true"></b></button>
+          <div id="mic-menu" class="popover mic-menu" role="menu" hidden></div>
+        </div>
         <textarea id="input" dir="auto" rows="1" enterkeyhint="send"></textarea>
         <button type="button" id="btn-stop" class="round stop" data-icon="stop" data-t-title="stop" hidden></button>
         <button type="submit" id="btn-send" class="round send" data-icon="send" data-t-title="send"></button>
