@@ -1,5 +1,5 @@
 /* The Settings page: chat setup, AI accounts (usage and the default one), allowed folders, the activity log.
-   The shell switch and the public address are not here: they are set only with the CLI on the PC (dalan-console), never from
+   The shell switch and the public address are not here: they are set only with the CLI on the PC (dalan console), never from
    the page itself, so whoever reaches the page cannot widen its own access. */
 "use strict";
 const MODES = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];

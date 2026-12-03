@@ -39,7 +39,7 @@ const TEXTS = {
     showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
     // Terminal tab
     shell: "شل", reconnect: "اتصال دوباره", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
-    shellOff: "شل خاموش است: روی PC با دستور dalan-console shell on روشنش کنید.",
+    shellOff: "شل خاموش است: روی PC با دستور dalan console shell on روشنش کنید.",
     shellReauth: "باز کردن شل ورود دوباره می‌خواهد.", logInAgain: "ورود دوباره",
     // Settings
     chat: "چت", chatNote: "روی پیام بعدی سشن باز هم اعمال می‌شود.",
@@ -97,7 +97,7 @@ const TEXTS = {
     display: "Display", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
     showOutsideNote: "Shown faded in the session list, in their own section below the others.",
     shell: "Shell", reconnect: "Reconnect", paste: "Paste", photo: "Photo or file (its path is typed)",
-    shellOff: "The shell is off: turn it on on the PC with dalan-console shell on.",
+    shellOff: "The shell is off: turn it on on the PC with dalan console shell on.",
     shellReauth: "Opening the shell needs a fresh login.", logInAgain: "Log in again",
     chat: "Chat", chatNote: "Applies to the next message of an open session too.",
     engine: "Engine", model: "Model", effort: "Effort", permissions: "Permissions",
