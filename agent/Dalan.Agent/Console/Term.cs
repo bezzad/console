@@ -39,6 +39,7 @@ sealed class Term : Hub
             settings = Accounts.RunSettings(cfg, cwd, account, model, setup.Str("project"));
             argv = [cfg.Claude, "--settings", settings];
             if (sid != null) argv.AddRange(["--resume", sid]);
+            if (Memory.Prompt(setup.Str("project") is { Length: > 0 } pr ? pr : null, false) is { Length: > 0 } mem) argv.AddRange(["--append-system-prompt", mem]);  // CON-31
             if (model != "default") argv.AddRange(["--model", model.StartsWith(Accounts.Local) ? model[Accounts.Local.Length..] : model]);
             if (Accounts.ClaudeEfforts.Contains(effort)) argv.AddRange(["--effort", effort]);
             Accounts.ChildEnv(env, account, cfg, model);

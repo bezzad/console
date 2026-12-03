@@ -15,13 +15,13 @@ function acctLabel(name) {  // the account's label (often the email), else the i
   if (name === "pc") return t("thisPc");
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
-const unmark = (text) => String(text).replace(/\s*\[\[console:(end|archive)\]\]\s*/g, "\n").trim();  // Claude's end markers
+const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(/\s*\[\[console:(end|archive)\]\]\s*/g, "\n").trim();  // the engines' markers
 const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
 
 /* ---- the bar on top of the Claude tab ---- */
 function chatBar() {
   const home = !S.cwd;
-  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, S.project) : ""]));  // the project is a badge (CON-31)
+  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, S.project) : ""]));  // the project is a badge (CON-33)
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   ctxPill();
   $("#btn-home").hidden = home;
@@ -34,7 +34,7 @@ function chatBar() {
   $("#btn-stop").hidden = !S.busy;
   acctChip();
 }
-/* ---- CON-30: the session's own account, beside its state; a pick switches only this session ---- */
+/* ---- CON-32: the session's own account, beside its state; a pick switches only this session ---- */
 function acctChip() {
   const b = $("#chat-acct");
   $("#acct-anchor").hidden = !usesAccount() || !(S.st?.accounts?.length > 1);
@@ -187,6 +187,23 @@ function addPerm(ev) {
   $(".deny", el).onclick = () => send({ t: "perm", id: ev.id, allow: false });
   if (navigator.vibrate) navigator.vibrate(80);
 }
+/** CON-34: a rule the engine proposes for the console's memory: saved only when the owner says so. */
+function addRemember(ev) {
+  if (S.perms[ev.id]) return;
+  const el = add(`<div class="q" dir="auto">🧠 ${esc(t("rememberAsk"))}</div><blockquote dir="auto">${esc(ev.text)}</blockquote>
+    <div class="actions">${ev.project ? `<button class="primary proj">${esc(t("rememberProject", { project: ev.project }))}</button>` : ""}
+    <button class="${ev.project ? "" : "primary "}all">${esc(t("rememberAll"))}</button><button class="no">${esc(t("rememberNo"))}</button></div>`, "perm remember");
+  S.perms[ev.id] = el;
+  $(".proj", el)?.addEventListener("click", () => send({ t: "remember", id: ev.id, scope: "project" }));
+  $(".all", el).onclick = () => send({ t: "remember", id: ev.id, scope: "all" });
+  $(".no", el).onclick = () => send({ t: "remember", id: ev.id, scope: "" });
+}
+function rememberDone(ev) {
+  const el = S.perms[ev.id]; if (!el) return;
+  el.classList.add("done");
+  $(".actions", el).outerHTML = `<div class="note">${esc(ev.saved ? t(ev.scope === "project" ? "rememberedProject" : "rememberedAll") : t("notRemembered"))}</div>`;
+  if (ev.saved) toast(t("memorySaved"));
+}
 function permDone(ev) {
   const el = S.perms[ev.id]; if (!el) return;
   el.classList.add("done");
@@ -223,6 +240,8 @@ function onEvent(ev) {
     case "ctx": S.ctx = { used: ev.used, max: ev.max }; ctxPill(); break;
     case "permission": addPerm(ev); break;
     case "permission_done": permDone(ev); break;
+    case "remember": addRemember(ev); break;
+    case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
       add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : `✓ ${ev.ms ? (ev.ms / 1000).toFixed(1) + "s" : ""}${ev.cost ? " · $" + ev.cost.toFixed(3) : ""}`, "note" + (ev.error ? " bad" : ""));
@@ -301,7 +320,7 @@ async function openSession(s) {
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
   Object.assign(S, { sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null,
-    account: s.id ? s.account || S.st?.default_account || "pc" : S.account });  // CON-30: a session reopens on its own account
+    account: s.id ? s.account || S.st?.default_account || "pc" : S.account });  // CON-32: a session reopens on its own account
   $("#messages").innerHTML = "";
   show("chat");
   renderPicks();

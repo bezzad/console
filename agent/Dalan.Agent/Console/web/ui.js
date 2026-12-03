@@ -37,6 +37,7 @@ const ICONS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   archive: '<path d="M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>',
   unarchive: '<path d="M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M12 17v-6M9 14l3-3 3 3"/>',
+  edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   send: '<path class="fill" d="M3.4 20.4 21.3 12.8a.9.9 0 0 0 0-1.6L3.4 3.6a.9.9 0 0 0-1.25 1.04L4.1 11 14 12 4.1 13l-1.95 6.36a.9.9 0 0 0 1.25 1.04z"/>',
@@ -92,8 +93,8 @@ async function ask(text, ok, danger = false) {
     [{ value: "", label: t("cancel") }, { value: "ok", label: ok || t("ok"), cls: danger ? "danger" : "primary" }])) === "ok";
 }
 /** A text the user types (or pastes): the text, or "" when cancelled. */
-async function askText(title) {
-  const area = h("textarea", { rows: 4, dir: "auto" });
+async function askText(title, value = "") {
+  const area = h("textarea", { rows: 4, dir: "auto" }); area.value = value;
   const v = await dialog([h("label", { class: "field" }, h("span", { class: "field-label" }, title), area)],
     [{ value: "", label: t("cancel") }, { value: "ok", label: t("ok"), cls: "primary" }]);
   return v === "ok" ? area.value : "";

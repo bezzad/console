@@ -5,6 +5,10 @@ namespace Dalan.WebConsole;
 /// <summary>`dalan console ...`: the web console's commands.</summary>
 public static class ConsoleCommand
 {
+    /// <summary>CON-35: true when the agent runs the console (CON-29) under its launcher (`dalan start`, the service): an
+    /// exit is then started again, so the page's Restart really restarts. By hand (`serve`, `dalan run`) it only reloads.</summary>
+    public static bool InsideAgent { get; set; }
+
     const string Help = """
         dalan console: a web page for the real Claude Code CLI on this PC (chat + terminal), behind the Dalan gateway.
 
@@ -20,6 +24,8 @@ public static class ConsoleCommand
                                      add reads the setup-token (`claude setup-token`) from stdin
           projects list | add NAME PATH... | remove NAME [PATH...]
                                      a project: a name and its folders; a session belongs to one project (add appends folders)
+          memory list [--json] | add [--project NAME] TEXT... | remove ID | max N
+                                     rules every Claude and Codex gets, on any account (all projects, or one)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); only here, never the page
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
                                      with my passkey" (it can add no header: local agent + forwarded host + passkey check)
@@ -81,6 +87,48 @@ public static class ConsoleCommand
         Audit.Write("settings_changed", (what, value), ("via", "cli"));
     }
 
+    /// <summary>CON-33: `dalan console memory ...`.</summary>
+    static int MemoryCmd(Cfg cfg, string[] args, bool json)
+    {
+        switch (args.FirstOrDefault() ?? "list")
+        {
+            case "list":
+                if (json) { Say(J.Dump(Memory.Json(cfg))); return 0; }
+                foreach (var i in Memory.Items().OfType<JsonObject>())
+                    Say($"{i.Str("id")}  [{(i.Str("project") is { Length: > 0 } p ? p : "all")}]  {i.Str("text").Replace("\n", " / ")}");
+                var j = Memory.Json(cfg);
+                Say($"({j.Long("used")} of {j.Long("max")} characters; store: {Paths.Home})");
+                return 0;
+            case "add" when args.Length > 1:
+            {
+                var rest = args[1..].ToList();
+                string? project = null;
+                if (rest.IndexOf("--project") is var at and >= 0 && at + 1 < rest.Count)
+                {
+                    project = rest[at + 1];
+                    rest.RemoveRange(at, 2);
+                }
+                var text = string.Join(' ', rest);
+                var id = Memory.Add(cfg, text, project);
+                Audit.Write("memory_added", ("id", id), ("project", project), ("text", text), ("via", "cli"));
+                Say($"{id} added");
+                return 0;
+            }
+            case "remove" when args.Length == 2:
+            {
+                var ok = Memory.Remove(args[1]);
+                Audit.Write("memory_removed", ("id", args[1]), ("ok", ok), ("via", "cli"));
+                Say(ok ? "removed" : "no such rule");
+                return ok ? 0 : 1;
+            }
+            case "max" when args.Length == 2 && int.TryParse(args[1], out var n) && n is >= 0 and <= 200000:
+                SetCfg("memory_chars", n, c => c["memory_chars"] = n);
+                Say($"memory holds at most {n} characters");
+                return 0;
+        }
+        return Usage();
+    }
+
     static int Run(string[] argv)
     {
         if (argv.Length == 0 || argv[0] is "-h" or "--help" or "help") { Say(Help.Trim()); return 0; }
@@ -136,11 +184,12 @@ public static class ConsoleCommand
                 {
                     case "list":
                         foreach (var a in Accounts.List()) Say($"{a.Str("name")} {a.Str("added")} {a.Str("note")}".TrimEnd());
+                        Say($"(store: {Paths.Home})");
                         return 0;
                     case "add" when args.Length > 1:
                         Accounts.Add(args[1], System.Console.In.ReadToEnd());
                         Audit.Write("account_added", ("name", args[1]), ("via", "cli"));
-                        Say($"{args[1]} added");
+                        Say($"{args[1]} added to {Paths.Home}");
                         return 0;
                     case "remove" when args.Length > 1:
                         Say(Accounts.Remove(args[1]) ? "removed" : "no such account");
@@ -150,6 +199,8 @@ public static class ConsoleCommand
                 return Usage();
             case "projects":
                 return Projects(cfg, args);
+            case "memory":
+                return MemoryCmd(cfg, args, json);
             case "shell" when args.Length == 1 && args[0] is "on" or "off":
                 SetCfg("shell_enabled", args[0] == "on", c => c["shell_enabled"] = args[0] == "on");
                 Say($"shell {args[0]}");

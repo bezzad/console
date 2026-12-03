@@ -39,6 +39,7 @@ sealed class Cfg(JsonObject raw)
         ["codex_models"] = J.Arr(["gpt-5.6-sol", "gpt-5.6-astra", "gpt-5.6-luna"]),
         ["codex_sandbox"] = "workspace-write",
         ["ollama"] = "",
+        ["memory_chars"] = 8000,           // CON-33: the most characters the memory holds, all rules together
     };
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -77,6 +78,7 @@ sealed class Cfg(JsonObject raw)
     public long ShellIdle => Raw.Long("shell_idle", 900);
     public string Shell => Raw.Str("shell", "/bin/bash");
     public long UploadMb => Raw.Long("upload_mb", 20);
+    public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
         : Environment.GetEnvironmentVariable("OLLAMA_URL") is { Length: > 0 } e ? e : "http://127.0.0.1:11434").TrimEnd('/');

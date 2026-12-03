@@ -97,6 +97,8 @@ sealed partial class Chat : Hub
     double thinking;
     readonly long[] ctx = [0, 200000];
     string? endAfter, nextAccount;
+    string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
+    readonly Dictionary<string, string> remembers = new();  // CON-34: rules an engine proposed, waiting for the owner
     bool limited;
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
 
@@ -130,7 +132,7 @@ sealed partial class Chat : Hub
     List<string> Argv()
     {
         var a = new List<string> { cfg.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt };
+            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + "\n\n" + memo };
         if (Model.StartsWith(Accounts.Local)) a.AddRange(["--model", Model[Accounts.Local.Length..]]);
         else if (Model is { Length: > 0 } and not "default") a.AddRange(["--model", Model]);
         if (Accounts.ClaudeEfforts.Contains(Effort)) a.AddRange(["--effort", Effort]);
@@ -143,6 +145,7 @@ sealed partial class Chat : Hub
     void Start()
     {
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
+        memo = Memory.Prompt(Project);
         var argv = Argv();
         var psi = new ProcessStartInfo(argv[0])
         {
@@ -295,7 +298,9 @@ sealed partial class Chat : Hub
                         foreach (Match m in EndMark().Matches(text))
                             endAfter = endAfter == "archive" || m.Groups[1].Value == "archive" ? "archive" : "end";
                         text = EndMark().Replace(text, "\n").Trim();
+                        (text, var proposed) = Memory.Take(text);
                         if (text.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = text });
+                        foreach (var rule in proposed) Propose(rule, "claude");  // the card after the reply
                         if (turns.Count > 0 && turns[^1].Engine == "claude") turns[^1] = turns[^1] with { Reply = text };
                     }
                     else if (b.Str("type") == "tool_use")
@@ -373,7 +378,39 @@ sealed partial class Chat : Hub
             {
                 ["t"] = "permission", ["id"] = kv.Key, ["tool"] = kv.Value.Str("tool"), ["summary"] = Sessions.ShortInput(kv.Value["input"]),
                 ["input"] = Audit.Scrub(kv.Value["input"]),
-            }).ToList();
+            }).Concat(remembers.Select(kv => RememberEvent(kv.Key, kv.Value))).ToList();
+    }
+
+    // ---- CON-34: a rule an engine proposes waits for the owner; only their answer saves it -------------------------------
+    JsonObject RememberEvent(string id, string text) => new() { ["t"] = "remember", ["id"] = id, ["text"] = text, ["project"] = Project };
+
+    void Propose(string text, string engine)
+    {
+        lock (Gate)
+        {
+            var id = "m" + Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
+            remembers[id] = text;
+            Audit.Write("memory_proposed", ("sid", Sid), ("engine", engine), ("text", text));
+            Emit(RememberEvent(id, text));
+        }
+    }
+
+    void Remember(string id, string scope)
+    {
+        if (!remembers.Remove(id, out var text)) return;
+        var saved = false;
+        if (scope is "project" or "all")
+        {
+            try
+            {
+                var rid = Memory.Add(Cfg.Load(), text, scope == "project" ? Project : null);
+                Audit.Write("memory_added", ("id", rid), ("project", scope == "project" ? Project : null), ("text", text), ("via", "chat"), ("sid", Sid));
+                saved = true;
+            }
+            catch (ArgumentException e) { Emit(new JsonObject { ["t"] = "error", ["text"] = e.Message }); }
+        }
+        else Audit.Write("memory_declined", ("sid", Sid), ("text", text));
+        Emit(new JsonObject { ["t"] = "remember_done", ["id"] = id, ["saved"] = saved, ["scope"] = saved ? scope : null });
     }
 
     /// <summary>A new session got its id: take its place in the registry and remember its project.</summary>
@@ -447,6 +484,7 @@ sealed partial class Chat : Hub
                 case "send": Send(msg.Str("text").Trim()); break;
                 case "config": Configure(msg); break;
                 case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
+                case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
                 case "interrupt" when codex != null:
                     try { codex.Kill(true); } catch (InvalidOperationException) { }
@@ -487,9 +525,15 @@ sealed partial class Chat : Hub
         Emit(new JsonObject { ["t"] = "user", ["text"] = text });
         Emit(State(true));
         var prompt = Missed(Engine) + text;
+        if (Engine == "codex" && Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33: Codex hears it once, and again after a change
+        {
+            prompt = $"[Console memory and rules:]\n{m}\n[End of console memory.]\n" + prompt;
+            codexMemo = m;
+        }
         turns.Add((Engine, text, ""));
         caughtUp[Engine] = turns.Count;
         if (Engine == "codex") { CodexTurn(prompt); return; }
+        if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
         if (!Running)
         {
             try { Start(); }
@@ -632,8 +676,9 @@ sealed partial class Chat : Hub
             }
             else if (t == "item.completed" && kind is "agent_message" or "assistant_message")
             {
-                reply = item.Str("text");
-                Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply });
+                (reply, var proposed) = Memory.Take(item.Str("text"));
+                if (reply.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply });
+                foreach (var rule in proposed) Propose(rule, "codex");
             }
             else if (t is "item.started" or "item.updated" && kind == "reasoning")
                 Emit(new JsonObject { ["t"] = "activity", ["what"] = "thinking" });
@@ -721,7 +766,7 @@ sealed partial class Chat : Hub
                 return (null, why);
             }
             (cwd, project) = (s.Str("cwd"), s.Str("project"));
-            account = Sessions.AccountOf(sid) ?? account;  // CON-30: it reopens on the account it last ran on
+            account = Sessions.AccountOf(sid) ?? account;  // CON-32: it reopens on the account it last ran on
         }
         else if (source == null)
         {

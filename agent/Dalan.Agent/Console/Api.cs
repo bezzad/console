@@ -184,6 +184,7 @@ static partial class Api
                 r.Reply(200, all);
                 return;
             }
+            case "/api/memory": r.Reply(200, Memory.Json(cfg)); return;
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
             case "/api/history":
             {
@@ -257,6 +258,26 @@ static partial class Api
                     OkOr(r, why);
                     return;
                 }
+                case "/api/restart": Restart(r); return;
+                case "/api/memory/add":  // CON-33: the owner's own rule from ⚙︎ Memory
+                {
+                    var id = Memory.Add(cfg, data.Str("text"), data.Str("project"));
+                    Audit.Write("memory_added", ("user", r.User), ("id", id), ("project", data.Str("project")), ("text", data.Str("text")), ("via", "page"));
+                    r.Reply(200, Memory.Json(cfg));
+                    return;
+                }
+                case "/api/memory/edit":
+                    Memory.Edit(cfg, data.Str("id"), data.Str("text"), data.Str("project"));
+                    Audit.Write("memory_edited", ("user", r.User), ("id", data.Str("id")), ("project", data.Str("project")), ("text", data.Str("text")));
+                    r.Reply(200, Memory.Json(cfg));
+                    return;
+                case "/api/memory/remove":
+                {
+                    var gone = Memory.Remove(data.Str("id"));
+                    Audit.Write("memory_removed", ("user", r.User), ("id", data.Str("id")), ("ok", gone));
+                    r.Reply(200, Memory.Json(cfg));
+                    return;
+                }
                 case "/api/close":
                     Chat.Open().FirstOrDefault(c => c.Sid == data.Str("sid"))?.Close("closed by owner");
                     Term.Get(data.Str("term"))?.Kill();
@@ -292,7 +313,7 @@ static partial class Api
         {
             var name = data["default_account"]?.ToString() ?? "";
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
-            changed["default_account"] = name;  // CON-30: new sessions only; an open one keeps its own
+            changed["default_account"] = name;  // CON-32: new sessions only; an open one keeps its own
         }
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();
@@ -328,6 +349,24 @@ static partial class Api
         r.Reply(200, new JsonObject { ["path"] = path, ["name"] = name, ["size"] = n });
     }
 
+    /// <summary>CON-35: ⚙︎ Restart: everything is read again from the store; inside the agent the process also exits
+    /// (code 3) and the launcher or the service starts it again, closing the open chats (they resume when opened).</summary>
+    static void Restart(Request r)
+    {
+        var full = ConsoleCommand.InsideAgent;
+        Audit.Write("restart", ("user", r.User), ("full", full));
+        Store.Reset();
+        Usage.Forget();
+        r.Cfg = Cfg.Load();
+        r.Reply(200, new JsonObject { ["restarting"] = full, ["state"] = State(r) });
+        if (!full) return;
+        new Thread(() =>
+        {
+            Thread.Sleep(300);  // the answer reaches the page first
+            Environment.Exit(3);
+        }) { IsBackground = true, Name = "restart" }.Start();
+    }
+
     static JsonObject State(Request r)
     {
         var cfg = r.Cfg;
@@ -337,7 +376,7 @@ static partial class Api
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
             ["default_account"] = Accounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
-            ["terms"] = J.Arr(Term.Keys()),
+            ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
         };
     }
 

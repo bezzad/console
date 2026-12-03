@@ -45,6 +45,9 @@ static class Usage
     static readonly ConcurrentDictionary<string, (double At, JsonObject Data)> Cache = new();
     static readonly ConcurrentDictionary<string, Task> Reading = new();
 
+    /// <summary>CON-35: read every account's usage again.</summary>
+    public static void Forget() => Cache.Clear();
+
     static JsonObject Pc(Cfg cfg)
     {
         var oauth = ClaudeApi.PcOauth();

@@ -241,7 +241,7 @@ static partial class Sessions
         return i;
     }
 
-    /// <summary>CON-30: the account the session last ran on, while it still exists; else null (the default one).</summary>
+    /// <summary>CON-32: the account the session last ran on, while it still exists; else null (the default one).</summary>
     public static string? AccountOf(string? sid) =>
         sid != null && Store.Doc.O("session_accounts").Str(sid) is { Length: > 0 } a && Accounts.Exists(a) ? a : null;
 

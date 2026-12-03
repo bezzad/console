@@ -82,7 +82,7 @@ function renderAccounts() {
 async function setDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_account: name }) };
-    if (!S.cwd) S.account = name;  // CON-30: new sessions only; an open session keeps its own (its chip switches it)
+    if (!S.cwd) S.account = name;  // CON-32: new sessions only; an open session keeps its own (its chip switches it)
     toast(t("defaultSet", { name: acctLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
   renderAccounts(); usageRing(); chatBar();
@@ -177,6 +177,67 @@ function renderDisplayCard() {
     h("label", { class: "check" }, box, h("span", {}, t("tabLabels"))), h("p", { class: "note" }, t("tabLabelsNote")));
 }
 
+/* ---- CON-33: the memory: rules every Claude and Codex gets, on any account; for all projects or one ---- */
+async function renderMemory() {
+  const el = $("#card-memory"); if (!el) return;
+  const projects = (S.st.projects || []).map((p) => p.name);
+  const scopeOpts = [["", t("allProjects")], ...projects.map((p) => [p, "📁 " + p])];
+  const save = async (path, body, done) => {
+    try { S.memory = await api(path, body); toast(done); renderMemory(); } catch (e) { toast(e.message, "error"); }
+  };
+  if (!S.memory) { try { S.memory = await api("/api/memory"); } catch (e) { S.memory = { items: [], max: 0, used: 0 }; toast(e.message, "error"); } }
+  const m = S.memory;
+  const row = (i) => h("div", { class: "mem-row" },
+    h("div", { class: "mem-text", dir: "auto" }, i.text),
+    h("span", { class: "chip small", dir: "auto" }, i.project ? "📁 " + i.project : t("allProjects")),
+    iconButton("edit", t("edit"), async () => {
+      const text = await askText(t("editRule"), i.text); if (!text.trim() || text === i.text) return;
+      save("/api/memory/edit", { id: i.id, text, project: i.project }, t("saved"));
+    }),
+    iconButton("trash", t("remove"), async () => {
+      if (!await ask(t("removeRuleAsk"), t("remove"), true)) return;
+      save("/api/memory/remove", { id: i.id }, t("removed"));
+    }, "danger"));
+  const area = h("textarea", { name: "text", rows: 2, dir: "auto", required: true, placeholder: t("rulePlaceholder") });
+  let scope = "";
+  const form = h("form", { class: "add-form", onsubmit: (e) => { e.preventDefault(); save("/api/memory/add", { text: area.value, project: scope }, t("memorySaved")); } },
+    field(t("newRule"), area),
+    field(t("ruleFor"), choice(scopeOpts, "", (v) => (scope = v))),
+    h("div", { class: "actions start" }, h("button", { type: "submit", class: "primary", "data-icon": "plus" }, t("add"))));
+  el.replaceChildren(foldHead(t("memory")),
+    h("p", { class: "note" }, t("memoryNote")),
+    h("div", { class: "mem-list" }, ...(m.items.length ? m.items.map(row) : [h("p", { class: "note" }, t("memoryEmpty"))])),
+    h("small", { class: "note", dir: "auto" }, t("memoryUsed", { n: L.num(m.used), m: L.num(m.max) })),
+    form);
+  drawIcons(el);
+}
+
+/* ---- CON-35: the console itself: its version, its data folder, and Restart (reads everything again from the store) ---- */
+function renderConsoleCard() {
+  $("#card-console").replaceChildren(foldHead(t("consoleCard")),
+    h("dl", { class: "facts" },
+      h("dt", {}, t("version")), h("dd", { dir: "ltr" }, "v" + (S.st.server_version || "")),
+      h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
+    h("p", { class: "note" }, t("dataFolderNote")),
+    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart"))),
+    h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")));
+  drawIcons($("#card-console"));
+}
+async function restartConsole() {
+  if (!await ask(t(S.st.inside_agent ? "restartAsk" : "reloadAsk"), t("restart"))) return;
+  let r;
+  try { r = await api("/api/restart", {}); } catch (e) { toast(e.message, "error"); return; }
+  if (!r.restarting) { S.st = { ...S.st, ...r.state }; toast(t("reloaded")); renderPicks(); renderSettings(); loadUsage(true); return; }
+  toast(t("restarting"), "info");
+  const until = Date.now() + 90000;
+  await new Promise((ok) => setTimeout(ok, 1500));
+  while (Date.now() < until) {  // the launcher starts it again in a few seconds; then the page loads fresh
+    try { if ((await fetch(rel("/api/build"), { cache: "no-store" })).ok) { location.reload(); return; } } catch {}
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  toast(t("restartSlow"), "error");
+}
+
 /** The always-visible head of a folding card: its title, extra buttons, the arrow. */
 function foldHead(title, id, ...extra) {
   return h("summary", {}, h("h2", { class: "card-title", id }, title), h("span", { class: "fold-end" }, ...extra, icon("down", 18)));
@@ -184,13 +245,14 @@ function foldHead(title, id, ...extra) {
 
 function renderSettings() {
   if (!S.st) return;
+  S.memory = null;  // read again: a chat may have saved a rule
   // every card folds; open/closed is kept per browser, Projects and the log start closed
   const closed = ["folders", "log"];
-  $("#settings").replaceChildren(...["chat", "display", "sessions", "accounts", "folders", "log"].map((k) => {
+  $("#settings").replaceChildren(...["chat", "display", "sessions", "accounts", "memory", "folders", "console", "log"].map((k) => {
     const d = h("details", { class: "card fold", id: "card-" + k });
     d.open = store.get("fold." + k, !closed.includes(k));
     d.addEventListener("toggle", () => store.set("fold." + k, d.open));
     return d;
   }));
-  renderChatCard(); renderDisplayCard(); renderSessionsCard(); renderAccounts(); renderFolders(); renderLog();
+  renderChatCard(); renderDisplayCard(); renderSessionsCard(); renderAccounts(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
 }

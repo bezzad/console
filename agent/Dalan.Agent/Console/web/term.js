@@ -36,15 +36,19 @@ async function termFiles(files) {
   if (paths.length) termType(paths.map((p) => /[\s'"]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p).join(" ") + " ");
   S.term?.focus();
 }
-async function clipImages() {  // images on the clipboard (needs HTTPS and the browser's OK); [] when none or not allowed
+/** The clipboard in one read (one browser prompt at most): {images, text}, or null when the browser will not hand it
+    over (no HTTPS, or refused). */
+async function clipboardNow() {
+  const images = []; let text = "";
   try {
-    const out = [];
     for (const it of await navigator.clipboard.read()) {
       const ty = it.types.find((x) => x.startsWith("image/"));
-      if (ty) out.push(pasteName(new File([await it.getType(ty)], "image.png", { type: ty }), out.length));
+      if (ty) images.push(pasteName(new File([await it.getType(ty)], "image.png", { type: ty }), images.length));
+      else if (!text && it.types.includes("text/plain")) text = await (await it.getType("text/plain")).text();
     }
-    return out;
-  } catch { return []; }
+    return { images, text };
+  } catch {}
+  try { return { images, text: await navigator.clipboard.readText() }; } catch { return null; }
 }
 function refit() { try { S.fit.fit(); } catch {} }
 function sendSize() { if (S.term && S.tws && S.tws.readyState === 1) S.tws.send(JSON.stringify({ t: "resize", cols: S.term.cols, rows: S.term.rows })); }
@@ -121,10 +125,11 @@ $$(".keys button").forEach((b) => {
     let d = withMods(k);
     if (k !== "paste") mods(false);
     if (k === "photo") { $("#term-file").click(); return; }
-    if (k === "paste") {
-      const imgs = await clipImages(); if (imgs.length) { termFiles(imgs); return; }
-      try { d = await navigator.clipboard.readText(); } catch { d = await askText(t("paste")); }
-      if (!d) { $("#term-file").click(); return; }  // an image the browser would not hand over: pick it instead
+    if (k === "paste") {  // at once: the clipboard's text is typed, its images are uploaded; a box only when the browser refuses
+      const c = await clipboardNow();
+      if (c?.images.length) { termFiles(c.images); return; }
+      d = c ? c.text : await askText(t("paste"));
+      if (!d) { if (c) toast(t("pasteEmpty"), "info"); return; }
     }
     termType(d);
   };

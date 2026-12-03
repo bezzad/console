@@ -52,6 +52,8 @@ public static class ConsoleSetup
     public static void StartInside(IEnumerable<SiteEntry> sites, TextWriter output)
     {
         if (!sites.Any(s => s.Console == true)) return;
+        // CON-35: under the launcher (dalan start, the service) an exit is started again, so the page may restart it
+        Dalan.WebConsole.ConsoleCommand.InsideAgent = Environment.GetEnvironmentVariable(Launcher.LaunchedVariable) == "1";
         new Thread(() =>
         {
             try
