@@ -43,6 +43,7 @@ $("#btn-lang").onclick = () => {
 };
 
 /* ---- start ---- */
+codeCopy($("#messages"));
 (async function start() {
   tabLabels(); L.paint(); drawIcons(); themeButton();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});

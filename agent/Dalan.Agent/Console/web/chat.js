@@ -21,7 +21,7 @@ const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:"
 /* ---- the bar on top of the Claude tab ---- */
 function chatBar() {
   const home = !S.cwd;
-  $("#chat-title").textContent = home ? "" : S.title || "";
+  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, S.project) : ""]));  // the project is a badge (CON-31)
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   ctxPill();
   $("#btn-home").hidden = home;

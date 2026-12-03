@@ -8,6 +8,7 @@ const TEXTS = {
     ok: "تأیید", cancel: "انصراف", add: "افزودن", remove: "حذف", delete: "حذف", refresh: "به‌روزرسانی", start: "شروع",
     saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…", default: "پیش‌فرض",
     // Claude tab
+    copy: "کپی", copied: "کپی شد.", copyFailed: "کپی نشد.",
     newSession: "سشن جدید", homeHint: "اولین پیام را پایین بنویسید؛ سشن جدید در همین پروژه شروع می‌شود.",
     folder: "پوشه", noFolders: "هیچ پروژه‌ای تعریف نشده؛ در تنظیمات یک پروژه بسازید.", project: "پروژه", foldersShort: "پوشه",
     firstMessage: "متن پیام…", messageTo: "متن پیام…",
@@ -64,6 +65,7 @@ const TEXTS = {
     appName: "Console", language: "فارسی", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
     ok: "OK", cancel: "Cancel", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
     saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…", default: "Default",
+    copy: "Copy", copied: "Copied.", copyFailed: "Could not copy.",
     newSession: "New session", homeHint: "Write the first message below; a new session starts in this project.",
     folder: "Folder", noFolders: "No project yet; make one in Settings.", project: "Project", foldersShort: "folders",
     firstMessage: "Message text…", messageTo: "Message text…",

@@ -43,6 +43,7 @@ const ICONS = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
   image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-5-5L5 19"/>',
   paste: '<path d="M9 3h6v3H9zM9 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
@@ -134,4 +135,22 @@ function ring(values) {
       `<circle class="value ${level(used)}" ${c} stroke-dasharray="${Math.max(0.5, Math.min(100, used))} 100"/>`);
   }).join("");
   return h("span", { class: "ring" }, s);
+}
+
+/* ---- a copy button on every code block (CON-30): any <pre> that appears in the chat gets one, at its top right ---- */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* no permission or no HTTPS: the old way */ }
+  const ta = h("textarea", { readonly: true, style: "position:fixed;opacity:0;top:0" }); ta.value = text; document.body.append(ta); ta.select();
+  try { return document.execCommand("copy"); } catch { return false; } finally { ta.remove(); }
+}
+function codeCopy(root) {
+  const wrap = () => $$("pre", root).forEach((pre) => {
+    if (pre.parentElement?.classList.contains("codebox")) return;
+    const btn = iconButton("copy", t("copy"), async () => {
+      if (await copyText(pre.textContent)) { toast(t("copied")); btn.classList.add("done"); setTimeout(() => btn.classList.remove("done"), 1200); }
+      else toast(t("copyFailed"), "error");
+    }, "copy-btn");
+    const box = h("div", { class: "codebox" }); pre.replaceWith(box); box.append(pre, btn);
+  });
+  new MutationObserver(wrap).observe(root, { childList: true, subtree: true });
 }
