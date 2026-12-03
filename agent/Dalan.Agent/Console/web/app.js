@@ -3,7 +3,10 @@
 "use strict";
 const VIEWS = ["chat", "term", "sessions", "settings"];
 
-function banner(text, kind) { const b = $("#banner"); b.hidden = !text; b.className = "banner " + (kind || ""); b.textContent = text || ""; }
+function banner(text, kind, reload) {
+  const b = $("#banner"); b.hidden = !text; b.className = "banner " + (kind || ""); b.textContent = text || "";
+  if (reload) b.append(" ", h("button", { type: "button", class: "small", id: "banner-reload", onclick: reload }, t("reloadNow")));
+}
 
 async function loadState() {
   S.st = await api("/api/state");

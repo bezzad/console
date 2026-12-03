@@ -126,6 +126,43 @@ public sealed class ServiceInstaller(
         output.WriteLine("Stop any \"dalan http\" still open in a terminal (Ctrl+C). Check with: dalan status");
     }
 
+    /// <summary>AGT-31: starts the installed service again, so it runs the newest file. False when no service is installed.</summary>
+    public bool Restart()
+    {
+        switch (system)
+        {
+            case ServiceSystem.Linux:
+                if (!File.Exists(LinuxUnitFile)) break;
+                Must("systemctl", "--user", "restart", Name);
+                output.WriteLine("The Dalan service was restarted: the newest version runs now.");
+                return true;
+
+            case ServiceSystem.MacOs:
+                if (!File.Exists(MacPlistFile)) break;
+                Must("launchctl", "kickstart", "-k", $"gui/{run("id", "-u").Output}/{MacLabel}");
+                output.WriteLine("The Dalan service was restarted: the newest version runs now.");
+                return true;
+
+            default:
+                if (run("reg", "query", WindowsRunKey, "/v", "Dalan").ExitCode != 0) break;
+                StopOtherAgents();
+                try
+                {
+                    start(agentFile, "start", "--background", "--config", configFile);
+                }
+                catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+                {
+                    throw new AgentStopException($"The agent did not start again: {exception.Message}\nStart it by hand: dalan start");
+                }
+
+                output.WriteLine("The Dalan service was restarted: the newest version runs now.");
+                return true;
+        }
+
+        output.WriteLine("The Dalan service is not installed: nothing to restart (dalan service install).");
+        return false;
+    }
+
     public void Uninstall()
     {
         switch (system)

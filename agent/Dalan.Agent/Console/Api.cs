@@ -166,7 +166,7 @@ static partial class Api
             var rel = path.StartsWith("/static/") ? path["/static/".Length..] : path[1..];
             // only the embedded files by exact name: no path is ever opened, so nothing can escape web/
             if (rel == "index.html" || !Web.TryGetValue(rel, out var body)) { r.Error(404, "not found"); return; }
-            r.Reply(200, body, Mime(rel), ("Cache-Control", rel == "sw.js" ? "no-cache" : "private, max-age=300"));
+            r.Reply(200, body, Mime(rel), ("Cache-Control", "no-cache"));
             return;
         }
         if (!Gate(r)) return;

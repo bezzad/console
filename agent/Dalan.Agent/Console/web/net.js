@@ -5,7 +5,7 @@ const S = {
   engine: store.get("engine", "claude"), mode: store.get("mode", "auto"),
   model: store.get("model.claude", "default"), effort: store.get("effort.claude", "default"), thinking: false,
   busy: false, tools: {}, perms: {}, stream: null, view: "chat", term: null, tws: null, kind: "shell",
-  ctrl: false, shift: false, sessions: [], files: [], sel: new Set(),
+  ctrl: false, shift: false, sessions: [], files: [], sel: new Set(), selMode: false,
 };
 
 /* Every address is relative to the page: the same app works on any host and under any path a gateway gives it
@@ -68,7 +68,9 @@ async function checkPage() {
   checking = Date.now();
   try {
     const b = (await api("/api/build")).build;
-    if (b && BUILD && b !== BUILD && !$("#input")?.value.trim()) location.reload();
+    if (!b || !BUILD || b === BUILD) return;
+    if (!$("#input")?.value.trim()) location.reload();
+    else banner(t("newVersion"), "info", () => location.reload());  // CON-38: a typed draft is kept; the button reloads
   } catch {}
 }
 setInterval(checkPage, 60000);

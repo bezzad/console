@@ -43,6 +43,7 @@ try
                     file.Save(config = config with { Server = server });
                 installer.Install(config);
             }
+            else if (command.Action == "restart") installer.Restart();
             else installer.Uninstall();
             return 0;
 
@@ -56,7 +57,7 @@ try
             return await PasskeyAsync(command, config);
 
         case CommandKind.Update:
-            return await UpdateAsync(command, config);
+            return await UpdateAsync(command, config, file);
 
         case CommandKind.Demo:
             // AGT-11: a demo is not saved in the config file.
@@ -144,7 +145,7 @@ static async Task<int> SetupAsync(string[] args)
 }
 
 // AGT-26: "dalan update": the newest checked version becomes current for the launcher.
-static async Task<int> UpdateAsync(Command command, AgentConfig config)
+static async Task<int> UpdateAsync(Command command, AgentConfig config, ConfigFile file)
 {
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
     using var http = Client(server, TimeSpan.FromMinutes(10), config);
@@ -153,7 +154,8 @@ static async Task<int> UpdateAsync(Command command, AgentConfig config)
         is not { } version)
         return 0;
     Launcher.MakeCurrent(folder, version);
-    Console.WriteLine($"Version {version} is ready. \"dalan start\" and the service run it from their next start; to use it now, restart the service or your computer.");
+    Console.WriteLine($"Version {version} is ready.");
+    if (!Installer(file).Restart()) Console.WriteLine("\"dalan start\" runs it from its next start.");  // AGT-31
     return 0;
 }
 

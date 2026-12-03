@@ -334,7 +334,11 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .sess-meta .wait { color: var(--warn); font-weight: 600; }
 .sess.wait { border-color: var(--warn); }
 .sess-acts { display: flex; gap: 4px; }
-.sess-check { margin-block-start: 3px; }
+.sess { -webkit-touch-callout: none; }
+.sess.picking { cursor: pointer; user-select: none; -webkit-user-select: none; }
+.sess.picked { border-color: var(--brand); background: var(--brand-soft); }
+.sess-pick { display: flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; margin: -10px 0; margin-inline-start: -8px; flex: none; cursor: pointer; }  /* its own tap target, 44 px */
+.sess-check { width: 24px; height: 24px; margin: 0; }
 .sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--brand); border-radius: var(--radius-m); background: var(--brand-soft); }
 .sel-bar .sel-all { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .sel-bar .sel-count { flex: 1; white-space: nowrap; font-weight: 600; }
@@ -408,3 +412,4 @@ body.icon-tabs .tabs .icon { width: 24px; height: 24px; }
 .chip.small { min-height: 24px; height: 24px; padding: 0 10px; font-size: 12px; cursor: default; white-space: nowrap; }
 .perm.remember blockquote { margin: 0; padding: 8px 12px; border-inline-start: 3px solid var(--brand); white-space: pre-wrap; overflow-wrap: anywhere; }
 .perm.remember .actions { flex-wrap: wrap; }
+.note.warn { color: var(--warn); }

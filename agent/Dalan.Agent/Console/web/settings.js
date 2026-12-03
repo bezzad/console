@@ -72,6 +72,7 @@ function renderAccounts() {
     foldHead(t("accounts"), "accounts-title",
       iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); })),
     h("p", { class: "note" }, t("accountsNote")),
+    accts.length > 1 ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     h("div", { class: "acct-list", role: "radiogroup", "aria-labelledby": "accounts-title" },
       h("div", { class: "acct-row head", "aria-hidden": "true" }, h("span", {}, t("defaultAccount")), h("span", {}, t("fiveHour")), h("span", {}, t("weekly")), h("span", {})),
       ...accts.map(row)),
@@ -219,9 +220,19 @@ function renderConsoleCard() {
       h("dt", {}, t("version")), h("dd", { dir: "ltr" }, "v" + (S.st.server_version || "")),
       h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
     h("p", { class: "note" }, t("dataFolderNote")),
-    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart"))),
+    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart")),
+      h("button", { type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh"))),
+    h("p", { class: "note" }, t("hardRefreshNote")),
     h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")));
   drawIcons($("#card-console"));
+}
+/** CON-40: the page from scratch: the app's service worker and its caches are removed, then the page loads again from the console. */
+async function hardRefresh() {
+  try {
+    for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
+    for (const k of await caches?.keys() ?? []) await caches.delete(k);
+  } catch {}
+  location.reload();
 }
 async function restartConsole() {
   if (!await ask(t(S.st.inside_agent ? "restartAsk" : "reloadAsk"), t("restart"))) return;
