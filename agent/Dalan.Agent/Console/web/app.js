@@ -31,24 +31,19 @@ function show(view) {
 $$(".tabs button").forEach((b) => b.onclick = () => show(b.dataset.view));
 $("#btn-settings").onclick = () => show(S.view === "settings" ? "chat" : "settings");
 
-/* ---- header: language and theme (both kept on this device, like Dalan) ---- */
-function themeButton() {
-  const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  $("#btn-theme").replaceChildren(icon(dark ? "sun" : "moon"));
-}
-$("#btn-theme").onclick = () => { L.toggleTheme(); themeButton(); };
-$("#btn-lang").onclick = () => {
-  L.toggle(); L.paint();
+/* ---- language (CON-47: set in Settings → General, kept on this device): every drawn part is drawn again ---- */
+function setLanguage(lang) {
+  L.setLang(lang); L.paint();
   renderPicks(); renderAttach();
   if (S.view === "settings") renderSettings();
   if (S.view === "sessions") renderSessions();
   if (S.view === "chat") renderHome();
-};
+}
 
 /* ---- start ---- */
 codeCopy($("#messages"));
 (async function start() {
-  tabLabels(); L.paint(); drawIcons(); themeButton();
+  tabLabels(); L.paint(); drawIcons();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });

@@ -4,7 +4,7 @@
 "use strict";
 const TEXTS = {
   fa: {
-    appName: "کنسول", language: "English", theme: "پوسته", settings: "تنظیمات", terminal: "ترمینال", sessions: "سشن‌ها",
+    appName: "کنسول", theme: "پوسته", settings: "تنظیمات", terminal: "ترمینال", sessions: "سشن‌ها",
     ok: "تأیید", cancel: "انصراف", save: "ذخیره", add: "افزودن", remove: "حذف", delete: "حذف", refresh: "به‌روزرسانی", start: "شروع",
     saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…", default: "پیش‌فرض",
     // Claude tab
@@ -57,7 +57,7 @@ const TEXTS = {
     archive: "بایگانی", unarchive: "خروج از بایگانی", archived: "بایگانی‌شده", archivedDone: "بایگانی شد.", unarchivedDone: "از بایگانی خارج شد.",
     outsideFolders: "بیرون از پوشه‌های مجاز", deleteAsk: "سشن «{title}» برای همیشه حذف شود؟", deleted: "سشن حذف شد.",
     showOutside: "نمایش سشن‌های بیرون از پوشه‌های مجاز (فقط مشاهده)", archivedSessions: "سشن‌های بایگانی‌شده", outOfAccess: "بیرون از دسترس (فقط مشاهده)",
-    display: "نمایش", tabLabels: "نام زیر آیکون‌های منوی پایین", tabLabelsNote: "خاموش: منوی پایین فقط آیکون دارد (نام در راهنمای آیکون).",
+    general: "عمومی", uiLanguage: "زبان", themeLight: "روشن", themeDark: "تیره", generalNote: "روی همین دستگاه نگه داشته می‌شود.", tabLabels: "نام زیر آیکون‌های منوی پایین", tabLabelsNote: "خاموش: منوی پایین فقط آیکون دارد (نام در راهنمای آیکون).",
     showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
     // Terminal tab
     shell: "شل", reconnect: "اتصال دوباره", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
@@ -87,7 +87,7 @@ const TEXTS = {
     leftD: "{d} روز و {h} ساعت", leftH: "{h} ساعت و {m} دقیقه", leftM: "{m} دقیقه",
   },
   en: {
-    appName: "Console", language: "فارسی", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
+    appName: "Console", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
     ok: "OK", cancel: "Cancel", save: "Save", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
     saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…", default: "Default",
     copy: "Copy", copied: "Copied.", copyFailed: "Could not copy.",
@@ -138,7 +138,7 @@ const TEXTS = {
     archive: "Archive", unarchive: "Unarchive", archived: "Archived", archivedDone: "Archived.", unarchivedDone: "Unarchived.",
     outsideFolders: "outside the allowed folders", deleteAsk: "Delete the session “{title}” for good?", deleted: "Session deleted.",
     showOutside: "Show sessions outside the allowed folders (view only)", archivedSessions: "Archived sessions", outOfAccess: "Out of access (view only)",
-    display: "Display", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
+    general: "General", uiLanguage: "Language", themeLight: "Light", themeDark: "Dark", generalNote: "Kept on this device.", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
     showOutsideNote: "Shown faded in the session list, in their own section below the others.",
     shell: "Shell", reconnect: "Reconnect", paste: "Paste", photo: "Photo or file (its path is typed)",
     shellOff: "The shell is off: turn it on on the PC with dalan console shell on.",
@@ -179,12 +179,15 @@ const L = {
     let theme = null; try { theme = localStorage.getItem("dalan.theme"); } catch {}
     if (theme === "light" || theme === "dark") root.dataset.theme = theme;
   },
-  toggle() { L.lang = L.lang === "fa" ? "en" : "fa"; try { localStorage.setItem("dalan.lang", L.lang); } catch {} L.apply(); },
-  toggleTheme() {
+  setLang(lang) { L.lang = lang === "en" ? "en" : "fa"; try { localStorage.setItem("dalan.lang", L.lang); } catch {} L.apply(); },
+  /** "light" or "dark": the one kept, else the system's. */
+  theme() {
     const root = document.documentElement;
-    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    root.dataset.theme = dark ? "light" : "dark";
-    try { localStorage.setItem("dalan.theme", root.dataset.theme); } catch {}
+    return root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  },
+  setTheme(theme) {
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+    try { localStorage.setItem("dalan.theme", document.documentElement.dataset.theme); } catch {}
   },
   /** The static texts of index.html: data-t (text), data-t-ph (placeholder), data-t-title (tooltip and label). */
   paint(root = document) {

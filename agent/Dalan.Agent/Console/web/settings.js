@@ -194,21 +194,21 @@ function renderLog() {
   box.replaceChildren(foldHead(t("log")), body);
 }
 
-/* ---- the Sessions tab: sessions outside the allowed folders shown (on by default), kept in this browser ---- */
-function renderSessionsCard() {
-  const box = h("input", { type: "checkbox", onchange: () => { store.set("showOutside", box.checked); toast(t("saved")); } });
-  box.checked = store.get("showOutside", true);
-  $("#card-sessions").replaceChildren(foldHead(t("sessions")),
-    h("label", { class: "check" }, box, h("span", {}, t("showOutside"))), h("p", { class: "note" }, t("showOutsideNote")));
-}
-
-/* ---- display: names under the bottom tab icons (on by default), kept in this browser ---- */
+/* ---- CON-47: General: the app's own settings, all kept on this device: language, theme, tab names, outside sessions ---- */
 function tabLabels() { document.body.classList.toggle("icon-tabs", !store.get("tabLabels", true)); }
-function renderDisplayCard() {
-  const box = h("input", { type: "checkbox", onchange: () => { store.set("tabLabels", box.checked); tabLabels(); toast(t("saved")); } });
-  box.checked = store.get("tabLabels", true);
-  $("#card-display").replaceChildren(foldHead(t("display")),
-    h("label", { class: "check" }, box, h("span", {}, t("tabLabels"))), h("p", { class: "note" }, t("tabLabelsNote")));
+function renderGeneralCard() {
+  const check = (key, on, text, note, after) => {
+    const box = h("input", { type: "checkbox", name: key, onchange: () => { store.set(key, box.checked); after?.(); toast(t("saved")); } });
+    box.checked = store.get(key, on);
+    return h("div", {}, h("label", { class: "check" }, box, h("span", {}, t(text))), h("p", { class: "note" }, t(note)));
+  };
+  $("#card-general").replaceChildren(foldHead(t("general")),
+    h("div", { class: "grid" },
+      field(t("uiLanguage"), choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" })),
+      field(t("theme"), choice([["light", t("themeLight")], ["dark", t("themeDark")]], L.theme(), (v) => { L.setTheme(v); toast(t("saved")); }, { id: "set-theme" }))),
+    check("tabLabels", true, "tabLabels", "tabLabelsNote", tabLabels),
+    check("showOutside", true, "showOutside", "showOutsideNote"),
+    h("p", { class: "note" }, t("generalNote")));
 }
 
 /* ---- CON-33: the memory: rules every Claude and Codex gets, on any account; for all projects or one ---- */
@@ -292,11 +292,11 @@ function renderSettings() {
   S.memory = null;  // read again: a chat may have saved a rule
   // every card folds; open/closed is kept per browser, Projects and the log start closed
   const closed = ["folders", "log"];
-  $("#settings").replaceChildren(...["chat", "display", "sessions", "accounts", "memory", "folders", "console", "log"].map((k) => {
+  $("#settings").replaceChildren(...["general", "chat", "accounts", "memory", "folders", "console", "log"].map((k) => {
     const d = h("details", { class: "card fold", id: "card-" + k });
     d.open = store.get("fold." + k, !closed.includes(k));
     d.addEventListener("toggle", () => store.set("fold." + k, d.open));
     return d;
   }));
-  renderChatCard(); renderDisplayCard(); renderSessionsCard(); renderAccounts(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
+  renderGeneralCard(); renderChatCard(); renderAccounts(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
 }
