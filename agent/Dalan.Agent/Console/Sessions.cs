@@ -206,6 +206,19 @@ static partial class Sessions
         });
     }
 
+    /// <summary>Archive or unarchive many at once: one write of the store. Returns the ids with a bad shape.</summary>
+    public static void SetArchivedMany(IEnumerable<string> sids, bool on)
+    {
+        var list = sids.ToList();
+        if (list.Any(x => !Sid().IsMatch(x))) throw new ArgumentException("bad session id");
+        Store.Update(d =>
+        {
+            var ids = d.Strings("archived").ToHashSet();
+            foreach (var x in list) { if (on) ids.Add(x); else ids.Remove(x); }
+            d["archived"] = J.Arr(ids.Order(StringComparer.Ordinal));
+        });
+    }
+
     /// <summary>Delete a session for good (transcript, side folder, file history). Only inside the allowed folders and
     /// not open anywhere. "" or why not.</summary>
     public static string Remove(Cfg cfg, string sid)

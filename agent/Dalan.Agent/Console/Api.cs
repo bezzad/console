@@ -250,6 +250,24 @@ static partial class Api
                     OkOr(r, why);
                     return;
                 }
+                case "/api/sessions/bulk":  // many at once: {sids, action: archive|unarchive|remove} -> {done, failed: [{sid, why}]}
+                {
+                    var (sids, action) = (data.Strings("sids").Distinct().ToList(), data.Str("action"));
+                    if (action is not ("archive" or "unarchive" or "remove")) { r.Error(400, "action: archive, unarchive or remove"); return; }
+                    var failed = new JsonArray();
+                    var changed = new List<string>();
+                    foreach (var sid in sids)
+                    {
+                        var why = action == "remove" ? Sessions.Remove(cfg, sid) : Sessions.Find(cfg, sid) == null ? "no such session"
+                            : Sessions.Find(cfg, sid)!.Bool("allowed") ? "" : "session outside the allowed workspace folders";
+                        if (why.Length == 0) changed.Add(sid); else failed.Add((JsonNode)new JsonObject { ["sid"] = sid, ["why"] = why });
+                        Audit.Write(action switch { "archive" => "session_archived", "unarchive" => "session_unarchived", _ => "session_removed" },
+                            ("user", r.User), ("sid", sid), ("ok", why.Length == 0), ("why", why), ("bulk", true));
+                    }
+                    if (action != "remove" && changed.Count > 0) Sessions.SetArchivedMany(changed, action == "archive");
+                    r.Reply(200, new JsonObject { ["done"] = changed.Count, ["failed"] = failed });
+                    return;
+                }
                 case "/api/sessions/takeover":  // stop the background agent on the PC that holds the session
                 {
                     var sid = data.Str("sid");

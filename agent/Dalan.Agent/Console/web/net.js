@@ -5,7 +5,7 @@ const S = {
   engine: store.get("engine", "claude"), mode: store.get("mode", "auto"),
   model: store.get("model.claude", "default"), effort: store.get("effort.claude", "default"), thinking: false,
   busy: false, tools: {}, perms: {}, stream: null, view: "chat", term: null, tws: null, kind: "shell",
-  ctrl: false, shift: false, sessions: [], files: [],
+  ctrl: false, shift: false, sessions: [], files: [], sel: new Set(),
 };
 
 /* Every address is relative to the page: the same app works on any host and under any path a gateway gives it

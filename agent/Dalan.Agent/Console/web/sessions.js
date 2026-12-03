@@ -26,7 +26,9 @@ function sessCard(s, compact = false) {
       S.sessions = S.sessions.filter((x) => x.id !== s.id); toast(t("deleted")); renderSessions();
     }), "danger"));
   const el = h("div", { class: "card sess" + (s.allowed ? "" : " off") + (s.archived ? " arch" : "") + (s.active ? " on" : "") + (s.waiting ? " wait" : ""),
-    role: s.allowed ? "button" : null, tabindex: s.allowed ? "0" : null, title: s.cwd },  // the folder only on hover
+    role: s.allowed ? "button" : null, tabindex: s.allowed ? "0" : null, title: s.cwd, "data-sid": s.id },  // the folder only on hover
+    compact || !s.allowed ? null : h("input", { type: "checkbox", class: "sess-check", title: t("select"), "aria-label": t("select"), checked: S.sel.has(s.id),
+      onclick: (e) => e.stopPropagation(), onchange: (e) => { if (e.target.checked) S.sel.add(s.id); else S.sel.delete(s.id); selBar(); } }),
     h("div", { class: "sess-body" }, h("div", { class: "sess-title", dir: "auto" }, s.title), meta), acts);
   if (s.allowed) {
     el.onclick = () => openSession(s);
@@ -46,6 +48,33 @@ function renderSessions() {
     out.push(h("div", { class: "list-title" }, `${title} (${L.num(items.length)})`), ...items.map((s) => sessCard(s)));
   }
   $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t("noSessions"))]));
+  S.shown = ok.map((s) => s.id); selBar();
+}
+/* ---- select many (CON-36): the bar shows while anything is selected; Delete asks once for all ---- */
+function selBar() {
+  S.sel = new Set([...S.sel].filter((id) => S.sessions.some((s) => s.id === id)));  // gone ones drop out
+  const bar = $("#sel-bar"), n = S.sel.size, shown = S.shown || [];
+  bar.hidden = n === 0;
+  if (!n) return;
+  const picked = S.sessions.filter((s) => S.sel.has(s.id)), allArchived = picked.every((s) => s.archived);
+  const all = h("input", { type: "checkbox", id: "sel-all", checked: shown.length > 0 && shown.every((id) => S.sel.has(id)), "aria-label": t("selectAll"),
+    onchange: (e) => { S.sel = new Set(e.target.checked ? shown : []); renderSessions(); } });
+  bar.replaceChildren(h("label", { class: "sel-all" }, all, h("span", {}, t("selectAll"))), h("span", { class: "sel-count", role: "status" }, t("selectedN", { n: L.num(n) })),
+    h("span", { class: "sel-acts" },
+      h("button", { type: "button", class: "small", id: "sel-archive", onclick: () => bulk(allArchived ? "unarchive" : "archive") }, t(allArchived ? "unarchive" : "archive")),
+      h("button", { type: "button", class: "small danger", id: "sel-delete", onclick: () => bulk("remove") }, t("delete")),
+      h("button", { type: "button", class: "small", onclick: () => { S.sel = new Set(); renderSessions(); } }, t("cancel"))));
+}
+async function bulk(action) {
+  const sids = [...S.sel];
+  if (action === "remove" && !await ask(t("deleteManyAsk", { n: L.num(sids.length) }), t("delete"), true)) return;
+  try {
+    const r = await api("/api/sessions/bulk", { sids, action });
+    S.sel = new Set();
+    if (r.failed.length) toast(t("bulkFailed", { n: L.num(r.failed.length), why: r.failed[0].why }), "error");
+    else toast(t(action === "remove" ? "deletedMany" : action === "archive" ? "archivedMany" : "unarchivedMany", { n: L.num(r.done) }));
+  } catch (e) { toast(e.message, "error"); }
+  loadSessions();
 }
 setInterval(() => { if (S.view === "sessions" && !document.hidden) loadSessions(); }, 15000);  // active state changes
 $("#search").oninput = renderSessions;

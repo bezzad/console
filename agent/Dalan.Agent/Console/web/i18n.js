@@ -45,6 +45,8 @@ const TEXTS = {
     // Sessions tab
     searchSessions: "جستجو در سشن‌ها", activeSessions: "سشن‌های فعال", waitingSessions: "منتظر جواب شما", waitingAnswer: "منتظر جواب شما", otherSessions: "سشن‌های دیگر", noSessions: "سشنی پیدا نشد.",
     active_console: "باز در کنسول", active_pc: "در حال کار روی PC", active_recent: "همین الان فعال",
+    select: "انتخاب", selectAll: "انتخاب همه", selectedN: "{n} انتخاب‌شده", deleteManyAsk: "{n} سشن برای همیشه حذف شوند؟", deletedMany: "{n} سشن حذف شد.",
+    archivedMany: "{n} سشن بایگانی شد.", unarchivedMany: "{n} سشن از بایگانی خارج شد.", bulkFailed: "{n} سشن انجام نشد: {why}",
     archive: "بایگانی", unarchive: "خروج از بایگانی", archived: "بایگانی‌شده", archivedDone: "بایگانی شد.", unarchivedDone: "از بایگانی خارج شد.",
     outsideFolders: "بیرون از پوشه‌های مجاز", deleteAsk: "سشن «{title}» برای همیشه حذف شود؟", deleted: "سشن حذف شد.",
     showOutside: "نمایش سشن‌های بیرون از پوشه‌های مجاز (فقط مشاهده)", archivedSessions: "سشن‌های بایگانی‌شده", outOfAccess: "بیرون از دسترس (فقط مشاهده)",
@@ -117,6 +119,8 @@ const TEXTS = {
     stillUploading: "An attachment is still uploading.", notConnected: "The session is not connected", textKept: "Your message was kept.",
     searchSessions: "Search sessions", activeSessions: "Active sessions", waitingSessions: "Waiting for you", waitingAnswer: "waiting for your answer", otherSessions: "Other sessions", noSessions: "No session found.",
     active_console: "open in the console", active_pc: "working on the PC", active_recent: "active just now",
+    select: "Select", selectAll: "Select all", selectedN: "{n} selected", deleteManyAsk: "Delete {n} sessions for good?", deletedMany: "{n} sessions deleted.",
+    archivedMany: "{n} sessions archived.", unarchivedMany: "{n} sessions unarchived.", bulkFailed: "{n} sessions not done: {why}",
     archive: "Archive", unarchive: "Unarchive", archived: "Archived", archivedDone: "Archived.", unarchivedDone: "Unarchived.",
     outsideFolders: "outside the allowed folders", deleteAsk: "Delete the session “{title}” for good?", deleted: "Session deleted.",
     showOutside: "Show sessions outside the allowed folders (view only)", archivedSessions: "Archived sessions", outOfAccess: "Out of access (view only)",

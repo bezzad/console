@@ -334,6 +334,12 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .sess-meta .wait { color: var(--warn); font-weight: 600; }
 .sess.wait { border-color: var(--warn); }
 .sess-acts { display: flex; gap: 4px; }
+.sess-check { margin-block-start: 3px; }
+.sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--brand); border-radius: var(--radius-m); background: var(--brand-soft); }
+.sel-bar .sel-all { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.sel-bar .sel-count { flex: 1; white-space: nowrap; font-weight: 600; }
+.sel-bar .sel-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 640px) { .sel-bar .sel-acts { flex: 1 0 100%; } }
 
 /* ---- Settings: accounts ---- */
 .acct-list { display: flex; flex-direction: column; }
