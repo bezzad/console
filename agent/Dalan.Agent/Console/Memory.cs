@@ -15,7 +15,7 @@ static partial class Memory
     [GeneratedRegex(@"[ \t]*\[\[console:remember\]\][ \t]*([^\r\n]*)")]
     private static partial Regex RememberRe();
 
-    const string Rules = "The web console keeps a memory shared by every account and engine (Claude Code and Codex). " +
+    const string Rules = "The web console keeps a memory shared by every account and engine (Claude and Codex). " +
         "When the owner asks you to remember something for later sessions (a rule, a preference, a fact), answer briefly " +
         "and put " + Marker + " followed by the text to keep, in one short line, on its own last line; the console asks " +
         "the owner before it saves it. Use this instead of your own memory files for the owner's rules, and never use " +

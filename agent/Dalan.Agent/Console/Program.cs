@@ -10,7 +10,7 @@ public static class ConsoleCommand
     public static bool InsideAgent { get; set; }
 
     const string Help = """
-        dalan console: a web page for the real Claude Code CLI on this PC (chat + terminal), behind the Dalan gateway.
+        dalan console: a web page for AI chat and a terminal on this PC (chat + terminal), behind the Dalan gateway.
 
           setup [--name NAME] [--no-service]
                                      all of it once, on Linux: the Dalan site (only you, with your passkey), on, a
@@ -19,7 +19,7 @@ public static class ConsoleCommand
           init                       make the gateway secret and print it (give it to the gateway), once
           enable | disable           turn the console on / off (off by default)
           info [--json]              on/off, the address and the public URL (what a bot or Dalan shows as the link)
-          health [--live] [--json]   Claude Code version vs the tested one; --live also tests the stream-json protocol
+          health [--live] [--json]   the AI CLI version vs the tested one; --live also tests the stream-json protocol
           accounts list | add NAME | remove NAME
                                      add reads the setup-token (`claude setup-token`) from stdin
           projects list | add NAME PATH... | remove NAME [PATH...]

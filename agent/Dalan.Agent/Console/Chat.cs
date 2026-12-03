@@ -604,12 +604,12 @@ sealed partial class Chat : Hub
         foreach (var turn in turns.Skip(caughtUp.GetValueOrDefault(engine)).Where(x => x.Engine != engine))
         {
             lines.Add($"User: {Cut(turn.User, 1500)}");
-            lines.Add($"{(turn.Engine == "claude" ? "Claude Code" : "Codex")}: {Cut(turn.Reply, 3000)}");
+            lines.Add($"{(turn.Engine == "claude" ? "Claude" : "Codex")}: {Cut(turn.Reply, 3000)}");
         }
         if (lines.Count == 0) return "";
         var all = string.Join("\n", lines);
         if (all.Length > 12000) all = all[^12000..];
-        return $"[Context: this conversation went on in {(engine == "claude" ? "Codex" : "Claude Code")} meanwhile (same folder, same task). " +
+        return $"[Context: this conversation went on in {(engine == "claude" ? "Codex" : "Claude")} meanwhile (same folder, same task). " +
                $"What was said there:]\n{all}\n[End of context. My new message:]\n";
     }
 

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Console",
   "short_name": "Console",
-  "description": "Claude Code on this PC: chat, terminal and shell",
+  "description": "AI chat, terminal and shell on this PC",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

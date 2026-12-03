@@ -1,4 +1,4 @@
-/* Console: chat + terminal for the real Claude Code CLI on this PC. No framework, nothing from another host.
+/* Console: chat + terminal for AI chat and a terminal on this PC. No framework, nothing from another host.
    i18n.js has the words (Persian and English), ui.js the components; this file the header, the views and the start. */
 "use strict";
 const VIEWS = ["chat", "term", "sessions", "settings"];

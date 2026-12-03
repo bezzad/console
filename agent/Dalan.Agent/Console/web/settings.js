@@ -28,7 +28,7 @@ function pickChanged() {
 function renderChatCard() {
   const m = S.st.models;
   const box = h("div", { class: "grid" },
-    field(t("engine"), choice([["claude", "Claude Code"], ["codex", "Codex", !m.codex_installed]], S.engine, (v) => {
+    field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex", !m.codex_installed]], S.engine, (v) => {
       S.engine = v; S.model = store.get("model." + v, "default"); S.effort = store.get("effort." + v, "default"); pickChanged(); })),
     field(t("model"), choice((m[S.engine] || ["default"]).map((x) => [x, modelLabel(x)]), S.model, (v) => { S.model = v; pickChanged(); })),
     field(t("effort"), choice(["default", ...(m.efforts[S.engine] || [])].map((x) => [x, effortLabel(x)]), S.effort, (v) => { S.effort = v; pickChanged(); })),

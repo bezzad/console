@@ -1,4 +1,4 @@
-/* The Claude tab: its bar (usage ring, session, state, Claude Code health), the new-session home and the chat. */
+/* The Claude tab: its bar (usage ring, session, state, Claude health), the new-session home and the chat. */
 "use strict";
 const ENGINE_NAME = { claude: "Claude", codex: "Codex" };
 const MODE_ICON = { default: "🔐", auto: "🤖", acceptEdits: "✏️", plan: "📝", bypassPermissions: "⚡" };
@@ -73,15 +73,15 @@ $("#chat-acct").onclick = (e) => { e.stopPropagation(); popAcct($("#acct-pop").h
 $("#acct-pop").onclick = (e) => e.stopPropagation();
 document.addEventListener("click", () => { if (!$("#acct-pop").hidden) popAcct(false); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#acct-pop").hidden) { popAcct(false); $("#chat-acct").focus(); } });
-/** Claude Code's health as a small status pill: its version, green; orange or red with the reason when not ok. */
+/** Claude's health as a small status pill: its version, green; orange or red with the reason when not ok. */
 function healthPill() {
   const v = S.st?.version, b = $("#health");
   b.hidden = !v || S.engine !== "claude";
   if (!v) return;
   b.className = "status-pill " + (v.status === "ok" ? "ok" : v.status === "warn" ? "warn" : "bad");
-  b.replaceChildren(h("i", { class: "dot" }), v.installed ? `Claude Code ${v.installed}` : t("claudeMissing"));
+  b.replaceChildren(h("i", { class: "dot" }), v.installed ? `Claude ${v.installed}` : t("claudeMissing"));
   b.title = v.status === "ok" ? t("healthOk") : v.message;
-  b.onclick = () => toast(v.status === "ok" ? `${t("healthOk")} (Claude Code ${v.installed})` : v.message, v.status === "ok" ? "info" : "error");
+  b.onclick = () => toast(v.status === "ok" ? `${t("healthOk")} (Claude ${v.installed})` : v.message, v.status === "ok" ? "info" : "error");
 }
 /** An account's usage: its two limit meters, or one line saying why there are none (the reason in the tooltip). */
 function usageParts(name) {

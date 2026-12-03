@@ -1,4 +1,4 @@
-/* The Sessions tab: every Claude Code session of the allowed folders: those waiting for an answer first, then the
+/* The Sessions tab: every Claude session of the allowed folders: those waiting for an answer first, then the
    active ones, then the rest. Inside a section the order is the server's (newest created first): opening a session
    never moves it. */
 "use strict";

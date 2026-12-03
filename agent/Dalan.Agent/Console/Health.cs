@@ -28,11 +28,11 @@ static partial class Health
         var raw = (Proc.Run([cfg.Claude, "--version"]) ?? "error: cannot run " + cfg.Claude).Trim();
         var (have, want) = (Parse(raw), Parse(Supported));
         JsonObject R(string st, string installed, string msg) => new() { ["status"] = st, ["installed"] = installed, ["supported"] = Supported, ["message"] = msg };
-        if (have == null) return R("error", raw, $"Claude Code CLI not found or unreadable: {raw}");
+        if (have == null) return R("error", raw, $"Claude CLI not found or unreadable: {raw}");
         var v = string.Join('.', have);
         if (have[0] != want![0] || have[1] != want[1])
-            return R("warn", v, $"Claude Code {v} differs from the tested {Supported} (major.minor): check `dalan console health --live`");
-        return R("ok", v, have[2] != want[2] ? $"Claude Code {v} (tested {Supported}, same minor)" : $"Claude Code {v}");
+            return R("warn", v, $"Claude {v} differs from the tested {Supported} (major.minor): check `dalan console health --live`");
+        return R("ok", v, have[2] != want[2] ? $"Claude {v} (tested {Supported}, same minor)" : $"Claude {v}");
     }
 
     public static void Seen(string kind)

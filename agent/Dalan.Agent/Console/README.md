@@ -1,6 +1,6 @@
 # dalan console
 
-A web page for the real Claude Code CLI on this PC (chat and terminal), inside the agent file (CON-01): no package,
+A web page for AI chat and a terminal on this PC (chat and terminal), inside the agent file (CON-01): no package,
 the page (`web/`) embedded. `dalan console help` lists the commands; the user guide is `docs/CONSOLE.md`. Rules: `openspec/specs/console/spec.md`.
 Tests: `tests/console/run` (black-box, a fake `claude`; run as a normal user, the console refuses root).
 
