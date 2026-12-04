@@ -14,30 +14,41 @@
     mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
     mic.setAttribute("aria-label", mic.title);
   };
+  /** A cause per error code (CON-49): "permission refused" is only for not-allowed; the others say what they are. */
+  function failed(error, lang) {
+    const detail = h("small", { class: "note", dir: "ltr" }, `${error} · ${lang}`);
+    const iosApp = /iP(hone|ad|od)/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
+    if (!iosApp && (error === "service-not-allowed" || error === "language-not-supported"))
+      return dialog([h("p", { dir: "auto" }, t("micNoService", { lang: lang === "en-US" ? "English" : "فارسی" })), h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail],
+        [{ value: "ok", label: t("ok"), cls: "primary" }]);
+    return help(error, detail);
+  }
   /** The browser said no without asking (or the voice service is off): say why and what to do, step by step (CON-46). */
-  function help(error) {
+  function help(error, detail) {
     const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const app = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
     const steps = ios && app ? ["micHelpIosApp"] : ios ? ["micHelpIos1", "micHelpIos2", "micHelpIos3"] : ["micHelpOther1", "micHelpOther2"];
     dialog([h("p", { dir: "auto" }, t("micDenied")), h("ol", { dir: "auto", class: "mic-help" }, ...steps.map((k) => h("li", {}, t(k)))),
-      h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), h("small", { class: "note", dir: "ltr" }, error)], [{ value: "ok", label: t("ok"), cls: "primary" }]);
+      h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail ?? h("small", { class: "note", dir: "ltr" }, error)], [{ value: "ok", label: t("ok"), cls: "primary" }]);
   }
   function stop() { const r = rec; rec = null; paint(false); try { r?.stop(); } catch {} }
   function start() {
-    base = box.value; const r = rec = new Rec();
+    base = box.value; const r = rec = new Rec(); let heard = false, failedAlready = false; const began = Date.now();
     r.lang = code(); r.continuous = true; r.interimResults = true;
     r.onresult = (e) => {  // rebuilt from every result each time: no doubled words when the browser repeats them
-      let said = ""; for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
+      heard = true; let said = ""; for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
       box.value = base + (base && !/\s$/.test(base) && said ? " " : "") + said.trimStart();
       box.oninput();
     };
     r.onerror = (e) => {
       if (e.error === "no-speech" || e.error === "aborted") return;
-      if (rec === r) stop();
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") help(e.error); else toast(t("micError", { e: e.error }), "error");
+      failedAlready = true; if (rec === r) stop();
+      if (["not-allowed", "service-not-allowed", "language-not-supported"].includes(e.error)) failed(e.error, r.lang); else toast(t("micError", { e: e.error }), "error");
     };
-    r.onend = () => { if (rec === r) { rec = null; paint(false); } };
-    try { r.start(); paint(true); box.focus(); } catch (e) { rec = null; toast(t("micError", { e: e.message }), "error"); }
+    r.onend = () => {  // ended by itself, quickly, with nothing heard and no error: say so, not silence (CON-49)
+      if (rec === r) { rec = null; paint(false); if (!heard && !failedAlready && Date.now() - began < 5000) toast(t("micNothing"), "info"); }
+    };
+    try { r.start(); paint(true); } catch (e) { rec = null; toast(t("micError", { e: e.message }), "error"); }
   }
   /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-43) */
   const choose = (v) => { store.set("dict", v); closeMenu(); if (rec) { stop(); start(); } else paint(false); };
