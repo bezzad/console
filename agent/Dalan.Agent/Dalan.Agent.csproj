@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- `dalan console`: the console page is inside the agent; nothing loads from another host (rule 7). -->
+    <EmbeddedResource Include="../../ui/tokens.css;../../ui/controls.css" LogicalName="web/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Console/web/**" Exclude="Console/web/fonts/README.md" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

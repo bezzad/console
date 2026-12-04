@@ -7,10 +7,12 @@
   const mic = $("#btn-mic"), badge = $("#mic-lang"), menu = $("#mic-menu"), box = $("#input");
   const code = () => (store.get("dict", "") || L.lang) === "en" ? "en-US" : "fa-IR";
   let rec = null, base = "";
-  const label = () => { badge.textContent = code() === "en-US" ? "EN" : "FA"; };
   const paint = (on) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false");
-    const text = t(on ? "dictateStop" : "dictate"); mic.title = text; mic.setAttribute("aria-label", text);
+    const language = code() === "en-US" ? "EN" : "FA";
+    badge.textContent = language;
+    mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
+    mic.setAttribute("aria-label", mic.title);
   };
   /** The browser said no without asking (or the voice service is off): say why and what to do, step by step (CON-46). */
   function help(error) {
@@ -37,8 +39,8 @@
     r.onend = () => { if (rec === r) { rec = null; paint(false); } };
     try { r.start(); paint(true); box.focus(); } catch (e) { rec = null; toast(t("micError", { e: e.message }), "error"); }
   }
-  /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-47) */
-  const choose = (v) => { store.set("dict", v); label(); closeMenu(); if (rec) { stop(); start(); } };
+  /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-43) */
+  const choose = (v) => { store.set("dict", v); closeMenu(); if (rec) { stop(); start(); } else paint(false); };
   function openMenu() {
     menu.replaceChildren(...[["fa", "فارسی · FA"], ["en", "English · EN"]].map(([v, text]) =>
       h("button", { type: "button", role: "menuitemradio", "aria-checked": String((code() === "en-US") === (v === "en")), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
@@ -56,6 +58,6 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { closeMenu(); mic.focus(); } });
   $("#mic-anchor").hidden = false;
   $("#composer").addEventListener("submit", () => rec && stop());
-  new MutationObserver(() => { store.set("dict", ""); label(); paint(!!rec); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-  label(); paint(false);
+  new MutationObserver(() => { store.set("dict", ""); paint(!!rec); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  paint(false);
 })();

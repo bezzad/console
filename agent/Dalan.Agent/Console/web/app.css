@@ -1,41 +1,20 @@
-/* Console styles: Dalan's design system (its client/public/app.css and docs/UI.md), so the page can move onto Dalan
-   unchanged. One sheet for both directions: logical properties only (inline-start/end), never left or right.
-   Colours only from the tokens below; components in this order: base, buttons, fields, cards, rows, meters, ring,
-   pill, popover, dialog, toasts, then the screens.
-   Two bordered boxes never touch: see "spacing rule" under cards. */
+@import url("tokens.css");
+@import url("controls.css");
+
 @font-face { font-family: "Vazirmatn"; src: url("fonts/Vazirmatn.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
 
-/* ---- tokens: light by default, dark when the device asks or the visitor chose it (set twice: keep both in sync) ---- */
 :root {
-  color-scheme: light;
-  --bg: #fafafa; --surface: #fff; --surface-2: #f2f4f5; --text: #16181d; --muted: #5b6470; --line: #e2e5e9;
-  --control-line: #868f9a; --brand: #0b7a61; --on-brand: #fff; --brand-soft: #e0f3ec; --mine: #dcf2ea;
-  --danger: #b3261e; --on-danger: #fff; --ok: #1fb26b; --warn: #f08c00; --bad: #e5383b; --think: #7a4cc4;
-  --code-bg: #14181a; --code-text: #d7f5ea;
-  --shadow: 0 1px 2px rgb(0 0 0 / .05), 0 8px 24px rgb(0 0 0 / .06);
-  --radius-s: 8px; --radius-m: 10px; --radius-l: 16px;
-  --font: Inter, "Vazirmatn", system-ui, sans-serif;
+  --field-radius: 8px;
+  --radius-s: 8px;
+  --radius-m: 10px;
+  --radius-l: 16px;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace, "Vazirmatn";
-  --text-small: 13px; --control: 40px; --control-s: 32px; --header-btn: 36px; --compose-row: 44px;
-}
-:lang(fa) { --text-small: 14px; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #141716; --surface: #1c201f; --surface-2: #232826; --text: #f1f4f2; --muted: #a3aeaa; --line: #2f3533;
-    --control-line: #4a524f; --brand: #3fd0a8; --on-brand: #06231c; --brand-soft: #173a31; --mine: #1f4037;
-    --danger: #ff8a80; --on-danger: #2b0603; --ok: #3ddc84; --warn: #ffa94d; --bad: #ff6b6b; --think: #b78af2;
-    --code-bg: #0e1110; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 12px 32px rgb(0 0 0 / .35);
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #141716; --surface: #1c201f; --surface-2: #232826; --text: #f1f4f2; --muted: #a3aeaa; --line: #2f3533;
-  --control-line: #4a524f; --brand: #3fd0a8; --on-brand: #06231c; --brand-soft: #173a31; --mine: #1f4037;
-  --danger: #ff8a80; --on-danger: #2b0603; --ok: #3ddc84; --warn: #ffa94d; --bad: #ff6b6b; --think: #b78af2;
-  --code-bg: #0e1110; --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 12px 32px rgb(0 0 0 / .35);
+  --ok: var(--light-on);
+  --warn: var(--light-slow);
+  --bad: var(--light-off);
+  --think: var(--violet);
 }
 
 /* ---- base ---- */
@@ -47,10 +26,9 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: 20px; font-weight: 700; }
 button, input, select, textarea { font: inherit; color: inherit; }
 code, pre, .mono { font-family: var(--mono); font-size: 13px; }
-/* CON-42 (docs/UI.md "Buttons and links"): no bare text link; a link is an a.button. Only the AI's own answer keeps link text. */
+/* CON-48 (docs/UI.md "Buttons and links"): no bare text link; a link is an a.button. Only the AI's own answer keeps link text. */
 a { color: inherit; text-decoration: none; }
 .msg.assistant a:not(.button) { color: var(--brand); text-decoration: underline; }
-:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .icon { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon .fill { fill: currentColor; stroke: none; }
 .round.send .icon { width: 22px; height: 22px; }
@@ -66,15 +44,8 @@ a { color: inherit; text-decoration: none; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; }
 
 /* ---- buttons: one height per size, their words in the middle on both axes ---- */
-button, a.button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: var(--control); padding: 0 16px; border: 1px solid var(--control-line); border-radius: var(--radius-m);
-  background: var(--surface); line-height: 1.2; cursor: pointer; white-space: nowrap;
-}
 button:disabled { opacity: .55; cursor: default; }
-button.primary, a.button.primary { border-color: var(--brand); background: var(--brand); color: var(--on-brand); font-weight: 600; }
 button.danger { border-color: var(--danger); background: var(--danger); color: var(--on-danger); font-weight: 600; }
-button.small, a.button.small { min-height: var(--control-s); padding: 0 12px; font-size: 14px; }
 /* Latin letters sit high in their line box: trim it to the capitals so an icon lines up with the words */
 :root[dir="ltr"] button > .icon + span { text-box: trim-both cap alphabetic; }
 .icon-btn { width: var(--header-btn); min-height: var(--header-btn); height: var(--header-btn); padding: 0; border-radius: 50%; border-color: var(--line); background: transparent; color: var(--muted); }
@@ -89,7 +60,7 @@ button.small, a.button.small { min-height: var(--control-s); padding: 0 12px; fo
 /* ---- fields: label above, help under ---- */
 input, select, textarea {
   min-width: 0; width: 100%; min-height: var(--control); padding: 8px 12px; border: 1px solid var(--control-line);
-  border-radius: var(--radius-s); background: var(--surface); color: var(--text);
+  border-radius: var(--field-radius); background: var(--surface); color: var(--text);
 }
 textarea { resize: none; line-height: 1.6; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
@@ -103,8 +74,6 @@ select:not([multiple]) {
 select:not([multiple]):dir(rtl) { background-position: 15px 55%, 21px 55%; }
 select:disabled { cursor: default; opacity: .6; }
 input[type="checkbox"], input[type="radio"] { width: 18px; min-height: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--brand); flex: none; }
-.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.field-label { font-size: 14px; font-weight: 500; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
 .check { display: flex; align-items: center; gap: 8px; font-size: var(--text-small); color: var(--muted); cursor: pointer; }
 .inline-form { display: flex; align-items: flex-end; gap: 8px; }
