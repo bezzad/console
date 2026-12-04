@@ -13,6 +13,13 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
     /// <summary>AGT-28: the last download failed a check (signature, missing file, hash): a <c>failure</c>, not "nothing newer".</summary>
     public bool Failed { get; private set; }
 
+    /// <summary>CON-53: the last line this updater printed (the reason of a failure).</summary>
+    public string Message { get; private set; } = "";
+
+    /// <summary>CON-53: each step for the console's button: "checking", "downloading" (with the release and its percent,
+    /// -1 when the size is unknown) and "verifying".</summary>
+    public Action<string, string, int>? Progress { get; set; }
+
     /// <summary>The name of this system's file on the server.</summary>
     public string FileName { get; init; } = FileFor(
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux", RuntimeInformation.OSArchitecture);
@@ -24,30 +31,32 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
     public async Task<string?> DownloadAsync(string current, CancellationToken cancellationToken)
     {
         Failed = false;
-        output.WriteLine("Reading the newest release from Dalan ...");
+        Progress?.Invoke("checking", "", -1);
+        Say("Reading the newest release from Dalan ...");
         var manifest = await server.GetByteArrayAsync("/downloads/manifest.json", cancellationToken);
         var signature = await server.GetByteArrayAsync("/downloads/manifest.sig", cancellationToken);
         if (ReleaseManifest.Verify(manifest, signature, PublicKey) is not { } release)
         {
-            output.WriteLine("The release's signature is wrong: nothing was installed.");
+            Say("The release's signature is wrong: nothing was installed.");
             Failed = true;
             return null;
         }
 
         if (!AgentVersion.IsOlder(current, release.Version))
         {
-            output.WriteLine($"Already up to date: version {AgentVersion.Of(current)} is the newest.");
+            Say($"Already up to date: version {AgentVersion.Of(current)} is the newest.");
             return null;
         }
 
         if (!release.Files.ContainsKey(FileName))
         {
-            output.WriteLine($"Release {release.Version} has no {FileName}.");
+            Say($"Release {release.Version} has no {FileName}.");
             Failed = true;
             return null;
         }
 
-        output.WriteLine($"Downloading {FileName} {release.Version} ...");
+        Say($"Downloading {FileName} {release.Version} ...");
+        Progress?.Invoke("downloading", release.Version, 0);
         var file = Path.Combine(folder, Launcher.Safe(release.Version), fileName);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var download = file + ".download";
@@ -55,14 +64,27 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
         {
             response.EnsureSuccessStatusCode();
             await using var stream = File.Create(download);
-            await response.Content.CopyToAsync(stream, cancellationToken);
+            await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+            var total = response.Content.Headers.ContentLength ?? 0;
+            var buffer = new byte[81920];
+            long done = 0;
+            var shown = 0;
+            int read;
+            while ((read = await body.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                await stream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                done += read;
+                var percent = total > 0 ? (int)(done * 100 / total) : -1;
+                if (percent != shown) Progress?.Invoke("downloading", release.Version, shown = percent);
+            }
         }
 
+        Progress?.Invoke("verifying", release.Version, -1);
         if (!ReleaseManifest.Matches(release, FileName, download))
         {
             File.Delete(download);
             if (!Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(file)!).Any()) Directory.Delete(Path.GetDirectoryName(file)!);
-            output.WriteLine("The downloaded file is not the signed one: it was deleted.");
+            Say("The downloaded file is not the signed one: it was deleted.");
             Failed = true;
             return null;
         }
@@ -71,8 +93,14 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
             File.SetUnixFileMode(download, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                 | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         File.Move(download, file, overwrite: true);
-        output.WriteLine($"Checked the signature and the file of {release.Version}.");
+        Say($"Checked the signature and the file of {release.Version}.");
         return release.Version;
+    }
+
+    private void Say(string line)
+    {
+        Message = line;
+        output.WriteLine(line);
     }
 }
 

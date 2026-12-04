@@ -62,6 +62,7 @@ codeCopy($("#messages"));
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
+  updateResult();
   const view = location.hash.slice(1);
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);

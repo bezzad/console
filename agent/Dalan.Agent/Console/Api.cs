@@ -175,6 +175,7 @@ static partial class Api
         {
             case "/api/state": r.Reply(200, State(r)); return;
             case "/api/build": r.Reply(200, new JsonObject { ["build"] = BuildId }); return;  // the page reloads on a new build
+            case "/api/update": r.Reply(200, Updates.Last.Json()); return;  // CON-53: the run's step for the button
             case "/api/sessions":
             {
                 var all = Sessions.All(cfg);
@@ -282,6 +283,10 @@ static partial class Api
                     return;
                 }
                 case "/api/restart": Restart(r); return;
+                case "/api/update":  // CON-53: ⚙︎ Check for update (the agent's signed and hashed download, AGT-26)
+                    if (!Updates.Start(r.User)) { r.Error(409, "the update runs only under dalan start or the dalan service"); return; }
+                    r.Reply(200, Updates.Last.Json());
+                    return;
                 case "/api/memory/add":  // CON-33: the owner's own rule from ⚙︎ Memory
                 {
                     var id = Memory.Add(cfg, data.Str("text"), data.Str("project"));
@@ -400,6 +405,7 @@ static partial class Api
             ["default_account"] = Accounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
+            ["can_update"] = ConsoleCommand.Update != null,
         };
     }
 

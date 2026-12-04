@@ -9,6 +9,10 @@ public static class ConsoleCommand
     /// exit is then started again, so the page's Restart really restarts. By hand (`serve`, `dalan run`) it only reloads.</summary>
     public static bool InsideAgent { get; set; }
 
+    /// <summary>CON-53: the agent's checked update for ⚙︎ Check for update (set only under its launcher; null by hand).
+    /// It reports each step and returns the last one; on "ready" the agent restarts into the new version by itself.</summary>
+    public static Func<Action<UpdateStep>, Task<UpdateStep>>? Update { get; set; }
+
     const string Help = """
         dalan console: a web page for AI chat and a terminal on this PC (chat + terminal), behind the Dalan gateway.
 

@@ -1,0 +1,46 @@
+using Dalan.WebConsole;
+
+namespace Dalan.Agent;
+
+/// <summary>
+/// CON-53: the work behind the console's ⚙︎ Check for update, under the launcher: the same checked download as
+/// <c>dalan update</c> (AGT-26, AGT-32), then the launcher's switch with its health check (AGT-30). A newer version that is
+/// already in the versions folder but does not run yet (an earlier <c>dalan update</c>) only needs the restart.
+/// </summary>
+public static class ConsoleUpdate
+{
+    /// <summary>The new version's time to open its tunnel, as after a required update.</summary>
+    public static readonly TimeSpan Health = TimeSpan.FromSeconds(60);
+
+    /// <summary>A plain exit the launcher starts again (CON-35), from the version <c>current</c> names.</summary>
+    public const int RestartCode = 3;
+
+    public static async Task<UpdateStep> RunAsync(Updater updater, string folder, string running, Action<UpdateStep> report,
+        Action<int> exit, CancellationToken cancellationToken)
+    {
+        var from = AgentVersion.Of(running);
+        var installed = Launcher.InstalledVersion(folder, running);
+        updater.Progress = (state, version, percent) => report(new UpdateStep(state, from, AgentVersion.Of(version), percent));
+        try
+        {
+            if (await updater.DownloadAsync(installed, cancellationToken) is { } version)
+            {
+                Launcher.WritePending(folder, version, Health);
+                exit(Launcher.UpdateExitCode);
+                return new UpdateStep("ready", from, AgentVersion.Of(version));
+            }
+            if (updater.Failed) return new UpdateStep("failed", from, Error: updater.Message);
+            if (AgentVersion.IsOlder(running, installed))
+            {
+                exit(RestartCode);
+                return new UpdateStep("ready", from, AgentVersion.Of(installed));
+            }
+            return new UpdateStep("current", from, from);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException
+            or OperationCanceledException)
+        {
+            return new UpdateStep("failed", from, Error: exception.Message);
+        }
+    }
+}

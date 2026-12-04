@@ -254,10 +254,69 @@ function renderConsoleCard() {
       h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
     h("p", { class: "note" }, t("dataFolderNote")),
     h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart")),
-      h("button", { type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh"))),
+      h("button", { type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh")),
+      S.st.can_update && updateButton()),
     h("p", { class: "note" }, t("hardRefreshNote")),
-    h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")));
+    h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
+    S.st.can_update && h("p", { class: "note" }, t("updateNote")));
   drawIcons($("#card-console"));
+  if (updating) drawUpdate(updating);
+}
+
+/* ---- CON-53: Check for update. The agent downloads the newest release from Dalan, checks its signature and hash, and
+   starts again in it; the button shows each step live (checking, downloading with its percent, verifying, the old and the
+   new version), then the page waits for the console and loads again. ---- */
+let updating = null;   // the step on the button while a run goes on
+function updateButton() {
+  return h("button", { type: "button", id: "btn-update", class: "update-btn", "data-icon": "download", onclick: checkUpdate },
+    h("span", { class: "update-text", "aria-live": "polite" }, t("checkUpdate")));
+}
+const versions = (from, to) => h("bdi", { dir: "ltr", class: "mono" }, to && to !== from ? `${from} → ${to}` : from);
+/** Draws a step on the button: its words, a turning icon while busy, and the download's percent as a fill. */
+function drawUpdate(step) {
+  const b = $("#btn-update"); if (!b) return;
+  const busy = ["checking", "downloading", "verifying", "ready"].includes(step.state);
+  b.disabled = busy; b.classList.toggle("busy", busy); b.classList.toggle("done", step.state === "ready");
+  b.style.setProperty("--p", step.state === "downloading" && step.percent >= 0 ? step.percent + "%" : step.state === "verifying" || step.state === "ready" ? "100%" : "0%");
+  const text = b.querySelector(".update-text");
+  const words = {
+    checking: [t("updChecking")],
+    downloading: [t("updDownloading"), " ", versions(step.to), step.percent >= 0 ? ` · ${L.num(step.percent)}${L.lang === "fa" ? "٪" : "%"}` : ""],
+    verifying: [t("updVerifying")],
+    ready: [versions(step.from, step.to), " · ", t("updRestarting")],
+  }[step.state] || [t("checkUpdate")];
+  text.replaceChildren(...words);
+}
+async function checkUpdate() {
+  let step;
+  try { step = await api("/api/update", {}); } catch (e) { toast(e.message, "error"); return; }
+  updating = step; drawUpdate(step);
+  while (["checking", "downloading", "verifying"].includes(step.state)) {
+    await new Promise((ok) => setTimeout(ok, 500));
+    try { step = await api("/api/update"); } catch { continue; }
+    updating = step; drawUpdate(step);
+  }
+  updating = null;
+  if (step.state === "current") { toast(t("updCurrent", { v: step.from }), "ok"); drawUpdate(step); return; }
+  if (step.state !== "ready") { toast(t("updFailed", { why: step.error || step.state }), "error"); drawUpdate(step); return; }
+  updating = step;
+  store.set("updated", { from: step.from, to: step.to });
+  const until = Date.now() + 180000;   // the launcher switches, then the new version opens the console again
+  await new Promise((ok) => setTimeout(ok, 3000));
+  while (Date.now() < until) {
+    try { if ((await fetch(rel("/api/build"), { cache: "no-store" })).ok) { location.reload(); return; } } catch {}
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  updating = null; drawUpdate({ state: "idle" });
+  toast(t("restartSlow"), "error");
+}
+/** After the reload: the version that runs now says whether the update took (the launcher goes back when the new one fails). */
+function updateResult() {
+  const u = store.get("updated", null); if (!u || !S.st) return;
+  store.set("updated", null);
+  const now = String(S.st.server_version || "").split("+")[0];
+  if (now === u.to) toast(t("updDone", { from: u.from, to: u.to }), "ok");
+  else toast(t("updBack", { to: u.to, now }), "error");
 }
 /** CON-40: the page from scratch: the app's service worker and its caches are removed, then the page loads again from the console. */
 async function hardRefresh() {

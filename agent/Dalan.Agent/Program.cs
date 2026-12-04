@@ -243,6 +243,15 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
         };
     }
 
+    // CON-53: the console's Check for update; the exit waits a moment so the page sees "ready" first.
+    if (launched)
+        Dalan.WebConsole.ConsoleCommand.Update = async report =>
+        {
+            using var download = Client(server, TimeSpan.FromMinutes(10), config);
+            return await ConsoleUpdate.RunAsync(new Updater(download, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out),
+                folder, client.Version, report, code => _ = Task.Delay(1500).ContinueWith(_ => Environment.Exit(code), TaskScheduler.Default),
+                stop.Token);
+        };
     ConsoleSetup.StartInside(sites, Console.Out);
     Console.WriteLine($"Connecting to {server} ...");
     try
