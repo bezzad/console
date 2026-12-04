@@ -14,22 +14,22 @@
     mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
     mic.setAttribute("aria-label", mic.title);
   };
-  /** A cause per error code (CON-49): "permission refused" is only for not-allowed; the others say what they are. */
-  function failed(error, lang) {
+  /** A cause per error code (CON-51): "permission refused" is only for not-allowed. The others mean the device's speech
+      service has no such language (an iPhone has no Persian), so the box offers the other language. */
+  async function failed(error, lang) {
     const detail = h("small", { class: "note", dir: "ltr" }, `${error} · ${lang}`);
-    const iosApp = /iP(hone|ad|od)/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
-    if (!iosApp && (error === "service-not-allowed" || error === "language-not-supported"))
-      return dialog([h("p", { dir: "auto" }, t("micNoService", { lang: lang === "en-US" ? "English" : "فارسی" })), h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail],
-        [{ value: "ok", label: t("ok"), cls: "primary" }]);
-    return help(error, detail);
+    if (error === "not-allowed") return help(detail);
+    const en = lang === "en-US", other = en ? "fa" : "en";
+    const v = await dialog([h("p", { dir: "auto" }, t("micNoService", { lang: L.lang === "fa" ? (en ? "انگلیسی" : "فارسی") : (en ? "English" : "Persian") })), detail],
+      [{ value: "", label: t("ok") }, { value: "switch", label: t(en ? "micSpeakFa" : "micSpeakEn"), cls: "primary" }]);
+    if (v === "switch") { store.set("dict", other); start(); }
   }
-  /** The browser said no without asking (or the voice service is off): say why and what to do, step by step (CON-46). */
-  function help(error, detail) {
+  /** The browser said no to the microphone: say what to do on this device, step by step (CON-46). */
+  function help(detail) {
     const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const app = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-    const steps = ios && app ? ["micHelpIosApp"] : ios ? ["micHelpIos1", "micHelpIos2", "micHelpIos3"] : ["micHelpOther1", "micHelpOther2"];
+    const steps = ios ? ["micHelpIos1", "micHelpIos2", "micHelpIos3"] : ["micHelpOther1", "micHelpOther2"];
     dialog([h("p", { dir: "auto" }, t("micDenied")), h("ol", { dir: "auto", class: "mic-help" }, ...steps.map((k) => h("li", {}, t(k)))),
-      h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail ?? h("small", { class: "note", dir: "ltr" }, error)], [{ value: "ok", label: t("ok"), cls: "primary" }]);
+      h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail], [{ value: "ok", label: t("ok"), cls: "primary" }]);
   }
   function stop() { const r = rec; rec = null; paint(false); try { r?.stop(); } catch {} }
   function start() {
@@ -45,7 +45,7 @@
       failedAlready = true; if (rec === r) stop();
       if (["not-allowed", "service-not-allowed", "language-not-supported"].includes(e.error)) failed(e.error, r.lang); else toast(t("micError", { e: e.error }), "error");
     };
-    r.onend = () => {  // ended by itself, quickly, with nothing heard and no error: say so, not silence (CON-49)
+    r.onend = () => {  // ended by itself, quickly, with nothing heard and no error: say so, not silence (CON-52)
       if (rec === r) { rec = null; paint(false); if (!heard && !failedAlready && Date.now() - began < 5000) toast(t("micNothing"), "info"); }
     };
     try { r.start(); paint(true); } catch (e) { rec = null; toast(t("micError", { e: e.message }), "error"); }
