@@ -153,6 +153,17 @@ public sealed partial class Launcher(string folder, string self, string version,
         File.Move(path + ".tmp", path, overwrite: true);
     }
 
+    /// <summary>
+    /// AGT-32: the version "dalan update" compares with: the newer of this file's own version and the one the launcher runs
+    /// (<c>current</c>), because the <c>dalan</c> a user types may be an older first copy.
+    /// </summary>
+    public static string InstalledVersion(string folder, string own)
+    {
+        var path = Path.Combine(folder, "current");
+        var named = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+        return named.Length == 0 ? own : AgentVersion.Newest(own, named);
+    }
+
     /// <summary>AGT-30: "dalan run" of a launched version calls this when its tunnel opens.</summary>
     public static void MarkHealthy(string file) => File.WriteAllText(Healthy(file), "");
 

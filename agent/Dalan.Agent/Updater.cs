@@ -36,7 +36,7 @@ public sealed class Updater(HttpClient server, string folder, string fileName, T
 
         if (!AgentVersion.IsOlder(current, release.Version))
         {
-            output.WriteLine($"This agent ({current}) is the newest version.");
+            output.WriteLine($"Already up to date: version {AgentVersion.Of(current)} is the newest.");
             return null;
         }
 

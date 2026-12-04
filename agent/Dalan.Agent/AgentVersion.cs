@@ -15,5 +15,9 @@ public static class AgentVersion
     public static bool IsOlder(string version, string other) =>
         Parse(Of(version)) is { } a && Parse(Of(other)) is { } b && a < b;
 
+    /// <summary>The newer of two versions, number by number; <paramref name="version"/> when one is no number.</summary>
+    public static string Newest(string version, string other) =>
+        IsOlder(version, other) || (Parse(Of(version)) is null && Parse(Of(other)) is not null) ? other : version;
+
     private static Version? Parse(string text) => Version.TryParse(text, out var version) ? version : null;
 }

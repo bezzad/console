@@ -150,7 +150,7 @@ static async Task<int> UpdateAsync(Command command, AgentConfig config, ConfigFi
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
     using var http = Client(server, TimeSpan.FromMinutes(10), config);
     var folder = Launcher.DefaultFolder;
-    if (await new Updater(http, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out).DownloadAsync(AgentVersion.Current, default)
+    if (await new Updater(http, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out).DownloadAsync(Launcher.InstalledVersion(folder, AgentVersion.Current), default)
         is not { } version)
         return 0;
     Launcher.MakeCurrent(folder, version);
