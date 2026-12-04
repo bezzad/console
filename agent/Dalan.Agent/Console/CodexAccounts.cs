@@ -1,0 +1,316 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Dalan.WebConsole;
+
+/// <summary>CON-62..65: the Codex accounts. "pc" is the PC's own `codex login`; a named account is a 0700 folder in the
+/// console's folder, used as CODEX_HOME. It holds the account's own sign-in (auth.json, written and refreshed by Codex
+/// itself) and links to every other entry of the PC's Codex folder, so sessions, history and settings stay shared and
+/// a thread goes on on any account. The store keeps only the name, display name, note and date.</summary>
+static partial class CodexAccounts
+{
+    public const string PC = Accounts.PC;
+    static readonly string[] Own = ["auth.json", "auth.json.lock", "auth.lock"];  // never linked: the account's own sign-in
+
+    [GeneratedRegex(@"\x1b\[[0-9;]*m")]
+    private static partial Regex Ansi();
+
+    [GeneratedRegex(@"https://\S+")]
+    private static partial Regex UrlRe();
+
+    [GeneratedRegex(@"^\s*([A-Z0-9]{4,}-[A-Z0-9]{4,})\s*$", RegexOptions.Multiline)]
+    private static partial Regex CodeRe();
+
+    /// <summary>The PC's own Codex folder.</summary>
+    public static string PcHome => Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } h ? h : Path.Combine(Paths.User, ".codex");
+
+    static string Root => Path.Combine(Paths.Home, "codex");
+    public static string Home(string name) => Path.Combine(Root, name);
+
+    /// <summary>[{name, label, added, note, ready}]; pc first. ready: its folder has a sign-in.</summary>
+    public static JsonArray List()
+    {
+        var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own codex login", ["ready"] = true });
+        foreach (var (name, v) in Store.Doc.O("codex_accounts").OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            res.Add((JsonNode)new JsonObject
+            {
+                ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"),
+                ["ready"] = File.Exists(Path.Combine(Home(name), "auth.json")),
+            });
+        return res;
+    }
+
+    public static bool Exists(string? name) => name == PC || (name != null && Store.Doc.O("codex_accounts").ContainsKey(name));
+
+    /// <summary>The Codex account of new chats: the saved one when it still exists, else pc.</summary>
+    public static string Default(Cfg cfg) => cfg.Raw.Str("default_codex_account", PC) is var n && Exists(n) ? n : PC;
+
+    public static void SetDefault(string name, string by = "chat")
+    {
+        if (!Exists(name) || Default(Cfg.Load()) == name) return;
+        Cfg.Set(c => c["default_codex_account"] = name);
+        Audit.Write("settings_changed", ("user", by), ("default_codex_account", name));
+    }
+
+    /// <summary>CON-64: the Codex account a session last ran on, while it still exists; else null (the default one).</summary>
+    public static string? Of(string? sid) =>
+        sid != null && Store.Doc.O("session_codex_accounts").Str(sid) is { Length: > 0 } a && Exists(a) ? a : null;
+
+    public static void SetOf(string? sid, string name)
+    {
+        if (sid == null || Store.Doc.O("session_codex_accounts").Str(sid) == name) return;
+        Store.Update(d => ((JsonObject)d["session_codex_accounts"]!)[sid] = name);
+    }
+
+    static void CheckNew(string name)
+    {
+        if (!Accounts.ValidName(name) || name == PC) throw new ArgumentException("name: letters, digits, _ . - (1-40), not 'pc'");
+        if (Exists(name)) throw new ArgumentException($"there is already a Codex account {name}");
+    }
+
+    static void Save(string name, string label, string note) => Store.Update(d => ((JsonObject)d["codex_accounts"]!)[name] = new JsonObject
+    {
+        ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note.Trim(), 200), ["label"] = Clean(label),
+    });
+
+    static string Clean(string? label) => Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80);
+    static string Cut(string? s, int n) => (s ?? "").Length > n ? s![..n] : s ?? "";
+
+    /// <summary>A fresh folder for a new account (an old half-made one is wiped first), linked to the PC's files.</summary>
+    static string Fresh(string name)
+    {
+        Wipe(name);
+        Paths.Dir(Root);
+        Link(Paths.Dir(Home(name)));
+        return Home(name);
+    }
+
+    /// <summary>Link every entry of the PC's Codex folder that the account folder lacks (but its own sign-in), so a newer
+    /// Codex file is shared too. Before every run.</summary>
+    static void Link(string home)
+    {
+        if (!Directory.Exists(PcHome)) return;
+        foreach (var src in Directory.EnumerateFileSystemEntries(PcHome))
+        {
+            var n = Path.GetFileName(src);
+            var dst = Path.Combine(home, n);
+            if (Own.Contains(n) || File.Exists(dst) || Directory.Exists(dst) || new FileInfo(dst).LinkTarget != null) continue;
+            try
+            {
+                if (Directory.Exists(src)) Directory.CreateSymbolicLink(dst, src);
+                else File.CreateSymbolicLink(dst, src);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Delete an account's folder: a link is removed, never followed (the PC's files stay).</summary>
+    static void Wipe(string name)
+    {
+        var home = Home(name);
+        if (!Directory.Exists(home)) return;
+        foreach (var p in Directory.EnumerateFileSystemEntries(home))
+        {
+            try
+            {
+                var fi = new FileInfo(p);
+                if (fi.LinkTarget != null || !Directory.Exists(p)) File.Delete(p);
+                else Directory.Delete(p, true);  // a real folder Codex made inside: links in it are removed, not followed
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        try { Directory.Delete(home); } catch (IOException) { }
+    }
+
+    /// <summary>The environment of a Codex run on an account (no Claude token at all), and the extra argv: a named
+    /// account runs in its own folder and keeps its sign-in in a file there.</summary>
+    public static IEnumerable<string> Env(IDictionary<string, string?> env, string account)
+    {
+        Accounts.NoClaudeEnv(env);
+        if (account == PC || !Exists(account)) return [];
+        var home = Paths.Dir(Home(account));
+        Link(home);
+        env["CODEX_HOME"] = home;
+        return ["-c", "cli_auth_credentials_store=\"file\""];
+    }
+
+    static ProcessStartInfo LoginPsi(Cfg cfg, string home, params string[] args)
+    {
+        var psi = new ProcessStartInfo(cfg.Codex) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        string[] all = ["login", "-c", "cli_auth_credentials_store=\"file\"", .. args];
+        foreach (var a in all) psi.ArgumentList.Add(a);
+        Accounts.NoClaudeEnv(psi.Environment);
+        psi.Environment["CODEX_HOME"] = home;
+        psi.Environment["NO_COLOR"] = "1";
+        return psi;
+    }
+
+    /// <summary>CON-63: an account signed in with an API key (to Codex on stdin only). Saved only when it worked.</summary>
+    public static void AddKey(Cfg cfg, string name, string key, string label = "", string note = "")
+    {
+        CheckNew(name);
+        key = (key ?? "").Trim();
+        if (key.Length < 8 || key.Any(char.IsWhiteSpace)) throw new ArgumentException("key: paste the API key");
+        var home = Fresh(name);
+        string err;
+        int code;
+        try
+        {
+            using var p = Process.Start(LoginPsi(cfg, home, "--with-api-key"))!;
+            p.StandardInput.Write(key);
+            p.StandardInput.Close();
+            var o = p.StandardOutput.ReadToEndAsync();
+            var e = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(60000)) { try { p.Kill(true); } catch (InvalidOperationException) { } }
+            code = p.HasExited ? p.ExitCode : -1;
+            err = Ansi().Replace((e.Wait(2000) ? e.Result : "") + (o.Wait(2000) ? o.Result : ""), "").Trim();
+        }
+        catch (System.ComponentModel.Win32Exception e) { Wipe(name); throw new ArgumentException($"cannot start codex: {e.Message}"); }
+        if (code != 0 || !File.Exists(Path.Combine(home, "auth.json")))
+        {
+            Wipe(name);
+            throw new ArgumentException($"codex login failed: {Cut(err.Split('\n').LastOrDefault(l => l.Trim().Length > 0)?.Trim(), 300)}");
+        }
+        Save(name, label, note);
+    }
+
+    // ---- CON-63: sign in with ChatGPT (device code) ---------------------------------------------------------------------
+    sealed class Login
+    {
+        public required Process Proc;
+        public string State = "waiting", Url = "", Code = "", Error = "";
+        public readonly List<string> Lines = new();
+    }
+
+    static readonly Dictionary<string, Login> Logins = new();
+
+    /// <summary>Start `codex login --device-auth` in a new folder; returns {url, code} once Codex printed them. The
+    /// account is saved when Codex ends well (it waits up to its own 15 minutes).</summary>
+    public static JsonObject StartLogin(Cfg cfg, string name, string label, string note, string by)
+    {
+        CheckNew(name);
+        lock (Logins)
+        {
+            if (Logins.Remove(name, out var old)) Kill(old);
+        }
+        var home = Fresh(name);
+        Process p;
+        try { p = Process.Start(LoginPsi(cfg, home, "--device-auth"))!; }
+        catch (System.ComponentModel.Win32Exception e) { Wipe(name); throw new ArgumentException($"cannot start codex: {e.Message}"); }
+        p.StandardInput.Close();
+        var l = new Login { Proc = p };
+        lock (Logins) Logins[name] = l;
+        var got = new ManualResetEventSlim();
+        void Read(StreamReader r)
+        {
+            string? line;
+            while ((line = r.ReadLine()) != null)
+            {
+                line = Ansi().Replace(line, "");
+                lock (l)
+                {
+                    l.Lines.Add(line);
+                    if (l.Url.Length == 0 && UrlRe().Match(line) is { Success: true } u) l.Url = u.Value.TrimEnd('.', ',', ')');
+                    if (l.Code.Length == 0 && CodeRe().Match(line) is { Success: true } c) l.Code = c.Groups[1].Value;
+                    if (l.Url.Length > 0 && l.Code.Length > 0) got.Set();
+                }
+            }
+        }
+        var outT = new Thread(() => Read(p.StandardOutput)) { IsBackground = true, Name = "codex-login" };
+        var errT = new Thread(() => Read(p.StandardError)) { IsBackground = true, Name = "codex-login-err" };
+        outT.Start();
+        errT.Start();
+        new Thread(() =>
+        {
+            if (!p.WaitForExit(16 * 60 * 1000)) { try { p.Kill(true); } catch (InvalidOperationException) { } p.WaitForExit(); }
+            outT.Join(2000);
+            errT.Join(2000);
+            got.Set();
+            lock (Logins) if (!Logins.TryGetValue(name, out var cur) || cur != l) return;  // cancelled or started again
+            var ok = p.ExitCode == 0 && File.Exists(Path.Combine(home, "auth.json"));
+            if (ok) Save(name, label, note);  // saved (or wiped) before the page hears the end
+            else Wipe(name);
+            lock (l)
+            {
+                l.State = ok ? "done" : "failed";
+                if (!ok) l.Error = l.Lines.LastOrDefault(x => x.Trim().Length > 0)?.Trim() ?? $"exit {p.ExitCode}";
+            }
+            Audit.Write(ok ? "codex_account_added" : "codex_login_failed", ("user", by), ("name", name), ("way", "chatgpt"));
+        }) { IsBackground = true, Name = "codex-login-wait" }.Start();
+        got.Wait(TimeSpan.FromSeconds(30));
+        return LoginJson(name);
+    }
+
+    /// <summary>{state: waiting|done|failed|none, url, code, error}.</summary>
+    public static JsonObject LoginJson(string name)
+    {
+        Login? l;
+        lock (Logins) Logins.TryGetValue(name, out l);
+        if (l == null) return new JsonObject { ["state"] = "none" };
+        lock (l)
+        {
+            var state = l.State == "waiting" && (l.Url.Length == 0 || l.Code.Length == 0) && l.Proc.HasExited ? "failed" : l.State;
+            return new JsonObject { ["state"] = state, ["url"] = l.Url, ["code"] = l.Code, ["error"] = Cut(l.Error, 300) };
+        }
+    }
+
+    public static void CancelLogin(string name)
+    {
+        Login? l;
+        lock (Logins) Logins.Remove(name, out l);
+        if (l == null) return;
+        Kill(l);
+        if (!Store.Doc.O("codex_accounts").ContainsKey(name)) Wipe(name);
+    }
+
+    static void Kill(Login l)
+    {
+        try { if (!l.Proc.HasExited) l.Proc.Kill(true); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>CON-63 on the PC: the device-code sign-in on this terminal (Codex prints the address and code itself).</summary>
+    public static int LoginHere(Cfg cfg, string name, string label, string note)
+    {
+        CheckNew(name);
+        var home = Fresh(name);
+        var psi = LoginPsi(cfg, home, "--device-auth");
+        (psi.RedirectStandardInput, psi.RedirectStandardOutput, psi.RedirectStandardError) = (false, false, false);
+        psi.Environment.Remove("NO_COLOR");
+        int code;
+        try
+        {
+            using var p = Process.Start(psi)!;
+            p.WaitForExit();
+            code = p.ExitCode;
+        }
+        catch (System.ComponentModel.Win32Exception e) { Wipe(name); throw new ArgumentException($"cannot start codex: {e.Message}"); }
+        if (code != 0 || !File.Exists(Path.Combine(home, "auth.json"))) { Wipe(name); return code == 0 ? 1 : code; }
+        Save(name, label, note);
+        return 0;
+    }
+
+    /// <summary>CON-65: change the display name and note (null = keep).</summary>
+    public static void Edit(string name, string? label, string? note)
+    {
+        if (name == PC || !Exists(name)) throw new ArgumentException($"no Codex account {name} to edit");
+        Store.Update(d =>
+        {
+            var a = (JsonObject)((JsonObject)d["codex_accounts"]!)[name]!;
+            if (label != null) a["label"] = Clean(label);
+            if (note != null) a["note"] = Cut(note.Trim(), 200);
+        });
+    }
+
+    /// <summary>CON-65: forget the account and delete its own folder (links removed, the PC's files stay).</summary>
+    public static bool Remove(string name)
+    {
+        if (!Accounts.ValidName(name) || name == PC) return false;
+        CancelLogin(name);
+        if (!Exists(name)) return false;
+        Store.Update(d => ((JsonObject)d["codex_accounts"]!).Remove(name));
+        Wipe(name);
+        if (Cfg.Load().Raw.Str("default_codex_account") == name) Cfg.Set(c => c["default_codex_account"] = PC);
+        return true;
+    }
+}

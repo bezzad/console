@@ -186,6 +186,7 @@ static partial class Api
                 return;
             }
             case "/api/memory": r.Reply(200, Memory.Json(cfg)); return;
+            case "/api/codex-accounts/login": r.Reply(200, CodexAccounts.LoginJson(r.Q1("name"))); return;  // CON-63: the sign-in's state
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
             case "/api/history":
             {
@@ -242,6 +243,31 @@ static partial class Api
                     Audit.Write("account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", ok));
                     r.Reply(200, State(r));
                     return;
+                case "/api/codex-accounts/add":  // CON-63: {name, label, note, way: chatgpt|key, key}
+                    if (data.Str("way") == "key")
+                    {
+                        CodexAccounts.AddKey(r.Cfg, data.Str("name"), data.Str("key"), data.Str("label"), data.Str("note"));
+                        Audit.Write("codex_account_added", ("user", r.User), ("name", data.Str("name")), ("way", "key"));
+                        r.Reply(200, State(r));
+                    }
+                    else r.Reply(200, CodexAccounts.StartLogin(r.Cfg, data.Str("name"), data.Str("label"), data.Str("note"), r.User));
+                    return;
+                case "/api/codex-accounts/cancel":
+                    CodexAccounts.CancelLogin(data.Str("name"));
+                    r.Reply(200, State(r));
+                    return;
+                case "/api/codex-accounts/edit":
+                    CodexAccounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString());
+                    Audit.Write("codex_account_edited", ("user", r.User), ("name", data.Str("name")));
+                    r.Reply(200, State(r));
+                    return;
+                case "/api/codex-accounts/remove":
+                {
+                    var done = CodexAccounts.Remove(data.Str("name"));
+                    Audit.Write("codex_account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", done));
+                    r.Reply(200, State(r));
+                    return;
+                }
                 case "/api/sessions/archive":
                 {
                     var (sid, on) = (data.Str("sid"), data.Bool("archived", true));
@@ -345,6 +371,12 @@ static partial class Api
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
             changed["default_account"] = name;  // CON-32: new sessions only; an open one keeps its own
         }
+        if (data.ContainsKey("default_codex_account"))
+        {
+            var name = data["default_codex_account"]?.ToString() ?? "";
+            if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
+            changed["default_codex_account"] = name;  // CON-64: new Codex chats only
+        }
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();
@@ -422,7 +454,7 @@ static partial class Api
         {
             ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["workspaces"] = J.Arr(cfg.Roots()),
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
-            ["default_account"] = Accounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
+            ["default_account"] = Accounts.Default(cfg), ["codex_accounts"] = CodexAccounts.List(), ["default_codex_account"] = CodexAccounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
@@ -456,11 +488,12 @@ static partial class Api
     }
 
     static string Account(Request r) => Accounts.Exists(r.Q1("account")) ? r.Q1("account") : Accounts.PC;
+    static string CodexAccount(Request r) => CodexAccounts.Exists(r.Q1("codex_account")) ? r.Q1("codex_account") : CodexAccounts.Default(r.Cfg);
 
     static void SseChat(Request r)
     {
         var sid = r.Q1("sid") is { Length: > 0 } s ? s : null;
-        var (chat, why) = Chat.Open(r.Cfg, sid, Account(r), r.Q1("cwd") is { Length: > 0 } c ? c : null, r.User,
+        var (chat, why) = Chat.Open(r.Cfg, sid, Account(r), CodexAccount(r), r.Q1("cwd") is { Length: > 0 } c ? c : null, r.User,
             Setup(r, "engine", "model", "effort", "mode"), r.Q1("fork") == "1", r.Q1("project") is { Length: > 0 } p ? p : null);
         var sse = r.Sse();
         if (chat == null)

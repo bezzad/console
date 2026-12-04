@@ -26,6 +26,10 @@ public static class ConsoleCommand
           health [--live] [--json]   the AI CLI version vs the tested one; --live also tests the stream-json protocol
           accounts list | add NAME | edit NAME [--label T] [--note T] | remove NAME
                                      add reads the setup-token (`claude setup-token`) from stdin
+          codex-accounts list | add NAME [--api-key] [--label T] [--note T] | edit NAME [--label T] [--note T]
+                         | remove NAME | default NAME
+                                     Codex accounts (CON-62..65): add signs in with ChatGPT here (a device code),
+                                     or with --api-key reads the key from stdin
           projects list | add NAME PATH... | remove NAME [PATH...]
                                      a project: a name and its folders; a session belongs to one project (add appends folders)
           memory list [--json] | add [--project NAME] TEXT... | remove ID | max N
@@ -209,6 +213,8 @@ public static class ConsoleCommand
                         return 0;
                 }
                 return Usage();
+            case "codex-accounts":
+                return CodexCmd(cfg, args);
             case "projects":
                 return Projects(cfg, args);
             case "memory":
@@ -260,6 +266,45 @@ public static class ConsoleCommand
             case "wipe":
                 if (Directory.Exists(Paths.Home)) Directory.Delete(Paths.Home, true);
                 Say($"deleted {Paths.Home}");
+                return 0;
+        }
+        return Usage();
+    }
+
+    static int CodexCmd(Cfg cfg, string[] args)
+    {
+        string? Opt(string f) => Array.IndexOf(args, f) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        switch (args.FirstOrDefault() ?? "list")
+        {
+            case "list":
+                var def = CodexAccounts.Default(cfg);
+                foreach (var a in CodexAccounts.List())
+                    Say($"{(a.Str("name") == def ? "*" : " ")} {a.Str("name")} {a.Str("added")} {(a.Bool("ready") ? "" : "(no sign-in) ")}{a.Str("note")}".TrimEnd());
+                return 0;
+            case "add" when args.Length > 1:
+                if (args.Contains("--api-key")) CodexAccounts.AddKey(cfg, args[1], System.Console.In.ReadToEnd(), Opt("--label") ?? "", Opt("--note") ?? "");
+                else if (CodexAccounts.LoginHere(cfg, args[1], Opt("--label") ?? "", Opt("--note") ?? "") is var code and not 0)
+                {
+                    Say("codex login failed; nothing was added");
+                    return code;
+                }
+                Audit.Write("codex_account_added", ("name", args[1]), ("via", "cli"), ("way", args.Contains("--api-key") ? "key" : "chatgpt"));
+                Say($"{args[1]} added");
+                return 0;
+            case "edit" when args.Length > 1:
+                CodexAccounts.Edit(args[1], Opt("--label"), Opt("--note"));
+                Audit.Write("codex_account_edited", ("name", args[1]), ("via", "cli"));
+                Say($"{args[1]} edited");
+                return 0;
+            case "remove" when args.Length > 1:
+                var ok = CodexAccounts.Remove(args[1]);
+                Audit.Write("codex_account_removed", ("name", args[1]), ("via", "cli"), ("ok", ok));
+                Say(ok ? "removed" : "no such Codex account");
+                return ok ? 0 : 1;
+            case "default" when args.Length > 1:
+                if (!CodexAccounts.Exists(args[1])) throw new ArgumentException($"no Codex account {args[1]}");
+                CodexAccounts.SetDefault(args[1], "cli");
+                Say($"{args[1]} is the default Codex account");
                 return 0;
         }
         return Usage();

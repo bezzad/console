@@ -28,6 +28,7 @@ sealed class Cfg(JsonObject raw)
         ["claude"] = "claude",
         ["codex"] = "codex",
         ["default_account"] = Accounts.PC,
+        ["default_codex_account"] = Accounts.PC,  // CON-64: the Codex account of new Codex chats
         ["shell_enabled"] = false,         // the 🐚 Shell: only from the CLI, never from the page
         ["shell_reauth"] = 600,            // seconds: a new shell needs a login newer than this
         ["shell_idle"] = 900,              // seconds: a shell no page watches is closed after this

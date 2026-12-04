@@ -1,7 +1,7 @@
 /* The page's state and its two ways to the server: JSON calls and event streams. */
 "use strict";
 const S = {
-  st: null, usage: [], sid: null, cwd: null, title: "", account: "pc", ws: null, lastSeq: 0,
+  st: null, usage: [], sid: null, cwd: null, title: "", account: "pc", codexAccount: "pc", ws: null, lastSeq: 0,
   engine: store.get("engine", "claude"), mode: store.get("mode", "auto"),
   model: store.get("model.claude", "default"), effort: store.get("effort.claude", "default"), thinking: false,
   busy: false, tools: {}, perms: {}, stream: null, view: "chat", term: null, tws: null, kind: "shell",

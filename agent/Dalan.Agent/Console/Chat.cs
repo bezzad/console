@@ -84,6 +84,7 @@ sealed partial class Chat : Hub
     public readonly string Cwd, Who;
     public readonly string? Project;
     public string Account;
+    public string CodexAccount;  // CON-64: the Codex account of this chat
     public string? Sid;
     public string Engine, Model, Effort, Mode;
     public bool Busy, Closed;
@@ -102,9 +103,9 @@ sealed partial class Chat : Hub
     bool limited;
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
 
-    Chat(Cfg cfg, string cwd, string account, string? sid, string who, string engine, string model, string effort, string mode, string? project)
+    Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
     {
-        (this.cfg, Cwd, Account, Sid, Who, Project) = (cfg, cwd, account, sid, who, project);
+        (this.cfg, Cwd, Account, CodexAccount, Sid, Who, Project) = (cfg, cwd, account, codexAccount, sid, who, project);
         (Engine, Model, Effort) = (engine, model, effort);
         Mode = Modes.Contains(mode) ? mode : "default";
         if (model.Contains("[1m]")) ctx[1] = 1000000;
@@ -117,7 +118,7 @@ sealed partial class Chat : Hub
 
     public JsonObject State(bool? busy = null)
     {
-        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy };
+        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy };
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         return o;
     }
@@ -421,6 +422,7 @@ sealed partial class Chat : Hub
         Sessions.Adopt(sid, "chat");
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
+        CodexAccounts.SetOf(sid, CodexAccount);
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
@@ -494,6 +496,20 @@ sealed partial class Chat : Hub
                     Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"int-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
                     Audit.Write("interrupt", ("sid", Sid));
                     break;
+                case "codex_account":  // CON-64: from the next Codex message; also the default of new Codex chats
+                {
+                    var cn = msg.Str("name");
+                    if (!CodexAccounts.Exists(cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown Codex account {cn}" }); break; }
+                    if (cn != CodexAccount)
+                    {
+                        Audit.Write("codex_account_switch", ("sid", Sid), ("old", CodexAccount), ("new", cn));
+                        CodexAccount = cn;
+                        CodexAccounts.SetOf(Sid, cn);
+                    }
+                    CodexAccounts.SetDefault(cn);
+                    Emit(State());
+                    break;
+                }
                 case "account":
                     var name = msg.Str("name");
                     if (!Accounts.Exists(name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown account {name}" });
@@ -662,8 +678,8 @@ sealed partial class Chat : Hub
         var files = pics.Select(p => TempPhoto(p.Mime, p.Data)).ToList();  // CON-54: Codex takes a photo only as a file
         argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
+        argv.InsertRange(1, CodexAccounts.Env(psi.Environment, CodexAccount));  // CON-62: a named account runs in its own folder
         foreach (var a in argv) psi.ArgumentList.Add(a);
-        Accounts.NoClaudeEnv(psi.Environment);
         try { codex = Process.Start(psi)!; }
         catch (System.ComponentModel.Win32Exception e)
         {
@@ -743,7 +759,7 @@ sealed partial class Chat : Hub
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
             Busy = false;
-            Audit.Write("codex_turn", ("sid", Sid), ("model", Model), ("code", code));
+            Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
             Emit(State(false));
         }
@@ -785,7 +801,7 @@ sealed partial class Chat : Hub
     /// <summary>The session's chat (an open one joined, or a new one): (chat, "") or (null, why not). fork: a copy of
     /// sid under a new id (for a session busy on the PC). project: a new session's project (it starts in cwd when that
     /// is one of its folders, else in its first folder); an old session keeps its own.</summary>
-    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string? cwd, string who, JsonObject setup, bool fork, string? project)
+    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project)
     {
         if (sid != null && !fork) lock (All) if (All.TryGetValue(sid, out var open)) return (open, "");
         string? source = null;
@@ -814,6 +830,7 @@ sealed partial class Chat : Hub
             }
             (cwd, project) = (s.Str("cwd"), s.Str("project"));
             account = Sessions.AccountOf(sid) ?? account;  // CON-32: it reopens on the account it last ran on
+            codexAccount = CodexAccounts.Of(sid) ?? codexAccount;  // CON-64: and on its Codex account
         }
         else if (source == null)
         {
@@ -823,7 +840,7 @@ sealed partial class Chat : Hub
             cwd = Policy.Real(cwd);
         }
         project = cfg.ProjectOf(cwd, project)?.Name;
-        var c = new Chat(cfg, cwd!, account, sid, who, setup.Str("engine") is { Length: > 0 } e ? e : "claude", setup.Str("model") is { Length: > 0 } m ? m : "default",
+        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, setup.Str("engine") is { Length: > 0 } e ? e : "claude", setup.Str("model") is { Length: > 0 } m ? m : "default",
             setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project) { Fork = source };
         if (sid != null) lock (All) All[sid] = c;
         Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));

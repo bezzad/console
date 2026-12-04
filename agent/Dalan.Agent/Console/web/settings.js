@@ -122,6 +122,126 @@ async function setDefault(name) {
   renderAccounts(); usageRing(); chatBar();
 }
 
+/* ---- CON-62..65: Codex accounts: the default one of new Codex chats, add (ChatGPT sign-in or API key), edit, remove ---- */
+/* Built once and re-attached, like the Claude forms: a redraw must not close a form or a sign-in in progress. */
+let codexForms = null;
+function codexParts() {
+  if (codexForms) return codexForms;
+  const login = h("div", { class: "login-box", hidden: true, role: "status" });
+  const add = h("form", { class: "add-form", hidden: true, onsubmit: async (e) => {
+    e.preventDefault();
+    const f = add.elements, way = f.way.value, name = f.name.value.trim();
+    const btn = add.querySelector("button[type=submit]"); btn.disabled = true;
+    try {
+      const r = await api("/api/codex-accounts/add", { name, label: f.label.value.trim(), note: f.note.value.trim(), way, key: way === "key" ? f.key.value : "" });
+      if (way === "key") { S.st = { ...S.st, ...r }; add.reset(); add.hidden = true; toast(t("accountAdded")); renderCodex(); }
+      else { add.hidden = true; showLogin(name, r); }
+    } catch (err) { toast(err.message, "error"); }
+    finally { btn.disabled = false; }
+  } },
+    h("div", { class: "grid" },
+      field(t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "work" })),
+      field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
+      field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" })),
+      field(t("codexWay"), choice([["chatgpt", t("codexWayChatgpt")], ["key", t("codexWayKey")]], "chatgpt", (v) => {
+        add.querySelector(".key-field").hidden = v !== "key"; add.elements.key.required = v === "key"; }, { name: "way" })),
+      h("div", { class: "key-field", hidden: true },
+        field(t("codexKey"), h("input", { name: "key", dir: "ltr", type: "password", autocomplete: "off", placeholder: "sk-…" }), t("codexKeyNote")))),
+    h("div", { class: "actions" }, button({ type: "submit", class: "primary" }, t("add"))));
+  const edit = h("form", { class: "add-form edit-form", hidden: true, onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      S.st = { ...S.st, ...await api("/api/codex-accounts/edit", { name: edit.dataset.name, label: edit.elements.label.value.trim(), note: edit.elements.note.value.trim() }) };
+      edit.hidden = true; toast(t("saved")); renderCodex();
+    } catch (err) { toast(err.message, "error"); }
+  } },
+    h("b", { class: "edit-title", dir: "auto" }),
+    h("div", { class: "grid" },
+      field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
+      field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))),
+    h("div", { class: "actions" },
+      button({ type: "submit", class: "primary" }, t("save")),
+      button({ type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
+  return (codexForms = { add, edit, login });
+}
+/** CON-63: the ChatGPT sign-in: the address as a button, the one-time code with a copy button; asks the server till it ends. */
+function showLogin(name, r) {
+  const { add, login } = codexParts();
+  const stop = async () => {
+    login.hidden = true; clearTimeout(login.timer);
+    try { S.st = { ...S.st, ...await api("/api/codex-accounts/cancel", { name }) }; } catch {}
+    renderCodex();
+  };
+  if (r.state === "failed" || !r.url || !r.code) { toast(t("codexLoginFailed", { why: r.error || "" }), "error"); stop(); return; }
+  login.replaceChildren(
+    h("p", { dir: "auto" }, t("codexLoginSteps")),
+    h("div", { class: "login-code-row" },
+      h("code", { class: "login-code", dir: "ltr" }, r.code),
+      iconButton("copy", t("copy"), async () => { const ok = await copyText(r.code); toast(t(ok ? "copied" : "copyFailed"), ok ? "info" : "error"); })),
+    h("div", { class: "actions start" },
+      h("a", { class: "button primary", href: r.url, target: "_blank", rel: "noopener noreferrer" }, t("codexOpenSignIn")),
+      button({ type: "button", onclick: stop }, t("cancel"))),
+    h("small", { class: "note", dir: "auto" }, t("codexLoginWait")));
+  login.hidden = false;
+  const poll = async () => {
+    let st;
+    try { st = await api("/api/codex-accounts/login?name=" + encodeURIComponent(name)); } catch { login.timer = setTimeout(poll, 3000); return; }
+    if (st.state === "waiting") { login.timer = setTimeout(poll, 3000); return; }
+    login.hidden = true;
+    if (st.state === "done") { add.reset(); toast(t("accountAdded")); }
+    else toast(t("codexLoginFailed", { why: st.error || "" }), "error");
+    try { S.st = await api("/api/state"); } catch {}
+    renderCodex(); chatBar();
+  };
+  login.timer = setTimeout(poll, 3000);
+  renderCodex();
+}
+function renderCodex() {
+  const el = $("#card-codex"); if (!el) return;
+  if (!S.st.models?.codex_installed && !(S.st.codex_accounts?.length > 1)) { el.hidden = true; return; }
+  el.hidden = false;
+  const accts = S.st.codex_accounts || [], def = S.st.default_codex_account || "pc";
+  const { add, edit, login } = codexParts();
+  const openEdit = (a) => {
+    edit.dataset.name = a.name; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
+    edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; edit.elements.label.focus();
+  };
+  const row = (a) => {
+    const detail = a.name === "pc" ? t("codexPcNote") : [a.label && a.label !== a.name ? a.name : "", a.note, a.added, a.ready ? "" : t("codexNoSignIn")].filter(Boolean).join(" · ");
+    return h("div", { class: "acct-row" + (a.name === def ? " on" : "") },
+      h("label", { class: "acct-pick" },
+        h("input", { type: "radio", name: "default-codex", value: a.name, checked: a.name === def, onchange: () => setCodexDefault(a.name) }),
+        icon(a.name === "pc" ? "monitor" : "user", 18),
+        h("span", { class: "acct-name" }, h("b", { dir: "auto" }, codexLabel(a.name)), h("small", { class: "note", dir: "auto" }, detail))),
+      a.name === "pc" ? h("span", { class: "acct-end" }) : h("span", { class: "acct-end" },
+        iconButton("edit", t("edit"), () => openEdit(a), "edit-account"),
+        iconButton("trash", t("remove"), async () => {
+          if (!await ask(t("removeCodexAsk", { name: codexLabel(a.name) }), t("remove"), true)) return;
+          try {
+            S.st = { ...S.st, ...await api("/api/codex-accounts/remove", { name: a.name }) };
+            if (S.codexAccount === a.name) S.codexAccount = S.st.default_codex_account || "pc";
+            toast(t("removed")); renderCodex(); chatBar();
+          } catch (e) { toast(e.message, "error"); }
+        }, "danger")));
+  };
+  el.replaceChildren(
+    foldHead(t("codexAccounts"), "codex-title"),
+    h("p", { class: "note" }, t("codexAccountsNote")),
+    h("div", { class: "acct-list codex-list", role: "radiogroup", "aria-labelledby": "codex-title" }, ...accts.map(row)),
+    edit, login,
+    h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addCodexAccount"))),
+    add);
+  drawIcons(el);
+}
+async function setCodexDefault(name) {
+  try {
+    S.st = { ...S.st, ...await api("/api/settings", { default_codex_account: name }) };
+    if (!S.cwd) S.codexAccount = name;  // CON-64: new Codex chats; an open chat switches with its own chip
+    toast(t("codexSet", { name: codexLabel(name) }));
+  } catch (e) { toast(e.message, "error"); }
+  renderCodex(); chatBar();
+}
+
 /* ---- projects: a name and its folders; a session belongs to one, starts in its first folder, reaches only its folders ---- */
 function renderFolders() {
   const ps = S.st.projects || [];
@@ -363,11 +483,11 @@ function renderSettings() {
   S.memory = null;  // read again: a chat may have saved a rule
   // every card folds; open/closed is kept per browser, Projects and the log start closed
   const closed = ["folders", "log"];
-  $("#settings").replaceChildren(...["general", "chat", "accounts", "memory", "folders", "console", "log"].map((k) => {
+  $("#settings").replaceChildren(...["general", "chat", "accounts", "codex", "memory", "folders", "console", "log"].map((k) => {
     const d = h("details", { class: "card fold", id: "card-" + k });
     d.open = store.get("fold." + k, !closed.includes(k));
     d.addEventListener("toggle", () => store.set("fold." + k, d.open));
     return d;
   }));
-  renderGeneralCard(); renderChatCard(); renderAccounts(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
+  renderGeneralCard(); renderChatCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
 }
