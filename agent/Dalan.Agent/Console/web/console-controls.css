@@ -1,0 +1,61 @@
+/* Embedded console variants of the shared Dalan controls. */
+/* ---- buttons: one height per size, their words in the middle on both axes ---- */
+button:disabled { opacity: .55; cursor: default; }
+button.danger { border-color: var(--danger); background: var(--danger); color: var(--on-danger); font-weight: 600; }
+/* Latin letters sit high in their line box: trim it to the capitals so an icon lines up with the words */
+:root[dir="ltr"] button > .icon + span { text-box: trim-both cap alphabetic; }
+.icon-btn { width: var(--header-btn); min-height: var(--header-btn); height: var(--header-btn); padding: 0; border-radius: 50%; border-color: var(--line); background: transparent; color: var(--muted); }
+.icon-btn:hover, .icon-btn.on { color: var(--text); border-color: var(--control-line); }
+.icon-btn.danger { border-color: var(--line); background: transparent; color: var(--muted); }
+.icon-btn.danger:hover { color: var(--danger); border-color: var(--danger); }
+.icon-btn.tiny { width: var(--console-size-22); height: var(--console-size-22); min-height: var(--console-size-22); border: 0; }
+.icon-btn.tiny .icon { width: var(--console-size-14); height: var(--console-size-14); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-s); justify-content: flex-end; }
+.actions.start { justify-content: flex-start; }
+
+/* ---- cards ---- */
+.card { display: flex; flex-direction: column; gap: var(--console-space-sm); min-width: 0; padding: var(--console-size-20); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
+.card-title { font-size: var(--console-text-16); font-weight: 600; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); }
+details.card > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary .icon { color: var(--muted); transition: transform .2s; }
+details.card[open] > summary .icon { transform: rotate(180deg); }
+details.card > summary .fold-end { display: flex; align-items: center; gap: var(--space-s); }
+/* a folding card's body sits in the details-content slot, out of the card's flex: give it the same column and gap */
+details.card::details-content { display: flex; flex-direction: column; gap: var(--console-space-sm); }
+details.card:not([open])::details-content { display: none; }
+@supports not selector(::details-content) { details.card > :not(summary) + :not(summary) { margin-block-start: var(--console-space-sm); } }
+
+/* ---- status pill: a dot and words ---- */
+.status-pill { display: inline-flex; align-items: center; justify-content: center; min-height: var(--console-size-26); height: var(--console-size-26); padding: 0 var(--console-size-10); gap: var(--field-gap); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: transparent; font-size: var(--console-text-12); color: var(--muted); }
+.status-pill .dot { flex: none; width: var(--space-s); height: var(--space-s); border-radius: 50%; background: var(--ok); }
+.status-pill.warn { color: var(--amber); border-color: var(--amber); } .status-pill.warn .dot { background: var(--amber); }
+.status-pill.bad { color: var(--danger); border-color: var(--danger); } .status-pill.bad .dot { background: var(--danger); }
+
+/* ---- popover: a small panel under its button, inside the screen ---- */
+.anchor { position: relative; flex: none; display: flex; align-items: center; }  /* no baseline gap: in line with the buttons */
+.popover {
+  position: absolute; inset-block-start: calc(100% + var(--field-gap)); inset-inline-start: 0; z-index: var(--console-layer-popover); display: flex; flex-direction: column; gap: var(--console-space-sm);
+  width: min(var(--console-size-300), calc(100vw - var(--console-size-32))); padding: var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow);
+}
+.top .popover { inset-inline-start: auto; inset-inline-end: 0; }  /* the header's buttons sit at the end side */
+.pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-s); }
+
+/* Selection rows in a popover or a list. A check or text can accompany the selected state. */
+.button.selection-row {
+  justify-content: flex-start;
+  inline-size: 100%;
+  min-block-size: var(--compose-row);
+  text-align: start;
+}
+.button.selection-row[aria-pressed="true"], .button.selection-row[aria-checked="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.gallery .card { position: relative; }
+.gallery .popover { max-inline-size: 100%; }
+.gallery .gallery-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.gallery .gallery-actions { position: relative; align-self: flex-start; }
+.gallery .gallery-actions .popover { position: static; inline-size: auto; margin-block-start: var(--space-s); }

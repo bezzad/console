@@ -80,7 +80,7 @@
   const choose = (v) => { store.set("dict", v); closeMenu(); if (listening()) { stop(); start(); } else paint(false); };
   function openMenu() {
     menu.replaceChildren(...[["fa", "فارسی · FA"], ["en", "English · EN"]].map(([v, text]) =>
-      h("button", { type: "button", role: "menuitemradio", "aria-checked": String((code() === "en-US") === (v === "en")), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
+      button({ type: "button", role: "menuitemradio", "aria-checked": String((code() === "en-US") === (v === "en")), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
     menu.setAttribute("aria-label", t("dictLang")); menu.hidden = false; $("button", menu).focus();
   }
   const closeMenu = () => { menu.hidden = true; };

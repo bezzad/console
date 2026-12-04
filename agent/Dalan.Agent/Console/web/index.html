@@ -24,10 +24,10 @@
     <a class="brand" href="#chat"><img src="static/icon.svg" alt=""><span data-t="appName"></span><small class="build" dir="ltr" title="{{BUILD}}">v{{VERSION}}</small></a>
     <span id="top-setup" class="top-setup" dir="ltr"></span>
     <div class="anchor" id="usage-anchor">
-      <button id="btn-usage" class="usage-btn" type="button" aria-haspopup="true" aria-expanded="false" data-t-title="usage"></button>
+      <button id="btn-usage" class="button usage-btn" type="button" aria-haspopup="true" aria-expanded="false" data-t-title="usage"></button>
       <div id="usage-pop" class="popover" hidden></div>
     </div>
-    <button id="btn-settings" class="icon-btn" type="button" data-icon="cog" data-t-title="settings"></button>
+    <button id="btn-settings" class="button icon-btn" type="button" data-icon="cog" data-t-title="settings"></button>
   </header>
   <div id="banner" class="banner" role="alert" hidden></div>
 
@@ -40,13 +40,13 @@
         </div>
         <span id="chat-state" class="chat-state" role="status"></span>
         <div class="anchor" id="acct-anchor">
-          <button id="chat-acct" class="acct-chip" type="button" aria-haspopup="true" aria-expanded="false"></button>
+          <button id="chat-acct" class="button acct-chip" type="button" aria-haspopup="true" aria-expanded="false"></button>
           <div id="acct-pop" class="popover" hidden></div>
         </div>
-        <button id="health" class="status-pill" type="button"></button>
-        <button id="btn-end" class="icon-btn" type="button" data-icon="power" data-t-title="endSession" hidden></button>
-        <button id="btn-archive" class="icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
-        <button id="btn-home" class="icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
+        <button id="health" class="button status-pill" type="button"></button>
+        <button id="btn-end" class="button icon-btn" type="button" data-icon="power" data-t-title="endSession" hidden></button>
+        <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
+        <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
       </div>
       <div id="home" class="home scroll">
         <div>
@@ -60,14 +60,14 @@
       <div id="attach" class="attach" hidden></div>
       <form id="composer" class="composer">
         <input type="file" id="file" multiple hidden>
-        <button type="button" id="btn-attach" class="round" data-icon="clip" data-t-title="attach"></button>
+        <button type="button" id="btn-attach" class="button round" data-icon="clip" data-t-title="attach"></button>
         <div class="anchor" id="mic-anchor" hidden>
-          <button type="button" id="btn-mic" class="round mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"><b id="mic-lang" class="mic-lang" aria-hidden="true"></b></button>
+          <button type="button" id="btn-mic" class="button round mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"><b id="mic-lang" class="mic-lang" aria-hidden="true"></b></button>
           <div id="mic-menu" class="popover mic-menu" role="menu" hidden></div>
         </div>
         <textarea id="input" dir="auto" rows="1" enterkeyhint="send"></textarea>
-        <button type="button" id="btn-stop" class="round stop" data-icon="stop" data-t-title="stop" hidden></button>
-        <button type="submit" id="btn-send" class="round send" data-icon="send" data-t-title="send"></button>
+        <button type="button" id="btn-stop" class="button round stop" data-icon="stop" data-t-title="stop" hidden></button>
+        <button type="submit" id="btn-send" class="button round send" data-icon="send" data-t-title="send"></button>
       </form>
     </section>
 
@@ -75,10 +75,10 @@
       <div id="term" class="term" dir="ltr"></div>
       <div id="term-note" class="term-note"></div>
       <div class="keys" dir="ltr">
-        <div class="kgrid"><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="shift" class="sticky">Shift</button><button data-k="ctrl" class="sticky">Ctrl</button>
-          <button data-k="up" class="arrow">↑</button><button data-k="reconnect" data-icon="refresh" data-t-title="reconnect"></button>
-          <button data-k="enter">Enter</button><button data-k="cc">^C</button><button data-k="paste" data-icon="paste" data-t-title="paste"></button><button data-k="photo" data-icon="image" data-t-title="photo"></button>
-          <button data-k="left" class="arrow">←</button><button data-k="down" class="arrow">↓</button><button data-k="right" class="arrow">→</button></div>
+        <div class="kgrid"><button class="button" data-k="esc">Esc</button><button class="button" data-k="tab">Tab</button><button data-k="shift" class="button sticky">Shift</button><button data-k="ctrl" class="button sticky">Ctrl</button>
+          <button data-k="up" class="button arrow">↑</button><button class="button" data-k="reconnect" data-icon="refresh" data-t-title="reconnect"></button>
+          <button class="button" data-k="enter">Enter</button><button class="button" data-k="cc">^C</button><button class="button" data-k="paste" data-icon="paste" data-t-title="paste"></button><button class="button" data-k="photo" data-icon="image" data-t-title="photo"></button>
+          <button data-k="left" class="button arrow">←</button><button data-k="down" class="button arrow">↓</button><button data-k="right" class="button arrow">→</button></div>
         <input type="file" id="term-file" multiple hidden>
       </div>
     </section>
@@ -86,14 +86,16 @@
     <section id="view-sessions" class="view" hidden>
       <div class="list-head">
         <input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions">
-        <button id="btn-new" class="icon-btn square brand" type="button" data-icon="plus" data-t-title="newSession" aria-pressed="false"></button>
-        <button id="btn-select" class="icon-btn square" type="button" data-icon="check" data-t-title="select" aria-pressed="false"></button>
-        <button id="btn-archived" class="icon-btn square" type="button" data-icon="archive" data-t-title="archivedSessions" aria-pressed="false"></button>
+        <button id="btn-new" class="button icon-btn square brand" type="button" data-icon="plus" data-t-title="newSession" aria-pressed="false"></button>
+        <button id="btn-select" class="button icon-btn square" type="button" data-icon="check" data-t-title="select" aria-pressed="false"></button>
+        <button id="btn-archived" class="button icon-btn square" type="button" data-icon="archive" data-t-title="archivedSessions" aria-pressed="false"></button>
       </div>
       <div id="new-box" class="new-box" hidden></div>
       <div id="sel-bar" class="sel-bar" hidden></div>
       <div id="sessions" class="sessions scroll"></div>
     </section>
+
+    <section id="view-gallery" class="view gallery scroll" hidden><div class="page"></div></section>
 
     <section id="view-settings" class="view scroll" hidden>
       <div class="page">
@@ -104,9 +106,9 @@
   </main>
 
   <nav class="tabs">
-    <button type="button" data-view="chat" data-icon="tab-chat" data-t-title="chat"><span data-t="chat"></span></button>
-    <button type="button" data-view="term" data-icon="tab-term" data-t-title="terminal"><span data-t="terminal"></span></button>
-    <button type="button" data-view="sessions" data-icon="tab-sessions" data-t-title="sessions"><span data-t="sessions"></span></button>
+    <button class="button" type="button" data-view="chat" data-icon="tab-chat" data-t-title="chat"><span data-t="chat"></span></button>
+    <button class="button" type="button" data-view="term" data-icon="tab-term" data-t-title="terminal"><span data-t="terminal"></span></button>
+    <button class="button" type="button" data-view="sessions" data-icon="tab-sessions" data-t-title="sessions"><span data-t="sessions"></span></button>
   </nav>
 </div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
@@ -120,6 +122,7 @@
 <script src="static/sessions.js?v={{V}}"></script>
 <script src="static/term.js?v={{V}}"></script>
 <script src="static/settings.js?v={{V}}"></script>
+<script src="static/gallery.js?v={{V}}"></script>
 <script src="static/app.js?v={{V}}"></script>
 </body>
 </html>

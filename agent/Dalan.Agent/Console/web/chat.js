@@ -44,18 +44,18 @@ function acctChip() {
 }
 function popAcct(open) {
   const pop = $("#acct-pop"), b = $("#chat-acct");
-  pop.hidden = !open; b.setAttribute("aria-expanded", String(open));
+  setPopover(b, pop, open);
   if (!open) return;
   const pct = (v) => v == null ? "–" : L.num(v) + "%";
   pop.replaceChildren(
     h("div", { class: "pop-head" }, h("b", {}, t("sessionAccount"))),
-    h("div", { class: "acct-menu", role: "menu" }, ...(S.st?.accounts || []).map((a) => h("button", {
-      type: "button", role: "menuitemradio", "aria-checked": String(a.name === S.account), class: a.name === S.account ? "on" : "",
+    h("div", { class: "acct-menu", role: "menu" }, ...(S.st?.accounts || []).map((a) => button({
+      type: "button", role: "menuitemradio", "aria-checked": String(a.name === S.account), class: a.name === S.account ? "selection-row on" : "selection-row",
       onclick: () => pickAccount(a.name) },
       icon(a.name === "pc" ? "monitor" : "user", 18), h("span", { class: "acct-label", dir: "auto" }, acctLabel(a.name)),
       h("small", { class: "note", dir: "ltr", title: t("fiveHour") }, pct(usedOf(a.name, "five_hour")))))),
     h("small", { class: "note" }, S.cwd ? t("acctPopNote") : t("acctPopNew")),
-    h("button", { type: "button", onclick: openAccounts }, t("manageAccounts")));
+    button({ type: "button", onclick: openAccounts }, t("manageAccounts")));
   // under the chip, kept inside the screen (the bar is full on a phone)
   const r = b.getBoundingClientRect(), w = Math.min(300, innerWidth - 32);
   const x = document.documentElement.dir === "rtl" ? r.right - w : r.left;
@@ -83,8 +83,8 @@ function healthPill() {
   const v = S.st?.version, b = $("#health");
   b.hidden = !v || S.engine !== "claude";
   if (!v) return;
-  b.className = "status-pill " + (v.status === "ok" ? "ok" : v.status === "warn" ? "warn" : "bad");
-  b.replaceChildren(h("i", { class: "dot" }), v.installed ? `Claude ${v.installed}` : t("claudeMissing"));
+  b.className = "button status-pill " + (v.status === "ok" ? "ok" : v.status === "warn" ? "warn" : "bad");
+  b.replaceChildren(h("i", { class: "dot", "aria-hidden": "true" }), v.installed ? h("bdi", {}, `Claude ${v.installed}`) : t("claudeMissing"));
   b.title = v.status === "ok" ? t("healthOk") : v.message;
   b.onclick = () => toast(v.status === "ok" ? `${t("healthOk")} (Claude ${v.installed})` : v.message, v.status === "ok" ? "info" : "error");
 }
@@ -122,7 +122,7 @@ function usageRing() {
   ctxPill();
   const b = $("#btn-usage"), h5 = usedOf(S.account, "five_hour"), wk = usedOf(S.account, "seven_day");
   const pct = (v) => v == null ? "–" : L.num(v) + "%";
-  b.className = "usage-btn " + (h5 == null ? "" : level(Math.max(h5, wk ?? 0)));
+  b.className = "button usage-btn " + (h5 == null ? "" : level(Math.max(h5, wk ?? 0)));
   b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, pct(h5)));
   b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
   $("#usage-pop").replaceChildren(
@@ -132,7 +132,7 @@ function usageRing() {
 }
 function popUsage(open) {
   const pop = $("#usage-pop"), b = $("#btn-usage");
-  pop.hidden = !open; b.setAttribute("aria-expanded", String(open));
+  setPopover(b, pop, open);
 }
 /** ⚙︎ Settings with the AI accounts card open and in view. */
 function openAccounts() {
@@ -186,7 +186,7 @@ function addPerm(ev) {
   if (S.perms[ev.id]) return;
   const el = add(`<div class="q" dir="auto">🔐 ${esc(t("permAsk", { tool: "⁨" + ev.tool + "⁩" }))}${ev.description ? ": " + esc(ev.description) : ""}</div>
     <pre>${esc(toolDetail(ev.tool, ev.input) || ev.summary)}</pre>
-    <div class="actions"><button class="primary allow">${esc(t("allow"))}</button><button class="danger deny">${esc(t("deny"))}</button></div>`, "perm");
+    <div class="actions"><button class="button primary allow">${esc(t("allow"))}</button><button class="button danger deny">${esc(t("deny"))}</button></div>`, "perm");
   S.perms[ev.id] = el;
   $(".allow", el).onclick = () => send({ t: "perm", id: ev.id, allow: true });
   $(".deny", el).onclick = () => send({ t: "perm", id: ev.id, allow: false });
@@ -196,8 +196,8 @@ function addPerm(ev) {
 function addRemember(ev) {
   if (S.perms[ev.id]) return;
   const el = add(`<div class="q" dir="auto">🧠 ${esc(t("rememberAsk"))}</div><blockquote dir="auto">${esc(ev.text)}</blockquote>
-    <div class="actions">${ev.project ? `<button class="primary proj">${esc(t("rememberProject", { project: ev.project }))}</button>` : ""}
-    <button class="${ev.project ? "" : "primary "}all">${esc(t("rememberAll"))}</button><button class="no">${esc(t("rememberNo"))}</button></div>`, "perm remember");
+    <div class="actions">${ev.project ? `<button class="button primary proj">${esc(t("rememberProject", { project: ev.project }))}</button>` : ""}
+    <button class="button ${ev.project ? "" : "primary "}all">${esc(t("rememberAll"))}</button><button class="button no">${esc(t("rememberNo"))}</button></div>`, "perm remember");
   S.perms[ev.id] = el;
   $(".proj", el)?.addEventListener("click", () => send({ t: "remember", id: ev.id, scope: "project" }));
   $(".all", el).onclick = () => send({ t: "remember", id: ev.id, scope: "all" });
@@ -275,7 +275,7 @@ function connectChat(q, fresh) {
 function lockBox(ev) {  // the session is busy on the PC: say so and offer what works
   const waiting = /waiting for your answer/.test(ev.text);
   const el = add(`<b>🔒 ${esc(t(waiting ? "lockedWaiting" : "locked"))}</b><div>${esc(t("lockedWhy"))}</div>
-    <div class="actions">${ev.stoppable ? `<button class="primary take">${esc(t("takeOver"))}</button>` : ""}<button class="fork">${esc(t("forkCopy"))}</button></div>
+    <div class="actions">${ev.stoppable ? `<button class="button primary take">${esc(t("takeOver"))}</button>` : ""}<button class="button fork">${esc(t("forkCopy"))}</button></div>
     <div class="why" dir="ltr">${esc(ev.text)}</div>`, "lockbox");
   const off = (on = true) => el.querySelectorAll("button").forEach((b) => (b.disabled = on));
   $(".fork", el).onclick = () => { off(); forkSession(); };
@@ -366,7 +366,7 @@ function renderAttach() {
 const pctText = (n) => new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB", { style: "percent" }).format((n || 0) / 100);
 /** CON-54: a photo as a button; a tap opens it (or its big copy) large. */
 function photo(src, name, big = src) {
-  const b = h("button", { type: "button", class: "photo", "aria-label": t("photoOpen") }, h("img", { src, alt: name || t("photo"), loading: "lazy" }));
+  const b = button({ type: "button", class: "photo", "aria-label": t("photoOpen") }, h("img", { src, alt: name || t("photo"), loading: "lazy" }));
   b.onclick = () => dialog([h("img", { class: "photo-large", src: big, alt: name || t("photo") })], [{ value: "", label: t("close"), cls: "primary" }]);
   return b;
 }

@@ -63,9 +63,19 @@ function icon(name, size = 20) {
   s.innerHTML = ICONS[name] || "";  // our own constants above
   return s;
 }
+/** An action using the shared console Button. Keep submit buttons explicit. */
+function button(props = {}, ...children) {
+  const { class: variant, ...attributes } = props;
+  const content = children.map(child => typeof child === "string" ? h("span", { class: "button-label" }, child) : child);
+  return h("button", { type: "button", ...attributes, class: "button" + (variant ? " " + variant : "") }, ...content);
+}
+function setPopover(trigger, panel, open) {
+  trigger.setAttribute("aria-expanded", String(open));
+  panel.hidden = !open;
+}
 /** A button with an icon only: its name is the tooltip and the screen reader's label. */
 function iconButton(name, label, onclick, cls = "") {
-  return h("button", { type: "button", class: "icon-btn " + cls, title: label, "aria-label": label, onclick }, icon(name));
+  return button({ class: "icon-btn " + cls, title: label, "aria-label": label, onclick }, icon(name));
 }
 /** Put the icons named in data-icon into static buttons (index.html). */
 function drawIcons(root = document) { $$("[data-icon]", root).forEach((el) => { if (!el.querySelector("svg")) el.prepend(icon(el.dataset.icon)); }); }
@@ -84,7 +94,7 @@ function toast(text, kind = "ok") {
 function dialog(body, buttons) {
   return new Promise((done) => {
     const d = h("dialog", { class: "modal" }, h("form", { method: "dialog" }, ...body,
-      h("div", { class: "actions" }, ...buttons.map((b) => h("button", { value: b.value, class: b.cls || "" }, b.label)))));
+      h("div", { class: "actions" }, ...buttons.map((b) => button({ type: "submit", value: b.value, class: b.cls || "" }, b.label)))));
     d.addEventListener("close", () => { const v = d.returnValue; d.remove(); done(v); });
     document.body.append(d); d.showModal();
   });

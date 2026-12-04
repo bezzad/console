@@ -1,0 +1,73 @@
+/* Console tokens extend ui/tokens.css without changing the site. */
+:root {
+  --field-radius: 8px;
+  --radius-s: 8px;
+  --radius-m: 10px;
+  --radius-l: 16px;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace, "Vazirmatn";
+  --ok: var(--light-on);
+  --warn: var(--light-slow);
+  --bad: var(--light-off);
+  --think: var(--violet);  --console-border: 1px;
+  --console-focus: 2px;
+  --console-space-xs: 4px;
+  --console-space-sm: 12px;
+  --console-radius-full: 999px;
+  --console-photo-progress: rgb(0 0 0 / .5);
+  --console-photo-remove: rgb(0 0 0 / .6);
+  --console-on-photo: #fff;
+  --console-scrim: rgb(0 0 0 / .45);
+  --console-terminal-scroll: #3a4150;
+  --console-layer-behind: -1;
+  --console-layer-popover: 20;
+  --console-layer-toast: 50;
+
+  /* Text sizes used by the console's dense labels, metadata and headings. */
+  --console-text-9: 9px;
+  --console-text-11: 11px;
+  --console-text-11-5: 11.5px;
+  --console-text-12: 12px;
+  --console-text-12-5: 12.5px;
+  --console-text-13: 13px;
+  --console-text-14: 14px;
+  --console-text-15: 15px;
+  --console-text-16: 16px;
+  --console-text-20: 20px;
+
+  /* Dimensions used by the console shell, terminal, and message content. */
+  --console-size-2-5: 2.5px;
+  --console-size-3: 3px;
+  --console-size-5: 5px;
+  --console-size-7: 7px;
+  --console-size-10: 10px;
+  --console-size-14: 14px;
+  --console-size-15: 15px;
+  --console-size-18: 18px;
+  --console-size-20: 20px;
+  --console-size-21: 21px;
+  --console-size-22: 22px;
+  --console-size-24: 24px;
+  --console-size-26: 26px;
+  --console-size-28: 28px;
+  --console-size-32: 32px;
+  --console-size-34: 34px;
+  --console-size-38: 38px;
+  --console-size-40: 40px;
+  --console-size-44: 44px;
+  --console-size-50: 50px;
+  --console-size-52: 52px;
+  --console-size-56: 56px;
+  --console-size-76: 76px;
+  --console-size-140: 140px;
+  --console-size-160: 160px;
+  --console-size-180: 180px;
+  --console-size-190: 190px;
+  --console-size-220: 220px;
+  --console-size-240: 240px;
+  --console-size-300: 300px;
+  --console-size-320: 320px;
+  --console-size-360: 360px;
+  --console-size-400: 400px;
+  --console-size-640: 640px;
+  --console-size-960: 960px;
+}

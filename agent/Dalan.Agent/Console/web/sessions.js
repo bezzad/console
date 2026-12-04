@@ -83,9 +83,9 @@ function selBar() {
     onchange: (e) => { S.sel = new Set(e.target.checked ? shown : []); renderSessions(); } });
   bar.replaceChildren(h("label", { class: "sel-all" }, all, h("span", {}, t("selectAll"))), h("span", { class: "sel-count", role: "status" }, t("selectedN", { n: L.num(n) })),
     h("span", { class: "sel-acts" },
-      h("button", { type: "button", class: "small", id: "sel-archive", disabled: n === 0, onclick: () => bulk(allArchived ? "unarchive" : "archive") }, t(allArchived ? "unarchive" : "archive")),
-      h("button", { type: "button", class: "small danger", id: "sel-delete", disabled: n === 0, onclick: () => bulk("remove") }, t("delete")),
-      h("button", { type: "button", class: "small", onclick: () => setSelMode(false) }, t("cancel"))));
+      button({ type: "button", class: "small", id: "sel-archive", disabled: n === 0, onclick: () => bulk(allArchived ? "unarchive" : "archive") }, t(allArchived ? "unarchive" : "archive")),
+      button({ type: "button", class: "small danger", id: "sel-delete", disabled: n === 0, onclick: () => bulk("remove") }, t("delete")),
+      button({ type: "button", class: "small", onclick: () => setSelMode(false) }, t("cancel"))));
 }
 async function bulk(action) {
   const sids = [...S.sel];
@@ -111,7 +111,7 @@ $("#btn-new").onclick = () => {
   btn.classList.toggle("on", !box.hidden); btn.setAttribute("aria-pressed", !box.hidden);
   if (box.hidden) return;
   const ps = S.st?.projects || [];
-  box.replaceChildren(...(ps.length ? ps.map((p) => h("button", { type: "button", class: "chip", dir: "auto", title: p.folders.join("\n"),
+  box.replaceChildren(...(ps.length ? ps.map((p) => button({ type: "button", class: "chip", dir: "auto", title: p.folders.join("\n"),
     onclick: () => { store.set("home.project", p.name); box.hidden = true; btn.classList.remove("on"); openSession(projectStart(p.name)); } }, p.name))
     : [h("small", { class: "note" }, t("noFolders"))]));
 };

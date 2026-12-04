@@ -1,11 +1,11 @@
 /* Console: chat + terminal for AI chat and a terminal on this PC. No framework, nothing from another host.
    i18n.js has the words (Persian and English), ui.js the components; this file the header, the views and the start. */
 "use strict";
-const VIEWS = ["chat", "term", "sessions", "settings"];
+const VIEWS = ["chat", "term", "sessions", "settings", "gallery"];
 
 function banner(text, kind, reload) {
   const b = $("#banner"); b.hidden = !text; b.className = "banner " + (kind || ""); b.textContent = text || "";
-  if (reload) b.append(" ", h("button", { type: "button", class: "small", id: "banner-reload", onclick: reload }, t("reloadNow")));
+  if (reload) b.append(" ", button({ type: "button", class: "small", id: "banner-reload", onclick: reload }, t("reloadNow")));
 }
 
 async function loadState() {
@@ -24,6 +24,7 @@ function show(view) {
   document.body.classList.toggle("term-open", view === "term");
   if (view === "sessions") loadSessions();
   if (view === "settings") { renderSettings(); loadUsage(false); }
+  if (view === "gallery") renderGallery();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
   location.hash = view;
@@ -38,6 +39,7 @@ function setLanguage(lang) {
   if (S.view === "settings") renderSettings();
   if (S.view === "sessions") renderSessions();
   if (S.view === "chat") renderHome();
+  if (S.view === "gallery") renderGallery();
 }
 
 /* ---- the phone keyboard (CON-49): iOS lays it over the page and does not make the page smaller, so the app takes the

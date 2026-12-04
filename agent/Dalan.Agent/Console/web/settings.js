@@ -58,7 +58,7 @@ function accountForms() {
       field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
       field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" })),
       field(t("token"), h("input", { name: "token", dir: "ltr", type: "password", required: true, autocomplete: "off", placeholder: "sk-ant-oat01-…" }), t("tokenNote"))),
-    h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, t("add"))));
+    h("div", { class: "actions" }, button({ type: "submit", class: "primary" }, t("add"))));
   const edit = h("form", { class: "add-form edit-form", hidden: true, onsubmit: async (e) => {
     e.preventDefault();
     try {
@@ -71,8 +71,8 @@ function accountForms() {
       field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
       field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))),
     h("div", { class: "actions" },
-      h("button", { type: "submit", class: "primary" }, t("save")),
-      h("button", { type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
+      button({ type: "submit", class: "primary" }, t("save")),
+      button({ type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
   return (acctForms = { add, edit });
 }
 function renderAccounts() {
@@ -109,7 +109,7 @@ function renderAccounts() {
       h("div", { class: "acct-row head", "aria-hidden": "true" }, h("span", {}, t("defaultAccount")), h("span", {}, t("fiveHour")), h("span", {}, t("weekly")), h("span", {})),
       ...accts.map(row)),
     edit,
-    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
+    h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
     add].filter(Boolean));
   drawIcons(el);
 }
@@ -141,14 +141,14 @@ function renderFolders() {
         h("span", { class: "row-main", dir: "ltr" }, f),
         p.folders.length > 1 ? iconButton("x", t("remove"), () => save(swap(i, { ...p, folders: p.folders.filter((x) => x !== f) }), t("removed")), "danger") : null))),
       h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save(swap(i, { ...p, folders: [...p.folders, inp.value.trim()] }), t("folderAdded")); } },
-        field(t("addFolder"), inp), h("button", { type: "submit" }, t("add"))));
+        field(t("addFolder"), inp), button({ type: "submit" }, t("add"))));
   };
   const name = h("input", { name: "name", dir: "auto", required: true, maxlength: 60, placeholder: "trading" });
   const path = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/project" });
   $("#card-folders").replaceChildren(foldHead(t("folders")), h("p", { class: "note" }, t("foldersNote")),
     ...(ps.length ? ps.map(block) : [h("p", { class: "bad" }, t("noFolders"))]),
     h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
-      field(t("projectName"), name), field(t("firstFolder"), path), h("button", { type: "submit" }, t("addProject"))));
+      field(t("projectName"), name), field(t("firstFolder"), path), button({ type: "submit" }, t("addProject"))));
 }
 
 /** The project picker of a new session: [name, "name · N folders"]; kept per device. */
@@ -168,7 +168,7 @@ function projectChips(id) {
     for (const c of box.children) c.setAttribute("aria-checked", c === b ? "true" : "false");
   };
   box.append(...ps.map((p) => {
-    const b = h("button", { type: "button", class: "chip", role: "radio", dir: "auto", "aria-checked": p.name === v ? "true" : "false",
+    const b = button({ type: "button", class: "chip", role: "radio", dir: "auto", "aria-checked": p.name === v ? "true" : "false",
       title: p.folders.join("\n") }, p.name);
     b.onclick = () => pick(b, p.name);
     return b;
@@ -237,7 +237,7 @@ async function renderMemory() {
   const form = h("form", { class: "add-form", onsubmit: (e) => { e.preventDefault(); save("/api/memory/add", { text: area.value, project: scope }, t("memorySaved")); } },
     field(t("newRule"), area),
     field(t("ruleFor"), choice(scopeOpts, "", (v) => (scope = v))),
-    h("div", { class: "actions start" }, h("button", { type: "submit", class: "primary", "data-icon": "plus" }, t("add"))));
+    h("div", { class: "actions start" }, button({ type: "submit", class: "primary", "data-icon": "plus" }, t("add"))));
   el.replaceChildren(foldHead(t("memory")),
     h("p", { class: "note" }, t("memoryNote")),
     h("div", { class: "mem-list" }, ...(m.items.length ? m.items.map(row) : [h("p", { class: "note" }, t("memoryEmpty"))])),
@@ -253,8 +253,8 @@ function renderConsoleCard() {
       h("dt", {}, t("version")), h("dd", { dir: "ltr" }, "v" + (S.st.server_version || "")),
       h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
     h("p", { class: "note" }, t("dataFolderNote")),
-    h("div", { class: "actions start" }, h("button", { type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart")),
-      h("button", { type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh")),
+    h("div", { class: "actions start" }, button({ type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart")),
+      button({ type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh")),
       S.st.can_update && updateButton()),
     h("p", { class: "note" }, t("hardRefreshNote")),
     h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
@@ -268,7 +268,7 @@ function renderConsoleCard() {
    new version), then the page waits for the console and loads again. ---- */
 let updating = null;   // the step on the button while a run goes on
 function updateButton() {
-  return h("button", { type: "button", id: "btn-update", class: "update-btn", "data-icon": "download", onclick: checkUpdate },
+  return button({ type: "button", id: "btn-update", class: "update-btn", "data-icon": "download", onclick: checkUpdate },
     h("span", { class: "update-text", "aria-live": "polite" }, t("checkUpdate")));
 }
 const versions = (from, to) => h("bdi", { dir: "ltr", class: "mono" }, to && to !== from ? `${from} → ${to}` : from);
