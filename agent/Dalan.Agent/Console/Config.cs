@@ -33,6 +33,7 @@ sealed class Cfg(JsonObject raw)
         ["shell_idle"] = 900,              // seconds: a shell no page watches is closed after this
         ["shell"] = OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash",
         ["upload_mb"] = 20,
+        ["image_mb"] = 5,                  // CON-54: a photo up to this goes to Claude inside the message, kept only in memory
         ["deny_rules"] = J.Arr(["Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.gnupg/**)", "Edit(~/.gnupg/**)",
                                 "Read(~/.claude/.credentials.json)", "Edit(~/.claude/settings.json)"]),  // + the console folder (DenyRules)
         ["claude_models"] = new JsonArray(),
@@ -78,6 +79,7 @@ sealed class Cfg(JsonObject raw)
     public long ShellIdle => Raw.Long("shell_idle", 900);
     public string Shell => Raw.Str("shell", "/bin/bash");
     public long UploadMb => Raw.Long("upload_mb", 20);
+    public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
     public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o

@@ -315,8 +315,10 @@ static partial class Sessions
         var p = Transcript(sid);
         var items = new List<JsonObject>();
         if (p == null) return [];
+        var no = -1;
         foreach (var line in File.ReadLines(p, Encoding.UTF8))
         {
+            no++;
             if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
             var type = o.Str("type");
             var content = o.O("message")["content"];
@@ -327,9 +329,18 @@ static partial class Sessions
                     if (!cv.Text().StartsWith('<')) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
                     continue;
                 }
-                foreach (var b in (content as JsonArray ?? []).OfType<JsonObject>())
+                JsonObject? said = null;
+                var blocks = (content as JsonArray ?? []).ToList();
+                for (var bi = 0; bi < blocks.Count; bi++)
                 {
-                    if (b.Str("type") == "text" && !b.Str("text").StartsWith('<')) items.Add(new JsonObject { ["kind"] = "user", ["text"] = b.Str("text") });
+                    if (blocks[bi] is not JsonObject b) continue;
+                    if (b.Str("type") == "text" && !b.Str("text").StartsWith('<')) items.Add(said = new JsonObject { ["kind"] = "user", ["text"] = b.Str("text") });
+                    else if (b.Str("type") == "image")  // CON-54: the photo stays in the transcript; the page gets its link
+                    {
+                        if (said == null) items.Add(said = new JsonObject { ["kind"] = "user", ["text"] = "" });
+                        if (said["images"] is not JsonArray imgs) said["images"] = imgs = [];
+                        imgs.Add((JsonNode)JsonValue.Create($"api/image?sid={sid}&ref={no}.{bi}"));
+                    }
                     else if (b.Str("type") == "tool_result")
                         items.Add(new JsonObject
                         {
@@ -353,6 +364,23 @@ static partial class Sessions
             }
         }
         return new JsonArray(items.TakeLast(limit).ToArray<JsonNode?>());
+    }
+
+    /// <summary>CON-54: the photo at "line.block" of the session's transcript, or null.</summary>
+    public static (string Mime, byte[] Data)? Image(string sid, string where)
+    {
+        var parts = where.Split('.');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var line) || !int.TryParse(parts[1], out var block) || line < 0 || block < 0) return null;
+        if (Transcript(sid) is not { } p) return null;
+        var row = File.ReadLines(p, Encoding.UTF8).Skip(line).FirstOrDefault();
+        if (row == null || J.Obj(row) is not { } o || o.Str("type") != "user" || o.O("message")["content"] is not JsonArray a || block >= a.Count) return null;
+        if (a[block] is not JsonObject b || b.Str("type") != "image" || b.O("source").Str("type") != "base64") return null;
+        try
+        {
+            var data = Convert.FromBase64String(b.O("source").Str("data"));
+            return Images.Sniff(data) is { } mime ? (mime, data) : null;  // the bytes decide the type, never the transcript
+        }
+        catch (FormatException) { return null; }
     }
 
     // ---- lock: one session is driven from one place ----------------------------------------------------------------

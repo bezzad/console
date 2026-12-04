@@ -194,6 +194,7 @@ static partial class Api
                 r.Reply(200, new JsonObject { ["session"] = s, ["items"] = Sessions.History(s.Str("id")) });
                 return;
             }
+            case "/api/image": Images.Serve(r); return;  // CON-54
             case "/api/health": r.Reply(200, Health.Check(cfg, r.Q1("live") == "1")); return;
             case "/api/audit":
                 r.Reply(200, new JsonArray(Audit.Tail(int.TryParse(r.Q1("n"), out var n) ? Math.Clamp(n, 1, 1000) : 100).ToArray<JsonNode?>()));
@@ -361,6 +362,19 @@ static partial class Api
         var name = Unsafe().Replace(Path.GetFileName(r.Q1("name") is { Length: > 0 } q ? q : "file"), "_");
         name = (name.Length > 80 ? name[^80..] : name).TrimStart('.');
         if (name.Length == 0) name = "file";
+        byte[]? small = null;
+        if (n <= r.Cfg.ImageMb * 1024 * 1024)  // CON-54: a photo stays in memory and goes to Claude inside the message
+        {
+            var ms = new MemoryStream();
+            if (!r.CopyBody(ms, n)) { r.Error(400, "upload cut short"); return; }
+            small = ms.ToArray();
+            if (Images.Sniff(small) is { } mime)
+            {
+                Audit.Write("upload", ("user", r.User), ("name", name), ("size", n), ("image", true));
+                r.Reply(200, new JsonObject { ["image"] = Images.Keep(mime, small), ["name"] = name, ["size"] = n });
+                return;
+            }
+        }
         var dir = Paths.Dir(Paths.Uploads);
         foreach (var old in Directory.EnumerateFiles(dir))
         {
@@ -371,7 +385,11 @@ static partial class Api
         var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         bool whole;
-        using (var f = new FileStream(path, opts)) whole = r.CopyBody(f, n);
+        using (var f = new FileStream(path, opts))
+        {
+            if (small != null) f.Write(small);
+            whole = small != null || r.CopyBody(f, n);
+        }
         if (!whole) { File.Delete(path); r.Error(400, "upload cut short"); return; }
         Audit.Write("upload", ("user", r.User), ("name", name), ("size", n));
         r.Reply(200, new JsonObject { ["path"] = path, ["name"] = name, ["size"] = n });

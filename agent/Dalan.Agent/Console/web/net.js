@@ -47,12 +47,12 @@ function socket(path, q) {
   return c;
 }
 
-/** /api/upload: the saved path. */
+/** /api/upload: {image} for a photo kept in memory (CON-54), else {path} of the saved file. */
 async function putFile(file) {
   const r = await fetch("api/upload?name=" + encodeURIComponent(file.name || "paste.png"), { method: "POST", headers: { "X-CSRF": S.st?.csrf || "" }, body: file });
   const d = await r.json().catch(() => ({ error: "HTTP " + r.status }));
   if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
-  return d.path;
+  return d;
 }
 /** A pasted image has no real name: give it one. */
 const pasteName = (x, i = 0) => x.name && x.name !== "image.png" ? x

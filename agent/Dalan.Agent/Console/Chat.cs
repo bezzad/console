@@ -481,7 +481,7 @@ sealed partial class Chat : Hub
         {
             switch (msg.Str("t"))
             {
-                case "send": Send(msg.Str("text").Trim()); break;
+                case "send": Send(msg.Str("text").Trim(), msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList()); break;
                 case "config": Configure(msg); break;
                 case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
@@ -507,16 +507,27 @@ sealed partial class Chat : Hub
         }
     }
 
-    void Send(string text)
+    void Send(string text, List<string> links)
     {
-        if (text.Length == 0) return;
+        // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
+        var photos = links.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
+        if (photos.Any(p => p.Photo == null))
+        {
+            Emit(new JsonObject { ["t"] = "error", ["text"] = "a photo has expired: attach it again" });
+            return;
+        }
+        var pics = photos.Select(p => p.Photo!.Value).ToList();
+        if (text.Length == 0 && pics.Count == 0) return;
         var head = text.Length > 500 ? text[..500] : text;
-        if (Busy && Engine == "claude" && Write(UserMessage(text)))
+        var shown = new JsonObject { ["t"] = "user", ["text"] = text };
+        if (pics.Count > 0) shown["images"] = J.Arr(links);
+        var said = pics.Count == 0 ? text : $"{text}\n[{pics.Count} photo(s)]".TrimStart();  // for the other engine's context
+        if (Busy && Engine == "claude" && Write(UserMessage(text, pics)))
         {
             // like the CLI: Claude reads a message sent mid-answer at its next step, in the same turn
-            Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true));
-            if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + text };
-            Emit(new JsonObject { ["t"] = "user", ["text"] = text });
+            Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true), ("photos", pics.Count));
+            if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + said };
+            Emit(shown);
             return;
         }
         if (Busy)
@@ -524,9 +535,9 @@ sealed partial class Chat : Hub
             Emit(new JsonObject { ["t"] = "error", ["text"] = "still answering: wait, or stop it (■) first" });
             return;
         }
-        Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head));
+        Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count));
         (Busy, limited) = (true, false);
-        Emit(new JsonObject { ["t"] = "user", ["text"] = text });
+        Emit(shown);
         Emit(State(true));
         var prompt = Missed(Engine) + text;
         if (Engine == "codex" && Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33: Codex hears it once, and again after a change
@@ -534,9 +545,9 @@ sealed partial class Chat : Hub
             prompt = $"[Console memory and rules:]\n{m}\n[End of console memory.]\n" + prompt;
             codexMemo = m;
         }
-        turns.Add((Engine, text, ""));
+        turns.Add((Engine, said, ""));
         caughtUp[Engine] = turns.Count;
-        if (Engine == "codex") { CodexTurn(prompt); return; }
+        if (Engine == "codex") { CodexTurn(prompt, pics); return; }
         if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
         if (!Running)
         {
@@ -548,10 +559,22 @@ sealed partial class Chat : Hub
                 return;
             }
         }
-        Write(UserMessage(prompt));
+        Write(UserMessage(prompt, pics));
     }
 
-    static JsonObject UserMessage(string text) => new() { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } };
+    /// <summary>A user message for Claude: the text, then each photo as an image block (CON-54).</summary>
+    static JsonObject UserMessage(string text, List<(string Mime, byte[] Data)> pics)
+    {
+        JsonNode content = text;
+        if (pics.Count > 0)
+        {
+            var blocks = new JsonArray();
+            if (text.Length > 0) blocks.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text });
+            foreach (var p in pics) blocks.Add((JsonNode)Images.Block(p.Mime, p.Data));
+            content = blocks;
+        }
+        return new() { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = content } };
+    }
 
     /// <summary>🔀 engine, model, effort, mode from the page: the next message uses them (a Claude restarts, --resume).</summary>
     void Configure(JsonObject msg)
@@ -592,7 +615,7 @@ sealed partial class Chat : Hub
                 catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"cannot start claude: {e.Message}" }); return; }
             }
             else Emit(State(false));
-            if (resume) Send(ResumeText);
+            if (resume) Send(ResumeText, []);
         }
     }
 
@@ -624,7 +647,7 @@ sealed partial class Chat : Hub
 
     /// <summary>One `codex exec --json` turn on this session's Codex thread. Codex asks no permissions: its sandbox
     /// (codex_sandbox) decides, with the project's other folders writable too.</summary>
-    void CodexTurn(string prompt)
+    void CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
     {
         var psi = new ProcessStartInfo(cfg.Codex)
         {
@@ -636,12 +659,15 @@ sealed partial class Chat : Hub
         if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
         if (Accounts.CodexEfforts.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
         if (CodexThread() is { } th) argv.AddRange(["resume", th]);
+        var files = pics.Select(p => TempPhoto(p.Mime, p.Data)).ToList();  // CON-54: Codex takes a photo only as a file
+        argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
         foreach (var a in argv) psi.ArgumentList.Add(a);
         Accounts.NoClaudeEnv(psi.Environment);
         try { codex = Process.Start(psi)!; }
         catch (System.ComponentModel.Win32Exception e)
         {
+            DeleteAll(files);
             Busy = false;
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = true, ["text"] = $"cannot start codex: {e.Message}" });
             return;
@@ -649,10 +675,26 @@ sealed partial class Chat : Hub
         codex.StandardInput.Write(prompt);
         codex.StandardInput.Close();
         var p = codex;
-        new Thread(() => CodexRead(p, Sessions.Now)) { IsBackground = true, Name = "codex" }.Start();
+        new Thread(() => { try { CodexRead(p, Sessions.Now, files); } finally { DeleteAll(files); } }) { IsBackground = true, Name = "codex" }.Start();
     }
 
-    void CodexRead(Process p, double t0)
+    /// <summary>A photo as a file only this user reads, for one Codex turn; deleted when the turn ends.</summary>
+    static string TempPhoto(string mime, byte[] data)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"dalan-photo-{Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8))}.{mime[6..]}");
+        var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using (var f = new FileStream(path, opts)) f.Write(data);
+        return path;
+    }
+
+    static void DeleteAll(IEnumerable<string> files)
+    {
+        foreach (var f in files)
+            try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    void CodexRead(Process p, double t0, List<string> files)
     {
         var errTask = p.StandardError.ReadToEndAsync();
         var reply = "";
@@ -693,6 +735,7 @@ sealed partial class Chat : Hub
             }
         }
         p.WaitForExit();
+        DeleteAll(files);  // before "done": the turn is over, so are its photos
         var code = p.ExitCode;
         var err = errTask.Wait(2000) ? errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(4) : [];
         lock (Gate)

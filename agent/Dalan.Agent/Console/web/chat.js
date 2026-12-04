@@ -234,7 +234,7 @@ function onEvent(ev) {
       if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); if (S.sid) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       chatBar(); break;
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); } break;
-    case "user": add(esc(ev.text), "msg user"); $("#messages").scrollTop = 1e9; break;
+    case "user": addUser(ev.text, ev.images); $("#messages").scrollTop = 1e9; break;
     case "delta": streamText(ev); break;
     case "assistant": if (S.stream) { S.stream.remove(); S.stream = null; } add(md(ev.text), "msg assistant"); break;
     case "ended": S.closing = true;
@@ -333,7 +333,7 @@ async function openSession(s) {
     try {
       const hist = await api("/api/history?sid=" + encodeURIComponent(s.id));
       for (const it of hist.items) {
-        if (it.kind === "user") add(esc(it.text), "msg user");
+        if (it.kind === "user") addUser(it.text, it.images);
         else if (it.kind === "assistant") { if (unmark(it.text)) add(md(unmark(it.text)), "msg assistant"); }
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
@@ -353,12 +353,27 @@ input.oninput = () => { input.style.height = "auto"; input.style.height = Math.m
 input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
 function renderAttach() {
   const box = $("#attach"); box.hidden = !S.files.length;
-  box.replaceChildren(...S.files.map((f, i) => h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name,
-    iconButton("x", t("remove"), () => { S.files.splice(i, 1); renderAttach(); }, "tiny"))));
+  box.replaceChildren(...S.files.map((f, i) => {
+    const drop = iconButton("x", t("remove"), () => { S.files.splice(i, 1); renderAttach(); }, "tiny");
+    if (f.image) return h("span", { class: "chip thumb" }, photo(f.image, f.name), drop);  // CON-54: see which photo goes
+    return h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name, drop);
+  }));
+}
+/** CON-54: a photo as a button; a tap opens it large. */
+function photo(src, name) {
+  const b = h("button", { type: "button", class: "photo", "aria-label": t("photoOpen") }, h("img", { src, alt: name || t("photo"), loading: "lazy" }));
+  b.onclick = () => dialog([h("img", { class: "photo-large", src, alt: name || t("photo") })], [{ value: "", label: t("close"), cls: "primary" }]);
+  return b;
+}
+/** A user bubble: the text, then its photos. */
+function addUser(text, images) {
+  const el = add(esc(text || ""), "msg user");
+  if (images?.length) el.append(h("div", { class: text ? "photos" : "photos alone" }, ...images.map((src) => photo(src))));
+  return el;
 }
 async function upload(file) {
   const f = { name: file.name || "paste.png", busy: true }; S.files.push(f); renderAttach();
-  try { Object.assign(f, { path: await putFile(file), busy: false }); }
+  try { const d = await putFile(file); Object.assign(f, d.image ? { image: d.image } : { path: d.path }, { busy: false }); }
   catch (e) { S.files = S.files.filter((x) => x !== f); toast(`📎 ${f.name}: ${e.message}`, "error"); }
   renderAttach();
 }
@@ -378,15 +393,15 @@ chatView.addEventListener("drop", (e) => { chatView.classList.remove("drop"); if
 $("#composer").onsubmit = async (e) => {
   e.preventDefault(); let text = input.value.trim();
   if (S.files.some((f) => f.busy)) { toast(t("stillUploading"), "info"); return; }
-  const files = S.files.filter((f) => f.path);
-  if (!text && !files.length) return;
+  const files = S.files.filter((f) => f.path), images = S.files.filter((f) => f.image).map((f) => f.image);
+  if (!text && !files.length && !images.length) return;
   if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
     const s = projectStart($("#home-project")?.value); if (!s) { show("settings"); return; }
     await openSession(s);
   } else if (!S.ws || S.ws.readyState !== 1) {  // keep the text: a refused or dropped session would lose it
     note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return; }
-  send({ t: "send", text }); input.value = ""; input.oninput(); S.files = []; renderAttach();
+  send({ t: "send", text, images }); input.value = ""; input.oninput(); S.files = []; renderAttach();
 };
 $("#btn-stop").onclick = () => send({ t: "interrupt" });
 /** ⏻ End / 🗄 Archive: the server ends the session (its "ended" takes the page to Sessions); offline, just leave it. */
