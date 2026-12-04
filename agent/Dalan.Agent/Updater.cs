@@ -119,6 +119,9 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
     /// <summary>AGT-28: posts a <c>failure</c> of the version the server offered (null: none).</summary>
     public Func<UpdateReportJson, Task>? Report { get; init; }
 
+    /// <summary>CON-67: false while the console on this PC is in use or its Automatic update is off.</summary>
+    public Func<bool> MayRestart { get; init; } = () => true;
+
     /// <summary>True once the update waits in <c>pending</c>: the agent ends with <see cref="Launcher.UpdateExitCode"/>.</summary>
     public bool Ready { get; private set; }
 
@@ -134,8 +137,12 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
             }
             var idle = TimeSpan.FromSeconds(update.IdleSeconds);
             TimeSpan wait;
-            while ((wait = idle - (Time.GetUtcNow() - lastRequest())) > TimeSpan.Zero)
-                await Delay(wait, cancellationToken);
+            while (true)
+            {
+                if ((wait = idle - (Time.GetUtcNow() - lastRequest())) > TimeSpan.Zero) await Delay(wait, cancellationToken);
+                else if (!MayRestart()) await Delay(TimeSpan.FromSeconds(30), cancellationToken);
+                else break;
+            }
             Launcher.WritePending(folder, version, TimeSpan.FromSeconds(update.HealthSeconds));
             output.WriteLine($"Installing version {version} now: the agent starts again.");
             Ready = true;

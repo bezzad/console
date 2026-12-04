@@ -41,6 +41,9 @@ sealed class Cfg(JsonObject raw)
         ["codex_sandbox"] = "workspace-write",
         ["ollama"] = "",
         ["memory_chars"] = 8000,           // CON-33: the most characters the memory holds, all rules together
+        ["auto_update"] = true,            // CON-67: check for an update by itself and install it when the console is idle
+        ["auto_update_check"] = 3600,      // CON-67: seconds between two checks
+        ["auto_update_quiet"] = 600,       // CON-67: seconds without use before the agent may restart into a new version
     };
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -81,6 +84,9 @@ sealed class Cfg(JsonObject raw)
     public long UploadMb => Raw.Long("upload_mb", 20);
     public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
     public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
+    public bool AutoUpdate => Raw.Bool("auto_update", true);
+    public long AutoUpdateCheck => Math.Max(300, Raw.Long("auto_update_check", 3600));
+    public long AutoUpdateQuiet => Math.Max(0, Raw.Long("auto_update_quiet", 600));
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
         : Environment.GetEnvironmentVariable("OLLAMA_URL") is { Length: > 0 } e ? e : "http://127.0.0.1:11434").TrimEnd('/');

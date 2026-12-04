@@ -71,6 +71,7 @@ sealed class Term : Hub
 
     void EmitBytes(byte[] data)
     {
+        if (kind != "shell") Idle.Touch();  // CON-67: a Claude or Codex terminal at work (a shell's `top` would never end it)
         List<Sse> subs;
         lock (Gate)
         {

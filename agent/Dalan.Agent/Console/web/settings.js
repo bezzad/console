@@ -258,9 +258,20 @@ function renderConsoleCard() {
       S.st.can_update && updateButton()),
     h("p", { class: "note" }, t("hardRefreshNote")),
     h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
-    S.st.can_update && h("p", { class: "note" }, t("updateNote")));
+    S.st.can_update && h("p", { class: "note" }, t("updateNote")),
+    S.st.can_update && autoUpdateSwitch());
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
+  else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});
+}
+/* ---- CON-67: Automatic update: the console checks by itself and installs only when nothing is working and nobody uses it ---- */
+function autoUpdateSwitch() {
+  const box = h("input", { type: "checkbox", name: "auto_update", onchange: async () => {
+    try { S.st = { ...S.st, ...await api("/api/settings", { auto_update: box.checked }) }; toast(t("saved")); }
+    catch (e) { box.checked = !box.checked; toast(e.message, "error"); }
+  } });
+  box.checked = S.st.auto_update !== false;
+  return h("div", {}, h("label", { class: "check" }, box, h("span", {}, t("autoUpdate"))), h("p", { class: "note" }, t("autoUpdateNote")));
 }
 
 /* ---- CON-53: Check for update. The agent downloads the newest release from Dalan, checks its signature and hash, and
@@ -276,14 +287,15 @@ const versions = (from, to) => h("bdi", { dir: "ltr", class: "mono" }, to && to 
 function drawUpdate(step) {
   const b = $("#btn-update"); if (!b) return;
   const busy = ["checking", "downloading", "verifying", "ready"].includes(step.state);
-  b.disabled = busy; b.classList.toggle("busy", busy); b.classList.toggle("done", step.state === "ready");
-  b.style.setProperty("--p", step.state === "downloading" && step.percent >= 0 ? step.percent + "%" : step.state === "verifying" || step.state === "ready" ? "100%" : "0%");
+  b.disabled = busy; b.classList.toggle("busy", busy); b.classList.toggle("done", step.state === "ready" || step.state === "waiting");
+  b.style.setProperty("--p", step.state === "downloading" && step.percent >= 0 ? step.percent + "%" : ["verifying", "ready", "waiting"].includes(step.state) ? "100%" : "0%");
   const text = b.querySelector(".update-text");
   const words = {
     checking: [t("updChecking")],
     downloading: [t("updDownloading"), " ", versions(step.to), step.percent >= 0 ? ` · ${L.num(step.percent)}${L.lang === "fa" ? "٪" : "%"}` : ""],
     verifying: [t("updVerifying")],
     ready: [versions(step.from, step.to), " · ", t("updRestarting")],
+    waiting: [versions(step.from, step.to), " · ", t("updWaiting")],
   }[step.state] || [t("checkUpdate")];
   text.replaceChildren(...words);
 }

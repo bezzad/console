@@ -209,6 +209,7 @@ static partial class Api
     {
         if (!Gate(r)) return;
         if (r.H("X-CSRF") != Auth.Csrf(r.Cookie!)) { Deny(r, 403, "bad csrf token"); return; }
+        Idle.Touch();  // CON-67: the owner uses the console (a message, a key in a terminal, a setting)
         if (r.Path == "/api/upload") { Upload(r); return; }
         var data = r.JsonBody();
         if (data == null) { r.Error(400, "bad body"); return; }
@@ -344,6 +345,7 @@ static partial class Api
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
             changed["default_account"] = name;  // CON-32: new sessions only; an open one keeps its own
         }
+        if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
@@ -423,7 +425,7 @@ static partial class Api
             ["default_account"] = Accounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
-            ["can_update"] = ConsoleCommand.Update != null,
+            ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
         };
     }
 
@@ -534,6 +536,8 @@ static partial class Api
             return 2;
         }
         new Thread(Chat.Reaper) { IsBackground = true, Name = "reaper" }.Start();
+        Updates.Serving = true;
+        new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var c in Chat.Open()) c.Close("server stopped"); };
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
