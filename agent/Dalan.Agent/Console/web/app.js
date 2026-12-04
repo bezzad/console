@@ -40,6 +40,20 @@ function setLanguage(lang) {
   if (S.view === "chat") renderHome();
 }
 
+/* ---- the phone keyboard (CON-49): iOS lays it over the page and does not make the page smaller, so the app takes the
+   part it leaves (visualViewport): the terminal keys and the message box sit right on the keyboard, the tabs step aside. ---- */
+const vv = window.visualViewport; let fullH = 0, fullW = 0;
+function fitKeyboard(height = vv?.height, top = vv?.offsetTop, width = vv?.width) {  // the arguments: for the browser tests
+  if (!height) return;
+  if (width !== fullW) { fullW = width; fullH = 0; }  // turned: measure the full height again
+  fullH = Math.max(fullH, height);
+  const open = fullH - height > 120, app = $("#app");
+  document.body.classList.toggle("kb", open);
+  app.style.height = open ? height + "px" : ""; app.style.top = open ? top + "px" : ""; app.style.bottom = open ? "auto" : "";
+  if (!open && scrollY) scrollTo(0, 0);  // iOS may leave the page scrolled after the keyboard closes
+}
+vv?.addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("scroll", () => fitKeyboard()); fitKeyboard();
+
 /* ---- start ---- */
 codeCopy($("#messages"));
 (async function start() {

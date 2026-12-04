@@ -82,8 +82,8 @@ function openTerm() {
   const term = ensureXterm(); refit();  // the real size first: the program starts with the size the socket asks for
   if (S.tws) return;
   const tnote = $("#term-note");
-  if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); tnote.textContent = ""; return; }
-  tnote.textContent = "bash · " + (S.st?.user || "");
+  tnote.replaceChildren();
+  if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); return; }
   const w = socket("/ws/term", { kind: "shell", name: "main", cols: term.cols, rows: term.rows }); w.binaryType = "arraybuffer"; S.tws = w;
   w.onopen = () => { refit(); sendSize(); };  // a resize while it was connecting was dropped
   let first = true;
@@ -102,7 +102,7 @@ function openTerm() {
     S.closingTerm = false;
   };
 }
-$("#term-reconnect").onclick = () => { closeTerm(); openTerm(); };
+function reconnectTerm() { closeTerm(); openTerm(); }
 
 /* the key bar: sticky Shift / Ctrl and the keys a phone keyboard lacks */
 const KEYS = { esc: "\x1b", tab: "\t", enter: "\r", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", cc: "\x03" };
@@ -121,6 +121,7 @@ $$(".keys button").forEach((b) => {
   b.addEventListener("mousedown", (e) => e.preventDefault());
   b.onclick = async () => {
     const k = b.dataset.k;
+    if (k === "reconnect") { reconnectTerm(); return; }
     if (k === "ctrl" || k === "shift") { S[k] = !S[k]; b.classList.toggle("on", S[k]); return; }
     let d = withMods(k);
     if (k !== "paste") mods(false);

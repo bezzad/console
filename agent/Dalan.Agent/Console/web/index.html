@@ -72,15 +72,11 @@
     </section>
 
     <section id="view-term" class="view" hidden>
-      <div class="term-bar">
-        <span class="term-title" data-icon="terminal"><span data-t="shell"></span></span>
-        <span id="term-note" class="term-note"></span>
-        <button id="term-reconnect" class="icon-btn" type="button" data-icon="refresh" data-t-title="reconnect"></button>
-      </div>
       <div id="term" class="term" dir="ltr"></div>
+      <div id="term-note" class="term-note"></div>
       <div class="keys" dir="ltr">
         <div class="kgrid"><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="shift" class="sticky">Shift</button><button data-k="ctrl" class="sticky">Ctrl</button>
-          <button data-k="up" class="arrow">↑</button>
+          <button data-k="up" class="arrow">↑</button><button data-k="reconnect" data-icon="refresh" data-t-title="reconnect"></button>
           <button data-k="enter">Enter</button><button data-k="cc">^C</button><button data-k="paste" data-icon="paste" data-t-title="paste"></button><button data-k="photo" data-icon="image" data-t-title="photo"></button>
           <button data-k="left" class="arrow">←</button><button data-k="down" class="arrow">↓</button><button data-k="right" class="arrow">→</button></div>
         <input type="file" id="term-file" multiple hidden>
