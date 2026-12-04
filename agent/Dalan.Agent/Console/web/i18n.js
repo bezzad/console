@@ -53,7 +53,7 @@ const TEXTS = {
     takeOver: "بستن روی PC و ادامه اینجا", takeOverAsk: "سشن در حال اجرا روی PC بسته شود و اینجا ادامه پیدا کند؟",
     stopping: "در حال بستن…", tookOver: "روی PC بسته شد؛ ادامه اینجا.",
     forkCopy: "ادامه در یک کپی جدید", forked: "🍴 کپی جدید از این سشن؛ اصل آن روی PC دست نمی‌خورد.",
-    stillUploading: "پیوست هنوز در حال ارسال است.", photo: "عکس", photoOpen: "باز کردن عکس در اندازهٔ بزرگ", close: "بستن", notConnected: "سشن وصل نیست", reconnecting: "اتصال دوباره برقرار می‌شود؛ پیام بعد از وصل شدن فرستاده می‌شود.", textKept: "پیام نگه داشته شد.",
+    stillUploading: "پیوست هنوز در حال ارسال است.", photo: "عکس", uploadSlow: "ارسال بیش از حد طول کشید. دوباره امتحان کن.", uploadFailed: "ارسال نشد. اینترنت را بررسی کن و دوباره امتحان کن.", photoOpen: "باز کردن عکس در اندازهٔ بزرگ", close: "بستن", notConnected: "سشن وصل نیست", reconnecting: "اتصال دوباره برقرار می‌شود؛ پیام بعد از وصل شدن فرستاده می‌شود.", textKept: "پیام نگه داشته شد.",
     // Sessions tab
     searchSessions: "جستجو در سشن‌ها", activeSessions: "سشن‌های فعال", waitingSessions: "منتظر جواب شما", waitingAnswer: "منتظر جواب شما", otherSessions: "سشن‌های دیگر", noSessions: "سشنی پیدا نشد.",
     active_console: "باز در کنسول", active_pc: "در حال کار روی PC", active_recent: "همین الان فعال",
@@ -140,7 +140,7 @@ const TEXTS = {
     takeOver: "Stop it on the PC and continue here", takeOverAsk: "Stop the session running on the PC and continue here?",
     stopping: "Stopping…", tookOver: "Stopped on the PC; continuing here.",
     forkCopy: "Continue in a new copy", forked: "🍴 A new copy of this session; the original on the PC is untouched.",
-    stillUploading: "An attachment is still uploading.", photo: "Photo", photoOpen: "Open the photo large", close: "Close", notConnected: "The session is not connected", reconnecting: "Reconnecting; the message is sent once it is back.", textKept: "Your message was kept.",
+    stillUploading: "An attachment is still uploading.", photo: "Photo", uploadSlow: "The upload took too long. Try again.", uploadFailed: "The upload failed. Check the connection and try again.", photoOpen: "Open the photo large", close: "Close", notConnected: "The session is not connected", reconnecting: "Reconnecting; the message is sent once it is back.", textKept: "Your message was kept.",
     searchSessions: "Search sessions", activeSessions: "Active sessions", waitingSessions: "Waiting for you", waitingAnswer: "waiting for your answer", otherSessions: "Other sessions", noSessions: "No session found.",
     active_console: "open in the console", active_pc: "working on the PC", active_recent: "active just now",
     select: "Select", newVersion: "A new version of the console is ready.", reloadNow: "Reload", selectAll: "Select all", selectedN: "{n} selected", deleteManyAsk: "Delete {n} sessions for good?", deletedMany: "{n} sessions deleted.",

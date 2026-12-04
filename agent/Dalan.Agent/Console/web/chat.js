@@ -353,17 +353,44 @@ input.oninput = () => { input.style.height = "auto"; input.style.height = Math.m
 input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
 function renderAttach() {
   const box = $("#attach"); box.hidden = !S.files.length;
-  box.replaceChildren(...S.files.map((f, i) => {
-    const drop = iconButton("x", t("remove"), () => { S.files.splice(i, 1); renderAttach(); }, "tiny");
-    if (f.image) return h("span", { class: "chip thumb" }, photo(f.image, f.name), drop);  // CON-54: see which photo goes
-    return h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name, drop);
+  box.replaceChildren(...S.files.map((f) => {
+    const drop = iconButton("x", t("remove"), () => { S.files = S.files.filter((x) => x !== f); renderAttach(); }, "tiny");
+    if (f.thumb || f.image)  // CON-54: a square tile with the photo itself at once, its percent while it goes up
+      return f.el = h("span", { class: "tile" + (f.busy ? " busy" : "") },
+        f.busy ? h("img", { src: f.thumb, alt: f.name }) : photo(f.thumb || f.image, f.name, f.image),
+        f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : null, drop);
+    return f.el = h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name, drop);
   }));
 }
-/** CON-54: a photo as a button; a tap opens it large. */
-function photo(src, name) {
+/** An upload's percent, in the page's digits. */
+const pctText = (n) => new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB", { style: "percent" }).format((n || 0) / 100);
+/** CON-54: a photo as a button; a tap opens it (or its big copy) large. */
+function photo(src, name, big = src) {
   const b = h("button", { type: "button", class: "photo", "aria-label": t("photoOpen") }, h("img", { src, alt: name || t("photo"), loading: "lazy" }));
-  b.onclick = () => dialog([h("img", { class: "photo-large", src, alt: name || t("photo") })], [{ value: "", label: t("close"), cls: "primary" }]);
+  b.onclick = () => dialog([h("img", { class: "photo-large", src: big, alt: name || t("photo") })], [{ value: "", label: t("close"), cls: "primary" }]);
   return b;
+}
+/** CON-54: a photo made smaller before it goes up (a phone's screenshot is megabytes over a slow line): its longest
+    side at most 1568 px (Claude's own limit, so Claude loses nothing), JPEG. A GIF, or a result that is not smaller,
+    goes as it is. thumb: a small copy for the tile, shown at once. */
+const PHOTO_SIDE = 1568, THUMB_SIDE = 160;
+async function shrink(file) {
+  if (!/^image\//.test(file.type)) return { file };
+  let bmp; try { bmp = await createImageBitmap(file); } catch { return { file }; }
+  const draw = (side, type, q) => {
+    const k = Math.min(1, side / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+    return type ? new Promise((done) => c.toBlob(done, type, q)) : c.toDataURL("image/jpeg", 0.7);
+  };
+  const thumb = draw(THUMB_SIDE);
+  let out = file;
+  if (/^image\/(png|jpeg|webp)$/.test(file.type)) {
+    const blob = await draw(PHOTO_SIDE, "image/jpeg", 0.85);
+    if (blob && blob.size < file.size) out = new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+  }
+  bmp.close?.();
+  return { file: out, thumb };
 }
 /** A user bubble: the text, then its photos. */
 function addUser(text, images) {
@@ -372,8 +399,13 @@ function addUser(text, images) {
   return el;
 }
 async function upload(file) {
-  const f = { name: file.name || "paste.png", busy: true }; S.files.push(f); renderAttach();
-  try { const d = await putFile(file); Object.assign(f, d.image ? { image: d.image } : { path: d.path }, { busy: false }); }
+  const f = { name: file.name || "paste.png", busy: true, pct: 0 }; S.files.push(f); renderAttach();
+  try {
+    const s = await shrink(file);
+    if (s.thumb && S.files.includes(f)) { f.thumb = s.thumb; renderAttach(); }
+    const d = await putFile(s.file, (p) => { f.pct = Math.round(p * 100); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); });
+    Object.assign(f, d.image ? { image: d.image } : { path: d.path }, { busy: false });
+  }
   catch (e) { S.files = S.files.filter((x) => x !== f); toast(`📎 ${f.name}: ${e.message}`, "error"); }
   renderAttach();
 }
