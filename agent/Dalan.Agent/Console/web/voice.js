@@ -6,7 +6,7 @@
   if (!Rec) return;
   const mic = $("#btn-mic"), badge = $("#mic-lang"), menu = $("#mic-menu"), box = $("#input");
   const code = () => (store.get("dict", "") || L.lang) === "en" ? "en-US" : "fa-IR";
-  let rec = null, base = "";
+  let rec = null;
   const paint = (on) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false");
     const language = code() === "en-US" ? "EN" : "FA";
@@ -31,27 +31,53 @@
     dialog([h("p", { dir: "auto" }, t("micDenied")), h("ol", { dir: "auto", class: "mic-help" }, ...steps.map((k) => h("li", {}, t(k)))),
       h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail], [{ value: "ok", label: t("ok"), cls: "primary" }]);
   }
-  function stop() { const r = rec; rec = null; paint(false); try { r?.stop(); } catch {} }
+  /* One recognition at a time (CON-60): a new one starts only after the old one ended, and an old one's late results
+     never touch the box. ending: the stopped recognition that has not ended yet. */
+  let ending = null, queued = false;
+  const listening = () => !!rec || queued;
+  function stop() {
+    if (queued) { queued = false; paint(false); return; }
+    const r = rec; rec = null; paint(false); if (!r) return;
+    ending = r; try { r.stop(); } catch {}
+    setTimeout(() => { if (ending === r) { try { r.abort(); } catch {} ended(r); } }, 1500);  // a browser that never ends it
+  }
+  function ended(r) {  // the stopped one is gone: start the one asked for meanwhile
+    if (ending !== r) return;
+    ending = null; if (queued) { queued = false; start(); }
+  }
+  /** The heard text: a browser that repeats the whole phrase in each new result (iOS) gives it once. */
+  function heardText(results) {
+    const parts = [];
+    for (let i = 0; i < results.length; i++) {
+      const said = results[i][0].transcript, last = parts.at(-1);
+      if (last !== undefined && said.trim().startsWith(last.trim()) && last.trim()) parts[parts.length - 1] = said; else parts.push(said);
+    }
+    return parts.join("");
+  }
   function start() {
-    base = box.value; const r = rec = new Rec(); let heard = false, failedAlready = false; const began = Date.now();
+    if (ending) { queued = true; paint(true); return; }  // wait for the old one to end (the button is on meanwhile)
+    const base = box.value, r = rec = new Rec(); let heard = false, failedAlready = false; const began = Date.now();
     r.lang = code(); r.continuous = true; r.interimResults = true;
     r.onresult = (e) => {  // rebuilt from every result each time: no doubled words when the browser repeats them
-      heard = true; let said = ""; for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
+      if (rec !== r) return;
+      heard = true; const said = heardText(e.results);
       box.value = base + (base && !/\s$/.test(base) && said ? " " : "") + said.trimStart();
       box.oninput();
     };
     r.onerror = (e) => {
+      if (rec !== r) return;
       if (e.error === "no-speech" || e.error === "aborted") return;
-      failedAlready = true; if (rec === r) stop();
+      failedAlready = true; stop();
       if (["not-allowed", "service-not-allowed", "language-not-supported"].includes(e.error)) failed(e.error, r.lang); else toast(t("micError", { e: e.error }), "error");
     };
     r.onend = () => {  // ended by itself, quickly, with nothing heard and no error: say so, not silence (CON-52)
+      ended(r);
       if (rec === r) { rec = null; paint(false); if (!heard && !failedAlready && Date.now() - began < 5000) toast(t("micNothing"), "info"); }
     };
-    try { r.start(); paint(true); } catch (e) { rec = null; toast(t("micError", { e: e.message }), "error"); }
+    try { r.start(); paint(true); } catch (e) { rec = null; paint(false); toast(t("micError", { e: e.message }), "error"); }
   }
   /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-43) */
-  const choose = (v) => { store.set("dict", v); closeMenu(); if (rec) { stop(); start(); } else paint(false); };
+  const choose = (v) => { store.set("dict", v); closeMenu(); if (listening()) { stop(); start(); } else paint(false); };
   function openMenu() {
     menu.replaceChildren(...[["fa", "فارسی · FA"], ["en", "English · EN"]].map(([v, text]) =>
       h("button", { type: "button", role: "menuitemradio", "aria-checked": String((code() === "en-US") === (v === "en")), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
@@ -63,12 +89,12 @@
   for (const e of ["pointerup", "pointerleave", "pointercancel"]) mic.addEventListener(e, () => clearTimeout(timer));
   mic.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!long) openMenu(); });  // iOS and Android raise it on a long press too
   mic.addEventListener("keydown", (e) => { if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { e.preventDefault(); openMenu(); } });
-  mic.onclick = (e) => { e.stopPropagation(); if (long) { long = false; return; } closeMenu(); rec ? stop() : start(); };
+  mic.onclick = (e) => { e.stopPropagation(); if (long) { long = false; return; } closeMenu(); listening() ? stop() : start(); };
   menu.onclick = (e) => e.stopPropagation();
   document.addEventListener("click", () => { if (!menu.hidden) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { closeMenu(); mic.focus(); } });
   $("#mic-anchor").hidden = false;
-  $("#composer").addEventListener("submit", () => rec && stop());
-  new MutationObserver(() => { store.set("dict", ""); paint(!!rec); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  $("#composer").addEventListener("submit", () => listening() && stop());
+  new MutationObserver(() => { store.set("dict", ""); paint(listening()); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
   paint(false);
 })();

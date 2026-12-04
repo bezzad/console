@@ -399,8 +399,12 @@ $("#composer").onsubmit = async (e) => {
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
     const s = projectStart($("#home-project")?.value); if (!s) { show("settings"); return; }
     await openSession(s);
-  } else if (!S.ws || S.ws.readyState !== 1) {  // keep the text: a refused or dropped session would lose it
-    note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return; }
+  } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go
+    note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return;
+  } else if (!S.ws || S.ws.readyState !== 1) {  // the stream dropped: reconnect now; send() keeps it until then (CON-61)
+    note(t("reconnecting"));
+    if (!S.ws) connectChat(chatQuery(), false);
+  }
   send({ t: "send", text, images }); input.value = ""; input.oninput(); S.files = []; renderAttach();
 };
 $("#btn-stop").onclick = () => send({ t: "interrupt" });
