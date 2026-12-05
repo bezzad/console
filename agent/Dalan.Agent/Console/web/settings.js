@@ -4,7 +4,7 @@
 "use strict";
 const MODES = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
 
-/* ---- engine / model / effort / permissions: the pickers live in the Chat card, a summary in the header ---- */
+/* ---- engine / model / effort / permissions: the pickers live in the Chat card, with a summary in the header or session details ---- */
 function renderPicks() {
   const m = S.st?.models; if (!m) return;
   if (S.engine === "codex" && !m.codex_installed) S.engine = "claude";
@@ -13,8 +13,10 @@ function renderPicks() {
   const es = ["default", ...(m.efforts[S.engine] || [])];
   S.effort = store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
   // what the chat runs on, in short: the defaults are left out ("🤖 Claude · opus · high")
-  $("#top-setup").textContent = [`${MODE_ICON[S.mode] || ""} ${ENGINE_NAME[S.engine]}`,
+  const setup = [`${MODE_ICON[S.mode] || ""} ${ENGINE_NAME[S.engine]}`,
     S.model !== "default" && modelLabel(S.model), S.effort !== "default" && S.effort].filter(Boolean).join(" · ");
+  $("#top-setup").textContent = setup;
+  $("#session-setup").textContent = setup;
   $("#input").placeholder = S.cwd ? t("messageTo", { engine: ENGINE_NAME[S.engine] }) : t("firstMessage", { engine: ENGINE_NAME[S.engine] });
   chatBar(); healthPill(); usageRing();
   if (S.view === "settings") renderChatCard();

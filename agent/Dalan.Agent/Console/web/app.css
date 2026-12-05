@@ -135,23 +135,34 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .cols { display: flex; flex-direction: column; gap: var(--space-m); }
 
 /* ---- Claude tab ---- */
-.chat-bar { display: flex; align-items: center; gap: var(--console-size-10); min-height: var(--console-size-52); padding: var(--field-gap) var(--space-m); border-bottom: var(--console-border) solid var(--line); background: var(--surface); font-size: var(--console-text-13); }
-.chat-what { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--console-size-10); }
-@media (max-width: 40em) { .chat-bar { flex-wrap: wrap; } .chat-what { order: 9; flex: 1 0 100%; } }  /* a phone: the title and the project badge get a row of their own (CON-33) */
-.chat-title { min-width: 0; display: flex; align-items: center; white-space: nowrap; font-weight: 600; font-size: var(--console-text-14); }
-.chat-state { white-space: nowrap; font-size: var(--console-text-12); color: var(--muted); }
+.chat-bar {
+  display: grid; gap: var(--space-s); padding: var(--space-s) var(--space-m);
+  border-block-end: var(--console-border) solid var(--line); background: var(--surface);
+}
+.session-open .top :is(.build, .top-setup) { display: none; }
+.session-controls, .chat-what { display: flex; align-items: center; gap: var(--space-s); min-inline-size: 0; }
+.chat-title { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: var(--space-s); white-space: nowrap; font-weight: 600; font-size: var(--console-text-14); }
+.chat-title .badge { margin-inline-start: 0; }
+.chat-state { flex: none; white-space: nowrap; font-size: var(--text-small); color: var(--muted); }
 .chat-state::before { content: "● "; }
-.chat-state.ok { color: var(--ok); } .chat-state.busy { color: var(--brand); } .chat-state.think { color: var(--think); }
-/* CON-32: the session's account beside its state, and its menu */
-.acct-chip { min-height: var(--console-size-26); height: var(--console-size-26); max-width: var(--console-size-180); padding: 0 var(--space-s); gap: var(--console-space-xs); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: transparent; font-size: var(--console-text-12); color: var(--muted); }
-.acct-chip:hover, .acct-chip[aria-expanded="true"] { color: var(--text); border-color: var(--control-line); }
+.chat-state.ok, .chat-state.busy { color: var(--brand); }
+.chat-state.think { color: var(--think); }
+#acct-anchor { min-inline-size: 0; flex: 0 1 auto; }
+.acct-chip { min-inline-size: 0; min-block-size: var(--header-btn); padding-inline: var(--space-s); font-size: var(--text-small); }
+.acct-chip[aria-expanded="true"], #btn-session-details[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
+.session-panel {
+  position: static; flex: 0 1 auto; min-block-size: 0; align-self: flex-start; margin: var(--space-s) var(--space-m);
+  inline-size: min(calc(100% - 2 * var(--space-m)), var(--console-size-640));
+  max-block-size: 45dvh; overflow: auto; overscroll-behavior: contain;
+}
+.session-details-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.session-details-usage { display: grid; gap: var(--space-s); }
 .acct-chip .acct-label, .acct-menu .acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-menu { display: flex; flex-direction: column; gap: var(--console-space-xs); }
 .acct-menu button { justify-content: flex-start; gap: var(--space-s); width: 100%; min-height: var(--console-size-44); border-color: transparent; background: transparent; text-align: start; }
 .acct-menu button .acct-label { flex: 1; }
 .acct-menu button:hover { background: var(--brand-soft); }
 .acct-menu button.on { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
-@media (max-width: 40em) { .acct-chip .acct-label { display: none; } }  /* a phone: the icon only; the menu names it */
 .chat-bar .icon-btn { width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
 .home { flex: 1; padding: var(--console-size-24) var(--space-m); }
 .home > div { display: flex; flex-direction: column; gap: var(--space-m); max-width: var(--console-size-640); }
@@ -179,7 +190,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .codebox > .copy-btn .icon { width: var(--space-m); height: var(--space-m); }
 .tool .codebox, .perm .codebox { border-top: var(--console-border) solid var(--line); }
 .tool .codebox > pre, .perm .codebox > pre { margin: 0; border-top: 0; padding-right: var(--console-size-40); }
-.chat-title .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.chat-title .title-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
 .badge { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline-start: var(--space-s); padding: var(--console-border) var(--space-s); border: var(--console-border) solid var(--brand); border-radius: var(--console-radius-full); background: var(--brand-soft); color: var(--brand); font-size: var(--console-text-12); font-weight: 600; }
 .msg pre code { border: 0; padding: 0; background: none; color: inherit; }
 .msg table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
@@ -203,6 +214,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .messages > .note { text-align: center; }
 .composer { display: flex; align-items: flex-end; gap: var(--space-s); padding: var(--space-s) var(--console-space-sm); border-top: var(--console-border) solid var(--line); background: var(--surface); }
 .composer textarea { flex: 1; min-height: var(--compose-row); max-height: 40vh; unicode-bidi: plaintext; }
+.composer .round { flex: none; }
 .round { width: var(--compose-row); height: var(--compose-row); min-height: var(--compose-row); padding: 0; border-radius: 50%; border-color: var(--line); color: var(--muted); }
 .round.send { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
 :root[dir="rtl"] .round.send .icon { transform: scaleX(-1); }
