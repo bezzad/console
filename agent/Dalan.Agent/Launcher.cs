@@ -40,6 +40,7 @@ public sealed partial class Launcher(string folder, string self, string version,
     public async Task<int> RunAsync(IReadOnlyList<string> arguments, CancellationToken stop)
     {
         AddSelf();
+        RefreshFile(folder, self, version, output); // AGT-33
         var wait = FirstWait;
         Trial? trial = null;
         while (!stop.IsCancellationRequested)
@@ -62,6 +63,8 @@ public sealed partial class Launcher(string folder, string self, string version,
                     output.WriteLine($"Version {switched.Version} did not open its tunnel in {switched.Health.TotalSeconds:0} s. Going back to {switched.Before}.");
                     continue;
                 }
+
+                RefreshFile(folder, self, version, output); // AGT-33
             }
 
             var code = await running;
@@ -162,6 +165,61 @@ public sealed partial class Launcher(string folder, string self, string version,
         var path = Path.Combine(folder, "current");
         var named = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
         return named.Length == 0 ? own : AgentVersion.Newest(own, named);
+    }
+
+    /// <summary>
+    /// AGT-33: the <c>dalan</c> file the user types (outside the versions folder) becomes the version <c>current</c> names when
+    /// it is older, so the next <c>dalan update</c> knows it is up to date. A copy next to it, then a rename; on Windows the
+    /// running file moves to <c>.old</c> first. True when it was replaced.
+    /// </summary>
+    public static bool RefreshFile(string folder, string self, string own, TextWriter output)
+    {
+        var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var target = Path.GetFullPath(self);
+        if (target.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
+        var old = target + ".old";
+        if (OperatingSystem.IsWindows()) TryDelete(old); // the file a past refresh moved aside: one dalan stays
+        var path = Path.Combine(folder, "current");
+        var named = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+        var source = named.Length == 0 ? "" : Path.Combine(folder, Safe(named), Path.GetFileName(target));
+        if (!AgentVersion.IsOlder(own, named) || !File.Exists(source)) return false;
+        var temporary = target + ".new";
+        try
+        {
+            File.Copy(source, temporary, overwrite: true);
+            if (OperatingSystem.IsWindows())
+            {
+                if (File.Exists(target)) File.Move(target, old);
+            }
+            else
+            {
+                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            }
+
+            File.Move(temporary, target, overwrite: true);
+            output.WriteLine($"{target} is now version {AgentVersion.Of(named)}.");
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryDelete(temporary);
+            if (!File.Exists(target) && File.Exists(old)) File.Move(old, target);
+            output.WriteLine($"{target} stays version {AgentVersion.Of(own)} ({exception.Message}).");
+            return false;
+        }
+    }
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // A Windows file still in use: the next refresh tries again.
+        }
     }
 
     /// <summary>AGT-30: "dalan run" of a launched version calls this when its tunnel opens.</summary>

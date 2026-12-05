@@ -152,8 +152,12 @@ static async Task<int> UpdateAsync(Command command, AgentConfig config, ConfigFi
     var folder = Launcher.DefaultFolder;
     if (await new Updater(http, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out).DownloadAsync(Launcher.InstalledVersion(folder, AgentVersion.Current), default)
         is not { } version)
+    {
+        Launcher.RefreshFile(folder, Environment.ProcessPath!, AgentVersion.Current, Console.Out);  // AGT-33
         return 0;
+    }
     Launcher.MakeCurrent(folder, version);
+    Launcher.RefreshFile(folder, Environment.ProcessPath!, AgentVersion.Current, Console.Out);  // AGT-33
     Console.WriteLine($"Version {version} is ready.");
     if (!Installer(file).Restart()) Console.WriteLine("\"dalan start\" runs it from its next start.");  // AGT-31
     return 0;
