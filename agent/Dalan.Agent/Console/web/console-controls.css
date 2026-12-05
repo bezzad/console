@@ -2,8 +2,6 @@
 /* ---- buttons: one height per size, their words in the middle on both axes ---- */
 button:disabled { opacity: .55; cursor: default; }
 button.danger { border-color: var(--danger); background: var(--danger); color: var(--on-danger); font-weight: 600; }
-/* Latin letters sit high in their line box: trim it to the capitals so an icon lines up with the words */
-:root[dir="ltr"] button > .icon + span { text-box: trim-both cap alphabetic; }
 .icon-btn { width: var(--header-btn); min-height: var(--header-btn); height: var(--header-btn); padding: 0; border-radius: 50%; border-color: var(--line); background: transparent; color: var(--muted); }
 .icon-btn:hover, .icon-btn.on { color: var(--text); border-color: var(--control-line); }
 .icon-btn.danger { border-color: var(--line); background: transparent; color: var(--muted); }

@@ -33,7 +33,6 @@ function show(view) {
   location.hash = view;
 }
 $$(".tabs button").forEach((b) => b.onclick = () => show(b.dataset.view));
-$("#btn-session-settings").onclick = () => show("settings");
 $("#btn-settings").onclick = () => show(S.view === "settings" ? "chat" : "settings");
 
 /* ---- language (CON-47: set in Settings → General, kept on this device): every drawn part is drawn again ---- */

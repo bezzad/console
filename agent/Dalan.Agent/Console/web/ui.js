@@ -132,12 +132,13 @@ function card(title, ...parts) { return h("section", { class: "card" }, h("h2", 
 const level = (used) => used >= 85 ? "bad" : used >= 70 ? "warn" : "ok";
 /** A limit's bar: "42% used · resets in 2h 10m". v: {used, resets_at} or null. */
 function meter(label, v) {
-  if (!v) return h("div", { class: "meter none" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, "—"));
+  if (!Number.isFinite(v?.used)) return h("div", { class: "meter none" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, t("usageUnavailable")));
+  const reset = Date.parse(v.resets_at);
   return h("div", { class: "meter " + level(v.used) },
     h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("b", {}, t("usedPct", { n: L.num(v.used) }))),
     h("div", { class: "meter-bar", role: "meter", "aria-valuenow": v.used, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": label },
       h("i", { style: `inline-size:${Math.min(100, v.used)}%` })),
-    h("small", { class: "note" }, v.note ?? t("resetsIn", { t: L.left(v.resets_at) })));
+    h("small", { class: "note" }, v.note ?? (Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable"))));
 }
 /** Nested usage rings (outer to inner), each its own colour by its own level: used % or null (an empty grey track). */
 function ring(values) {

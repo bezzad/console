@@ -27,15 +27,11 @@ function codexLabel(name) {
 }
 const chipLabel = (name) => onCodex() ? codexLabel(name) : acctLabel(name);
 
-/* ---- CON-68: app settings outside the chat and session details inside it ---- */
+/* ---- CON-68: session details beside the title ---- */
 function updateSessionHeader() {
   const active = S.view === "chat" && !!S.cwd;
-  $("#app").classList.toggle("session-open", active);
-  $("#btn-settings").hidden = active;
   $("#btn-session-details").hidden = !active;
-  $("#usage-anchor").hidden = active;
-  if (active) popUsage(false);
-  else popSessionDetails(false);
+  if (!active) popSessionDetails(false);
 }
 function popSessionDetails(open) {
   setPopover($("#btn-session-details"), $("#session-details"), open);
@@ -86,17 +82,20 @@ function popAcct(open) {
   const pop = $("#acct-pop"), b = $("#chat-acct");
   setPopover(b, pop, open);
   if (!open) return;
-  const pct = (v) => v == null ? "–" : L.num(v) + "%";
+  const accounts = chipAccounts().map((a) => {
+    const selected = a.name === chipAccount();
+    const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: () => pickAccount(a.name) },
+      icon(a.name === "pc" ? "monitor" : "user", 18), h("span", { class: "acct-label", dir: "auto" }, chipLabel(a.name)),
+      selected ? icon("check", 16) : null);
+    const windows = onCodex() ? null : h("div", { class: "account-windows", "data-account": a.name }, ...usageParts(a.name));
+    return h("div", { class: "account-option" }, choose, windows);
+  });
   pop.replaceChildren(
     h("h2", { id: "session-account-title", class: "card-title" }, t(onCodex() ? "codexAccount" : "sessionAccount")),
-    h("div", { class: "acct-menu", role: "menu" }, ...chipAccounts().map((a) => button({
-      type: "button", role: "menuitemradio", "aria-checked": String(a.name === chipAccount()), class: a.name === chipAccount() ? "selection-row on" : "selection-row",
-      onclick: () => pickAccount(a.name) },
-      icon(a.name === "pc" ? "monitor" : "user", 18), h("span", { class: "acct-label", dir: "auto" }, chipLabel(a.name)),
-      onCodex() ? null : h("small", { class: "note", dir: "ltr", title: t("fiveHour") }, pct(usedOf(a.name, "five_hour")))))),
+    h("div", { class: "acct-menu" }, ...accounts),
     h("small", { class: "note" }, onCodex() ? t("codexPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew")),
     button({ type: "button", onclick: openAccounts }, t("manageAccounts")));
-  pop.querySelector("[aria-checked=true]")?.focus();
+  pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
 function pickAccount(name) {
   popAcct(false);
@@ -155,7 +154,7 @@ function usageParts(name) {
 /** Used % of an account's limit ("five_hour" or "seven_day"), or null. */
 function usedOf(name, key) {
   const u = S.usage.find((a) => a.name === name);
-  return u && !u.error && u[key] ? u[key].used : null;
+  return !u?.error && Number.isFinite(u?.[key]?.used) ? u[key].used : null;
 }
 /** Tokens in short: 45k, 1M, 1.5M. */
 const tokens = (n) => n >= 1e6 ? L.num(+(n / 1e6).toFixed(1)) + "M" : L.num(Math.round(n / 1000)) + "k";
@@ -174,17 +173,19 @@ function ctxPill() {
   el.title = `${t("context")}: ${c.note} (${L.num(c.used)}%)`;
   el.setAttribute("aria-label", el.title);
 }
-/** Show account limits in session details and in the header outside the active chat. */
+/** Show both account limit windows wherever the console presents usage. */
 function usageRing() {
   ctxPill();
   const b = $("#btn-usage"), h5 = usedOf(S.account, "five_hour"), wk = usedOf(S.account, "seven_day");
   const pct = (v) => v == null ? "–" : L.num(v) + "%";
-  b.className = "button usage-btn " + (h5 == null ? "" : level(Math.max(h5, wk ?? 0)));
-  b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, pct(h5)));
+  b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-label" }, t("usage")));
   b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
   const sessionUsage = $("#session-usage");
   sessionUsage.hidden = !usesAccount();
   sessionUsage.replaceChildren(h("h3", { class: "field-label" }, t("usage")), ...usageParts(S.account));
+  for (const windows of $$("#acct-pop .account-windows")) {
+    windows.replaceChildren(...usageParts(windows.dataset.account));
+  }
   $("#usage-pop").replaceChildren(
     h("div", { class: "pop-head" }, h("b", { dir: "auto" }, acctLabel(S.account)), h("span", { class: "note" }, t("activeAccount"))),
     ...usageParts(S.account),

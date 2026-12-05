@@ -82,7 +82,7 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .meter-bar i { display: block; height: 100%; border-radius: var(--console-size-3); background: var(--ok); }
 .meter.warn .meter-bar i { background: var(--warn); }
 .meter.bad .meter-bar i { background: var(--bad); }
-.meter.bad b { color: var(--bad); }
+.meter.bad b { color: var(--danger); }
 .meter small { font-size: var(--console-text-12); }
 
 /* ---- usage ring (like Claude Desktop): green, orange near the end, red from 85% ---- */
@@ -93,12 +93,12 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .ring .value { stroke: var(--ok); stroke-linecap: round; transition: stroke-dasharray .4s; }
 .ring .value.warn { stroke: var(--warn); }
 .ring .value.bad { stroke: var(--bad); }
-/* the account's limits in the app header: two rings and the 5-hour %; the session's context in its bar */
+/* The app header pairs the two limit rings with a usage label. */
 .usage-btn { gap: var(--field-gap); height: var(--header-btn); min-height: var(--header-btn); padding: 0 var(--console-size-10) 0 var(--console-space-xs); border-color: var(--line); border-radius: var(--console-radius-full); background: transparent; color: var(--muted); font-size: var(--console-text-12); }
 :root[dir="rtl"] .usage-btn { padding: 0 var(--console-space-xs) 0 var(--console-size-10); }
 .usage-btn:hover { color: var(--text); border-color: var(--control-line); }
 .usage-btn .ring { width: var(--console-size-28); height: var(--console-size-28); }
-.usage-btn.warn .usage-num { color: var(--warn); } .usage-btn.bad .usage-num { color: var(--bad); font-weight: 600; }
+@media (max-width: 40em) { .usage-label { display: none; } .usage-btn { padding-inline: var(--console-space-xs); } }
 .ctx { display: inline-flex; align-items: center; gap: var(--field-gap); flex: none; font-size: var(--console-text-12); color: var(--muted); white-space: nowrap; }
 .ctx .ring { width: var(--console-size-22); height: var(--console-size-22); }
 .ctx .ring circle { stroke-width: 5; }
@@ -139,7 +139,6 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
   display: grid; gap: var(--space-s); padding: var(--space-s) var(--space-m);
   border-block-end: var(--console-border) solid var(--line); background: var(--surface);
 }
-.session-open .top :is(.build, .top-setup) { display: none; }
 .session-controls, .chat-what { display: flex; align-items: center; gap: var(--space-s); min-inline-size: 0; }
 .chat-title { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: var(--space-s); white-space: nowrap; font-weight: 600; font-size: var(--console-text-14); }
 .chat-title .badge { margin-inline-start: 0; }
@@ -158,11 +157,22 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .session-details-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
 .session-details-usage { display: grid; gap: var(--space-s); }
 .acct-chip .acct-label, .acct-menu .acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acct-menu { display: flex; flex-direction: column; gap: var(--console-space-xs); }
-.acct-menu button { justify-content: flex-start; gap: var(--space-s); width: 100%; min-height: var(--console-size-44); border-color: transparent; background: transparent; text-align: start; }
-.acct-menu button .acct-label { flex: 1; }
-.acct-menu button:hover { background: var(--brand-soft); }
-.acct-menu button.on { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+.acct-menu { display: grid; gap: var(--space-s); }
+.account-option {
+  min-inline-size: 0; display: grid; gap: var(--space-s);
+  padding: var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-m);
+}
+@media (min-width: 40em) {
+  .account-option:has(.account-windows) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
+}
+.account-option .acct-label { flex: 1; }
+.account-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-s); }
+.account-windows > .note { grid-column: 1 / -1; }
+.account-windows .meter-head { display: grid; gap: var(--console-space-xs); white-space: normal; }
+.account-windows .meter-bar { background: var(--control-line); }
+.account-windows .meter-bar i { background: var(--brand); }
+.account-windows .meter.warn .meter-bar i { background: var(--amber); }
+.account-windows .meter.bad .meter-bar i { background: var(--danger); }
 .chat-bar .icon-btn { width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
 .home { flex: 1; padding: var(--console-size-24) var(--space-m); }
 .home > div { display: flex; flex-direction: column; gap: var(--space-m); max-width: var(--console-size-640); }
