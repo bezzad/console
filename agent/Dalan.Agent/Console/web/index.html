@@ -34,14 +34,23 @@
   <main>
     <section id="view-chat" class="view">
       <div class="chat-bar">
-        <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
-        <div class="anchor" id="acct-anchor">
-          <button id="chat-acct" class="button acct-chip" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
+        <div class="chat-head">
+          <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
+          <h1 id="chat-title" class="chat-title"></h1>
         </div>
-        <h1 id="chat-title" class="chat-title"></h1>
-        <button id="btn-end" class="button icon-btn" type="button" data-icon="exit" data-t-title="endSession" hidden></button>
-        <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
-        <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
+        <div class="chat-tools">
+          <div class="chat-info">
+            <div class="anchor" id="acct-anchor">
+              <button id="chat-acct" class="button acct-chip" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
+            </div>
+            <span id="chat-project" class="chat-project"></span>
+          </div>
+          <div class="chat-actions">
+            <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
+            <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
+            <button id="btn-end" class="button icon-btn" type="button" data-icon="exit" data-t-title="endSession" hidden></button>
+          </div>
+        </div>
       </div>
       <section id="acct-pop" class="popover session-panel" aria-labelledby="session-account-title" hidden></section>
       <div id="home" class="home scroll">

@@ -29,12 +29,19 @@ const chipLabel = (name) => onCodex() ? codexLabel(name) : acctLabel(name);
 
 function closeSessionPanels() { popAcct(false); }
 /* ---- the bar on top of the Claude tab ---- */
-/* CON-68: one row: a state dot, the account with its usage ring, the title, then End, Archive and New session as icons */
+/* CON-68: two rows: the state dot and the title; then the account and project on the left, End, Archive and New on the right */
+/** "rtl" when a text's first strong letter is Persian or Arabic, "ltr" when Latin, else "" (the page's own). */
+function textDir(text) {
+  const m = String(text || "").match(/[A-Za-z\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/);
+  return !m ? "" : /[A-Za-z]/.test(m[0]) ? "ltr" : "rtl";
+}
 function chatBar() {
   const home = !S.cwd;
-  $("#chat-title").hidden = home;
-  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, projectLabel(S.project, 14)) : ""]));  // the project is a badge (CON-33)
+  $(".chat-head").hidden = home;
+  $(".chat-head").dir = textDir(S.title);  // the dot starts the title in the title's own direction
+  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || "")]));
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
+  $("#chat-project").replaceChildren(...(home || !S.project ? [] : [h("span", { class: "badge", dir: "auto", title: S.cwd || "" }, projectLabel(S.project, 14))]));  // the project is a badge (CON-33)
   $("#btn-home").hidden = home;
   $("#btn-end").hidden = home;
   $("#btn-archive").hidden = home || !S.sid;
@@ -70,19 +77,20 @@ function popAcct(open) {
   const pop = $("#acct-pop"), b = $("#chat-acct");
   setPopover(b, pop, open);
   if (!open) return;
+  // CON-69: one small row per account: a radio circle, the name (and "Active"), then both windows as thin bars; a tap anywhere picks it
   const accounts = chipAccounts().map((a) => {
     const selected = a.name === chipAccount();
-    const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: () => pickAccount(a.name) },
-      icon(a.name === "pc" ? "monitor" : "user", 18), h("span", { class: "acct-label", dir: "auto" }, chipLabel(a.name)),
-      selected ? icon("check", 16) : null);
-    const windows = onCodex() ? null : h("div", { class: "account-windows", "data-account": a.name }, ...usageParts(a.name));
-    return h("div", { class: "account-option" }, choose, windows);
+    const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: (e) => { e.stopPropagation(); pickAccount(a.name); } },
+      h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "acct-label", dir: "auto" }, chipLabel(a.name)),
+      selected ? h("span", { class: "acct-active" }, t("active")) : null);
+    const windows = onCodex() ? null : h("div", { class: "account-windows", "data-account": a.name }, ...usageParts(a.name, true));
+    return h("div", { class: "account-option", onclick: () => pickAccount(a.name) }, choose, windows);
   });
   pop.replaceChildren(
-    h("h2", { id: "session-account-title", class: "card-title" }, t(onCodex() ? "codexAccount" : "sessionAccount")),
-    h("div", { class: "acct-menu" }, ...accounts),
-    h("small", { class: "note" }, onCodex() ? t("codexPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew")),
-    button({ type: "button", onclick: openAccounts }, t("manageAccounts")));
+    h("div", { class: "pop-head" },
+      h("h2", { id: "session-account-title", class: "card-title", title: onCodex() ? t("codexPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew") }, t(onCodex() ? "codexAccount" : "sessionAccount")),
+      button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
+    h("div", { class: "acct-menu" }, ...accounts));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
 function pickAccount(name) {
@@ -126,11 +134,21 @@ function healthNote() {
   if (!v || S.engine !== "claude") return "";
   return v.status === "ok" ? `Claude ${v.installed}` : v.installed ? `Claude ${v.installed}: ${v.message}` : t("claudeMissing");
 }
-/** An account's usage: its two limit meters, or one line saying why there are none (the reason in the tooltip). */
-function usageParts(name) {
-  const u = S.usage.find((a) => a.name === name);
-  if (u && !u.error && (u.five_hour || u.seven_day)) return [meter(t("fiveHour"), u.five_hour), meter(t("weekly"), u.seven_day)];
+/** An account's usage: its two limit meters (small ones in the account picker), or one line saying why there are none. */
+function usageParts(name, small) {
+  const u = S.usage.find((a) => a.name === name), m = small ? miniMeter : meter;
+  if (u && !u.error && (u.five_hour || u.seven_day)) return [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
   return [h("span", { class: "note", title: u?.error && u.error !== "…" ? u.error : null }, !u || u.error === "…" ? t("reading") : t("noUsage"))];
+}
+/** CON-69: a small meter: "5-hour · 28m   12%" over a thin bar; the full words in its tooltip. */
+function miniMeter(label, v) {
+  if (!Number.isFinite(v?.used)) return h("div", { class: "meter mini none" }, h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, t("usageUnavailable"))));
+  const reset = Date.parse(v.resets_at), left = Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable");
+  return h("div", { class: "meter mini " + level(v.used), title: `${label}: ${t("usedPct", { n: L.num(v.used) })}, ${left}` },
+    h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label),
+      h("small", { class: "note" }, Number.isFinite(reset) ? L.left(v.resets_at) : t("resetUnavailable")), h("b", {}, L.num(v.used) + "%")),
+    h("div", { class: "meter-bar", role: "meter", "aria-valuenow": v.used, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": `${label}, ${left}` },
+      h("i", { style: `inline-size:${Math.min(100, v.used)}%` })));
 }
 /** Used % of an account's limit ("five_hour" or "seven_day"), or null. */
 function usedOf(name, key) {
@@ -153,7 +171,7 @@ function usageRing() {
   b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));  // CON-69: 5-hour · weekly
   b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
   for (const windows of $$("#acct-pop .account-windows")) {
-    windows.replaceChildren(...usageParts(windows.dataset.account));
+    windows.replaceChildren(...usageParts(windows.dataset.account, true));
   }
   $("#usage-pop").replaceChildren(
     h("div", { class: "pop-head" }, h("b", { dir: "auto" }, acctLabel(S.account)), h("span", { class: "note" }, t("activeAccount"))),
