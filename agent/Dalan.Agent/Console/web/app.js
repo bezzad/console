@@ -52,11 +52,16 @@ function fitKeyboard(height = vv?.height, top = vv?.offsetTop, width = vv?.width
   if (!height) return;
   if (width !== fullW) { fullW = width; fullH = 0; }  // turned: measure the full height again
   fullH = Math.max(fullH, height);
-  const open = fullH - height > 120, app = $("#app");
+  // only while the owner types: a phone browser's own bars (Samsung Internet, Chrome) also make the view shorter
+  const open = fullH - height > 120 && typing(), app = $("#app");
   document.body.classList.toggle("kb", open);
   app.style.height = open ? height + "px" : ""; app.style.top = open ? top + "px" : ""; app.style.bottom = open ? "auto" : "";
   if (!open && scrollY) scrollTo(0, 0);  // iOS may leave the page scrolled after the keyboard closes
 }
+function typing(e = document.activeElement) {
+  return !!e && (e.isContentEditable || e.matches("textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit], [type=file])"));
+}
+addEventListener("focusout", () => setTimeout(() => fitKeyboard()));  // a field let go: the tabs come back even if the view stays short
 vv?.addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("scroll", () => fitKeyboard()); fitKeyboard();
 
 /* ---- start ---- */
