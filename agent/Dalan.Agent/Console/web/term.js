@@ -1,4 +1,4 @@
-/* The Terminal tab: this PC's own shell in xterm.js, with a key bar for phones. */
+/* The Terminal tab: this PC's own shells in xterm.js, in tabs (CON-71), with a key bar for phones. */
 "use strict";
 // The bundled JetBrains Mono first: a proportional fallback (Vazirmatn's Latin) makes xterm space every letter out.
 // Vazirmatn last, only for Persian text.
@@ -77,32 +77,77 @@ function touchScroll(term) {
     fling = requestAnimationFrame(step);
   }, { capture: true });
 }
+/* CON-71: tabs like a Linux terminal: one per shell open on the PC, + opens a new one, × closes one. The page watches
+   only the shown tab; the others live on on the PC and replay their screen when shown again. */
+function shellNames(terms) { return (terms || []).filter((k) => k.startsWith("shell:")).map((k) => k.slice(6)); }
+function tabNumber(name) { return name === "main" ? 1 : Number(name) || 0; }
+function sortTabs() { S.tabs.sort((a, b) => (tabNumber(a) || 1e9) - (tabNumber(b) || 1e9) || a.localeCompare(b)); }
+function nextTab() { let n = 1; while (S.tabs.includes(n === 1 ? "main" : String(n))) n++; return n === 1 ? "main" : String(n); }
+function tabLabel(name) { const n = tabNumber(name); return `${t("shell")} ${n ? L.num(n) : name}`; }
+function drawTabs() {
+  $("#term-tabs").replaceChildren(...S.tabs.map((name) => {
+    const on = name === S.tab;
+    return h("div", { class: "term-tab" + (on ? " on" : "") },
+      button({ class: "term-tab-name", role: "tab", "aria-selected": String(on), onclick: () => switchTab(name) }, tabLabel(name)),
+      iconButton("x", t("closeTerminal"), () => closeTab(name)));
+  }));
+  $("#term-tabs .term-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function ensureTabs() {
+  if (!S.tabs) { S.gone = new Set(); S.tabs = shellNames(S.st?.terms); if (!S.tabs.length) S.tabs = ["main"]; sortTabs(); S.tab = S.tabs[0]; }
+  drawTabs();
+}
+const focusTerm = () => { if (matchMedia("(pointer: fine)").matches) S.term?.focus(); };  // a phone keeps its keyboard shut
+function switchTab(name) {
+  if (name === S.tab && S.tws) { focusTerm(); return; }
+  S.tab = name; drawTabs(); closeTerm(); S.term?.reset(); openTerm(); focusTerm();
+}
+function addTab() { const name = nextTab(); S.gone.delete(name); S.tabs.push(name); sortTabs(); switchTab(name); }
+function dropTab(name) {  // the tab goes; the one next to it is shown, or a new shell when it was the last
+  const i = S.tabs.indexOf(name); if (i < 0) return;
+  S.gone.add(name);  // the PC may list it a moment longer
+  const fresh = S.tabs.length === 1 ? nextTab() : null;  // a new name: the closed shell may not have ended yet
+  S.tabs.splice(i, 1);
+  if (fresh) { S.gone.delete(fresh); S.tabs.push(fresh); }
+  if (name === S.tab) switchTab(S.tabs[Math.min(i, S.tabs.length - 1)]); else drawTabs();
+}
+function closeTab(name) {
+  api("/api/close", { term: "shell:" + name }).catch((e) => toast(e.message, "error"));
+  if (name === S.tab) closeTerm();
+  dropTab(name);
+}
 function closeTerm() { if (S.tws) { const w = S.tws; S.tws = null; w.close(); } }
 function openTerm() {
   const term = ensureXterm(); refit();  // the real size first: the program starts with the size the socket asks for
+  ensureTabs();
   if (S.tws) return;
   const tnote = $("#term-note");
   tnote.replaceChildren();
   if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); return; }
-  const w = socket("/ws/term", { kind: "shell", name: "main", cols: term.cols, rows: term.rows }); w.binaryType = "arraybuffer"; S.tws = w;
+  api("/api/state").then((st) => {  // shells opened on another device get their tabs too
+    const add = shellNames(st.terms).filter((n) => !S.tabs.includes(n) && !S.gone.has(n));
+    if (add.length) { S.tabs.push(...add); sortTabs(); drawTabs(); }
+  }).catch(() => {});
+  const name = S.tab;
+  const w = socket("/ws/term", { kind: "shell", name, cols: term.cols, rows: term.rows }); w.binaryType = "arraybuffer"; S.tws = w;
   w.onopen = () => { refit(); sendSize(); };  // a resize while it was connecting was dropped
-  let first = true;
+  let first = true, closing = false;  // closing: it ended on purpose, so no reconnect
   w.onmessage = (e) => {
+    if (S.tws !== w) return;
     if (typeof e.data !== "string") { if (first) { term.reset(); first = false; } term.write(new Uint8Array(e.data)); return; }
     const m = JSON.parse(e.data);
     if (m.t === "reauth") {
-      S.closingTerm = true; term.reset(); term.write(`\x1b[33m${t("shellReauth")}\x1b[0m\r\n`);
+      closing = true; term.reset(); term.write(`\x1b[33m${t("shellReauth")}\x1b[0m\r\n`);
       tnote.replaceChildren(h("a", { class: "button small primary", href: "reauth?to=shell" }, "🔑 " + t("logInAgain")));
-    } else if (m.t === "error") { S.closingTerm = true; term.write(`\r\n\x1b[31m${m.text}\x1b[0m\r\n`); }
-    else if (m.t === "exit") { S.closingTerm = true; term.write(`\r\n\x1b[90m[exited ${m.code}]\x1b[0m\r\n`); }
+    } else if (m.t === "error") { closing = true; term.write(`\r\n\x1b[31m${m.text}\x1b[0m\r\n`); }
+    else if (m.t === "exit") { closing = true; closeTerm(); dropTab(name); }  // `exit` in a shell closes its tab
   };
   w.onclose = () => {
     if (S.tws !== w) return; S.tws = null;
-    if (!S.closingTerm && S.view === "term") setTimeout(() => { if (!S.tws && S.view === "term") openTerm(); }, 1500);
-    S.closingTerm = false;
+    if (!closing && S.view === "term") setTimeout(() => { if (!S.tws && S.view === "term") openTerm(); }, 1500);
   };
 }
-function reconnectTerm() { closeTerm(); openTerm(); }
+$("#btn-term-new").onclick = () => addTab();
 
 /* the key bar: sticky Shift / Ctrl and the keys a phone keyboard lacks */
 const KEYS = { esc: "\x1b", tab: "\t", enter: "\r", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", cc: "\x03" };
@@ -121,7 +166,6 @@ $$(".keys button").forEach((b) => {
   b.addEventListener("mousedown", (e) => e.preventDefault());
   b.onclick = async () => {
     const k = b.dataset.k;
-    if (k === "reconnect") { reconnectTerm(); return; }
     if (k === "ctrl" || k === "shift") { S[k] = !S[k]; b.classList.toggle("on", S[k]); return; }
     let d = withMods(k);
     if (k !== "paste") mods(false);

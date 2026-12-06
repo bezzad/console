@@ -68,7 +68,7 @@ const TEXTS = {
     general: "عمومی", uiLanguage: "زبان", themeLight: "روشن", themeDark: "تیره", generalNote: "روی همین دستگاه نگه داشته می‌شود.", tabLabels: "نام زیر آیکون‌های منوی پایین", tabLabelsNote: "خاموش: منوی پایین فقط آیکون دارد (نام در راهنمای آیکون).",
     showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
     // Terminal tab
-    shell: "شل", reconnect: "اتصال دوباره", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
+    shell: "شل", newTerminal: "ترمینال جدید", closeTerminal: "بستن این ترمینال", terminalTabs: "ترمینال‌ها", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
     shellOff: "شل خاموش است: در ⚙︎ تنظیمات › کنسول روشنش کنید.",
     shellSwitch: "شل", shellSwitchNote: "زبانهٔ 🐚 شل یک ترمینال واقعی روی این کامپیوتر است. باز کردن شل ورود تازه می‌خواهد و هرگز با کاربر root اجرا نمی‌شود.",
     shellReauth: "باز کردن شل ورود دوباره می‌خواهد.", logInAgain: "ورود دوباره",
@@ -165,7 +165,7 @@ const TEXTS = {
     showOutside: "Show sessions outside the allowed folders (view only)", archivedSessions: "Archived sessions", outOfAccess: "Out of access (view only)",
     general: "General", uiLanguage: "Language", themeLight: "Light", themeDark: "Dark", generalNote: "Kept on this device.", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
     showOutsideNote: "Shown faded in the session list, in their own section below the others.",
-    shell: "Shell", reconnect: "Reconnect", paste: "Paste", photo: "Photo or file (its path is typed)",
+    shell: "Shell", newTerminal: "New terminal", closeTerminal: "Close this terminal", terminalTabs: "Terminals", paste: "Paste", photo: "Photo or file (its path is typed)",
     shellOff: "The shell is off: turn it on in ⚙︎ Settings › Console.",
     shellSwitch: "Shell", shellSwitchNote: "The 🐚 Shell tab is a real terminal on this computer. Opening it needs a fresh login, and it never runs as root.",
     shellReauth: "Opening the shell needs a fresh login.", logInAgain: "Log in again",

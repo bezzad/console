@@ -31,7 +31,7 @@ sealed class Cfg(JsonObject raw)
         ["default_codex_account"] = Accounts.PC,  // CON-64: the Codex account of new Codex chats
         ["shell_enabled"] = true,          // CON-19: the 🐚 Shell; ⚙︎ Settings or `dalan console shell off` turns it off
         ["shell_reauth"] = 600,            // seconds: a new shell needs a login newer than this
-        ["shell_idle"] = 900,              // seconds: a shell no page watches is closed after this
+        ["shell_idle"] = 900,              // seconds: all shells close when no page has watched any shell this long (CON-71)
         ["shell"] = OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash",
         ["upload_mb"] = 20,
         ["image_mb"] = 5,                  // CON-54: a photo up to this goes to Claude inside the message, kept only in memory

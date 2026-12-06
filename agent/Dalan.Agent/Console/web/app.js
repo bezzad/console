@@ -42,6 +42,7 @@ function setLanguage(lang) {
   if (S.view === "sessions") renderSessions();
   if (S.view === "chat") renderHome();
   if (S.view === "gallery") renderGallery();
+  if (S.tabs) drawTabs();
 }
 
 /* ---- the phone keyboard (CON-49): iOS lays it over the page and does not make the page smaller, so the app takes the

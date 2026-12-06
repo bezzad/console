@@ -394,6 +394,9 @@ static partial class Api
     [GeneratedRegex(@"[^\w.\-]+")]
     private static partial Regex Unsafe();
 
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,32}$")]
+    private static partial Regex ShellName();
+
     /// <summary>📎 a file, photo or pasted image as the raw body: kept 7 days in the uploads folder for Claude to read.</summary>
     static void Upload(Request r)
     {
@@ -523,6 +526,7 @@ static partial class Api
     {
         var kind = r.Q1("kind") is "shell" or "codex" ? r.Q1("kind") : "claude";
         var name = r.Q1("name") is { Length: > 0 } nm ? nm : "main";
+        if (!ShellName().IsMatch(name)) { r.Sse().Send(new JsonObject { ["t"] = "error", ["text"] = "bad shell name" }); return; }  // CON-71
         if (kind == "shell")
         {
             var fresh = Math.Max(r.Cookie!.Num("at"), r.Cookie.Num("iat"));

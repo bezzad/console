@@ -259,6 +259,16 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .drop { outline: var(--console-focus) dashed var(--brand); outline-offset: calc(-1 * var(--field-gap)); }
 
 /* ---- Terminal tab (dark in both themes, like Dalan's code blocks) ---- */
+/* CON-71: the tabs above the terminal, like a Linux terminal; + at the end, as in the Sessions list */
+.term-head { display: flex; align-items: center; gap: var(--field-gap); padding: var(--field-gap) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
+.term-tabs { flex: 1; min-width: 0; display: flex; gap: var(--field-gap); overflow-x: auto; scrollbar-width: none; }
+.term-tab { flex: none; display: flex; align-items: center; border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); color: var(--muted); }
+.term-tab.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.term-tab .term-tab-name { min-height: var(--header-btn); padding: 0 var(--console-space-xs) 0 var(--space-s); border: 0; background: transparent; color: inherit; font-size: var(--text-small); white-space: nowrap; }
+[dir="rtl"] .term-tab .term-tab-name { padding: 0 var(--space-s) 0 var(--console-space-xs); }
+.term-tab .icon-btn { width: var(--console-size-32); height: var(--header-btn); min-height: var(--header-btn); border: 0; border-radius: var(--radius-m); color: inherit; }
+.term-tab .icon-btn svg { width: var(--console-size-14); height: var(--console-size-14); }
+.term-head #btn-term-new { flex: none; width: var(--header-btn); height: var(--header-btn); min-height: var(--header-btn); border-radius: var(--radius-m); color: var(--brand); }
 .term-note { padding: var(--field-gap) var(--space-s); background: var(--surface); }  /* only "Log in again" (CON-42), under the terminal */
 .term-note:empty { display: none; }
 .term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--console-space-xs); background: var(--code-bg); touch-action: none; }  /* app.js scrolls it by the finger */
@@ -271,14 +281,9 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .keys [data-k="left"] { grid-area: 2 / 6; }
 .keys [data-k="down"] { grid-area: 2 / 7; }
 .keys [data-k="right"] { grid-area: 2 / 8; }
-.keys [data-k="reconnect"] { grid-area: 1 / 8; }  /* Reconnect: top right, above → */
 .keys button.arrow { font-size: var(--console-text-16); }
 .keys button.sticky.on { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
-@media (pointer: fine) {  /* a real keyboard: only Reconnect, at the end */
-  .keys .kgrid { display: flex; justify-content: flex-end; }
-  .keys button:not([data-k="reconnect"]) { display: none; }
-  .keys [data-k="reconnect"] { width: var(--console-size-40); }
-}
+@media (pointer: fine) { .keys { display: none; } }  /* a real keyboard: no key bar (CON-49) */
 body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 
 /* ---- Sessions tab ---- */
