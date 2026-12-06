@@ -12,7 +12,7 @@ function sessCard(s, compact = false) {
     s.waiting ? h("span", { class: "wait" }, "⏳ " + t("waitingAnswer")) : null,
     s.active ? h("span", { class: "live" }, "● " + t("active_" + s.active)) : null,
     s.archived ? h("span", {}, t("archived")) : null,
-    s.project ? h("span", { dir: "auto" }, "📁 " + s.project) : null,
+    s.project ? projectLabel(s.project, 14) : null,
     s.allowed ? null : h("span", {}, "🔒 " + t("outsideFolders")),
     compact ? null : h("span", { dir: "ltr" }, s.id.slice(0, 8)));
   const acts = compact || !s.allowed ? null : h("div", { class: "sess-acts" },
@@ -112,6 +112,6 @@ $("#btn-new").onclick = () => {
   if (box.hidden) return;
   const ps = S.st?.projects || [];
   box.replaceChildren(...(ps.length ? ps.map((p) => button({ type: "button", class: "chip", dir: "auto", title: p.folders.join("\n"),
-    onclick: () => { store.set("home.project", p.name); box.hidden = true; btn.classList.remove("on"); openSession(projectStart(p.name)); } }, p.name))
+    onclick: () => { store.set("home.project", p.name); box.hidden = true; btn.classList.remove("on"); openSession(projectStart(p.name)); } }, projectLabel(p.name)))
     : [h("small", { class: "note" }, t("noFolders"))]));
 };

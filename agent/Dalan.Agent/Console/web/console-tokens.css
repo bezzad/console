@@ -8,7 +8,16 @@
   --ok: var(--light-on);
   --warn: var(--light-slow);
   --bad: var(--light-off);
-  --think: var(--violet);  --console-border: 1px;
+  --think: var(--violet);
+  /* CON-72: the colours a project's icon may have */
+  --project-green: var(--brand);
+  --project-blue: var(--blue);
+  --project-violet: var(--violet);
+  --project-amber: var(--amber);
+  --project-red: var(--danger);
+  --project-pink: light-dark(#b8327a, #f28cc4);
+  --project-teal: light-dark(#0f7a86, #5fd3e0);
+  --project-gray: var(--muted);  --console-border: 1px;
   --console-focus: 2px;
   --console-space-xs: 4px;
   --console-space-sm: 12px;

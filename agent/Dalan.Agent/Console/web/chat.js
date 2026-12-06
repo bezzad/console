@@ -33,7 +33,7 @@ function closeSessionPanels() { popAcct(false); }
 function chatBar() {
   const home = !S.cwd;
   $("#chat-title").hidden = home;
-  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, S.project) : ""]));  // the project is a badge (CON-33)
+  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, projectLabel(S.project, 14)) : ""]));  // the project is a badge (CON-33)
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#btn-home").hidden = home;
   $("#btn-end").hidden = home;

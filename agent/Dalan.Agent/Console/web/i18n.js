@@ -97,6 +97,8 @@ const TEXTS = {
     codexLoginFailed: "ورود Codex نشد. {why}", removeCodexAsk: "اکانت Codex {name} حذف شود؟ (سشن‌های Codex می‌مانند)",
     folders: "پروژه‌ها", foldersNote: "هر پروژه یک نام و چند پوشه (رپو) دارد. سشن جدید در یک پروژه و در اولین پوشه‌اش شروع می‌شود و ابزارهای فایل بیرون از پوشه‌های همان پروژه بدون پرسیدن رد می‌شوند.",
     addFolder: "افزودن پوشه به این پروژه", folderAdded: "پوشه اضافه شد.", projectName: "نام پروژه‌ی جدید", firstFolder: "اولین پوشه",
+    projectIcon: "آیکن پروژه", projectColor: "رنگ پروژه", projectIconOf: "آیکن و رنگ «{name}»",
+    color_green: "سبز", color_blue: "آبی", color_violet: "بنفش", color_amber: "نارنجی", color_red: "قرمز", color_pink: "صورتی", color_teal: "فیروزه‌ای", color_gray: "خاکستری",
     addProject: "ساخت پروژه", projectAdded: "پروژه ساخته شد.", removeProjectAsk: "پروژه‌ی «{name}» حذف شود؟ (پوشه‌ها و سشن‌ها دست نمی‌خورند)",
     log: "گزارش فعالیت",
     // time
@@ -193,6 +195,8 @@ const TEXTS = {
     codexLoginFailed: "Codex sign-in failed. {why}", removeCodexAsk: "Remove the Codex account {name}? (Codex sessions stay)",
     folders: "Projects", foldersNote: "A project is a name and its folders (repos). A new session starts in a project, in its first folder, and file tools outside that project's folders are refused without asking.",
     addFolder: "Add a folder to this project", folderAdded: "Folder added.", projectName: "New project name", firstFolder: "First folder",
+    projectIcon: "Project icon", projectColor: "Project colour", projectIconOf: "Icon and colour of “{name}”",
+    color_green: "Green", color_blue: "Blue", color_violet: "Violet", color_amber: "Orange", color_red: "Red", color_pink: "Pink", color_teal: "Teal", color_gray: "Grey",
     addProject: "Make project", projectAdded: "Project made.", removeProjectAsk: "Remove the project “{name}”? (its folders and sessions are kept)",
     log: "Activity log",
     now: "now", justNow: "just now", minAgo: "{n} min ago", hourAgo: "{n} h ago", dayAgo: "{n} d ago",

@@ -71,7 +71,23 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .row-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--console-text-13); text-align: start; }
 .project { display: flex; flex-direction: column; gap: var(--space-s); padding: var(--console-space-sm) var(--console-size-14); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface-2); }
 .project-name { display: flex; align-items: center; gap: var(--space-s); font-size: var(--console-text-15); font-weight: 600; }
-.project-name .icon { color: var(--brand); }
+/* CON-72: a project's icon in its colour, before its name everywhere; the picker of icon and colour */
+.pc-green { --pc: var(--project-green); } .pc-blue { --pc: var(--project-blue); } .pc-violet { --pc: var(--project-violet); } .pc-amber { --pc: var(--project-amber); }
+.pc-red { --pc: var(--project-red); } .pc-pink { --pc: var(--project-pink); } .pc-teal { --pc: var(--project-teal); } .pc-gray { --pc: var(--project-gray); }
+.proj-icon { display: inline-flex; flex: 0 0 auto; color: var(--pc); }
+.proj-label { display: inline-flex; align-items: center; gap: var(--console-space-xs); min-width: 0; }
+.proj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge .proj-label { vertical-align: middle; }
+.proj-pick { border-color: transparent; background: transparent; }
+.look-icons, .look-colors { display: flex; flex-wrap: wrap; gap: var(--space-s); }
+.look-icons { color: var(--pc); }
+.look-opt { position: relative; display: inline-flex; align-items: center; justify-content: center; width: var(--console-size-40); height: var(--console-size-40); border: var(--console-border) solid var(--line); border-radius: var(--radius-s); cursor: pointer; }
+.look-opt input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.look-opt:has(input:checked) { border-color: var(--pc, var(--brand)); background: var(--brand-soft); box-shadow: 0 0 0 var(--console-border) var(--pc, var(--brand)); }
+.look-opt:has(input:focus-visible) { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+.look-colors .look-opt { border-radius: var(--console-radius-full); }
+.look-colors .look-opt:has(input:checked) { border-color: var(--text); box-shadow: 0 0 0 var(--console-border) var(--text); background: transparent; }
+.swatch { width: var(--console-size-24); height: var(--console-size-24); border-radius: var(--console-radius-full); background: var(--pc); }
 .list-title { margin-block-start: var(--space-s); font-size: var(--text-small); color: var(--muted); }
 
 /* ---- usage meter: label and number, the bar, when it resets; colour always beside the number ---- */

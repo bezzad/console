@@ -254,7 +254,10 @@ function renderFolders() {
   const block = (p, i) => {
     const inp = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/repo" });
     return h("div", { class: "project" },
-      h("div", { class: "card-head" }, h("h3", { class: "project-name", dir: "auto" }, icon("folder", 18), p.name),
+      h("div", { class: "card-head" }, h("h3", { class: "project-name", dir: "auto" },
+        button({ class: "icon-btn proj-pick", title: t("projectIcon"), "aria-label": t("projectIcon"), onclick: async () => {
+          const look = await pickProjectLook(p.name); if (look) save(swap(i, { ...p, ...look }), t("saved"));
+        } }, projectIcon(p.name, 20)), p.name),
         iconButton("trash", t("remove"), async () => {
           if (await ask(t("removeProjectAsk", { name: p.name }), t("remove"), true)) save(swap(i, null), t("removed"));
         }, "danger")),
@@ -270,6 +273,22 @@ function renderFolders() {
     ...(ps.length ? ps.map(block) : [h("p", { class: "bad" }, t("noFolders"))]),
     h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
       field(t("projectName"), name), field(t("firstFolder"), path), button({ type: "submit" }, t("addProject"))));
+}
+
+/** CON-72: the picker of a project's icon and colour, like Claude's: {icon, color}, or null when cancelled. */
+async function pickProjectLook(name) {
+  const cur = projectLook(name);
+  const radio = (group, value, label, body) => h("label", { class: "look-opt", title: label },
+    h("input", { type: "radio", name: group, value, checked: value === cur[group], "aria-label": label }), body);
+  const icons = h("div", { class: "look-icons pc-" + cur.color, role: "radiogroup", "aria-label": t("projectIcon") },
+    ...PROJECT_ICONS.map((i) => radio("icon", i, i, icon(i, 22))));
+  const colors = h("div", { class: "look-colors", role: "radiogroup", "aria-label": t("projectColor") },
+    ...PROJECT_COLORS.map((c) => radio("color", c, t("color_" + c), h("span", { class: "swatch pc-" + c }))));
+  colors.onchange = (e) => { icons.className = "look-icons pc-" + e.target.value; };  // the icons show the picked colour
+  const v = await dialog([h("h3", { dir: "auto" }, t("projectIconOf", { name })), icons, colors],
+    [{ value: "", label: t("cancel") }, { value: "ok", label: t("save"), cls: "primary" }]);
+  const val = (box) => box.querySelector("input:checked")?.value;
+  return v === "ok" ? { icon: val(icons), color: val(colors) } : null;
 }
 
 /** The project picker of a new session: [name, "name · N folders"]; kept per device. */
@@ -290,7 +309,7 @@ function projectChips(id) {
   };
   box.append(...ps.map((p) => {
     const b = button({ type: "button", class: "chip", role: "radio", dir: "auto", "aria-checked": p.name === v ? "true" : "false",
-      title: p.folders.join("\n") }, p.name);
+      title: p.folders.join("\n") }, projectLabel(p.name));
     b.onclick = () => pick(b, p.name);
     return b;
   }), val);
@@ -344,7 +363,7 @@ async function renderMemory() {
   const m = S.memory;
   const row = (i) => h("div", { class: "mem-row" },
     h("div", { class: "mem-text", dir: "auto" }, i.text),
-    h("span", { class: "chip small", dir: "auto" }, i.project ? "📁 " + i.project : t("allProjects")),
+    h("span", { class: "chip small", dir: "auto" }, i.project ? projectLabel(i.project, 14) : t("allProjects")),
     iconButton("edit", t("edit"), async () => {
       const text = await askText(t("editRule"), i.text); if (!text.trim() || text === i.text) return;
       save("/api/memory/edit", { id: i.id, text, project: i.project }, t("saved"));

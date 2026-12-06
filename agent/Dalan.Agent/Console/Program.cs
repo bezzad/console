@@ -30,8 +30,9 @@ public static class ConsoleCommand
                          | remove NAME | default NAME
                                      Codex accounts (CON-62..65): add signs in with ChatGPT here (a device code),
                                      or with --api-key reads the key from stdin
-          projects list | add NAME PATH... | remove NAME [PATH...]
-                                     a project: a name and its folders; a session belongs to one project (add appends folders)
+          projects list | add NAME PATH... | remove NAME [PATH...] | icon NAME ICON [COLOR]
+                                     a project: a name and its folders; a session belongs to one project (add appends folders);
+                                     icon: its icon and colour on the page (CON-72; `projects icon` alone lists them)
           memory list [--json] | add [--project NAME] TEXT... | remove ID | max N
                                      rules every Claude and Codex gets, on any account (all projects, or one)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
@@ -314,11 +315,21 @@ public static class ConsoleCommand
     {
         var sub = args.FirstOrDefault() ?? "list";
         var ps = cfg.Projects();
-        if (sub is "add" or "remove" && args.Length > 1)
+        if (sub == "icon" && args.Length < 3)
+        {
+            Say($"icons: {string.Join(" ", Project.Icons)}\ncolours: {string.Join(" ", Project.Colors)}");
+            return args.Length == 1 ? 0 : 1;
+        }
+        if (sub is "add" or "remove" or "icon" && args.Length > 1)
         {
             var (name, paths) = (args[1], args[2..].Select(Policy.Real).ToList());
             var p = ps.FirstOrDefault(x => x.Name == name);
-            if (sub == "add")
+            if (sub == "icon")
+            {
+                if (p == null) { Say($"no project {name}"); return 1; }
+                ps[ps.IndexOf(p)] = p with { Icon = args[2], Color = args.Length > 3 ? args[3] : p.Color };  // CON-72
+            }
+            else if (sub == "add")
             {
                 if (p != null) p.Folders.AddRange(paths);
                 else ps.Add(new Project(name, paths));
@@ -335,7 +346,7 @@ public static class ConsoleCommand
             ps = Cfg.Load().Projects();
         }
         else if (sub != "list") return Usage();
-        Say(ps.Count > 0 ? string.Join("\n", ps.Select(p => $"{p.Name}: {string.Join("  ", p.Folders)}")) : "(none: no session can be opened)");
+        Say(ps.Count > 0 ? string.Join("\n", ps.Select(p => $"{p.Name}: {string.Join("  ", p.Folders)}" + (p.Icon.Length > 0 ? $"  [{p.Icon} {p.Color}]" : ""))) : "(none: no session can be opened)");
         return 0;
     }
 }
