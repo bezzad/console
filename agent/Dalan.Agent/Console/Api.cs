@@ -353,9 +353,9 @@ static partial class Api
 
     static void Settings(Request r, JsonObject data)
     {
-        if (data.ContainsKey("shell_enabled") || data.ContainsKey("public_url"))  // only the CLI sets these, never the page
+        if (data.ContainsKey("public_url"))  // only the CLI sets it, never the page
         {
-            r.Error(403, "the shell and the public address are set only with dalan console on the PC");
+            r.Error(403, "the public address is set only with dalan console on the PC");
             return;
         }
         var changed = new JsonObject();
@@ -378,6 +378,7 @@ static partial class Api
             changed["default_codex_account"] = name;  // CON-64: new Codex chats and every open one
         }
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
+        if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);

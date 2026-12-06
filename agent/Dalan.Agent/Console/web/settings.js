@@ -381,10 +381,19 @@ function renderConsoleCard() {
     h("p", { class: "note" }, t("hardRefreshNote")),
     h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
     S.st.can_update && h("p", { class: "note" }, t("updateNote")),
-    S.st.can_update && autoUpdateSwitch());
+    S.st.can_update && autoUpdateSwitch(), shellSwitch());
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
   else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});
+}
+/* ---- CON-19: the 🐚 Shell is on by default; this switch turns it off and on ---- */
+function shellSwitch() {
+  const box = h("input", { type: "checkbox", name: "shell_enabled", onchange: async () => {
+    try { S.st = { ...S.st, ...await api("/api/settings", { shell_enabled: box.checked }) }; closeTerm(); toast(t("saved")); }
+    catch (e) { box.checked = !box.checked; toast(e.message, "error"); }
+  } });
+  box.checked = S.st.shell_enabled !== false;
+  return h("div", {}, h("label", { class: "check" }, box, h("span", {}, t("shellSwitch"))), h("p", { class: "note" }, t("shellSwitchNote")));
 }
 /* ---- CON-67: Automatic update: the console checks by itself and installs only when nothing is working and nobody uses it ---- */
 function autoUpdateSwitch() {

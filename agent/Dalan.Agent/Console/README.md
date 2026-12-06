@@ -37,7 +37,7 @@ shell get no Claude token. The console never writes `~/.claude/settings.json`.
 
 ## Shell (CON-19)
 
-Off by default; only `dalan console shell on` turns it on (the page gets 403). Refused for root. A new shell needs a
+On by default; ⚙︎ Settings › Console or `dalan console shell off` turns it off (the page gets 403 only for the public address). Refused for root. A new shell needs a
 login newer than `shell_reauth` (600 s). A shell no page has watched for `shell_idle` (900 s) is closed. A real pty:
 `posix_openpt` + `posix_spawn` with `POSIX_SPAWN_SETSID`, behind `IPty`; Windows ConPTY goes behind the same interface.
 

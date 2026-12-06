@@ -34,7 +34,7 @@ public static class ConsoleCommand
                                      a project: a name and its folders; a session belongs to one project (add appends folders)
           memory list [--json] | add [--project NAME] TEXT... | remove ID | max N
                                      rules every Claude and Codex gets, on any account (all projects, or one)
-          shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); only here, never the page
+          shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
                                      with my passkey" (it can add no header: local agent + forwarded host + passkey check)
           url https://HOST           the public address (the link, and the host Dalan forwards for); only here, never the page

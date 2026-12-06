@@ -29,7 +29,7 @@ sealed class Cfg(JsonObject raw)
         ["codex"] = "codex",
         ["default_account"] = Accounts.PC,
         ["default_codex_account"] = Accounts.PC,  // CON-64: the Codex account of new Codex chats
-        ["shell_enabled"] = false,         // the 🐚 Shell: only from the CLI, never from the page
+        ["shell_enabled"] = true,          // CON-19: the 🐚 Shell; ⚙︎ Settings or `dalan console shell off` turns it off
         ["shell_reauth"] = 600,            // seconds: a new shell needs a login newer than this
         ["shell_idle"] = 900,              // seconds: a shell no page watches is closed after this
         ["shell"] = OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash",
@@ -78,7 +78,7 @@ sealed class Cfg(JsonObject raw)
     public long CookieTtl => Raw.Long("cookie_ttl", 43200);
     public string Claude => Raw.Str("claude", "claude");
     public string Codex => Raw.Str("codex", "codex");
-    public bool ShellEnabled => Raw.Bool("shell_enabled");
+    public bool ShellEnabled => Raw.Bool("shell_enabled", true);
     public long ShellReauth => Raw.Long("shell_reauth", 600);
     public long ShellIdle => Raw.Long("shell_idle", 900);
     public string Shell => Raw.Str("shell", "/bin/bash");
