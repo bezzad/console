@@ -500,14 +500,8 @@ sealed partial class Chat : Hub
                 {
                     var cn = msg.Str("name");
                     if (!CodexAccounts.Exists(cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown Codex account {cn}" }); break; }
-                    if (cn != CodexAccount)
-                    {
-                        Audit.Write("codex_account_switch", ("sid", Sid), ("old", CodexAccount), ("new", cn));
-                        CodexAccount = cn;
-                        CodexAccounts.SetOf(Sid, cn);
-                    }
+                    SwitchCodexAccount(cn);
                     CodexAccounts.SetDefault(cn);
-                    Emit(State());
                     break;
                 }
                 case "account":
@@ -632,6 +626,22 @@ sealed partial class Chat : Hub
             }
             else Emit(State(false));
             if (resume) Send(ResumeText, []);
+        }
+    }
+
+    /// <summary>CON-64: this chat's Codex account, from its next Codex message.</summary>
+    public void SwitchCodexAccount(string name, string by = "owner")
+    {
+        lock (Gate)
+        {
+            if (Closed) return;
+            if (name != CodexAccount)
+            {
+                Audit.Write("codex_account_switch", ("sid", Sid), ("old", CodexAccount), ("new", name), ("by", by));
+                CodexAccount = name;
+                CodexAccounts.SetOf(Sid, name);
+            }
+            Emit(State());
         }
     }
 

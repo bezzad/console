@@ -118,7 +118,7 @@ function renderAccounts() {
 async function setDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_account: name }) };
-    if (!S.cwd) S.account = name;  // CON-32: new sessions only; an open session keeps its own (its chip switches it)
+    S.account = name;  // CON-32: new sessions and every open one (the server switches them)
     toast(t("defaultSet", { name: acctLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
   renderAccounts(); usageRing(); chatBar();
@@ -238,7 +238,7 @@ function renderCodex() {
 async function setCodexDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_codex_account: name }) };
-    if (!S.cwd) S.codexAccount = name;  // CON-64: new Codex chats; an open chat switches with its own chip
+    S.codexAccount = name;  // CON-64: new Codex chats and every open one
     toast(t("codexSet", { name: codexLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
   renderCodex(); chatBar();

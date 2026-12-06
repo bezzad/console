@@ -93,12 +93,14 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .ring .value { stroke: var(--ok); stroke-linecap: round; transition: stroke-dasharray .4s; }
 .ring .value.warn { stroke: var(--warn); }
 .ring .value.bad { stroke: var(--bad); }
-/* The app header pairs the two limit rings with a usage label. */
+/* The app header pairs the two limit rings with their percents: 5-hour · weekly. */
 .usage-btn { gap: var(--field-gap); height: var(--header-btn); min-height: var(--header-btn); padding: 0 var(--console-size-10) 0 var(--console-space-xs); border-color: var(--line); border-radius: var(--console-radius-full); background: transparent; color: var(--muted); font-size: var(--console-text-12); }
 :root[dir="rtl"] .usage-btn { padding: 0 var(--console-space-xs) 0 var(--console-size-10); }
 .usage-btn:hover { color: var(--text); border-color: var(--control-line); }
 .usage-btn .ring { width: var(--console-size-28); height: var(--console-size-28); }
-@media (max-width: 40em) { .usage-label { display: none; } .usage-btn { padding-inline: var(--console-space-xs); } }
+.usage-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-btn.warn .usage-num { color: var(--warn); } .usage-btn.bad .usage-num { color: var(--bad); font-weight: 600; }
+@media (max-width: 40em) { .usage-btn { padding-inline: var(--console-space-xs); } }
 .ctx { display: inline-flex; align-items: center; gap: var(--field-gap); flex: none; font-size: var(--console-text-12); color: var(--muted); white-space: nowrap; }
 .ctx .ring { width: var(--console-size-22); height: var(--console-size-22); }
 .ctx .ring circle { stroke-width: 5; }

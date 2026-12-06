@@ -369,18 +369,24 @@ static partial class Api
         {
             var name = data["default_account"]?.ToString() ?? "";
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
-            changed["default_account"] = name;  // CON-32: new sessions only; an open one keeps its own
+            changed["default_account"] = name;  // CON-32: new sessions and every open one
         }
         if (data.ContainsKey("default_codex_account"))
         {
             var name = data["default_codex_account"]?.ToString() ?? "";
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
-            changed["default_codex_account"] = name;  // CON-64: new Codex chats only
+            changed["default_codex_account"] = name;  // CON-64: new Codex chats and every open one
         }
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
+        // CON-32, CON-64: the Settings pick moves every open chat too (a busy one after its current answer)
+        foreach (var c in Chat.Open())
+        {
+            if (changed["default_account"]?.ToString() is { } a) c.SwitchAccount(a, "settings");
+            if (changed["default_codex_account"]?.ToString() is { } x) c.SwitchCodexAccount(x, "settings");
+        }
         r.Reply(200, State(r));
     }
 

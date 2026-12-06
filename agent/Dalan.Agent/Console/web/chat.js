@@ -178,7 +178,8 @@ function usageRing() {
   ctxPill();
   const b = $("#btn-usage"), h5 = usedOf(S.account, "five_hour"), wk = usedOf(S.account, "seven_day");
   const pct = (v) => v == null ? "–" : L.num(v) + "%";
-  b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-label" }, t("usage")));
+  b.className = "button usage-btn " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
+  b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));  // CON-69: 5-hour · weekly
   b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
   const sessionUsage = $("#session-usage");
   sessionUsage.hidden = !usesAccount();
