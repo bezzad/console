@@ -7,7 +7,8 @@ const MODES = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
 /* ---- engine / model / effort / permissions: the pickers live in the Chat card, with a summary in the header or session details ---- */
 function renderPicks() {
   const m = S.st?.models; if (!m) return;
-  if (S.engine === "codex" && !m.codex_installed) S.engine = "claude";
+  const on = enginesOn(m);
+  if (!on.includes(S.engine)) S.engine = on[0] || "claude";
   const ms = m[S.engine] || ["default"];
   S.model = store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
   const es = ["default", ...(m.efforts[S.engine] || [])];
@@ -29,7 +30,7 @@ function pickChanged() {
 function renderChatCard() {
   const m = S.st.models;
   const box = h("div", { class: "grid" },
-    field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex", !m.codex_installed]], S.engine, (v) => {
+    field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), S.engine, (v) => {
       S.engine = v; S.model = store.get("model." + v, "default"); S.effort = store.get("effort." + v, "default"); pickChanged(); })),
     field(t("model"), choice((m[S.engine] || ["default"]).map((x) => [x, modelLabel(x)]), S.model, (v) => { S.model = v; pickChanged(); })),
     field(t("effort"), choice(["default", ...(m.efforts[S.engine] || [])].map((x) => [x, effortLabel(x)]), S.effort, (v) => { S.effort = v; pickChanged(); })),
@@ -37,6 +38,76 @@ function renderChatCard() {
       if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
       S.mode = v; pickChanged(); }, { disabled: S.engine !== "claude" })));
   $("#card-chat").replaceChildren(foldHead(t("chat")), box, h("p", { class: "note" }, t("chatNote")));
+}
+
+/* ---- CON-74: Models: which engines and models the pickers offer; kept on the PC, so every device sees the same ---- */
+/** The engines a new chat can use: on in ⚙︎ Models, and Codex only when installed. */
+function enginesOn(m) {
+  const off = m.engines_off || [];
+  return ["claude", "codex"].filter((e) => !off.includes(e) && (e !== "codex" || m.codex_installed));
+}
+let modelFilter = "";
+async function saveModels(body, focusKey) {
+  try {
+    S.st = { ...S.st, ...await api("/api/settings", body) };
+    renderPicks(); renderModelsCard(); toast(t("saved"));
+  } catch (e) { toast(e.message, "error"); renderModelsCard(); }
+  if (focusKey) $(`#card-models [data-key="${CSS.escape(focusKey)}"]`)?.focus();
+}
+function renderModelsCard() {
+  const el = $("#card-models"); if (!el) return;
+  const m = S.st.models, all = m.all || { claude: m.claude, codex: m.codex }, custom = m.custom || { claude: [], codex: [] };
+  const off = m.off || { claude: [], codex: [] }, enginesOff = m.engines_off || [];
+  const isLocal = (x) => x.startsWith("ollama:");
+  // a part per engine: the local models run through Claude but are turned on and off as their own engine
+  const parts = [
+    { id: "claude", name: "Claude", list: all.claude.filter((x) => !isLocal(x)), custom: true },
+    { id: "ollama", name: t("localModels"), list: all.claude.filter(isLocal), custom: false, store: "claude" },
+    { id: "codex", name: "Codex", list: all.codex, custom: true },
+  ].filter((p) => p.id === "claude" || (p.id === "ollama" ? p.list.length > 0 : m.codex_installed));
+  const offOf = (p) => off[p.store || p.id] || [];
+  const setOff = (p, ids) => ({ models_off: { ...off, [p.store || p.id]: ids } });
+  const matches = (x) => !modelFilter || x.toLowerCase().includes(modelFilter.toLowerCase()) || modelLabel(x).toLowerCase().includes(modelFilter.toLowerCase());
+  const part = (p) => {
+    const engineOn = !enginesOff.includes(p.id), offs = offOf(p);
+    const choosable = p.list.filter((x) => x !== "default");
+    const onCount = p.list.filter((x) => x === "default" || !offs.includes(x)).length;
+    const engineBox = h("input", { type: "checkbox", "data-key": "engine:" + p.id, "aria-label": t("engineOn", { engine: p.name }), onchange: () =>
+      saveModels({ engines_off: engineBox.checked ? enginesOff.filter((x) => x !== p.id) : [...enginesOff, p.id] }, "engine:" + p.id) });
+    engineBox.checked = engineOn;
+    const allOff = choosable.length > 0 && choosable.every((x) => offs.includes(x));
+    const row = (x) => {
+      const key = `model:${p.id}:${x}`;
+      const box = h("input", { type: "checkbox", "data-key": key, "aria-label": modelLabel(x), disabled: x === "default" || !engineOn, onchange: () =>
+        saveModels(setOff(p, box.checked ? offs.filter((y) => y !== x) : [...offs, x]), key) });
+      box.checked = x === "default" || !offs.includes(x);
+      return h("div", { class: "model-row", "data-model": x, hidden: !matches(x) },
+        h("span", { class: "model-name" }, h("bdi", {}, modelLabel(x)), x !== modelLabel(x) && h("small", { class: "mono", dir: "ltr" }, x)),
+        p.custom && custom[p.id].includes(x) && iconButton("trash", t("removeModel"), () =>
+          saveModels({ [p.id + "_models"]: custom[p.id].filter((y) => y !== x), ...setOff(p, offs.filter((y) => y !== x)) }), "danger"),
+        h("label", { class: "check" }, box));
+    };
+    const input = h("input", { name: "model-" + p.id, dir: "ltr", required: true, maxlength: 80, placeholder: p.id === "codex" ? "gpt-6.2-sol" : "claude-opus-5-5", "aria-label": t("customModel") });
+    const form = p.custom && h("form", { class: "inline-form", onsubmit: (e) => {
+      e.preventDefault(); const id = input.value.trim(); if (!id) return;
+      saveModels({ [p.id + "_models"]: [...custom[p.id].filter((y) => y !== id), id] }, `model:${p.id}:${id}`);
+    } }, field(t("customModel"), input), button({ type: "submit", "data-icon": "plus" }, t("add")));
+    return h("section", { class: "model-part", "data-engine": p.id },
+      h("div", { class: "model-head" },
+        h("h3", { class: "model-engine" }, p.name),
+        h("small", { class: "note" }, t("modelsOn", { n: L.num(onCount), m: L.num(p.list.length) })),
+        choosable.length > 0 && button({ class: "small", disabled: !engineOn, onclick: () => saveModels(setOff(p, allOff ? [] : choosable)) },
+          t(allOff ? "allModelsOn" : "allModelsOff")),
+        h("label", { class: "check" }, engineBox, h("span", {}, t("engineSwitch")))),
+      h("div", { class: "model-list" }, ...p.list.map(row)),
+      form);
+  };
+  const filter = h("input", { type: "search", name: "model-filter", dir: "auto", value: modelFilter, placeholder: t("filterModels"), "aria-label": t("filterModels"), oninput: () => {
+    modelFilter = filter.value;
+    $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
+  } });
+  el.replaceChildren(foldHead(t("models")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part));
+  drawIcons(el);
 }
 
 /* ---- AI accounts: one list for usage, the default account of new sessions, add, edit (CON-45) and remove ---- */
@@ -518,11 +589,11 @@ function renderSettings() {
   S.memory = null;  // read again: a chat may have saved a rule
   // every card folds; open/closed is kept per browser, Projects and the log start closed
   const closed = ["folders", "log"];
-  $("#settings").replaceChildren(...["general", "chat", "accounts", "codex", "tokens", "memory", "folders", "console", "log"].map((k) => {
+  $("#settings").replaceChildren(...["general", "chat", "models", "accounts", "codex", "tokens", "memory", "folders", "console", "log"].map((k) => {
     const d = h("details", { class: "card fold", id: "card-" + k });
     d.open = store.get("fold." + k, !closed.includes(k));
     d.addEventListener("toggle", () => store.set("fold." + k, d.open));
     return d;
   }));
-  renderGeneralCard(); renderChatCard(); renderAccounts(); renderCodex(); renderTokensCard(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
+  renderGeneralCard(); renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderTokensCard(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
 }

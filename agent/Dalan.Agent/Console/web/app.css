@@ -407,6 +407,17 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .mem-list { display: flex; flex-direction: column; gap: var(--space-s); }
 .mem-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); padding: var(--space-s) var(--console-space-sm); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); }
 .mem-text { flex: 1 1 var(--console-size-220); min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--console-text-14); }
+/* CON-74: ⚙︎ Models: a part per engine, a row per model with its switch at the end */
+.model-part { display: flex; flex-direction: column; gap: var(--space-s); padding-block-start: var(--console-space-sm); border-top: var(--console-border) solid var(--line); }
+.model-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.model-engine { flex: 1 1 auto; font-size: var(--console-text-14); }
+.model-list { display: flex; flex-direction: column; border: var(--console-border) solid var(--line); border-radius: var(--radius-m); }
+.model-row { display: flex; align-items: center; gap: var(--space-s); min-height: var(--control-s); padding: var(--console-space-xs) var(--console-space-sm); }
+.model-row + .model-row { border-top: var(--console-border) solid var(--line); }
+.model-row[hidden] { display: none; }
+.model-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--console-space-xs); overflow-wrap: anywhere; font-size: var(--console-text-14); }
+.model-name small { color: var(--muted); font-size: var(--console-text-12); }
+#card-models input[type="search"] { inline-size: 100%; }
 .chip.small { min-height: var(--console-size-24); height: var(--console-size-24); padding: 0 var(--console-size-10); font-size: var(--console-text-12); cursor: default; white-space: nowrap; }
 .perm.remember blockquote { margin: 0; padding: var(--space-s) var(--console-space-sm); border-inline-start: var(--console-size-3) solid var(--brand); white-space: pre-wrap; overflow-wrap: anywhere; }
 .perm.remember .actions { flex-wrap: wrap; }

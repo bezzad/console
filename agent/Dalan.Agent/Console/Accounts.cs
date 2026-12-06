@@ -156,14 +156,27 @@ static partial class Accounts
 
     static readonly string[] DefaultCodex = ["default"];
 
-    /// <summary>What the page's pickers offer: each engine's models (Claude's with the local ones) and efforts.</summary>
+    public static readonly string[] Engines = ["claude", "codex", "ollama"];
+
+    /// <summary>What the page's pickers offer: each engine's models that are on (Claude's with the local ones) and efforts;
+    /// for ⚙︎ Models (CON-74) also the full lists, the custom ones and what is off.</summary>
     public static JsonObject Models(Cfg cfg)
     {
-        var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(LocalModels(cfg));
-        var codex = DefaultCodex.Concat(cfg.Raw.Strings("codex_models")).Distinct();
+        var local = LocalModels(cfg);
+        var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(local).ToList();
+        var codex = DefaultCodex.Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();
+        var enginesOff = cfg.Raw.Strings("engines_off").Where(Engines.Contains).ToList();
+        var off = cfg.Raw.O("models_off");
+        List<string> Off(string engine) => off.Strings(engine).Where(m => m != "default").Distinct().ToList();
+        List<string> On(List<string> all, string engine) => all.Where(m => !Off(engine).Contains(m)
+            && !(enginesOff.Contains("ollama") && m.StartsWith(Local, StringComparison.Ordinal))).ToList();
         return new JsonObject
         {
-            ["claude"] = J.Arr(claude), ["codex"] = J.Arr(codex),
+            ["claude"] = J.Arr(On(claude, "claude")), ["codex"] = J.Arr(On(codex, "codex")),
+            ["all"] = new JsonObject { ["claude"] = J.Arr(claude), ["codex"] = J.Arr(codex) },
+            ["custom"] = new JsonObject { ["claude"] = J.Arr(cfg.Raw.Strings("claude_models")), ["codex"] = J.Arr(cfg.Raw.Strings("codex_models")) },
+            ["off"] = new JsonObject { ["claude"] = J.Arr(Off("claude")), ["codex"] = J.Arr(Off("codex")) },
+            ["engines_off"] = J.Arr(enginesOff),
             ["efforts"] = new JsonObject { ["claude"] = J.Arr(ClaudeEfforts), ["codex"] = J.Arr(CodexEfforts) },
             ["codex_installed"] = Proc.Which(cfg.Codex) != null,
         };

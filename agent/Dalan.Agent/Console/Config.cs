@@ -44,6 +44,8 @@ sealed class Cfg(JsonObject raw)
                                 "Read(~/.claude/.credentials.json)", "Edit(~/.claude/settings.json)"]),  // + the console folder (DenyRules)
         ["claude_models"] = new JsonArray(),
         ["codex_models"] = J.Arr(["gpt-5.6-sol", "gpt-5.6-astra", "gpt-5.6-luna"]),
+        ["models_off"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-74: hidden from the pickers
+        ["engines_off"] = new JsonArray(), // CON-74: claude, codex, ollama
         ["codex_sandbox"] = "workspace-write",
         ["ollama"] = "",
         ["memory_chars"] = 8000,           // CON-33: the most characters the memory holds, all rules together

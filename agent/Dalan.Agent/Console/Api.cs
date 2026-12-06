@@ -359,6 +359,49 @@ static partial class Api
         else r.Reply(200, new JsonObject { ["ok"] = true });
     }
 
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}\z")]
+    private static partial Regex ModelId();
+
+    /// <summary>CON-74: the custom models, the models that are off and the engines that are off; false after an error reply.</summary>
+    static bool ModelSettings(Request r, JsonObject data, JsonObject changed)
+    {
+        List<string>? Ids(JsonNode? n)
+        {
+            if (n is not JsonArray a || a.Count > 100) return null;
+            var ids = a.Select(x => x is JsonValue v && v.TryGetValue(out string? s) ? s : "").ToList();
+            return ids.All(ModelId().IsMatch) ? ids.Distinct().ToList() : null;
+        }
+        foreach (var key in new[] { "claude_models", "codex_models" })
+        {
+            if (!data.ContainsKey(key)) continue;
+            if (Ids(data[key]) is not { } ids || (key == "claude_models" && ids.Any(m => m.StartsWith(Accounts.Local, StringComparison.Ordinal))))
+            { r.Error(400, $"{key}: model names are letters, digits and . _ - : / [ ], up to 80"); return false; }
+            changed[key] = J.Arr(ids);
+        }
+        if (data.ContainsKey("models_off"))
+        {
+            var o = new JsonObject();
+            foreach (var e in new[] { "claude", "codex" })
+            {
+                var n = (data["models_off"] as JsonObject)?[e];
+                if (n == null) { o[e] = new JsonArray(); continue; }
+                if (Ids(n) is not { } ids) { r.Error(400, "models_off: wrong model names"); return false; }
+                o[e] = J.Arr(ids.Where(m => m != "default"));
+            }
+            changed["models_off"] = o;
+        }
+        if (data.ContainsKey("engines_off"))
+        {
+            if (data["engines_off"] is not JsonArray a || a.Any(x => !Accounts.Engines.Contains(x?.ToString() ?? "")))
+            { r.Error(400, "engines_off: claude, codex or ollama"); return false; }
+            var off = a.Select(x => x!.ToString()).Distinct().ToList();
+            var codexOn = !off.Contains("codex") && Proc.Which(r.Cfg.Codex) != null;
+            if (off.Contains("claude") && !codexOn) { r.Error(400, "one of Claude and Codex must stay on"); return false; }
+            changed["engines_off"] = J.Arr(off);
+        }
+        return true;
+    }
+
     static void Settings(Request r, JsonObject data)
     {
         if (data.ContainsKey("public_url"))  // only the CLI sets it, never the page
@@ -385,6 +428,7 @@ static partial class Api
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
             changed["default_codex_account"] = name;  // CON-64: new Codex chats and every open one
         }
+        if (!ModelSettings(r, data, changed)) return;  // CON-74
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
