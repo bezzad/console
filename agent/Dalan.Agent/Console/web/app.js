@@ -20,7 +20,6 @@ async function loadState() {
 function show(view) {
   closeSessionPanels();
   S.view = view;
-  updateSessionHeader();
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   $("#btn-settings").classList.toggle("on", view === "settings");
@@ -68,7 +67,6 @@ vv?.addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("scrol
 codeCopy($("#messages"));
 (async function start() {
   tabLabels(); L.paint(); drawIcons();
-  $("#session-build").textContent = $(".build").textContent;
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });

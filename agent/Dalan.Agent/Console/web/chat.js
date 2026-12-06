@@ -27,43 +27,23 @@ function codexLabel(name) {
 }
 const chipLabel = (name) => onCodex() ? codexLabel(name) : acctLabel(name);
 
-/* ---- CON-68: session details beside the title ---- */
-function updateSessionHeader() {
-  const active = S.view === "chat" && !!S.cwd;
-  $("#btn-session-details").hidden = !active;
-  if (!active) popSessionDetails(false);
-}
-function popSessionDetails(open) {
-  setPopover($("#btn-session-details"), $("#session-details"), open);
-}
-function closeSessionPanels() {
-  popAcct(false);
-  popSessionDetails(false);
-}
-$("#btn-session-details").onclick = (e) => {
-  e.stopPropagation();
-  popAcct(false);
-  const open = $("#session-details").hidden;
-  popSessionDetails(open);
-  if (open) $("#session-details-title").focus({ preventScroll: true });
-};
-$("#session-details").onclick = (e) => e.stopPropagation();
-
+function closeSessionPanels() { popAcct(false); }
 /* ---- the bar on top of the Claude tab ---- */
+/* CON-68: one row: a state dot, the account with its usage ring, the title, then End, Archive and New session as icons */
 function chatBar() {
   const home = !S.cwd;
-  updateSessionHeader();
-  $(".chat-what").hidden = home;
+  $("#chat-title").hidden = home;
   $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""), S.project ? h("span", { class: "badge", dir: "auto" }, S.project) : ""]));  // the project is a badge (CON-33)
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
-  ctxPill();
   $("#btn-home").hidden = home;
   $("#btn-end").hidden = home;
   $("#btn-archive").hidden = home || !S.sid;
   const st = $("#chat-state");
   st.hidden = home;
-  st.textContent = S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
+  const state = S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
   st.className = "chat-state " + (S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
+  $("#chat-state-text").textContent = state;
+  st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
   acctChip();
   $(".chat-bar").hidden = home && $("#acct-anchor").hidden;
@@ -71,12 +51,20 @@ function chatBar() {
 /* ---- CON-32: the session's own account, beside its state; a pick switches only this session ---- */
 function acctChip() {
   const b = $("#chat-acct");
-  $("#acct-anchor").hidden = !(usesAccount() || onCodex()) || !(chipAccounts().length > 1);
+  $("#acct-anchor").hidden = !(usesAccount() || onCodex()) || !chipAccounts().length;
   if ($("#acct-anchor").hidden) popAcct(false);
-  const cur = chipAccount();
-  b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, chipLabel(cur)), icon("down", 14));
-  b.title = `${t(onCodex() ? "codexAccount" : "sessionAccount")}: ${chipLabel(cur)}`;
-  b.setAttribute("aria-label", b.title);
+  const cur = chipAccount(), name = chipLabel(cur);
+  if (onCodex()) {
+    b.className = "button acct-chip";
+    b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, name));
+    b.title = `${t("codexAccount")}: ${name}`;
+  } else {  // the same ring and numbers as the app header's usage button, for this session's account (CON-69)
+    const h5 = usedOf(cur, "five_hour"), wk = usedOf(cur, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
+    b.className = "button acct-chip " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
+    b.replaceChildren(ring([h5, wk]), h("span", { class: "acct-label", dir: "auto" }, name), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));
+    b.title = `${t("sessionAccount")}: ${name}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
+  }
+  b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
 function popAcct(open) {
   const pop = $("#acct-pop"), b = $("#chat-acct");
@@ -122,28 +110,21 @@ function pickCodexAccount(name) {
 }
 $("#chat-acct").onclick = (e) => {
   e.stopPropagation();
-  popSessionDetails(false);
   popAcct($("#acct-pop").hidden);
 };
 $("#acct-pop").onclick = (e) => e.stopPropagation();
 document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const trigger = !$("#acct-pop").hidden ? "#chat-acct" : !$("#session-details").hidden ? "#btn-session-details" : null;
-  if (trigger) {
-    closeSessionPanels();
-    $(trigger).focus({ preventScroll: true });
-  }
+  if ($("#acct-pop").hidden) return;
+  closeSessionPanels();
+  $("#chat-acct").focus({ preventScroll: true });
 });
-/** Claude's health as a small status pill: its version, green; orange or red with the reason when not ok. */
-function healthPill() {
-  const v = S.st?.version, b = $("#health");
-  b.hidden = !v || S.engine !== "claude";
-  if (!v) return;
-  b.className = "button status-pill " + (v.status === "ok" ? "ok" : v.status === "warn" ? "warn" : "bad");
-  b.replaceChildren(h("i", { class: "dot", "aria-hidden": "true" }), v.installed ? h("bdi", {}, `Claude ${v.installed}`) : t("claudeMissing"));
-  b.title = v.status === "ok" ? t("healthOk") : v.message;
-  b.onclick = () => toast(v.status === "ok" ? `${t("healthOk")} (Claude ${v.installed})` : v.message, v.status === "ok" ? "info" : "error");
+/** Claude's health for the state dot's tooltip: its version, or the reason when not ok. */
+function healthNote() {
+  const v = S.st?.version;
+  if (!v || S.engine !== "claude") return "";
+  return v.status === "ok" ? `Claude ${v.installed}` : v.installed ? `Claude ${v.installed}: ${v.message}` : t("claudeMissing");
 }
 /** An account's usage: its two limit meters, or one line saying why there are none (the reason in the tooltip). */
 function usageParts(name) {
@@ -163,27 +144,14 @@ function ctxOf() {
   const c = S.ctx;
   return c?.used ? { used: Math.round(c.used * 100 / c.max), note: t("ctxTokens", { n: tokens(c.used), m: tokens(c.max) }) } : null;
 }
-/** Session details include a small context ring when token counts are available. */
-function ctxPill() {
-  const el = $("#ctx"), c = ctxOf();
-  el.hidden = !S.cwd || !usesAccount() || !c;
-  if (el.hidden) return;
-  el.className = "ctx " + level(c.used);
-  el.replaceChildren(ring([c.used]), h("span", { dir: "ltr" }, `${tokens(S.ctx.used)} / ${tokens(S.ctx.max)}`));
-  el.title = `${t("context")}: ${c.note} (${L.num(c.used)}%)`;
-  el.setAttribute("aria-label", el.title);
-}
 /** Show both account limit windows wherever the console presents usage. */
 function usageRing() {
-  ctxPill();
+  acctChip();
   const b = $("#btn-usage"), h5 = usedOf(S.account, "five_hour"), wk = usedOf(S.account, "seven_day");
   const pct = (v) => v == null ? "–" : L.num(v) + "%";
   b.className = "button usage-btn " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
   b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));  // CON-69: 5-hour · weekly
   b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
-  const sessionUsage = $("#session-usage");
-  sessionUsage.hidden = !usesAccount();
-  sessionUsage.replaceChildren(h("h3", { class: "field-label" }, t("usage")), ...usageParts(S.account));
   for (const windows of $$("#acct-pop .account-windows")) {
     windows.replaceChildren(...usageParts(windows.dataset.account));
   }
@@ -306,7 +274,7 @@ function onEvent(ev) {
       goHome("sessions"); break;
     case "tool": S.thinking = false; if (S.stream) { S.stream.innerHTML = md(unmark(S.stream.dataset.raw || "")); S.stream = null; } addTool(ev); break;
     case "result": addResult(ev); break;
-    case "ctx": S.ctx = { used: ev.used, max: ev.max }; ctxPill(); break;
+    case "ctx": S.ctx = { used: ev.used, max: ev.max }; chatBar(); break;
     case "permission": addPerm(ev); break;
     case "permission_done": permDone(ev); break;
     case "remember": addRemember(ev); break;

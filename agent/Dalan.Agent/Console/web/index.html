@@ -34,33 +34,16 @@
   <main>
     <section id="view-chat" class="view">
       <div class="chat-bar">
-        <div class="session-controls">
-          <span id="chat-state" class="chat-state" role="status"></span>
-          <div class="anchor" id="acct-anchor">
-            <button id="chat-acct" class="button acct-chip" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
-          </div>
+        <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
+        <div class="anchor" id="acct-anchor">
+          <button id="chat-acct" class="button acct-chip" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
         </div>
-        <div class="chat-what">
-          <h1 id="chat-title" class="chat-title"></h1>
-          <button id="btn-session-details" class="button icon-btn" type="button" data-icon="more" data-t-title="sessionDetails" aria-controls="session-details" aria-expanded="false" hidden></button>
-          <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
-        </div>
+        <h1 id="chat-title" class="chat-title"></h1>
+        <button id="btn-end" class="button icon-btn" type="button" data-icon="exit" data-t-title="endSession" hidden></button>
+        <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
+        <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
       </div>
       <section id="acct-pop" class="popover session-panel" aria-labelledby="session-account-title" hidden></section>
-      <section id="session-details" class="popover session-panel" aria-labelledby="session-details-title" hidden>
-        <h2 id="session-details-title" class="card-title" tabindex="-1" data-t="sessionDetails"></h2>
-        <div class="session-details-meta">
-          <span class="note"><span data-t="version"></span> <bdi id="session-build"></bdi></span>
-          <span id="session-setup" class="note" dir="ltr"></span>
-          <button id="health" class="button status-pill" type="button" hidden></button>
-          <span id="ctx" class="ctx" role="img" hidden></span>
-        </div>
-        <div id="session-usage" class="session-details-usage" hidden></div>
-        <div class="actions start">
-          <button id="btn-end" class="button small" type="button" data-icon="power" hidden><span data-t="endSession"></span></button>
-          <button id="btn-archive" class="button small" type="button" data-icon="archive" hidden><span data-t="archiveSession"></span></button>
-        </div>
-      </section>
       <div id="home" class="home scroll">
         <div>
           <h1 data-t="newSession"></h1>

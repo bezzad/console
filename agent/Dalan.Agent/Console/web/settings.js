@@ -16,9 +16,8 @@ function renderPicks() {
   const setup = [`${MODE_ICON[S.mode] || ""} ${ENGINE_NAME[S.engine]}`,
     S.model !== "default" && modelLabel(S.model), S.effort !== "default" && S.effort].filter(Boolean).join(" · ");
   $("#top-setup").textContent = setup;
-  $("#session-setup").textContent = setup;
   $("#input").placeholder = S.cwd ? t("messageTo", { engine: ENGINE_NAME[S.engine] }) : t("firstMessage", { engine: ENGINE_NAME[S.engine] });
-  chatBar(); healthPill(); usageRing();
+  chatBar(); usageRing();
   if (S.view === "settings") renderChatCard();
 }
 function pickChanged() {

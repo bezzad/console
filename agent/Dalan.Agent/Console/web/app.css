@@ -101,9 +101,6 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .usage-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-btn.warn .usage-num { color: var(--warn); } .usage-btn.bad .usage-num { color: var(--bad); font-weight: 600; }
 @media (max-width: 40em) { .usage-btn { padding-inline: var(--console-space-xs); } }
-.ctx { display: inline-flex; align-items: center; gap: var(--field-gap); flex: none; font-size: var(--console-text-12); color: var(--muted); white-space: nowrap; }
-.ctx .ring { width: var(--console-size-22); height: var(--console-size-22); }
-.ctx .ring circle { stroke-width: 5; }
 
 /* ---- dialog: the page's own question box ---- */
 dialog.modal { width: min(var(--console-size-400), calc(100vw - var(--console-size-32))); padding: var(--console-size-24); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
@@ -137,27 +134,36 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .cols { display: flex; flex-direction: column; gap: var(--space-m); }
 
 /* ---- Claude tab ---- */
+/* CON-68: one row: state dot, account with its usage ring, title, then End, Archive and New session as icons */
 .chat-bar {
-  display: grid; gap: var(--space-s); padding: var(--space-s) var(--space-m);
+  display: flex; align-items: center; gap: var(--space-s); padding: var(--space-s) var(--space-m);
   border-block-end: var(--console-border) solid var(--line); background: var(--surface);
 }
-.session-controls, .chat-what { display: flex; align-items: center; gap: var(--space-s); min-inline-size: 0; }
-.chat-title { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: var(--space-s); white-space: nowrap; font-weight: 600; font-size: var(--console-text-14); }
+.chat-bar[hidden] { display: none; }
+.chat-title { flex: 1; min-inline-size: var(--console-size-40); display: flex; align-items: center; gap: var(--space-s); margin: 0; white-space: nowrap; font-weight: 600; font-size: var(--console-text-14); }
+.chat-title[hidden] { display: none; }
 .chat-title .badge { margin-inline-start: 0; }
-.chat-state { flex: none; white-space: nowrap; font-size: var(--text-small); color: var(--muted); }
-.chat-state::before { content: "● "; }
-.chat-state.ok, .chat-state.busy { color: var(--brand); }
-.chat-state.think { color: var(--think); }
-#acct-anchor { min-inline-size: 0; flex: 0 1 auto; }
-.acct-chip { min-inline-size: 0; min-block-size: var(--header-btn); padding-inline: var(--space-s); font-size: var(--text-small); }
-.acct-chip[aria-expanded="true"], #btn-session-details[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
+.chat-state { position: relative; flex: none; inline-size: var(--space-s); block-size: var(--space-s); border-radius: 50%; background: var(--muted); }
+.chat-state.ok, .chat-state.busy { background: var(--brand); }
+.chat-state.think { background: var(--think); }
+.chat-state.busy, .chat-state.think { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .chat-state.busy, .chat-state.think { animation: none; } }
+.sr-only { position: absolute; inline-size: var(--console-border); block-size: var(--console-border); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#acct-anchor { min-inline-size: 0; max-inline-size: 45%; flex: 0 1 auto; }
+.acct-chip { min-inline-size: 0; max-inline-size: 100%; gap: var(--field-gap); min-block-size: var(--control-s); block-size: var(--control-s); padding-inline: var(--console-space-xs) var(--space-s); border-radius: var(--console-radius-full); font-size: var(--text-small); }
+.acct-chip .ring { flex: none; width: var(--console-size-22); height: var(--console-size-22); }
+.acct-chip .ring circle { stroke-width: 5; }
+.acct-chip .icon { flex: none; }
+.acct-chip .usage-num { color: var(--muted); font-size: var(--console-text-12); }
+.acct-chip.warn .usage-num { color: var(--warn); } .acct-chip.bad .usage-num { color: var(--bad); font-weight: 600; }
+@media (max-width: 30em) { .acct-chip .usage-num { display: none; } }
+.acct-chip[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
 .session-panel {
   position: static; flex: 0 1 auto; min-block-size: 0; align-self: flex-start; margin: var(--space-s) var(--space-m);
   inline-size: min(calc(100% - 2 * var(--space-m)), var(--console-size-640));
   max-block-size: 45dvh; overflow: auto; overscroll-behavior: contain;
 }
-.session-details-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
-.session-details-usage { display: grid; gap: var(--space-s); }
 .acct-chip .acct-label, .acct-menu .acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-menu { display: grid; gap: var(--space-s); }
 .account-option {
@@ -175,7 +181,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .account-windows .meter-bar i { background: var(--brand); }
 .account-windows .meter.warn .meter-bar i { background: var(--amber); }
 .account-windows .meter.bad .meter-bar i { background: var(--danger); }
-.chat-bar .icon-btn { width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
+.chat-bar .icon-btn { flex: none; width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
 .home { flex: 1; padding: var(--console-size-24) var(--space-m); }
 .home > div { display: flex; flex-direction: column; gap: var(--space-m); max-width: var(--console-size-640); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-s); }
