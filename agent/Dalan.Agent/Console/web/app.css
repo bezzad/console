@@ -427,3 +427,45 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .update-btn .update-text { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) { .update-btn.busy:not(.done) svg { animation: upd-bob 1s ease-in-out infinite; } }
 @keyframes upd-bob { 50% { transform: translateY(var(--console-focus)); } }
+
+/* ---- CON-73: Token history: pickers, the total and each engine beside the chart, totals, the type bar, the table ---- */
+.hist-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.hist-tools .icon-btn { margin-inline-start: auto; }
+.hist-seg .chip { min-width: var(--console-size-56); }
+.hist-hero { display: grid; grid-template-columns: minmax(var(--console-size-220), 1fr) 2fr; gap: var(--space-l); }
+@media (max-width: 44em) { .hist-hero { grid-template-columns: 1fr; } }
+.hist-sum { display: flex; flex-direction: column; gap: var(--console-space-xs); min-width: 0; }
+.hist-big { font-size: var(--console-size-40); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.hist-sum .list { margin-top: var(--space-s); }
+.hist-engine { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: var(--space-s); }
+.hist-engine .dot { width: var(--console-size-10); height: var(--console-size-10); border-radius: var(--console-radius-full); }
+.hist-engine.claude .dot { background: var(--engine-claude); } .hist-engine.codex .dot { background: var(--engine-codex); }
+.hist-share { grid-column: 2 / 4; font-size: var(--console-text-12); }
+.hist-chart-box { display: flex; flex-direction: column; gap: var(--space-s); min-width: 0; }
+.hist-chart-wrap { position: relative; display: flex; flex-direction: column; gap: var(--console-space-xs); }
+.hist-chart { width: 100%; height: var(--console-size-180); overflow: visible; }
+.hist-chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.hist-chart .line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.hist-chart .area { stroke: none; opacity: .15; }
+.hist-chart .claude.line { stroke: var(--engine-claude); } .hist-chart .claude.area { fill: var(--engine-claude); }
+.hist-chart .codex.line { stroke: var(--engine-codex); } .hist-chart .codex.area { fill: var(--engine-codex); }
+.hist-max { font-size: var(--console-text-11); }
+.hist-axis { display: flex; justify-content: space-between; font-size: var(--console-text-11); }
+.hist-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--console-size-140), 1fr)); gap: var(--space-m); }
+.hist-totals > div { display: flex; flex-direction: column; }
+.hist-totals b { font-size: var(--console-text-20); font-variant-numeric: tabular-nums; }
+.hist-bar { display: flex; gap: var(--console-size-2-5); height: var(--console-size-10); }
+.hist-bar i { min-width: var(--console-size-3); border-radius: var(--console-radius-full); }
+.k-input { background: var(--muted); } .k-cache_read { background: var(--line); } .k-cache_write { background: var(--violet); } .k-output { background: var(--brand); }
+.hist-legend { display: flex; flex-wrap: wrap; gap: var(--console-space-sm); font-size: var(--console-text-12); color: var(--muted); }
+.hist-legend span { display: inline-flex; align-items: center; gap: var(--console-size-5); }
+.hist-legend i { width: var(--console-size-10); height: var(--console-size-10); border-radius: var(--console-size-3); }
+.hist-legend b { color: var(--text); }
+.hist-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.hist-table th { text-align: start; font-size: var(--console-text-12); font-weight: 500; color: var(--muted); padding: var(--console-space-xs) var(--space-s); border-bottom: var(--console-border) solid var(--line); }
+.hist-table td { padding: var(--space-s); border-bottom: var(--console-border) solid var(--line); vertical-align: top; }
+.hist-table tr:last-child td { border-bottom: 0; }
+.hist-table th:nth-child(n+3), .hist-table td:nth-child(n+3) { text-align: end; white-space: nowrap; }
+.hist-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-s); overflow-wrap: anywhere; }
+.hist-line { display: block; height: var(--console-size-3); margin-top: var(--console-space-xs); border-radius: var(--console-radius-full); }
+.hist-line.claude { background: var(--engine-claude); } .hist-line.codex { background: var(--engine-codex); }

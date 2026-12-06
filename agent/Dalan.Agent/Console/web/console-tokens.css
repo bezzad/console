@@ -80,3 +80,6 @@
   --console-size-640: 640px;
   --console-size-960: 960px;
 }
+
+/* CON-73: one colour per AI engine in Token history */
+:root { --engine-claude: var(--amber); --engine-codex: var(--blue); }

@@ -507,16 +507,22 @@ function foldHead(title, id, ...extra) {
   return h("summary", {}, h("h2", { class: "card-title", id }, title), h("span", { class: "fold-end" }, ...extra, icon("down", 18)));
 }
 
+/* CON-73: the way to Token history */
+function renderTokensCard() {
+  $("#card-tokens").replaceChildren(foldHead(t("tokenHistory")), h("p", { class: "note" }, t("tokenHistoryNote")),
+    h("div", { class: "actions start" }, button({ id: "btn-token-history", class: "primary", onclick: () => openHistory() }, t("openTokenHistory"))));
+}
+
 function renderSettings() {
   if (!S.st) return;
   S.memory = null;  // read again: a chat may have saved a rule
   // every card folds; open/closed is kept per browser, Projects and the log start closed
   const closed = ["folders", "log"];
-  $("#settings").replaceChildren(...["general", "chat", "accounts", "codex", "memory", "folders", "console", "log"].map((k) => {
+  $("#settings").replaceChildren(...["general", "chat", "accounts", "codex", "tokens", "memory", "folders", "console", "log"].map((k) => {
     const d = h("details", { class: "card fold", id: "card-" + k });
     d.open = store.get("fold." + k, !closed.includes(k));
     d.addEventListener("toggle", () => store.set("fold." + k, d.open));
     return d;
   }));
-  renderGeneralCard(); renderChatCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
+  renderGeneralCard(); renderChatCard(); renderAccounts(); renderCodex(); renderTokensCard(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
 }

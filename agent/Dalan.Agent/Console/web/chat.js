@@ -158,7 +158,8 @@ function usageRing() {
   $("#usage-pop").replaceChildren(
     h("div", { class: "pop-head" }, h("b", { dir: "auto" }, acctLabel(S.account)), h("span", { class: "note" }, t("activeAccount"))),
     ...usageParts(S.account),
-    h("small", { class: "note" }, t("usageClick")));
+    h("small", { class: "note" }, t("usageClick")),
+    button({ class: "small", onclick: () => openHistory() }, t("tokenHistory")));
 }
 function popUsage(open) {
   const pop = $("#usage-pop"), b = $("#btn-usage");

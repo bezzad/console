@@ -1,7 +1,7 @@
 /* Console: chat + terminal for AI chat and a terminal on this PC. No framework, nothing from another host.
    i18n.js has the words (Persian and English), ui.js the components; this file the header, the views and the start. */
 "use strict";
-const VIEWS = ["chat", "term", "sessions", "settings", "gallery"];
+const VIEWS = ["chat", "term", "sessions", "settings", "gallery", "tokens"];
 
 function banner(text, kind, reload) {
   const b = $("#banner"); b.hidden = !text; b.className = "banner " + (kind || ""); b.textContent = text || "";
@@ -27,6 +27,7 @@ function show(view) {
   if (view === "sessions") loadSessions();
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
+  if (view === "tokens") loadHistory();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
   location.hash = view;
@@ -42,6 +43,7 @@ function setLanguage(lang) {
   if (S.view === "sessions") renderSessions();
   if (S.view === "chat") renderHome();
   if (S.view === "gallery") renderGallery();
+  if (S.view === "tokens") renderHistory();
   if (S.tabs) drawTabs();
 }
 
