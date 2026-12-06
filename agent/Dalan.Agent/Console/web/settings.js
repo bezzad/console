@@ -10,7 +10,8 @@ function renderPicks() {
   const on = enginesOn(m);
   if (!on.includes(S.engine)) S.engine = on[0] || "claude";
   const ms = m[S.engine] || ["default"];
-  S.model = store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
+  // an open chat keeps the model it runs on; a new one takes the app's default (CON-75)
+  S.model = S.cwd && S.liveModel ? S.liveModel : store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
   const es = ["default", ...(m.efforts[S.engine] || [])];
   S.effort = store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
   // what the chat runs on, in short: the defaults are left out ("🤖 Claude · opus · high")
@@ -22,6 +23,7 @@ function renderPicks() {
   if (S.view === "settings") renderChatCard();
 }
 function pickChanged() {
+  if (S.cwd) S.liveModel = S.model;
   store.set("engine", S.engine); store.set("model." + S.engine, S.model); store.set("effort." + S.engine, S.effort); store.set("mode", S.mode);
   renderPicks();
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });

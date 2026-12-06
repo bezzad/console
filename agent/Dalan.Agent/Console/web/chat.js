@@ -19,15 +19,12 @@ const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\
 const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
 /* CON-64: on Codex the chip is the chat's Codex account */
 const onCodex = () => S.engine === "codex";
-const chipAccounts = () => onCodex() ? (S.st?.codex_accounts || []) : (S.st?.accounts || []);
-const chipAccount = () => onCodex() ? S.codexAccount : S.account;
 function codexLabel(name) {
   if (name === "pc") return t("thisPc");
   return (S.st?.codex_accounts || []).find((x) => x.name === name)?.label || name;
 }
-const chipLabel = (name) => onCodex() ? codexLabel(name) : acctLabel(name);
 
-function closeSessionPanels() { popAcct(false); }
+function closeSessionPanels() { popAcct(false); popUsage(false); }
 /* ---- the bar on top of the Claude tab ---- */
 /* CON-68: two rows: the state dot and the title; then the account and project on the left, End, Archive and New on the right */
 /** "rtl" when a text's first strong letter is Persian or Arabic, "ltr" when Latin, else "" (the page's own). */
@@ -55,48 +52,120 @@ function chatBar() {
   acctChip();
   $(".chat-bar").hidden = home && $("#acct-anchor").hidden;
 }
-/* ---- CON-32: the session's own account, beside its state; a pick switches only this session ---- */
-function acctChip() {
-  const b = $("#chat-acct");
-  $("#acct-anchor").hidden = !(usesAccount() || onCodex()) || !chipAccounts().length;
-  if ($("#acct-anchor").hidden) popAcct(false);
-  const cur = chipAccount(), name = chipLabel(cur);
-  if (onCodex()) {
-    b.className = "button acct-chip";
-    b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, name));
-    b.title = `${t("codexAccount")}: ${name}`;
-  } else {  // the same ring and numbers as the app header's usage button, for this session's account (CON-69)
-    const h5 = usedOf(cur, "five_hour"), wk = usedOf(cur, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
-    b.className = "button acct-chip " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
-    b.replaceChildren(ring([h5, wk]), h("span", { class: "acct-label", dir: "auto" }, name), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));
-    b.title = `${t("sessionAccount")}: ${name}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
+/* ---- CON-75: one account menu, two places. In the app header it sets the app's default (new sessions); beside the
+   session's state only this chat (CON-32). The same rows: the Claude accounts with their usage, then the local models. ---- */
+const isLocal = (m) => String(m || "").startsWith("ollama:");
+const localName = (m) => m.slice(7);
+/** The local models a chat can use: on in ⚙︎ Models (CON-74), with Claude on. */
+function localModels() {
+  const m = S.st?.models;
+  return m && enginesOn(m).includes("claude") ? (m.claude || []).filter(isLocal) : [];
+}
+/** The app's default: a local model, or else the default Claude account. */
+function appChoice() {
+  const m = store.get("model.claude", "default");
+  return isLocal(m) && localModels().includes(m) ? m : S.st?.default_account || "pc";
+}
+/** What this chat runs on: its Codex account, its local model or its Claude account. */
+const chatChoice = () => onCodex() ? S.codexAccount : isLocal(S.model) ? S.model : S.account;
+/** The rows of a menu: the accounts (This PC only while it is the one in use), then the local models. */
+function menuItems(scope, cur) {
+  const codex = scope === "chat" && onCodex();
+  const accounts = ((codex ? S.st?.codex_accounts : S.st?.accounts) || []).map((a) => a.name).filter((n) => n !== "pc" || n === cur);
+  return [...accounts, ...(codex ? [] : localModels())];
+}
+const choiceLabel = (scope, name) => isLocal(name) ? localName(name) : scope === "chat" && onCodex() ? codexLabel(name) : acctLabel(name);
+/** The menu itself: a title with Manage accounts, one small row per choice (CON-69), then (in the header) Token history. */
+function accountMenu(scope) {
+  const codex = scope === "chat" && onCodex(), cur = scope === "app" ? appChoice() : chatChoice();
+  const row = (name) => {
+    const selected = name === cur, local = isLocal(name);
+    const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: (e) => { e.stopPropagation(); pickChoice(scope, name); } },
+      h("span", { class: "radio", "aria-hidden": "true" }), local ? icon("monitor", 16) : null,
+      h("span", { class: "acct-label", dir: "auto" }, choiceLabel(scope, name)), selected ? h("span", { class: "acct-active" }, t("active")) : null);
+    const below = local ? h("small", { class: "note" }, t("localNote"))
+      : codex ? null : h("div", { class: "account-windows", "data-account": name }, ...usageParts(name, true));
+    return h("div", { class: "account-option" + (local ? " local" : ""), "data-choice": name, onclick: () => pickChoice(scope, name) }, choose, below);
+  };
+  const items = menuItems(scope, cur), locals = items.filter(isLocal);
+  const title = codex ? "codexAccount" : scope === "app" ? "defaultAccount" : "sessionAccount";
+  const note = codex ? t("codexPopNote") : scope === "app" ? t("defaultPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew");
+  return [
+    h("div", { class: "pop-head" },
+      h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
+      button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
+    h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x)).map(row),
+      locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)),
+    scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
+  ];
+}
+/** A chip or header button: the account's usage ring and both numbers, or the local model's name. */
+function choiceButton(b, cls, name, label, prefix) {
+  if (isLocal(name)) {
+    b.className = "button " + cls;
+    b.replaceChildren(icon("monitor", 16), h("span", { class: "acct-label", dir: "auto" }, localName(name)));
+    b.title = `${prefix}: ${localName(name)} (${t("localModel")})`;
+  } else {
+    const h5 = usedOf(name, "five_hour"), wk = usedOf(name, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
+    b.className = "button " + cls + " " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
+    b.replaceChildren(ring([h5, wk]), label ? h("span", { class: "acct-label", dir: "auto" }, label) : null, h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));  // CON-69: 5-hour · weekly
+    b.title = `${prefix}: ${acctLabel(name)}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
+/* ---- CON-32: the session's own account, beside its state; a pick switches only this session ---- */
+function acctChip() {
+  const b = $("#chat-acct"), cur = chatChoice();
+  $("#acct-anchor").hidden = !(S.engine === "claude" || onCodex()) || !menuItems("chat", cur).length;
+  if ($("#acct-anchor").hidden) popAcct(false);
+  if (onCodex()) {
+    b.className = "button acct-chip";
+    b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, codexLabel(cur)));
+    b.title = `${t("codexAccount")}: ${codexLabel(cur)}`;
+    b.setAttribute("aria-label", b.title);
+  } else choiceButton(b, "acct-chip", cur, choiceLabel("chat", cur), t("sessionAccount"));
+}
 function popAcct(open) {
-  const pop = $("#acct-pop"), b = $("#chat-acct");
-  setPopover(b, pop, open);
+  const pop = $("#acct-pop");
+  setPopover($("#chat-acct"), pop, open);
   if (!open) return;
-  // CON-69: one small row per account: a radio circle, the name (and "Active"), then both windows as thin bars; a tap anywhere picks it
-  const accounts = chipAccounts().map((a) => {
-    const selected = a.name === chipAccount();
-    const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: (e) => { e.stopPropagation(); pickAccount(a.name); } },
-      h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "acct-label", dir: "auto" }, chipLabel(a.name)),
-      selected ? h("span", { class: "acct-active" }, t("active")) : null);
-    const windows = onCodex() ? null : h("div", { class: "account-windows", "data-account": a.name }, ...usageParts(a.name, true));
-    return h("div", { class: "account-option", onclick: () => pickAccount(a.name) }, choose, windows);
-  });
-  pop.replaceChildren(
-    h("div", { class: "pop-head" },
-      h("h2", { id: "session-account-title", class: "card-title", title: onCodex() ? t("codexPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew") }, t(onCodex() ? "codexAccount" : "sessionAccount")),
-      button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
-    h("div", { class: "acct-menu" }, ...accounts));
+  popUsage(false);
+  pop.replaceChildren(...accountMenu("chat"));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
-function pickAccount(name) {
-  popAcct(false);
-  $("#chat-acct").focus({ preventScroll: true });
+/** A row picked in either menu. */
+function pickChoice(scope, name) {
+  closeSessionPanels();
+  $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true });
+  if (scope === "app" && (S.cwd || onCodex())) { pickDefault(name); return; }  // a new Claude session's own menu is the app's default too
   if (onCodex()) { pickCodexAccount(name); return; }
+  if (isLocal(name)) {  // this chat goes on with the local model (CON-75); it is also the default of new sessions
+    if (name === S.model) return;
+    if (!isLocal(S.model)) store.set("model.cloud", S.model);
+    S.model = name; pickChanged(); return;
+  }
+  if (isLocal(S.model)) { S.model = store.get("model.cloud", "default"); pickChanged(); }  // back to Claude on the picked account
+  pickAccount(name);
+}
+/** The header's menu with a session open: only the default of new sessions changes (an account the server also gives every open session, CON-32). */
+function pickDefault(name) {
+  const was = store.get("model.claude", "default");
+  if (isLocal(name)) {
+    if (!isLocal(was)) store.set("model.cloud", was);
+    store.set("model.claude", name); store.set("engine", "claude");
+    if (!S.cwd) { S.engine = "claude"; renderPicks(); } else usageRing();
+    toast(t("defaultSet", { name: localName(name) }));
+    return;
+  }
+  if (isLocal(was)) store.set("model.claude", store.get("model.cloud", "default"));
+  toast(t("defaultSet", { name: acctLabel(name) }));
+  if (name === S.st?.default_account) { usageRing(); return; }
+  S.st = { ...S.st, default_account: name };
+  if (!S.cwd) S.account = name;
+  usageRing();
+  api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
+}
+function pickAccount(name) {
   if (name === S.account) return;
   S.st = { ...S.st, default_account: name };  // CON-32: the pick is also the default of new sessions
   if (!S.cwd) {
@@ -124,9 +193,10 @@ $("#acct-pop").onclick = (e) => e.stopPropagation();
 document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("#acct-pop").hidden) return;
+  const open = !$("#acct-pop").hidden ? "#chat-acct" : !$("#usage-pop").hidden ? "#btn-usage" : null;
+  if (!open) return;
   closeSessionPanels();
-  $("#chat-acct").focus({ preventScroll: true });
+  $(open).focus({ preventScroll: true });
 });
 /** Claude's health for the state dot's tooltip: its version, or the reason when not ok. */
 function healthNote() {
@@ -162,26 +232,19 @@ function ctxOf() {
   const c = S.ctx;
   return c?.used ? { used: Math.round(c.used * 100 / c.max), note: t("ctxTokens", { n: tokens(c.used), m: tokens(c.max) }) } : null;
 }
-/** Show both account limit windows wherever the console presents usage. */
+/** Show both account limit windows wherever the console presents usage: the header button is the app's default (CON-75). */
 function usageRing() {
   acctChip();
-  const b = $("#btn-usage"), h5 = usedOf(S.account, "five_hour"), wk = usedOf(S.account, "seven_day");
-  const pct = (v) => v == null ? "–" : L.num(v) + "%";
-  b.className = "button usage-btn " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
-  b.replaceChildren(ring([h5, wk]), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));  // CON-69: 5-hour · weekly
-  b.setAttribute("aria-label", `${t("usage")} (${acctLabel(S.account)}): ${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`);
-  for (const windows of $$("#acct-pop .account-windows")) {
-    windows.replaceChildren(...usageParts(windows.dataset.account, true));
-  }
-  $("#usage-pop").replaceChildren(
-    h("div", { class: "pop-head" }, h("b", { dir: "auto" }, acctLabel(S.account)), h("span", { class: "note" }, t("activeAccount"))),
-    ...usageParts(S.account),
-    h("small", { class: "note" }, t("usageClick")),
-    button({ class: "small", onclick: () => openHistory() }, t("tokenHistory")));
+  choiceButton($("#btn-usage"), "usage-btn", appChoice(), "", t("defaultAccount"));
+  for (const windows of $$(".popover .account-windows")) windows.replaceChildren(...usageParts(windows.dataset.account, true));
 }
 function popUsage(open) {
-  const pop = $("#usage-pop"), b = $("#btn-usage");
-  setPopover(b, pop, open);
+  const pop = $("#usage-pop");
+  setPopover($("#btn-usage"), pop, open);
+  if (!open) return;
+  popAcct(false);
+  pop.replaceChildren(...accountMenu("app"));
+  pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
 /** ⚙︎ Settings with the AI accounts card open and in view. */
 function openAccounts() {
@@ -191,10 +254,8 @@ function openAccounts() {
   show("settings");
   setTimeout(() => $("#card-" + k)?.scrollIntoView({ block: "start", behavior: "smooth" }), 0);
 }
-$("#btn-usage").onclick = (e) => { e.stopPropagation(); openAccounts(); };
-$("#usage-anchor").addEventListener("mouseenter", () => matchMedia("(pointer: fine)").matches && popUsage(true));
-$("#usage-anchor").addEventListener("mouseleave", () => popUsage(false));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") popUsage(false); });
+$("#btn-usage").onclick = (e) => { e.stopPropagation(); popUsage($("#usage-pop").hidden); };
+$("#usage-pop").onclick = (e) => e.stopPropagation();
 async function loadUsage(fresh) {
   try { S.usage = await api("/api/usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); }
   usageRing();
@@ -278,9 +339,10 @@ function onEvent(ev) {
     case "hello": if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0; S.run = ev.run; S.fresh = false; break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
     case "state": S.busy = ev.busy; if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
+      if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own model; the app's default stays as it is
       if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort)) {
         S.engine = ev.engine; store.set("engine", S.engine); if (ev.mode) { S.mode = ev.mode; store.set("mode", S.mode); }
-        store.set("model." + S.engine, ev.model); store.set("effort." + S.engine, ev.effort); renderPicks(); }
+        store.set("effort." + S.engine, ev.effort); renderPicks(); }
       if (ev.codex_account) S.codexAccount = ev.codex_account;
       if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); if (S.sid) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       chatBar(); break;
@@ -367,7 +429,7 @@ function renderHome() {
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { liveModel: null, sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -376,7 +438,7 @@ async function openSession(s) {
   closeSessionPanels();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null,
+  Object.assign(S, { liveModel: null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account });  // CON-32: a session reopens on its own account
   $("#messages").innerHTML = "";
   show("chat");
@@ -401,7 +463,12 @@ async function openSession(s) {
 
 /* ---- the message box and attachments ---- */
 const input = $("#input");
-input.oninput = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + "px"; };
+/* CON-49: the box grows with its text up to 40% of what is visible, and only 25% while the phone keyboard is open (iOS keeps
+   innerHeight full under the keyboard, so a long text pushed the box under it) */
+input.oninput = () => {
+  const seen = window.visualViewport?.height || innerHeight, part = document.body.classList.contains("kb") ? 0.25 : 0.4;
+  input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, Math.round(seen * part)) + "px";
+};
 input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
 function renderAttach() {
   const box = $("#attach"); box.hidden = !S.files.length;
