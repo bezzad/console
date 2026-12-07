@@ -161,6 +161,7 @@ sealed partial class Chat : Hub
 
     void Start()
     {
+        lock (stderr) stderr.Clear();  // CON-87: a new process shows only its own errors
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
         memo = Memory.Prompt(Project);
         var argv = Proc.Resolve(Argv());  // CON-84
@@ -260,7 +261,7 @@ sealed partial class Chat : Hub
         catch (InvalidOperationException) { code = -1; }
         lock (Gate)
         {
-            if ((p != proc && proc != null) || Closed) return;
+            if (p != proc || Closed) return;  // CON-87: a process stopped on purpose (a switch) says nothing
             Busy = false;
             string err;
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
@@ -605,7 +606,12 @@ sealed partial class Chat : Hub
         var effort = msg.Str("effort") is { Length: > 0 } e ? e : Effort;
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
         if ((engine, model, effort, mode) == (Engine, Model, Effort, Mode)) return;
-        if (Busy) { Emit(new JsonObject { ["t"] = "error", ["text"] = "answering now: stop it (■) before switching" }); return; }
+        if (Busy)
+        {
+            Emit(new JsonObject { ["t"] = "error", ["text"] = "answering now: stop it (■) before switching" });
+            Emit(State());  // CON-87: the picker goes back to the chat's real setup
+            return;
+        }
         DenyAll("switch", "switch");
         Stop();
         Audit.Write("setup_switch", ("sid", Sid), ("old", SetupJson()),
