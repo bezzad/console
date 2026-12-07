@@ -108,7 +108,7 @@ function choiceButton(b, cls, name, label, prefix) {
   } else {
     const h5 = usedOf(name, "five_hour"), wk = usedOf(name, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
     b.className = "button " + cls + " " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
-    b.replaceChildren(ring([h5, wk]), label ? h("span", { class: "acct-label", dir: "auto" }, label) : null, h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`));  // CON-69: 5-hour · weekly
+    b.replaceChildren(...[ring([h5, wk]), label && h("span", { class: "acct-label", dir: "auto" }, label), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`)].filter(Boolean));  // replaceChildren would write "null"  // CON-69: 5-hour · weekly
     b.title = `${prefix}: ${acctLabel(name)}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
