@@ -512,22 +512,17 @@ sealed partial class Chat : Hub
                     Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"int-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
                     Audit.Write("interrupt", ("sid", Sid));
                     break;
-                case "codex_account":  // CON-64: from the next Codex message; also the default of new Codex chats
+                case "codex_account":  // CON-64: this chat only, from its next Codex message; the default stays
                 {
                     var cn = msg.Str("name");
                     if (!CodexAccounts.Exists(cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown Codex account {cn}" }); break; }
                     SwitchCodexAccount(cn);
-                    CodexAccounts.SetDefault(cn);
                     break;
                 }
                 case "account":
                     var name = msg.Str("name");
                     if (!Accounts.Exists(name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown account {name}" });
-                    else
-                    {
-                        SwitchAccount(name);
-                        if (Engine == "claude") Accounts.SetDefault(name);  // CON-32: the pick is also the default of new sessions
-                    }
+                    else SwitchAccount(name);  // CON-32: this session only; the app's default stays
                     break;
             }
         }

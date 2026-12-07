@@ -137,7 +137,7 @@ function popAcct(open) {
 function pickChoice(scope, name) {
   closeSessionPanels();
   $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true });
-  if (scope === "app" && (S.cwd || onCodex())) { pickDefault(name); return; }  // a new Claude session's own menu is the app's default too
+  if (scope === "app" && (S.cwd || onCodex())) { pickDefault(name); return; }  // with no session open it is also the new one's pick
   if (onCodex()) { pickCodexAccount(name); return; }
   if (isLocal(name)) {  // this chat goes on with the local model (CON-75); it is also the default of new sessions
     if (name === S.model) return;
@@ -145,9 +145,9 @@ function pickChoice(scope, name) {
     S.model = name; pickChanged(); return;
   }
   if (isLocal(S.model)) { S.model = store.get("model.cloud", "default"); pickChanged(); }  // back to Claude on the picked account
-  pickAccount(name);
+  pickAccount(name, scope === "app");
 }
-/** The header's menu with a session open: only the default of new sessions changes (an account the server also gives every open session, CON-32). */
+/** The header's menu: the app's default, for new sessions and the open sessions that are idle now (the server moves those, CON-32). */
 function pickDefault(name) {
   const was = store.get("model.claude", "default");
   if (isLocal(name)) {
@@ -165,25 +165,23 @@ function pickDefault(name) {
   usageRing();
   api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
 }
-function pickAccount(name) {
-  if (name === S.account) return;
-  S.st = { ...S.st, default_account: name };  // CON-32: the pick is also the default of new sessions
-  if (!S.cwd) {
-    S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) }));
-    api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; }).catch((e) => toast(e.message, "error"));
-    return;
+function pickAccount(name, app = false) {
+  if (app && name !== S.st?.default_account) {  // the header's menu: the app's default too
+    S.st = { ...S.st, default_account: name };
+    api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
   }
-  send({ t: "account", name });  // the server answers with the new state (after the current answer, when busy) and saves the default
+  if (name === S.account) return;
+  // CON-32: this session only (or the new one being drafted); from the session's chip the app's default stays
+  if (!S.cwd) { S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) })); return; }
+  send({ t: "account", name });  // the server answers with the new state (after the current answer, when busy)
   toast(t(S.busy ? "acctAfter" : "acctSwitched", { name: acctLabel(name) }), "info");
 }
-/* CON-64: a chat's Codex account, from its next message; also the default of new Codex chats */
+/* CON-64: this chat's Codex account (or the new one being drafted), from its next message; the default stays */
 function pickCodexAccount(name) {
   if (name === S.codexAccount) return;
   S.codexAccount = name;
-  S.st = { ...S.st, default_codex_account: name };
   chatBar(); toast(t("codexSet", { name: codexLabel(name) }), "info");
   if (S.cwd && S.ws) send({ t: "codex_account", name });
-  else api("/api/settings", { default_codex_account: name }).then((st) => { S.st = { ...S.st, ...st }; }).catch((e) => toast(e.message, "error"));
 }
 $("#chat-acct").onclick = (e) => {
   e.stopPropagation();
