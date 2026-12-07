@@ -224,6 +224,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 }
 .account-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-s); }
 .account-windows > .note { grid-column: 1 / -1; font-size: var(--console-text-12); }
+.usage-why small { display: block; overflow-wrap: anywhere; }  /* CON-91: why there are no numbers, visible on a phone */
 .meter.mini { gap: var(--console-size-3); }
 .meter.mini .meter-head { display: flex; align-items: baseline; gap: var(--console-space-xs); min-inline-size: 0; font-size: var(--console-text-12); white-space: nowrap; }
 .meter.mini .meter-label { flex: none; }

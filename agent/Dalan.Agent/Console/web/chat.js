@@ -212,7 +212,10 @@ function healthNote() {
 function usageParts(name, small) {
   const u = S.usage.find((a) => a.name === name), m = small ? miniMeter : meter;
   if (u && !u.error && (u.five_hour || u.seven_day)) return [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
-  return [h("span", { class: "note", title: u?.error && u.error !== "…" ? u.error : null }, !u || u.error === "…" ? t("reading") : t("noUsage"))];
+  if (!u || u.error === "…") return [h("span", { class: "note" }, t("reading"))];
+  // CON-91: the reason in words, not only in a tooltip (a phone has no hover)
+  const why = u.error === "no Claude login on the PC" ? t("pcNoLogin") : u.error || "";
+  return [h("span", { class: "note usage-why" }, t("noUsage"), why ? h("small", { dir: "auto" }, why) : null)];
 }
 /** CON-69: a small meter: "5-hour · 28m   12%" over a thin bar; the full words in its tooltip. */
 function miniMeter(label, v) {

@@ -65,13 +65,25 @@ static class Usage
             m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauth.Str("accessToken"));
             m.Headers.Add("anthropic-beta", "oauth-2025-04-20");
             using var r = c.Send(m);
-            var data = J.Obj(r.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            var text = r.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            if (!r.IsSuccessStatusCode) return Failed(r, text);
+            var data = J.Obj(text);
             var res = new JsonObject();
             foreach (var k in new[] { "five_hour", "seven_day" })
                 if (data?[k] is JsonObject v) res[k] = new JsonObject { ["used"] = Math.Round(v.Num("utilization")), ["resets_at"] = v["resets_at"]?.DeepClone() };
-            return res;
+            return res.Count > 0 ? res : new JsonObject { ["error"] = "no limits in the answer" };
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException) { return new JsonObject { ["error"] = "no answer" }; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException) { return new JsonObject { ["error"] = NoAnswer }; }
+    }
+
+    const string NoAnswer = "no answer from Claude (network or proxy)";
+
+    /// <summary>CON-91: why a read has no numbers, in words the owner can act on: the HTTP code and Claude's own message.</summary>
+    static JsonObject Failed(HttpResponseMessage r, string body)
+    {
+        var msg = J.Obj(body).O("error").Str("message");
+        msg = msg.Length > 120 ? msg[..120] : msg;
+        return new JsonObject { ["error"] = $"Claude answered {(int)r.StatusCode}" + (msg.Length > 0 ? ": " + msg : "") };
     }
 
     static JsonObject Tokened(string token)
@@ -82,16 +94,18 @@ static class Usage
             ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }),
         };
         using var r = ClaudeApi.Post(token, "/v1/messages", body, TimeSpan.FromSeconds(15));
+        if (r == null) return new JsonObject { ["error"] = NoAnswer };
         var res = new JsonObject();
         foreach (var (name, key) in new[] { ("5h", "five_hour"), ("7d", "seven_day") })
         {
-            if (r == null || !r.Headers.TryGetValues($"anthropic-ratelimit-unified-{name}-utilization", out var u) ||
+            if (!r.Headers.TryGetValues($"anthropic-ratelimit-unified-{name}-utilization", out var u) ||
                 !r.Headers.TryGetValues($"anthropic-ratelimit-unified-{name}-reset", out var at) ||
                 !double.TryParse(u.First(), NumberStyles.Float, CultureInfo.InvariantCulture, out var used) ||
                 !long.TryParse(at.First(), out var reset)) continue;
             res[key] = new JsonObject { ["used"] = Math.Round(used * 100), ["resets_at"] = DateTimeOffset.FromUnixTimeSeconds(reset).ToString("yyyy-MM-dd'T'HH:mm:sszzz") };
         }
-        return res.Count > 0 ? res : new JsonObject { ["error"] = "no limits in the answer" };
+        return res.Count > 0 ? res : r.IsSuccessStatusCode || (int)r.StatusCode == 429 ? new JsonObject { ["error"] = "no limits in the answer" }
+            : Failed(r, r.Content.ReadAsStringAsync().GetAwaiter().GetResult());
     }
 
     static void Read(Cfg cfg, string name)
