@@ -124,7 +124,11 @@ function acctChip() {
     b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, codexLabel(cur)));
     b.title = `${t("codexAccount")}: ${codexLabel(cur)}`;
     b.setAttribute("aria-label", b.title);
+  } else if (S.switching) {  // CON-95: the picked account, waiting for the console
+    choiceButton(b, "acct-chip", S.switching.name, choiceLabel("chat", S.switching.name), t("sessionAccount"));
+    b.classList.add("waiting");
   } else choiceButton(b, "acct-chip", cur, choiceLabel("chat", cur), t("sessionAccount"));
+  b.setAttribute("aria-busy", S.switching && !onCodex() ? "true" : "false");
 }
 function popAcct(open) {
   const pop = $("#acct-pop");
@@ -177,11 +181,41 @@ function pickDefault(name) {
   api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
 }
 function pickAccount(name) {
-  if (name === S.account) return;
+  if (name === S.account && !S.switching) return;  // CON-95: while one waits, a pick back is sent too, so the console decides
   // CON-32: this session only (or the new one being drafted); from the session's chip the app's default stays
   if (!S.cwd) { S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) })); return; }
-  send({ t: "account", name });  // the server answers with the new state (after the current answer, when busy)
-  toast(t(S.busy ? "acctAfter" : "acctSwitched", { name: acctLabel(name) }), "info");
+  // CON-95: say nothing until the console's state confirms it; the chip waits with a skeleton
+  stopSwitch();
+  S.switching = { name, tries: 0 };
+  sendSwitch();
+}
+/** CON-95: send the pick and wait switch_wait seconds; no answer: reconnect and send once more, then give up. */
+function sendSwitch() {
+  const sw = S.switching; if (!sw) return;
+  sw.tries++;
+  send({ t: "account", name: sw.name });
+  clearTimeout(sw.timer);
+  sw.timer = setTimeout(() => {
+    if (S.switching !== sw) return;
+    if (sw.tries >= 2) { stopSwitch(); toast(t("acctNoAnswer", { name: acctLabel(sw.name) }), "error"); return; }
+    toast(t("acctResend"), "info");
+    if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
+    connectChat(chatQuery(), false);  // a fresh stream; send() keeps the pick until it is open
+    sendSwitch();
+  }, (S.st?.switch_wait || 5) * 1000);
+  acctChip();
+}
+function stopSwitch() {
+  if (!S.switching) return;
+  clearTimeout(S.switching.timer); S.switching = null;
+  if ($("#chat-acct")) acctChip();
+}
+/** CON-95: a state that answers the pick: switched now, or after this answer. */
+function switchAnswered(ev) {
+  const sw = S.switching; if (!sw) return false;
+  if (ev.account === sw.name) { stopSwitch(); toast(t("acctSwitched", { name: acctLabel(sw.name) })); return true; }
+  if (ev.next_account === sw.name) { stopSwitch(); toast(t("acctAfter", { name: acctLabel(sw.name) }), "info"); return false; }
+  return false;
 }
 /* CON-64: this chat's Codex account (or the new one being drafted), from its next message; the default stays */
 function pickCodexAccount(name) {
@@ -355,7 +389,8 @@ function onEvent(ev) {
       if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort || (ev.mode && ev.mode !== S.mode))) {
         S.engine = ev.engine; if (ev.mode) S.mode = ev.mode; renderPicks(); }
       if (ev.codex_account) S.codexAccount = ev.codex_account;
-      if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); if (S.sid) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
+      if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
+      else switchAnswered(ev);
       chatBar(); break;
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); } break;
     case "user": addUser(ev.text, ev.images, ev.from); $("#messages").scrollTop = 1e9; break;
@@ -440,6 +475,7 @@ function renderHome() {
 }
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
+  stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
   Object.assign(S, { liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
@@ -450,6 +486,7 @@ $("#btn-home").onclick = () => goHome();
 const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account });
 async function openSession(s) {
   closeSessionPanels();
+  stopSwitch();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
   Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, lastSeq: 0, busy: false, ctx: null,

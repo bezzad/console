@@ -536,6 +536,7 @@ static partial class Api
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
+            ["switch_wait"] = cfg.SwitchWait,
         };
     }
 

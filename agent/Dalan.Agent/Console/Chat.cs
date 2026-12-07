@@ -136,7 +136,7 @@ sealed partial class Chat : Hub
 
     public JsonObject State(bool? busy = null)
     {
-        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy };
+        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount };
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         return o;
     }
@@ -678,8 +678,10 @@ sealed partial class Chat : Hub
     {
         lock (Gate)
         {
-            if (Closed || name == Account) return;
-            if (Busy && codex == null) { nextAccount = name; return; }
+            if (Closed) return;
+            // CON-95: every pick is answered at once, so the page knows it arrived: the account in use, or the one after this answer
+            if (name == Account) { nextAccount = null; Emit(State()); return; }
+            if (Busy && codex == null) { nextAccount = name; Emit(State()); return; }
             DenyAll("account switch", "switch");
             var running = Running;
             Stop();

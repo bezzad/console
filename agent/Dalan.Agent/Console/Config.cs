@@ -48,6 +48,7 @@ sealed class Cfg(JsonObject raw)
         ["engines_off"] = new JsonArray(), // CON-74: claude, codex, ollama
         ["codex_sandbox"] = "workspace-write",
         ["ollama"] = "",
+        ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
         ["memory_chars"] = 8000,           // CON-33: the most characters the memory holds, all rules together
         ["auto_update"] = true,            // CON-67: check for an update by itself and install it when the console is idle
         ["auto_update_check"] = 3600,      // CON-67: seconds between two checks
@@ -102,6 +103,7 @@ sealed class Cfg(JsonObject raw)
         : OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash";
     public long UploadMb => Raw.Long("upload_mb", 20);
     public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
+    public int SwitchWait => (int)Math.Clamp(Raw.Long("switch_wait", 5), 1, 120);
     public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
     public bool AutoUpdate => Raw.Bool("auto_update", true);
     public long AutoUpdateCheck => Math.Max(300, Raw.Long("auto_update_check", 3600));
