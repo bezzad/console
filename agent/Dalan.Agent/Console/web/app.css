@@ -351,17 +351,19 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .sessions { flex: 1; display: grid; align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
 @media (min-width: 50em) { .sessions { grid-template-columns: 1fr 1fr; } .sessions > .list-title, .sessions > .empty { grid-column: 1 / -1; } }
 @media (min-width: 87.5em) { .sessions { grid-template-columns: repeat(3, 1fr); } }
-.sess { flex-direction: row; align-items: flex-start; gap: var(--space-s); padding: var(--console-space-sm) var(--console-size-14); cursor: pointer; }
+.sess { flex-direction: row; align-items: center; gap: var(--space-s); padding: var(--console-space-sm) var(--console-size-14); cursor: pointer; }
 .sess:hover, .sess.on { border-color: var(--brand); }
 .sess.off { opacity: .55; cursor: default; }
 .sess.arch { opacity: .75; }
 .sess-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--console-focus); }
-.sess-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; unicode-bidi: plaintext; text-align: start; }
-.sess-meta { display: flex; flex-wrap: wrap; gap: var(--console-space-xs) var(--console-size-10); font-size: var(--console-text-12); color: var(--muted); }
+.sess-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; unicode-bidi: plaintext; text-align: left; }  /* CON-88: both rows start at the page side, whatever the title's language */
+:root[dir="rtl"] .sess-title { text-align: right; }
+.sess-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs) var(--console-size-10); font-size: var(--console-text-12); color: var(--muted); }
 .sess-meta .live { color: var(--brand); }
 .sess-meta .wait { color: var(--warn); font-weight: 600; }
 .sess.wait { border-color: var(--warn); }
-.sess-acts { display: flex; gap: var(--console-space-xs); }
+.sess-acts { display: flex; flex: none; align-items: center; gap: var(--console-space-sm); }  /* CON-88: apart, so a touch never hits the other */
+.sess-meta .sess-acct { display: inline-flex; align-items: center; gap: var(--console-space-xs); margin-inline-start: 0; max-width: 12em; padding-block: 0; font-weight: 500; }
 .sess { -webkit-touch-callout: none; }
 .sess.picking { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .sess.picked { border-color: var(--brand); background: var(--brand-soft); }
