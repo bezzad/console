@@ -365,6 +365,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .sess.wait { border-color: var(--warn); }
 .sess-acts { display: flex; flex: none; align-items: center; gap: var(--console-space-sm); }  /* CON-88: apart, so a touch never hits the other */
 .sess-meta .sess-acct { display: inline-flex; align-items: center; gap: var(--console-space-xs); margin-inline-start: 0; max-width: 12em; padding-block: 0; font-weight: 500; }
+.sess-meta .sess-acct.local { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); color: var(--blue); }  /* a local model, not a Claude account */
 .sess { -webkit-touch-callout: none; }
 .sess.picking { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .sess.picked { border-color: var(--brand); background: var(--brand-soft); }

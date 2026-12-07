@@ -6,8 +6,12 @@ async function loadSessions() {
   try { S.sessions = await api("/api/sessions"); } catch (e) { toast(e.message, "error"); return; }
   renderSessions();
 }
-/** CON-88: the session's Claude account as a small badge, the name; its label (often the email) on hover. */
-function acctBadge(name) {
+/** CON-88: the session's Claude account as a small badge, the name; its label (often the email) on hover. A session whose
+ * last answer came from a local model shows that model instead, in blue. */
+function acctBadge(s) {
+  if (s.local) return h("span", { class: "badge sess-acct local", dir: "ltr", title: t("localModel") + ": " + s.local },
+    icon("monitor", 12), h("span", { class: "proj-name" }, s.local));
+  const name = s.account || S.st?.default_account || "pc";
   return h("span", { class: "badge sess-acct", dir: "auto", title: t("sessionAccount") + ": " + acctLabel(name) },
     icon(name === "pc" ? "monitor" : "user", 12), h("span", { class: "proj-name" }, name === "pc" ? t("thisPc") : name));
 }
@@ -18,7 +22,7 @@ function sessCard(s, compact = false) {
     s.active ? h("span", { class: "live" }, "● " + t("active_" + s.active)) : null,
     s.archived ? h("span", {}, t("archived")) : null,
     s.project ? projectLabel(s.project, 14) : null,
-    s.allowed ? acctBadge(s.account || S.st?.default_account || "pc") : null,
+    s.allowed ? acctBadge(s) : null,
     s.allowed ? null : h("span", {}, "🔒 " + t("outsideFolders")),
     compact ? null : h("span", { dir: "ltr" }, s.id.slice(0, 8)));
   const acts = compact || !s.allowed ? null : h("div", { class: "sess-acts" },

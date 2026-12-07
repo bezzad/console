@@ -76,7 +76,7 @@ static partial class Sessions
         lock (CacheGate)
         {
             if (Cache.TryGetValue(path, out var hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
-            string cwd = "", first = "", title = "", lastPrompt = "";
+            string cwd = "", first = "", title = "", lastPrompt = "", model = "";
             double created = 0;
             string head, tail;
             using (var f = File.OpenRead(path))
@@ -107,6 +107,7 @@ static partial class Sessions
                     title = FirstOf(o.Str("customTitle"), o.Str("aiTitle"), o.Str("title"), o.Str("summary"), title);
                 if (type == "last-prompt" && o.Str("lastPrompt").Length > 0) lastPrompt = o.Str("lastPrompt");
                 if (cwd.Length == 0) cwd = o.Str("cwd");
+                if (type == "assistant" && o.O("message").Str("model") is { Length: > 0 } m && m != "<synthetic>") model = m;  // the last answer's model
             }
             var (custom, ai) = Names(path, st.Length);
             title = custom.Length > 0 ? custom : ai.Length > 0 ? ai : title;
@@ -116,7 +117,7 @@ static partial class Sessions
             {
                 ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000),
                 ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc),
-                ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length,
+                ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model,
             };
             Cache[path] = (st.LastWriteTimeUtc, st.Length, res);
             return res;
@@ -159,6 +160,8 @@ static partial class Sessions
             i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), allowed);
             i["project"] = cfg.ProjectOf(i.Str("cwd"), picked.Str(id))?.Name;
             i["account"] = AccountOf(id);
+            // CON-88: the last answer came from a local model (no Claude account): its name, else null
+            i["local"] = i.Str("model") is { Length: > 0 } lm && !lm.StartsWith("claude", StringComparison.Ordinal) ? lm : null;
             i["archived"] = arch.Contains(id);
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
