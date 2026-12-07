@@ -86,7 +86,9 @@ sealed partial class Chat : Hub
     const string EndPrompt = "You run inside a web console. When the user says they are done and asks you to close or end this " +
         "session, answer in one short line and put [[console:end]] on its own last line; when they ask to archive " +
         "it, use [[console:archive]] instead. The console then ends the session after your reply. Never use these " +
-        "markers otherwise.";
+        "markers otherwise.\n\nThe console watches every GitHub pull request link you print and tells you in a new message when " +
+        "its CI passes or fails, or when it is merged or closed. After you open or push to a pull request, you need not wait for " +
+        "its CI: end your turn and say you wait for it.";
     const string ResumeText = "The account was switched (the last one hit its usage limit). Continue where you stopped.";
     static readonly Dictionary<string, long> Windows = new();  // model -> its context window, from the last result
 
@@ -143,6 +145,52 @@ sealed partial class Chat : Hub
     {
         base.Join(s);
         s.Send(State());
+        s.Send(PrWatch.Event(Sid));  // CON-93
+    }
+
+    // ---- CON-94: the PR watch tells the session ----------------------------------------------------------------------
+    readonly List<string> tells = new();
+
+    /// <summary>The session's open chat gets the new list of its pull requests.</summary>
+    public static void Notice(string sid, JsonObject ev)
+    {
+        Chat? c;
+        lock (All) All.TryGetValue(sid, out c);
+        c?.Emit(ev);
+    }
+
+    /// <summary>Tell a session something from the console: now when idle, after its turn when busy; a session with no
+    /// open chat is opened on its own account. False when it cannot be told now (busy elsewhere on the PC).</summary>
+    public static bool Tell(Cfg cfg, string sid, string text)
+    {
+        Chat? c;
+        lock (All) All.TryGetValue(sid, out c);
+        if (c == null || c.Closed)
+        {
+            (c, var why) = Open(cfg, sid, Accounts.Default(cfg), CodexAccounts.Default(cfg), null, "console", new JsonObject(), false, null);
+            if (c == null)
+            {
+                Audit.Write("pr_watch_not_told", ("sid", sid), ("why", why));
+                return false;
+            }
+        }
+        lock (c.Gate)
+        {
+            if (c.Closed) return false;
+            Audit.Write("pr_watch_told", ("sid", sid), ("text", text.Length > 200 ? text[..200] : text));
+            if (c.Busy) c.tells.Add(text);
+            else c.Send(text, [], "console");
+        }
+        return true;
+    }
+
+    /// <summary>A turn ended: what the console waited to say goes now, as one message.</summary>
+    void FlushTells()
+    {
+        if (tells.Count == 0 || Busy || Closed) return;
+        var text = string.Join("\n\n", tells);
+        tells.Clear();
+        Send(text, [], "console");
     }
 
     // ---- process -------------------------------------------------------------------------------------------------
@@ -318,6 +366,7 @@ sealed partial class Chat : Hub
                             endAfter = endAfter == "archive" || m.Groups[1].Value == "archive" ? "archive" : "end";
                         text = EndMark().Replace(text, "\n").Trim();
                         (text, var proposed) = Memory.Take(text);
+                        PrWatch.Scan(cfg, Sid, text);  // CON-92
                         if (text.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = text });
                         foreach (var rule in proposed) Propose(rule, "claude");  // the card after the reply
                         if (turns.Count > 0 && turns[^1].Engine == "claude") turns[^1] = turns[^1] with { Reply = text };
@@ -336,6 +385,7 @@ sealed partial class Chat : Hub
                 {
                     var c = b["content"];
                     var text = c is JsonValue ? c.Text() : Sessions.TextOf(c);
+                    PrWatch.Scan(cfg, Sid, text);  // CON-92: gh pr create prints the link
                     Emit(new JsonObject { ["t"] = "result", ["id"] = b.Str("tool_use_id"), ["error"] = b.Bool("is_error"), ["text"] = text.Length > 3000 ? text[..3000] : text });
                 }
                 break;
@@ -388,6 +438,7 @@ sealed partial class Chat : Hub
             nextAccount = null;
             SwitchAccount(name);
         }
+        FlushTells();  // CON-94
     }
 
     protected override IEnumerable<JsonObject> Waiting()
@@ -530,7 +581,7 @@ sealed partial class Chat : Hub
         }
     }
 
-    void Send(string text, List<string> links)
+    void Send(string text, List<string> links, string? from = null)
     {
         // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
         var photos = links.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
@@ -542,7 +593,7 @@ sealed partial class Chat : Hub
         var pics = photos.Select(p => p.Photo!.Value).ToList();
         if (text.Length == 0 && pics.Count == 0) return;
         var head = text.Length > 500 ? text[..500] : text;
-        var shown = new JsonObject { ["t"] = "user", ["text"] = text };
+        var shown = new JsonObject { ["t"] = "user", ["text"] = text, ["from"] = from };
         if (pics.Count > 0) shown["images"] = J.Arr(links);
         var said = pics.Count == 0 ? text : $"{text}\n[{pics.Count} photo(s)]".TrimStart();  // for the other engine's context
         if (Busy && Engine == "claude" && Write(UserMessage(text, pics)))
@@ -558,7 +609,7 @@ sealed partial class Chat : Hub
             Emit(new JsonObject { ["t"] = "error", ["text"] = "still answering: wait, or stop it (■) first" });
             return;
         }
-        Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count));
+        Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
         (Busy, limited) = (true, false);
         Emit(shown);
         Emit(State(true));
@@ -761,7 +812,10 @@ sealed partial class Chat : Hub
             else if (t == "item.started" && kind == "command_execution")
                 Emit(new JsonObject { ["t"] = "tool", ["id"] = item.Str("id"), ["name"] = "Bash", ["summary"] = Cut(item.Str("command"), 200), ["input"] = new JsonObject { ["command"] = item.Str("command") } });
             else if (t == "item.completed" && kind == "command_execution")
+            {
+                PrWatch.Scan(cfg, Sid, item.Str("aggregated_output"));  // CON-92
                 Emit(new JsonObject { ["t"] = "result", ["id"] = item.Str("id"), ["error"] = item.Long("exit_code") != 0, ["text"] = Cut(item.Str("aggregated_output"), 3000) });
+            }
             else if (t == "item.completed" && kind == "file_change")
             {
                 var paths = string.Join(", ", item.A("changes").Select(c => c.Str("path")));
@@ -771,6 +825,7 @@ sealed partial class Chat : Hub
             else if (t == "item.completed" && kind is "agent_message" or "assistant_message")
             {
                 (reply, var proposed) = Memory.Take(item.Str("text"));
+                PrWatch.Scan(cfg, Sid, reply);  // CON-92
                 if (reply.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply });
                 foreach (var rule in proposed) Propose(rule, "codex");
             }
@@ -794,6 +849,7 @@ sealed partial class Chat : Hub
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
             Emit(State(false));
+            FlushTells();  // CON-94
         }
         p.Dispose();
     }

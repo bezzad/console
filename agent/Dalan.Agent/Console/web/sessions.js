@@ -21,6 +21,7 @@ function sessCard(s, compact = false) {
     s.waiting ? h("span", { class: "wait" }, "⏳ " + t("waitingAnswer")) : null,
     s.active ? h("span", { class: "live" }, "● " + t("active_" + s.active)) : null,
     s.archived ? h("span", {}, t("archived")) : null,
+    ...(s.prs || []).map((p) => prPill(p)),  // CON-93
     s.project ? projectLabel(s.project, 14) : null,
     s.allowed ? acctBadge(s) : null,
     s.allowed ? null : h("span", {}, "🔒 " + t("outsideFolders")),
@@ -73,7 +74,7 @@ function renderSessions() {
   const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), arch = S.showArchived;
   const list = S.sessions.filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
   const ok = list.filter((s) => s.allowed), out = [];
-  const live = ok.filter((s) => !s.archived && (s.active || s.waiting));
+  const live = ok.filter((s) => !s.archived && (s.active || s.waiting || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93
   for (const [title, items] of [[t("waitingSessions"), live.filter((s) => s.waiting)], [t("activeSessions"), live.filter((s) => !s.waiting)],
     [t("otherSessions"), ok.filter((s) => !live.includes(s))], [t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
     if (!items.length) continue;

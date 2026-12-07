@@ -35,6 +35,8 @@ public static class ConsoleCommand
                                      icon: its icon and colour on the page (CON-72; `projects icon` alone lists them)
           memory list [--json] | add [--project NAME] TEXT... | remove ID | max N
                                      rules every Claude and Codex gets, on any account (all projects, or one)
+          prs [on | off | interval N]
+                                     the pull requests the console watches (CON-92); on/off; seconds between checks (60)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
                                      with my passkey" (it can add no header: local agent + forwarded host + passkey check)
@@ -220,6 +222,18 @@ public static class ConsoleCommand
                 return Projects(cfg, args);
             case "memory":
                 return MemoryCmd(cfg, args, json);
+            case "prs" when args.Length == 0:  // CON-92
+                foreach (var line in PrWatch.Lines()) Say(line);
+                Say(cfg.PrWatch ? $"watching every {cfg.PrWatchInterval} s" : "off");
+                return 0;
+            case "prs" when args.Length == 1 && args[0] is "on" or "off":
+                SetCfg("pr_watch", args[0] == "on", c => c["pr_watch"] = args[0] == "on");
+                Say($"pr watch {args[0]}");
+                return 0;
+            case "prs" when args.Length == 2 && args[0] == "interval" && long.TryParse(args[1], out var secs) && secs >= 1:
+                SetCfg("pr_watch_interval", secs, c => c["pr_watch_interval"] = secs);
+                Say($"pr watch every {secs} s");
+                return 0;
             case "shell" when args.Length == 1 && args[0] is "on" or "off":
                 SetCfg("shell_enabled", args[0] == "on", c => c["shell_enabled"] = args[0] == "on");
                 Say($"shell {args[0]}");

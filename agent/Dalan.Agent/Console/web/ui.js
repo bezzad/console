@@ -102,6 +102,19 @@ function icon(name, size = 20) {
   s.innerHTML = ICONS[name] || "";  // our own constants above
   return s;
 }
+/* ---- CON-93: a watched pull request as a small badge, "PR336" and a coloured dot ---- */
+const PR_CLASS = { pending: "warn run", success: "ok", failure: "bad", merged: "merged", open: "", closed: "", new: "run" };
+function prTip(p) {
+  return [`PR #${p.n} · ${p.repo}`, p.title, t("pr_" + (p.state || "new")), p.failed?.length ? t("prFailed") + ": " + p.failed.join(", ") : "", p.error || ""].filter(Boolean).join("\n");
+}
+/** link: the chat bar's badge opens the pull request (an a.button, CON-48); on a card it is only a badge. */
+function prPill(p, link = false) {
+  const kids = [h("span", { class: "pr-num", dir: "ltr" }, "PR" + p.n), h("span", { class: "dot", "aria-hidden": "true" })];
+  const cls = "status-pill pr-pill " + (PR_CLASS[p.state] ?? "");
+  const tip = prTip(p);
+  return link ? h("a", { class: "button " + cls, href: p.url, target: "_blank", rel: "noopener noreferrer", title: tip, "aria-label": tip }, ...kids)
+    : h("span", { class: cls, title: tip, "aria-label": tip }, ...kids);
+}
 /** An action using the shared console Button. Keep submit buttons explicit. */
 function button(props = {}, ...children) {
   const { class: variant, ...attributes } = props;

@@ -52,6 +52,12 @@ sealed class Cfg(JsonObject raw)
         ["auto_update"] = true,            // CON-67: check for an update by itself and install it when the console is idle
         ["auto_update_check"] = 3600,      // CON-67: seconds between two checks
         ["auto_update_quiet"] = 600,       // CON-67: seconds without use before the agent may restart into a new version
+        ["pr_watch"] = true,               // CON-92: watch the GitHub pull requests a session prints
+        ["pr_watch_interval"] = 60,        // CON-92: seconds between two checks
+        ["pr_watch_hours"] = 24,           // CON-92: a pull request is watched this long at most
+        ["pr_watch_keep"] = 600,           // CON-93: seconds a merged or closed badge stays
+        ["pr_watch_max"] = 5,              // CON-92: pull requests watched per session (the oldest goes)
+        ["gh"] = "gh",                     // CON-92: GitHub's CLI
     };
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -100,6 +106,14 @@ sealed class Cfg(JsonObject raw)
     public bool AutoUpdate => Raw.Bool("auto_update", true);
     public long AutoUpdateCheck => Math.Max(300, Raw.Long("auto_update_check", 3600));
     public long AutoUpdateQuiet => Math.Max(0, Raw.Long("auto_update_quiet", 600));
+    public bool PrWatch => Raw.Bool("pr_watch", true);
+    public long PrWatchInterval => Math.Max(1, Raw.Long("pr_watch_interval", 60));
+    public long PrWatchHours => Math.Max(1, Raw.Long("pr_watch_hours", 24));
+    public long PrWatchKeep => Math.Max(0, Raw.Long("pr_watch_keep", 600));
+    public int PrWatchMax => (int)Math.Clamp(Raw.Long("pr_watch_max", 5), 1, 50);
+    /// <summary>gh: on PATH, else the usual install folders (the service's PATH is short, like CON-81).</summary>
+    public string Gh => Proc.Which(Raw.Str("gh", "gh")) ?? new[] { "/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh", Path.Combine(Paths.User, ".local/bin/gh"),
+        @"C:\Program Files\GitHub CLI\gh.exe" }.FirstOrDefault(File.Exists) ?? Raw.Str("gh", "gh");
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
         : Environment.GetEnvironmentVariable("OLLAMA_URL") is { Length: > 0 } e ? e : "http://127.0.0.1:11434").TrimEnd('/');

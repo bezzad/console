@@ -181,7 +181,11 @@ static partial class Api
                 var all = Sessions.All(cfg);
                 var wait = Chat.Open().Where(c => c.HasPending && c.Sid != null).Select(c => c.Sid!).ToHashSet();
                 wait.UnionWith(Sessions.Running(cfg).Where(kv => kv.Value.Str("state") == "blocked").Select(kv => kv.Key));
-                foreach (var x in all.OfType<JsonObject>()) x["waiting"] = wait.Contains(x.Str("id"));
+                foreach (var x in all.OfType<JsonObject>())
+                {
+                    x["waiting"] = wait.Contains(x.Str("id"));
+                    if (PrWatch.Of(x.Str("id")) is { Count: > 0 } prs) x["prs"] = prs;  // CON-93
+                }
                 r.Reply(200, all);
                 return;
             }
@@ -646,6 +650,7 @@ static partial class Api
         new Thread(Chat.Reaper) { IsBackground = true, Name = "reaper" }.Start();
         Updates.Serving = true;
         new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
+        new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var c in Chat.Open()) c.Close("server stopped"); };
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
