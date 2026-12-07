@@ -200,7 +200,17 @@ static partial class Api
             {
                 var s = Sessions.Find(cfg, r.Q1("sid"));
                 if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
-                r.Reply(200, new JsonObject { ["session"] = s, ["items"] = Sessions.History(s.Str("id")) });
+                // CON-77: a running session: the event the transcript ends at (read first: a repeat, never a gap)
+                Chat? open;
+                lock (Chat.All) Chat.All.TryGetValue(s.Str("id"), out open);
+                var mark = open?.Mark();
+                var reply = new JsonObject { ["session"] = s, ["items"] = Sessions.History(s.Str("id")) };
+                if (mark is (long seq, string run))
+                {
+                    reply["seq"] = seq;
+                    reply["run"] = run;
+                }
+                r.Reply(200, reply);
                 return;
             }
             case "/api/image": Images.Serve(r); return;  // CON-54

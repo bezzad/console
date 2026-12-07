@@ -336,7 +336,11 @@ function onEvent(ev) {
   if (ev.n && ev.n <= S.lastSeq) return;
   if (ev.n) S.lastSeq = ev.n;
   switch (ev.t) {
-    case "hello": if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0; S.run = ev.run; S.fresh = false; break;
+    case "hello":
+      if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0;
+      S.run = ev.run; S.fresh = false;
+      if (ev.lost > S.lastSeq && S.sid) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
+      break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
     case "state": S.busy = ev.busy; if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
       if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own model; the app's default stays as it is
@@ -349,7 +353,7 @@ function onEvent(ev) {
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); } break;
     case "user": addUser(ev.text, ev.images); $("#messages").scrollTop = 1e9; break;
     case "delta": streamText(ev); break;
-    case "assistant": if (S.stream) { S.stream.remove(); S.stream = null; } add(md(ev.text), "msg assistant"); break;
+    case "assistant": if (S.stream) { S.stream.innerHTML = md(ev.text); S.stream = null; } else add(md(ev.text), "msg assistant"); break;  // CON-77: in place
     case "ended": S.closing = true;
       toast(t(ev.by === "Claude" ? (ev.archived ? "archivedByClaude" : "endedByClaude") : ev.archived ? "archivedDone" : "sessionEnded"));
       goHome("sessions"); break;
@@ -377,7 +381,7 @@ function flush() { const q = S.outbox || []; S.outbox = []; q.forEach(send); }
 function connectChat(q, fresh) {
   S.fresh = fresh; S.closing = false;
   const w = socket("/ws/chat", q); S.ws = w;
-  w.onmessage = (e) => onEvent(JSON.parse(e.data));
+  w.onmessage = (e) => { if (S.ws === w) onEvent(JSON.parse(e.data)); };
   w.onopen = () => { S.why = ""; chatBar(); flush(); };
   w.onclose = () => {
     if (S.ws !== w) return;
@@ -434,6 +438,8 @@ function goHome(view) {
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
 $("#btn-home").onclick = () => goHome();
+/** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
+const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account });
 async function openSession(s) {
   closeSessionPanels();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
@@ -454,10 +460,12 @@ async function openSession(s) {
       }
       note(t("continued"));
       $("#messages").scrollTop = 1e9;
+      // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
+      if (hist.seq != null) Object.assign(S, { lastSeq: hist.seq, run: hist.run });
     } catch (e) { note("⚠ " + e.message, true); }
   }
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
-  connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), true);
+  connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
   chatBar();
 }
 

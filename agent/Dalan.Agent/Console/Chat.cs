@@ -12,7 +12,7 @@ class Hub
     readonly List<JsonNode> backlog = new();
     public readonly HashSet<Sse> Subs = new();
     public double Seen = Sessions.Now;
-    long seq;
+    long seq, lost;  // lost: the last event the backlog dropped that was not a streaming piece (CON-77)
     readonly string run = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
 
     public void Emit(JsonObject ev)
@@ -21,8 +21,19 @@ class Hub
         lock (Gate)
         {
             ev["n"] = ++seq;
+            // CON-77: a full text makes its streaming pieces useless; when full, the oldest piece goes before any text or tool
+            if (ev.Str("t") == "assistant") backlog.RemoveAll(IsDelta);
             backlog.Add(ev);
-            if (backlog.Count > Backlog) backlog.RemoveAt(0);
+            if (backlog.Count > Backlog)
+            {
+                var i = backlog.FindIndex(IsDelta);
+                if (i < 0)
+                {
+                    i = 0;
+                    lost = backlog[0]["n"]!.GetValue<long>();
+                }
+                backlog.RemoveAt(i);
+            }
             subs = Subs.ToList();
         }
         foreach (var s in subs) if (!s.Send(ev)) Leave(s);
@@ -33,19 +44,24 @@ class Hub
     public virtual void Join(Sse s)
     {
         List<JsonNode> back;
-        long last;
+        long last, gone;
         lock (Gate)
         {
             Subs.Add(s);
             back = backlog.ToList();
-            last = seq;
+            (last, gone) = (seq, lost);
         }
-        s.Send(new JsonObject { ["t"] = "hello", ["last"] = last, ["run"] = run });
+        s.Send(new JsonObject { ["t"] = "hello", ["last"] = last, ["run"] = run, ["lost"] = gone });
         foreach (var ev in back) s.Send(ev);
         foreach (var ev in Waiting()) s.Send(ev);
     }
 
     protected virtual IEnumerable<JsonObject> Waiting() => [];
+
+    static bool IsDelta(JsonNode? e) => e is JsonObject o && o.Str("t") == "delta";
+
+    /// <summary>CON-77: the last event number and the run, for a page that reads the transcript and then follows.</summary>
+    public (long Seq, string Run) Mark() { lock (Gate) return (seq, run); }
 
     public void Leave(Sse s)
     {
