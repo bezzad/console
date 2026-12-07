@@ -81,5 +81,8 @@
   --console-size-960: 960px;
 }
 
+/* CON-79: the small pictures of the Light and Dark themes (always the same, whatever the page's own theme) */
+:root { --theme-pic-light: #fff; --theme-pic-light-line: #9aa1a8; --theme-pic-dark: #1d2120; --theme-pic-dark-line: #6b7370; }
+
 /* CON-73: one colour per AI engine in Token history */
 :root { --engine-claude: var(--amber); --engine-codex: var(--blue); }

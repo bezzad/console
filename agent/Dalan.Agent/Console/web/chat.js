@@ -246,13 +246,12 @@ function popUsage(open) {
   pop.replaceChildren(...accountMenu("app"));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
-/** ⚙︎ Settings with the AI accounts card open and in view. */
+/** ⚙︎ Settings → the AI accounts page (CON-78). */
 function openAccounts() {
   popUsage(false); popAcct(false);
-  const k = onCodex() ? "codex" : "accounts";  // CON-64: on Codex, its own accounts
-  store.set("fold." + k, true);
+  S.setPage = onCodex() ? "codex" : "accounts";  // CON-64: on Codex, its own accounts
+  setFromList = false;
   show("settings");
-  setTimeout(() => $("#card-" + k)?.scrollIntoView({ block: "start", behavior: "smooth" }), 0);
 }
 $("#btn-usage").onclick = (e) => { e.stopPropagation(); popUsage($("#usage-pop").hidden); };
 $("#usage-pop").onclick = (e) => e.stopPropagation();
@@ -556,7 +555,7 @@ $("#composer").onsubmit = async (e) => {
   if (!text && !files.length && !images.length) return;
   if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
-    const s = projectStart($("#home-project")?.value); if (!s) { show("settings"); return; }
+    const s = projectStart($("#home-project")?.value); if (!s) { S.setPage = "folders"; show("settings"); return; }
     await openSession(s);
   } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go
     note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return;

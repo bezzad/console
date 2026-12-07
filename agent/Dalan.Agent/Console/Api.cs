@@ -246,6 +246,14 @@ static partial class Api
                     return;
                 }
                 case "/api/settings": Settings(r, data); return;
+                case "/api/logout":  // CON-80: the cookie ends; behind Dalan the page then ends the passkey login too
+                {
+                    Audit.Write("logout", ("user", r.User));
+                    var secure = r.H("X-Forwarded-Proto") == "https" || cfg.PublicUrl.StartsWith("https") ? "; Secure" : "";
+                    r.Reply(200, new JsonObject { ["next"] = cfg.Auth.Str("provider") == "dalan" ? "/.dalan/logout" : "./" },
+                        ("Set-Cookie", $"{Auth.CookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"));
+                    return;
+                }
                 case "/api/accounts/add":
                     Accounts.Add(data.Str("name"), data.Str("token"), data.Str("note"), data.Str("label"));
                     Audit.Write("account_added", ("user", r.User), ("name", data.Str("name")));

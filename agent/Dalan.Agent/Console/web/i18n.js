@@ -73,11 +73,14 @@ const TEXTS = {
     archive: "بایگانی", unarchive: "خروج از بایگانی", archived: "بایگانی‌شده", archivedDone: "بایگانی شد.", unarchivedDone: "از بایگانی خارج شد.",
     outsideFolders: "بیرون از پوشه‌های مجاز", deleteAsk: "سشن «{title}» برای همیشه حذف شود؟", deleted: "سشن حذف شد.",
     showOutside: "نمایش سشن‌های بیرون از پوشه‌های مجاز (فقط مشاهده)", archivedSessions: "سشن‌های بایگانی‌شده", outOfAccess: "بیرون از دسترس (فقط مشاهده)",
+    groupAi: "هوش مصنوعی", groupApp: "برنامه", groupLook: "ظاهر", themeSystem: "سیستم", back: "برگشت", accountMenu: "مدیریت این اکانت",
+    signOut: "خروج", signOutAsk: "از کنسول خارج می‌شوی؟ تنظیمات این دستگاه، پیش‌نویس‌ها و کش برنامه پاک می‌شود و دفعهٔ بعد باید دوباره با پسکی وارد شوی. اکانت‌ها، سشن‌ها و حافظه روی PC می‌مانند.",
+    rulesN: "{n} قانون",
     general: "عمومی", uiLanguage: "زبان", themeLight: "روشن", themeDark: "تیره", generalNote: "روی همین دستگاه نگه داشته می‌شود.", tabLabels: "نام زیر آیکون‌های منوی پایین", tabLabelsNote: "خاموش: منوی پایین فقط آیکون دارد (نام در راهنمای آیکون).",
     showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
     // Terminal tab
     shell: "شل", newTerminal: "ترمینال جدید", closeTerminal: "بستن این ترمینال", terminalTabs: "ترمینال‌ها", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
-    shellOff: "شل خاموش است: در ⚙︎ تنظیمات › کنسول روشنش کنید.",
+    shellOff: "شل خاموش است: در ⚙︎ تنظیمات › برنامه روشنش کنید.",
     shellSwitch: "شل", shellSwitchNote: "زبانهٔ 🐚 شل یک ترمینال واقعی روی این کامپیوتر است. باز کردن شل ورود تازه می‌خواهد و هرگز با کاربر root اجرا نمی‌شود.",
     shellReauth: "باز کردن شل ورود دوباره می‌خواهد.", logInAgain: "ورود دوباره",
     // Settings
@@ -182,10 +185,13 @@ const TEXTS = {
     archive: "Archive", unarchive: "Unarchive", archived: "Archived", archivedDone: "Archived.", unarchivedDone: "Unarchived.",
     outsideFolders: "outside the allowed folders", deleteAsk: "Delete the session “{title}” for good?", deleted: "Session deleted.",
     showOutside: "Show sessions outside the allowed folders (view only)", archivedSessions: "Archived sessions", outOfAccess: "Out of access (view only)",
+    groupAi: "AI", groupApp: "App", groupLook: "Appearance", themeSystem: "System", back: "Back", accountMenu: "Manage this account",
+    signOut: "Sign out", signOutAsk: "Sign out of the console? This device's settings, drafts and app cache are removed, and next time you sign in with your passkey again. Accounts, sessions and the memory stay on the PC.",
+    rulesN: "{n} rules",
     general: "General", uiLanguage: "Language", themeLight: "Light", themeDark: "Dark", generalNote: "Kept on this device.", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
     showOutsideNote: "Shown faded in the session list, in their own section below the others.",
     shell: "Shell", newTerminal: "New terminal", closeTerminal: "Close this terminal", terminalTabs: "Terminals", paste: "Paste", photo: "Photo or file (its path is typed)",
-    shellOff: "The shell is off: turn it on in ⚙︎ Settings › Console.",
+    shellOff: "The shell is off: turn it on in ⚙︎ Settings › App.",
     shellSwitch: "Shell", shellSwitchNote: "The 🐚 Shell tab is a real terminal on this computer. Opening it needs a fresh login, and it never runs as root.",
     shellReauth: "Opening the shell needs a fresh login.", logInAgain: "Log in again",
     chat: "Chat", chatNote: "Applies to the next message of an open session too.",
@@ -241,9 +247,12 @@ const L = {
     const root = document.documentElement;
     return root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   },
+  /** CON-79: the pick, "light", "dark" or "system" (follows the device; the start value). */
+  themePick() { const v = document.documentElement.dataset.theme; return v === "light" || v === "dark" ? v : "system"; },
   setTheme(theme) {
-    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
-    try { localStorage.setItem("dalan.theme", document.documentElement.dataset.theme); } catch {}
+    const root = document.documentElement;
+    if (theme === "light" || theme === "dark") root.dataset.theme = theme; else delete root.dataset.theme;
+    try { if (root.dataset.theme) localStorage.setItem("dalan.theme", root.dataset.theme); else localStorage.removeItem("dalan.theme"); } catch {}
   },
   /** The static texts of index.html: data-t (text), data-t-ph (placeholder), data-t-title (tooltip and label). */
   paint(root = document) {

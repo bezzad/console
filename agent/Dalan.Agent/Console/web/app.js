@@ -30,10 +30,18 @@ function show(view) {
   if (view === "tokens") loadHistory();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
-  location.hash = view;
+  location.hash = view === "settings" && S.setPage ? "settings/" + S.setPage : view;
 }
 $$(".tabs button").forEach((b) => b.onclick = () => show(b.dataset.view));
-$("#btn-settings").onclick = () => show(S.view === "settings" ? "chat" : "settings");
+$("#btn-settings").onclick = () => { S.setPage = ""; show(S.view === "settings" ? "chat" : "settings"); };
+$("#set-back").onclick = () => setBack();
+/* CON-78: the address names the view and the settings page (#settings/models); the browser's back walks them */
+addEventListener("hashchange", () => {
+  const view = location.hash.slice(1).split("/")[0], page = setPageOf();
+  if (!VIEWS.includes(view)) return;
+  if (view !== S.view) { S.setPage = page; show(view); }
+  else if (view === "settings" && page !== (S.setPage || "")) { S.setPage = page; if (!page) setFromList = false; drawSetPage(); }
+});
 
 /* ---- language (CON-47: set in Settings → General, kept on this device): every drawn part is drawn again ---- */
 function setLanguage(lang) {
@@ -76,7 +84,8 @@ codeCopy($("#messages"));
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
   updateResult();
-  const view = location.hash.slice(1);
+  const view = location.hash.slice(1).split("/")[0];
+  S.setPage = setPageOf();
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);
 })();

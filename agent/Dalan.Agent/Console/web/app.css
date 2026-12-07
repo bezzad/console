@@ -518,3 +518,75 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .hist-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-s); overflow-wrap: anywhere; }
 .hist-line { display: block; height: var(--console-size-3); margin-top: var(--console-space-xs); border-radius: var(--console-radius-full); }
 .hist-line.claude { background: var(--engine-claude); } .hist-line.codex { background: var(--engine-codex); }
+
+/* ---- CON-78: Settings is one list, like a phone's: groups of rows in one rounded box, lines between the rows; a row with ›
+   opens its page (back button and the page's name on top); CON-79: the theme as three pictures; CON-80: Sign out last ---- */
+#view-settings .page { max-inline-size: var(--console-size-640); margin-inline: auto; }
+.set-bar { display: flex; align-items: center; gap: var(--space-s); min-block-size: var(--console-size-44); }
+.set-bar h1 { margin: 0; }
+:dir(rtl) :is(#set-back, .set-row) :is(.icon-back, .icon-next) { transform: scaleX(-1); }
+.set-home { display: flex; flex-direction: column; gap: var(--console-size-24); }
+.set-group { display: flex; flex-direction: column; gap: var(--space-s); }
+.set-group-title { margin: 0; padding-inline: var(--space-m); font-size: var(--console-text-14); font-weight: 500; color: var(--muted); }
+.set-list { display: flex; flex-direction: column; border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); overflow: hidden; }
+.set-list > * + * { border-block-start: var(--console-border) solid var(--line); }
+.set-row {
+  display: flex; align-items: center; gap: var(--space-m); inline-size: 100%; min-block-size: var(--console-size-52); margin: 0;
+  padding: var(--space-s) var(--space-m); border: 0; border-radius: 0; background: transparent; color: var(--text);
+  font: inherit; font-size: var(--console-text-15); text-align: start; justify-content: flex-start; cursor: pointer;
+}
+button.set-row:hover, .set-pick:hover { background: var(--surface-2); }
+.set-row > .icon { flex: none; color: var(--muted); }
+.set-label { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--console-size-2-5); }
+.set-label > .note { font-size: var(--console-text-12); }
+.set-value { flex: none; max-inline-size: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--console-text-14); }
+.set-value:empty { display: none; }
+.set-row select { flex: none; inline-size: auto; max-inline-size: 50%; }
+.set-row.danger { border: 0; background: transparent; font-weight: 500; }
+.set-row.danger, .set-row.danger > .icon { color: var(--danger); }
+.set-add, .set-add > .icon { color: var(--brand); }
+/* the accounts on top: a tap on the account makes it the default (✓); ··· opens its page */
+.acct-item { padding: 0; gap: 0; }
+.set-pick {
+  flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: var(--space-m); min-block-size: var(--console-size-56);
+  padding: var(--space-s) var(--space-m); border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; text-align: start; justify-content: flex-start;
+}
+.set-pick > .icon { flex: none; color: var(--muted); }
+.set-pick .set-label b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.set-pick .set-label .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-pick > .icon-check { color: var(--brand); }
+.set-tick { flex: none; inline-size: var(--console-size-18); }
+.acct-more { flex: none; margin-inline-end: var(--space-s); }
+/* a switch: an on/off pill made from the checkbox */
+.switch {
+  appearance: none; flex: none; position: relative; inline-size: var(--console-size-44); block-size: var(--console-size-26); min-block-size: 0;
+  margin: 0; border: 0; border-radius: var(--console-radius-full); background: var(--line); cursor: pointer; transition: background .2s;
+}
+.switch::after {
+  content: ""; position: absolute; inset-block-start: var(--console-size-3); inset-inline-start: var(--console-size-3);
+  inline-size: var(--console-size-20); block-size: var(--console-size-20); border-radius: var(--console-radius-full);
+  background: var(--console-on-photo); box-shadow: 0 var(--console-border) var(--console-size-3) var(--console-scrim); transition: transform .2s;
+}
+.switch:checked { background: var(--brand); }
+.switch:checked::after { transform: translateX(var(--console-size-18)); }
+:dir(rtl) .switch:checked::after { transform: translateX(calc(-1 * var(--console-size-18))); }
+.switch:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+/* CON-79: Light, Dark, System as small pictures of the page; the picked one has a brand border */
+.theme-opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-s); padding: var(--space-m); }
+.theme-opt { display: flex; flex-direction: column; align-items: center; gap: var(--space-s); position: relative; cursor: pointer; font-size: var(--console-text-14); color: var(--muted); }
+.theme-opt input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.theme-pic {
+  position: relative; display: block; inline-size: 100%; aspect-ratio: 16 / 10; border: var(--console-focus) solid var(--line);
+  border-radius: var(--radius-m); overflow: hidden; background: var(--theme-pic-light);
+}
+.theme-pic i { position: absolute; inset-inline-start: 14%; block-size: 7%; border-radius: var(--console-radius-full); background: var(--theme-pic-light-line); }
+.theme-pic i:first-child { inset-block-start: 20%; inline-size: 50%; }
+.theme-pic i:nth-child(2) { inset-block-start: 34%; inline-size: 34%; }
+.theme-pic b { position: absolute; inset-block-end: 16%; inset-inline-end: 12%; inline-size: 14%; aspect-ratio: 1; border-radius: var(--console-radius-full); background: var(--brand); }
+.theme-dark { background: var(--theme-pic-dark); }
+.theme-dark i { background: var(--theme-pic-dark-line); }
+.theme-system { background: linear-gradient(to bottom right, var(--theme-pic-light) 50%, var(--theme-pic-dark) 50%); }
+.theme-opt:has(input:checked) { color: var(--brand); }
+.theme-opt:has(input:checked) .theme-pic { border-color: var(--brand); }
+.theme-opt:has(input:focus-visible) .theme-pic { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+.set-card > .page-tools { justify-content: flex-end; }

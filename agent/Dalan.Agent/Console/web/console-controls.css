@@ -15,15 +15,7 @@ button.danger { border-color: var(--danger); background: var(--danger); color: v
 .card { display: flex; flex-direction: column; gap: var(--console-space-sm); min-width: 0; padding: var(--console-size-20); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
 .card-title { font-size: var(--console-text-16); font-weight: 600; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); }
-details.card > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; }
-details.card > summary::-webkit-details-marker { display: none; }
-details.card > summary .icon { color: var(--muted); transition: transform .2s; }
-details.card[open] > summary .icon { transform: rotate(180deg); }
-details.card > summary .fold-end { display: flex; align-items: center; gap: var(--space-s); }
-/* a folding card's body sits in the details-content slot, out of the card's flex: give it the same column and gap */
-details.card::details-content { display: flex; flex-direction: column; gap: var(--console-space-sm); }
-details.card:not([open])::details-content { display: none; }
-@supports not selector(::details-content) { details.card > :not(summary) + :not(summary) { margin-block-start: var(--console-space-sm); } }
+.card-head .fold-end { display: flex; align-items: center; gap: var(--space-s); }
 
 /* ---- status pill: a dot and words ---- */
 .status-pill { display: inline-flex; align-items: center; justify-content: center; min-height: var(--console-size-26); height: var(--console-size-26); padding: 0 var(--console-size-10); gap: var(--field-gap); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: transparent; font-size: var(--console-text-12); color: var(--muted); }

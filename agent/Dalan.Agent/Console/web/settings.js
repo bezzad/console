@@ -1,6 +1,6 @@
-/* The Settings page: chat setup, AI accounts (usage and the default one), allowed folders, the activity log.
-   The shell switch and the public address are not here: they are set only with the CLI on the PC (dalan console), never from
-   the page itself, so whoever reaches the page cannot widen its own access. */
+/* The Settings page (CON-78): one list of accounts and rows; a row opens its page (chat setup, models, accounts, memory,
+   projects, the console, the log). The public address is not here: it is set only with the CLI on the PC (dalan console),
+   never from the page itself, so whoever reaches the page cannot widen its own access. */
 "use strict";
 const MODES = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
 
@@ -39,7 +39,7 @@ function renderChatCard() {
     field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), S.mode, async (v) => {
       if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
       S.mode = v; pickChanged(); }, { disabled: S.engine !== "claude" })));
-  $("#card-chat").replaceChildren(foldHead(t("chat")), box, h("p", { class: "note" }, t("chatNote")));
+  $("#card-chat").replaceChildren(pageHead(t("chat")), box, h("p", { class: "note" }, t("chatNote")));
 }
 
 /* ---- CON-74: Models: which engines and models the pickers offer; kept on the PC, so every device sees the same ---- */
@@ -108,7 +108,7 @@ function renderModelsCard() {
     modelFilter = filter.value;
     $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
   } });
-  el.replaceChildren(foldHead(t("models")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part));
+  el.replaceChildren(pageHead(t("models")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part));
   drawIcons(el);
 }
 
@@ -175,7 +175,7 @@ function renderAccounts() {
         }, "danger")));
   };
   el.replaceChildren(...[  // replaceChildren writes a null as the text "null": leave the empty parts out
-    foldHead(t("accounts"), "accounts-title",
+    pageHead(t("accounts"), "accounts-title",
       iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); })),
     h("p", { class: "note" }, t("accountsNote")),
     accts.length > 1 ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
@@ -185,7 +185,7 @@ function renderAccounts() {
     edit,
     h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
     add].filter(Boolean));
-  drawIcons(el);
+  drawIcons(el); renderSetAccounts();
 }
 async function setDefault(name) {
   try {
@@ -272,8 +272,7 @@ function showLogin(name, r) {
 }
 function renderCodex() {
   const el = $("#card-codex"); if (!el) return;
-  if (!S.st.models?.codex_installed && !(S.st.codex_accounts?.length > 1)) { el.hidden = true; return; }
-  el.hidden = false;
+  if (!codexThere()) { el.replaceChildren(); return; }
   const accts = S.st.codex_accounts || [], def = S.st.default_codex_account || "pc";
   const { add, edit, login } = codexParts();
   const openEdit = (a) => {
@@ -299,14 +298,16 @@ function renderCodex() {
         }, "danger")));
   };
   el.replaceChildren(
-    foldHead(t("codexAccounts"), "codex-title"),
+    pageHead(t("codexAccounts"), "codex-title"),
     h("p", { class: "note" }, t("codexAccountsNote")),
     h("div", { class: "acct-list codex-list", role: "radiogroup", "aria-labelledby": "codex-title" }, ...accts.map(row)),
     edit, login,
     h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addCodexAccount"))),
     add);
-  drawIcons(el);
+  drawIcons(el); renderSetAccounts();
 }
+/** Codex accounts are shown when Codex is installed or an account was added. */
+function codexThere() { return !!(S.st.models?.codex_installed || S.st.codex_accounts?.length > 1); }
 async function setCodexDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_codex_account: name }) };
@@ -342,7 +343,7 @@ function renderFolders() {
   };
   const name = h("input", { name: "name", dir: "auto", required: true, maxlength: 60, placeholder: "trading" });
   const path = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/project" });
-  $("#card-folders").replaceChildren(foldHead(t("folders")), h("p", { class: "note" }, t("foldersNote")),
+  $("#card-folders").replaceChildren(pageHead(t("folders")), h("p", { class: "note" }, t("foldersNote")),
     ...(ps.length ? ps.map(block) : [h("p", { class: "bad" }, t("noFolders"))]),
     h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
       field(t("projectName"), name), field(t("firstFolder"), path), button({ type: "submit" }, t("addProject"))));
@@ -393,36 +394,21 @@ function projectStart(name) {
   return p ? { id: null, cwd: p.folders[0], project: p.name, title: t("newSession") } : null;
 }
 
-/* ---- activity log: closed, read only when opened ---- */
+/* ---- activity log: read only when its page opens ---- */
 function renderLog() {
-  const body = h("pre", { class: "audit", dir: "ltr" }), box = $("#card-log");
-  box.ontoggle = async () => {
-    if (!box.open) return;
-    body.textContent = t("reading");
-    try {
-      const a = await api("/api/audit?n=60");
-      body.textContent = a.reverse().map((e) => { const { t: at, event, ...r } = e; return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(r)}`; }).join("\n");
-    } catch (e) { body.textContent = e.message; }
-  };
-  box.replaceChildren(foldHead(t("log")), body);
+  $("#card-log").replaceChildren(pageHead(t("log")), h("pre", { class: "audit", dir: "ltr" }));
+}
+async function loadLog() {
+  const body = $("#card-log .audit"); if (!body) return;
+  body.textContent = t("reading");
+  try {
+    const a = await api("/api/audit?n=60");
+    body.textContent = a.reverse().map((e) => { const { t: at, event, ...r } = e; return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(r)}`; }).join("\n");
+  } catch (e) { body.textContent = e.message; }
 }
 
-/* ---- CON-47: General: the app's own settings, all kept on this device: language, theme, tab names, outside sessions ---- */
+/* ---- CON-47: the names under the tab icons, kept on this device ---- */
 function tabLabels() { document.body.classList.toggle("icon-tabs", !store.get("tabLabels", true)); }
-function renderGeneralCard() {
-  const check = (key, on, text, note, after) => {
-    const box = h("input", { type: "checkbox", name: key, onchange: () => { store.set(key, box.checked); after?.(); toast(t("saved")); } });
-    box.checked = store.get(key, on);
-    return h("div", {}, h("label", { class: "check" }, box, h("span", {}, t(text))), h("p", { class: "note" }, t(note)));
-  };
-  $("#card-general").replaceChildren(foldHead(t("general")),
-    h("div", { class: "grid" },
-      field(t("uiLanguage"), choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" })),
-      field(t("theme"), choice([["light", t("themeLight")], ["dark", t("themeDark")]], L.theme(), (v) => { L.setTheme(v); toast(t("saved")); }, { id: "set-theme" }))),
-    check("tabLabels", true, "tabLabels", "tabLabelsNote", tabLabels),
-    check("showOutside", true, "showOutside", "showOutsideNote"),
-    h("p", { class: "note" }, t("generalNote")));
-}
 
 /* ---- CON-33: the memory: rules every Claude and Codex gets, on any account; for all projects or one ---- */
 async function renderMemory() {
@@ -434,6 +420,7 @@ async function renderMemory() {
   };
   if (!S.memory) { try { S.memory = await api("/api/memory"); } catch (e) { S.memory = { items: [], max: 0, used: 0 }; toast(e.message, "error"); } }
   const m = S.memory;
+  const n = $("#set-mem-n"); if (n) n.textContent = m.items.length ? t("rulesN", { n: L.num(m.items.length) }) : "";
   const row = (i) => h("div", { class: "mem-row" },
     h("div", { class: "mem-text", dir: "auto" }, i.text),
     h("span", { class: "chip small", dir: "auto" }, i.project ? projectLabel(i.project, 14) : t("allProjects")),
@@ -451,7 +438,7 @@ async function renderMemory() {
     field(t("newRule"), area),
     field(t("ruleFor"), choice(scopeOpts, "", (v) => (scope = v))),
     h("div", { class: "actions start" }, button({ type: "submit", class: "primary", "data-icon": "plus" }, t("add"))));
-  el.replaceChildren(foldHead(t("memory")),
+  el.replaceChildren(pageHead(t("memory")),
     h("p", { class: "note" }, t("memoryNote")),
     h("div", { class: "mem-list" }, ...(m.items.length ? m.items.map(row) : [h("p", { class: "note" }, t("memoryEmpty"))])),
     h("small", { class: "note", dir: "auto" }, t("memoryUsed", { n: L.num(m.used), m: L.num(m.max) })),
@@ -461,7 +448,7 @@ async function renderMemory() {
 
 /* ---- CON-35: the console itself: its version, its data folder, and Restart (reads everything again from the store) ---- */
 function renderConsoleCard() {
-  $("#card-console").replaceChildren(foldHead(t("consoleCard")),
+  $("#card-console").replaceChildren(pageHead(t("consoleCard")),
     h("dl", { class: "facts" },
       h("dt", {}, t("version")), h("dd", { dir: "ltr" }, "v" + (S.st.server_version || "")),
       h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
@@ -471,29 +458,24 @@ function renderConsoleCard() {
       S.st.can_update && updateButton()),
     h("p", { class: "note" }, t("hardRefreshNote")),
     h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
-    S.st.can_update && h("p", { class: "note" }, t("updateNote")),
-    S.st.can_update && autoUpdateSwitch(), shellSwitch());
+    S.st.can_update && h("p", { class: "note" }, t("updateNote")));
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
   else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});
 }
 /* ---- CON-19: the 🐚 Shell is on by default; this switch turns it off and on ---- */
 function shellSwitch() {
-  const box = h("input", { type: "checkbox", name: "shell_enabled", onchange: async () => {
+  return setSwitch("terminal", "shell_enabled", "shellSwitch", "shellSwitchNote", S.st.shell_enabled !== false, async (box) => {
     try { S.st = { ...S.st, ...await api("/api/settings", { shell_enabled: box.checked }) }; closeTerm(); toast(t("saved")); }
     catch (e) { box.checked = !box.checked; toast(e.message, "error"); }
-  } });
-  box.checked = S.st.shell_enabled !== false;
-  return h("div", {}, h("label", { class: "check" }, box, h("span", {}, t("shellSwitch"))), h("p", { class: "note" }, t("shellSwitchNote")));
+  });
 }
 /* ---- CON-67: Automatic update: the console checks by itself and installs only when nothing is working and nobody uses it ---- */
 function autoUpdateSwitch() {
-  const box = h("input", { type: "checkbox", name: "auto_update", onchange: async () => {
+  return setSwitch("download", "auto_update", "autoUpdate", "autoUpdateNote", S.st.auto_update !== false, async (box) => {
     try { S.st = { ...S.st, ...await api("/api/settings", { auto_update: box.checked }) }; toast(t("saved")); }
     catch (e) { box.checked = !box.checked; toast(e.message, "error"); }
-  } });
-  box.checked = S.st.auto_update !== false;
-  return h("div", {}, h("label", { class: "check" }, box, h("span", {}, t("autoUpdate"))), h("p", { class: "note" }, t("autoUpdateNote")));
+  });
 }
 
 /* ---- CON-53: Check for update. The agent downloads the newest release from Dalan, checks its signature and hash, and
@@ -575,27 +557,137 @@ async function restartConsole() {
   toast(t("restartSlow"), "error");
 }
 
-/** The always-visible head of a folding card: its title, extra buttons, the arrow. */
-function foldHead(title, id, ...extra) {
-  return h("summary", {}, h("h2", { class: "card-title", id }, title), h("span", { class: "fold-end" }, ...extra, icon("down", 18)));
+/** A page's head: its title (shown big at the top of the page, so here only for screen readers) and its extra buttons. */
+function pageHead(title, id, ...extra) {
+  const h2 = h("h2", { class: "card-title sr-only", id }, title);
+  return extra.length ? h("div", { class: "card-head page-tools" }, h2, h("span", { class: "fold-end" }, ...extra)) : h2;
 }
 
-/* CON-73: the way to Token history */
-function renderTokensCard() {
-  $("#card-tokens").replaceChildren(foldHead(t("tokenHistory")), h("p", { class: "note" }, t("tokenHistoryNote")),
-    h("div", { class: "actions start" }, button({ id: "btn-token-history", class: "primary", onclick: () => openHistory() }, t("openTokenHistory"))));
+/* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
+   page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
+const SET_PAGES = { chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", console: "consoleCard", log: "log" };
+/** The settings page in the address (#settings/models), or "" for the list. */
+function setPageOf(hash = location.hash) {
+  const [v, p] = hash.slice(1).split("/");
+  return v === "settings" && p in SET_PAGES ? p : "";
+}
+let setFromList = false;  // the page was opened from the list: the back button is the browser's back
+function openSetPage(page) { setFromList = true; S.setPage = page; location.hash = "settings/" + page; drawSetPage(); }
+function setBack() {
+  if (setFromList) { setFromList = false; history.back(); return; }
+  location.replace("#settings");
+}
+/** Shows the list or one page, with its title and the back button. */
+function drawSetPage() {
+  let p = S.setPage || "";
+  if (p === "codex" && !codexThere()) p = S.setPage = "";
+  if (!$("#set-home")) return;
+  $("#set-home").hidden = !!p;
+  for (const k in SET_PAGES) $("#card-" + k).hidden = k !== p;
+  $("#set-back").hidden = !p;
+  $("#set-title").textContent = t(p ? SET_PAGES[p] : "settings");
+  $("#view-settings").scrollTop = 0;
+  if (p === "log") loadLog();
+}
+
+/* the parts of the list */
+const usedPct = (n) => L.num(n) + (L.lang === "fa" ? "٪" : "%");
+/** A row that opens a page (or does something): its icon, its name, a short value, then ›. */
+function setRow(iconName, label, value, onclick, { valueId, ...props } = {}) {
+  return button({ class: "set-row", onclick, ...props }, icon(iconName),
+    h("span", { class: "set-label" }, label), h("span", { class: "set-value", dir: "auto", id: valueId }, value || ""), icon("next", 18));
+}
+/** An on/off row: its icon, its name with one short line under it, the switch at the end. */
+function setSwitch(iconName, name, label, note, on, onchange) {
+  const box = h("input", { type: "checkbox", role: "switch", class: "switch", name, onchange: () => onchange(box) });
+  box.checked = on;
+  return h("label", { class: "set-row set-toggle" }, icon(iconName),
+    h("span", { class: "set-label" }, t(label), h("small", { class: "note" }, t(note))), box);
+}
+/** A local on/off kept on this device. */
+function setLocal(iconName, key, label, note, after) {
+  return setSwitch(iconName, key, label, note, store.get(key, true), (box) => { store.set(key, box.checked); after?.(); toast(t("saved")); });
+}
+const setGroup = (title, ...rows) => h("section", { class: "set-group" },
+  title && h("h2", { class: "set-group-title" }, title), h("div", { class: "set-list" }, ...rows.filter(Boolean)));
+
+/** The accounts on top: Claude, then Codex; a tap makes one the default, ··· opens its page. */
+function renderSetAccounts() {
+  const el = $("#set-accts"); if (!el) return;
+  const row = (engine, a, on, label, detail, pick, page) => h("div", { class: "set-row acct-item" + (on ? " on" : "") },
+    button({ class: "set-pick", role: "radio", "aria-checked": String(on), "data-engine": engine, "data-account": a.name, onclick: () => !on && pick(a.name) },
+      icon(a.name === "pc" ? "monitor" : "user"),
+      h("span", { class: "set-label" }, h("b", { dir: "auto" }, label), h("small", { class: "note", dir: "auto" }, detail)),
+      on ? icon("check", 18) : h("span", { class: "set-tick" })),
+    iconButton("more", t("accountMenu"), () => openSetPage(page), "acct-more"));
+  const usage = (name) => {
+    const f = usedOf(name, "five_hour"), w = usedOf(name, "seven_day");
+    return [f != null && `${t("fiveHour")} ${usedPct(f)}`, w != null && `${t("weekly")} ${usedPct(w)}`].filter(Boolean).join(" · ");
+  };
+  const claude = (S.st.accounts || []).map((a) => row("claude", a, a.name === (S.st.default_account || "pc"), acctLabel(a.name),
+    ["Claude", usage(a.name)].filter(Boolean).join(" · "), setDefault, "accounts"));
+  const codex = codexThere() ? (S.st.codex_accounts || []).map((a) => row("codex", a, a.name === (S.st.default_codex_account || "pc"), codexLabel(a.name),
+    "Codex", setCodexDefault, "codex")) : [];
+  el.replaceChildren(h("div", { class: "set-list", role: "radiogroup", "aria-label": t("accounts") }, ...claude, ...codex,
+    button({ class: "set-row set-add", id: "set-add-account", onclick: () => {
+      openSetPage("accounts");
+      const { add } = accountForms(); add.hidden = false; add.elements.name.focus();
+    } }, icon("plus"), h("span", { class: "set-label" }, t("addAccount")))));
+}
+
+/** CON-79: the theme as three small pictures of the page. */
+function themePicker() {
+  const opt = (v, label) => h("label", { class: "theme-opt" },
+    h("input", { type: "radio", name: "theme", value: v, checked: L.themePick() === v, onchange: () => { L.setTheme(v); toast(t("saved")); } }),
+    h("span", { class: "theme-pic theme-" + v, "aria-hidden": "true" }, h("i"), h("i"), h("b")),
+    h("span", {}, label));
+  return h("div", { class: "theme-opts", role: "radiogroup", "aria-label": t("theme") },
+    opt("light", t("themeLight")), opt("dark", t("themeDark")), opt("system", t("themeSystem")));
+}
+
+/** CON-80: Sign out: the cookie ends on the console, this device forgets the page, then Dalan ends the passkey login. */
+async function signOut() {
+  if (!await ask(t("signOutAsk"), t("signOut"), true)) return;
+  let next = "./";
+  try { next = (await api("/api/logout", {})).next || next; } catch (e) { toast(e.message, "error"); return; }
+  try { localStorage.clear(); sessionStorage.clear(); } catch {}
+  try {
+    for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
+    for (const k of await caches?.keys() ?? []) await caches.delete(k);
+  } catch {}
+  location.replace(next);
+}
+
+function renderSetHome() {
+  const el = $("#set-home"); if (!el) return;
+  const st = S.st, ps = st.projects || [];
+  el.replaceChildren(
+    h("div", { id: "set-accts" }),
+    setGroup(t("groupAi"),
+      setRow("chat", t("chat"), $("#top-setup")?.textContent.trim(), () => openSetPage("chat"), { "data-page": "chat" }),
+      setRow("bot", t("models"), enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · "), () => openSetPage("models"), { "data-page": "models" }),
+      setRow("chart", t("tokenHistory"), "", () => openHistory(), { id: "btn-token-history" }),
+      setRow("book", t("memory"), "", () => openSetPage("memory"), { "data-page": "memory", valueId: "set-mem-n" }),
+      setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders" })),
+    setGroup(t("groupApp"),
+      h("label", { class: "set-row" }, icon("globe"), h("span", { class: "set-label" }, t("uiLanguage")),
+        choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" })),
+      setLocal("phone", "tabLabels", "tabLabels", "tabLabelsNote", tabLabels),
+      setLocal("archive", "showOutside", "showOutside", "showOutsideNote"),
+      shellSwitch(),
+      st.can_update && autoUpdateSwitch(),
+      setRow("power", t("consoleCard"), "v" + String(st.server_version || "").split("+")[0], () => openSetPage("console"), { "data-page": "console" }),
+      setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" })),
+    setGroup(t("groupLook"), themePicker()),
+    h("div", { class: "set-list" }, button({ class: "set-row danger", id: "btn-signout", onclick: signOut }, icon("exit"), h("span", { class: "set-label" }, t("signOut")))));
+  renderSetAccounts();
 }
 
 function renderSettings() {
   if (!S.st) return;
   S.memory = null;  // read again: a chat may have saved a rule
-  // every card folds; open/closed is kept per browser, Projects and the log start closed
-  const closed = ["folders", "log"];
-  $("#settings").replaceChildren(...["general", "chat", "models", "accounts", "codex", "tokens", "memory", "folders", "console", "log"].map((k) => {
-    const d = h("details", { class: "card fold", id: "card-" + k });
-    d.open = store.get("fold." + k, !closed.includes(k));
-    d.addEventListener("toggle", () => store.set("fold." + k, d.open));
-    return d;
-  }));
-  renderGeneralCard(); renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderTokensCard(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
+  $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
+    ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
+  renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
+  renderSetHome(); drawSetPage();
 }
