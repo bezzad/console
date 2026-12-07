@@ -10,20 +10,22 @@ function renderPicks() {
   const on = enginesOn(m);
   if (!on.includes(S.engine)) S.engine = on[0] || "claude";
   const ms = m[S.engine] || ["default"];
-  // an open chat keeps the model it runs on; a new one takes the app's default (CON-75)
-  S.model = S.cwd && S.liveModel ? S.liveModel : store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
+  // a chat keeps its own model and effort (an open one, or the new one's own pick); else the app's default (CON-75)
+  S.model = S.liveModel || store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
   const es = ["default", ...(m.efforts[S.engine] || [])];
-  S.effort = store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
-  // what the chat runs on, in short: the defaults are left out ("🤖 Claude · opus · high")
-  const setup = [`${MODE_ICON[S.mode] || ""} ${ENGINE_NAME[S.engine]}`,
-    S.model !== "default" && modelLabel(S.model), S.effort !== "default" && S.effort].filter(Boolean).join(" · ");
+  S.effort = S.liveEffort || store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
+  // the header shows the app's default for new sessions, in short ("🤖 Claude · opus · high"); never a chat's own pick
+  const de = on.includes(store.get("engine", "claude")) ? store.get("engine", "claude") : on[0] || "claude";
+  const dm = store.get("model." + de, "default"), dx = store.get("effort." + de, "default");
+  const setup = [`${MODE_ICON[store.get("mode", "auto")] || ""} ${ENGINE_NAME[de]}`,
+    dm !== "default" && (m[de] || []).includes(dm) && modelLabel(dm), dx !== "default" && dx].filter(Boolean).join(" · ");
   $("#top-setup").textContent = setup;
   $("#input").placeholder = S.cwd ? t("messageTo", { engine: ENGINE_NAME[S.engine] }) : t("firstMessage", { engine: ENGINE_NAME[S.engine] });
   chatBar(); usageRing();
   if (S.view === "settings") renderChatCard();
 }
 function pickChanged() {
-  if (S.cwd) S.liveModel = S.model;
+  if (S.cwd) { S.liveModel = S.model; S.liveEffort = S.effort; } else S.liveModel = S.liveEffort = null;  // a new chat follows the default
   store.set("engine", S.engine); store.set("model." + S.engine, S.model); store.set("effort." + S.engine, S.effort); store.set("mode", S.mode);
   renderPicks();
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
@@ -190,7 +192,7 @@ function renderAccounts() {
 async function setDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_account: name }) };
-    S.account = name;  // CON-32: new sessions and every open one (the server switches them)
+    if (!S.cwd) S.account = name;  // CON-32: new sessions only; an open chat keeps its own
     toast(t("defaultSet", { name: acctLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
   renderAccounts(); usageRing(); chatBar();
@@ -311,7 +313,7 @@ function codexThere() { return !!(S.st.models?.codex_installed || S.st.codex_acc
 async function setCodexDefault(name) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", { default_codex_account: name }) };
-    S.codexAccount = name;  // CON-64: new Codex chats and every open one
+    if (!S.cwd) S.codexAccount = name;  // CON-64: new Codex chats only
     toast(t("codexSet", { name: codexLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
   renderCodex(); chatBar();

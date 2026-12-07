@@ -137,39 +137,45 @@ function popAcct(open) {
 function pickChoice(scope, name) {
   closeSessionPanels();
   $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true });
-  if (scope === "app" && (S.cwd || onCodex())) { pickDefault(name); return; }  // with no session open it is also the new one's pick
+  if (scope === "app") { pickDefault(name); return; }  // the header: new sessions only (CON-75)
   if (onCodex()) { pickCodexAccount(name); return; }
-  if (isLocal(name)) {  // this chat goes on with the local model (CON-75); it is also the default of new sessions
+  // CON-75: the chip changes this chat only (or the new one being drafted), never the app's default in the header
+  if (isLocal(name)) {
     if (name === S.model) return;
-    if (!isLocal(S.model)) store.set("model.cloud", S.model);
-    S.model = name; pickChanged(); return;
+    if (!isLocal(S.model)) S.chatCloud = S.model;
+    chatModel(name); return;
   }
-  if (isLocal(S.model)) { S.model = store.get("model.cloud", "default"); pickChanged(); }  // back to Claude on the picked account
-  pickAccount(name, scope === "app");
+  if (isLocal(S.model)) chatModel(S.chatCloud || cloudDefault());  // back to Claude on the picked account
+  pickAccount(name);
 }
-/** The header's menu: the app's default, for new sessions and the open sessions that are idle now (the server moves those, CON-32). */
+/** The Claude model the app's default runs on when its choice is a local model. */
+const cloudDefault = () => { const m = store.get("model.claude", "default"); return isLocal(m) ? store.get("model.cloud", "default") : m; };
+/** This chat's model: kept on the chat (S.liveModel), never in the app's stored default. */
+function chatModel(m) {
+  S.model = S.liveModel = m;
+  renderPicks();
+  if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
+}
+/** The header's menu: the app's default, for new sessions only; an open chat keeps its own (CON-32, CON-75). */
 function pickDefault(name) {
   const was = store.get("model.claude", "default");
   if (isLocal(name)) {
     if (!isLocal(was)) store.set("model.cloud", was);
     store.set("model.claude", name); store.set("engine", "claude");
-    if (!S.cwd) { S.engine = "claude"; renderPicks(); } else usageRing();
+    if (!S.cwd) S.engine = "claude";  // the new one being drafted follows the default
+    renderPicks();
     toast(t("defaultSet", { name: localName(name) }));
     return;
   }
   if (isLocal(was)) store.set("model.claude", store.get("model.cloud", "default"));
   toast(t("defaultSet", { name: acctLabel(name) }));
-  if (name === S.st?.default_account) { usageRing(); return; }
+  if (name === S.st?.default_account) { renderPicks(); return; }
   S.st = { ...S.st, default_account: name };
   if (!S.cwd) S.account = name;
-  usageRing();
+  renderPicks();
   api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
 }
-function pickAccount(name, app = false) {
-  if (app && name !== S.st?.default_account) {  // the header's menu: the app's default too
-    S.st = { ...S.st, default_account: name };
-    api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
-  }
+function pickAccount(name) {
   if (name === S.account) return;
   // CON-32: this session only (or the new one being drafted); from the session's chip the app's default stays
   if (!S.cwd) { S.account = name; chatBar(); usageRing(); toast(t("acctNew", { name: acctLabel(name) })); return; }
@@ -340,10 +346,10 @@ function onEvent(ev) {
       break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
     case "state": S.busy = ev.busy; if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
-      if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own model; the app's default stays as it is
-      if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort)) {
-        S.engine = ev.engine; store.set("engine", S.engine); if (ev.mode) { S.mode = ev.mode; store.set("mode", S.mode); }
-        store.set("effort." + S.engine, ev.effort); renderPicks(); }
+      if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own setup; the app's stored default stays as it is
+      if (ev.effort) S.liveEffort = ev.effort;
+      if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort || (ev.mode && ev.mode !== S.mode))) {
+        S.engine = ev.engine; if (ev.mode) S.mode = ev.mode; renderPicks(); }
       if (ev.codex_account) S.codexAccount = ev.codex_account;
       if (ev.account && ev.account !== S.account) { S.account = ev.account; usageRing(); if (S.sid) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       chatBar(); break;
@@ -430,7 +436,7 @@ function renderHome() {
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { liveModel: null, sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -441,7 +447,7 @@ async function openSession(s) {
   closeSessionPanels();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { liveModel: null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null,
+  Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, stream: null, lastSeq: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account });  // CON-32: a session reopens on its own account
   $("#messages").innerHTML = "";
   show("chat");

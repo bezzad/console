@@ -438,13 +438,13 @@ static partial class Api
         {
             var name = data["default_account"]?.ToString() ?? "";
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
-            changed["default_account"] = name;  // CON-32: new sessions and every idle open one
+            changed["default_account"] = name;  // CON-32: new sessions only; the open ones keep their own
         }
         if (data.ContainsKey("default_codex_account"))
         {
             var name = data["default_codex_account"]?.ToString() ?? "";
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
-            changed["default_codex_account"] = name;  // CON-64: new Codex chats and every idle open one
+            changed["default_codex_account"] = name;  // CON-64: new Codex chats only
         }
         if (!ModelSettings(r, data, changed)) return;  // CON-74
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
@@ -452,12 +452,6 @@ static partial class Api
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
-        // CON-32, CON-64: the app's default moves the open chats that are idle now; one that is answering keeps its own
-        foreach (var c in Chat.Open().Where(c => !c.Busy))
-        {
-            if (changed["default_account"]?.ToString() is { } a) c.SwitchAccount(a, "settings");
-            if (changed["default_codex_account"]?.ToString() is { } x) c.SwitchCodexAccount(x, "settings");
-        }
         r.Reply(200, State(r));
     }
 
