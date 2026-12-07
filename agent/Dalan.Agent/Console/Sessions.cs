@@ -150,6 +150,8 @@ static partial class Sessions
         var arch = Archived();
         var act = Active(cfg);
         var now = Now;
+        // CON-88: a chat open in this console runs on the model picked now, even before its first answer
+        var live = Chat.Open().Where(c => c.Sid != null).GroupBy(c => c.Sid!).ToDictionary(g => g.Key, g => g.First());
         var res = new List<JsonObject>();
         foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
         {
@@ -161,7 +163,9 @@ static partial class Sessions
             i["project"] = cfg.ProjectOf(i.Str("cwd"), picked.Str(id))?.Name;
             i["account"] = AccountOf(id);
             // CON-88: the last answer came from a local model (no Claude account): its name, else null
-            i["local"] = i.Str("model") is { Length: > 0 } lm && !lm.StartsWith("claude", StringComparison.Ordinal) ? lm : null;
+            i["local"] = live.TryGetValue(id, out var open)
+                ? open.Engine == "claude" && open.Model.StartsWith("ollama:", StringComparison.Ordinal) ? open.Model["ollama:".Length..] : null
+                : i.Str("model") is { Length: > 0 } lm && !lm.StartsWith("claude", StringComparison.Ordinal) ? lm : null;
             i["archived"] = arch.Contains(id);
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
