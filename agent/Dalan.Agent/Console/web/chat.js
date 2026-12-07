@@ -97,7 +97,7 @@ function accountMenu(scope) {
     h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x)).map(row),
       locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)),
     scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
-  ];
+  ].filter(Boolean);  // replaceChildren would write "null" under the session's menu
 }
 /** A chip or header button: the account's usage ring and both numbers, or the local model's name. */
 function choiceButton(b, cls, name, label, prefix) {
