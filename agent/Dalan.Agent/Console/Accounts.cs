@@ -123,6 +123,15 @@ static partial class Accounts
         if (!env.ContainsKey("LANG")) env["LANG"] = "C.UTF-8";
     }
 
+    /// <summary>CON-81: a Codex process: no Claude token, and Codex's own folder first on PATH, because an npm or nvm
+    /// install keeps `node` there and a service's PATH often misses it.</summary>
+    public static void CodexEnv(IDictionary<string, string?> env, string codex)
+    {
+        NoClaudeEnv(env);
+        if (Path.GetDirectoryName(codex) is { Length: > 0 } dir)
+            env["PATH"] = env.TryGetValue("PATH", out var p) && p is { Length: > 0 } ? dir + Path.PathSeparator + p : dir;
+    }
+
     /// <summary>The --settings file of one spawned Claude (0600 in runtime/, deleted when it ends): the token key
     /// (always), deny rules and the project's other folders. A local model gets the Ollama env instead.</summary>
     public static string RunSettings(Cfg cfg, string cwd, string account, string model, string? project)
@@ -206,6 +215,59 @@ static class Proc
             if (File.Exists(p)) return p;
         }
         return null;
+    }
+
+    /// <summary>CON-81: Codex from the `codex` setting or PATH, else from the usual install folders (npm, nvm, fnm,
+    /// Volta, Bun, pnpm, Homebrew), which a service's PATH often misses. A path found there is saved as the `codex`
+    /// setting, so the next look is one file check; when that file goes, the search runs again.</summary>
+    public static string? Codex(Cfg cfg)
+    {
+        var set = cfg.Raw.Str("codex", "codex");
+        if ((Which(set) ?? Which("codex")) is { } found) return found;
+        foreach (var dir in CodexDirs())
+        {
+            var f = Path.Combine(dir, "codex");
+            if (!File.Exists(f)) continue;
+            cfg.Raw["codex"] = f;
+            Cfg.Set(c => c["codex"] = f);
+            Audit.Write("codex_found", ("path", f));
+            return f;
+        }
+        return null;
+    }
+
+    static readonly string[] HomeCodexDirs = [".local/bin", ".npm-global/bin", ".npm-packages/bin", ".volta/bin", ".bun/bin", ".local/share/pnpm", ".yarn/bin"];
+
+    static List<string> CodexDirs()
+    {
+        var home = Paths.User;
+        var dirs = new List<string>();
+        try  // npm's own prefix (`npm config set prefix`)
+        {
+            var npmrc = Path.Combine(home, ".npmrc");
+            if (File.Exists(npmrc))
+                foreach (var line in File.ReadLines(npmrc))
+                    if (line.Split('=', 2) is [var k, var v] && k.Trim() == "prefix" && v.Trim() is { Length: > 0 } pre)
+                        dirs.Add(Path.Combine(pre.StartsWith('~') ? home + pre[1..] : pre, "bin"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        dirs.AddRange(HomeCodexDirs.Select(d => Path.Combine(home, d)));
+        dirs.AddRange(Newest(Path.Combine(home, ".nvm/versions/node"), "bin"));
+        dirs.AddRange(Newest(Path.Combine(home, ".local/share/fnm/node-versions"), "installation/bin"));
+        dirs.AddRange(["/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"]);
+        return dirs;
+    }
+
+    /// <summary>The version folders under root (v22.1.0, …), newest first, each with sub.</summary>
+    static List<string> Newest(string root, string sub)
+    {
+        try
+        {
+            return Directory.GetDirectories(root)
+                .OrderByDescending(d => Version.TryParse(Path.GetFileName(d).TrimStart('v'), out var v) ? v : new Version())
+                .Select(d => Path.Combine(d, sub)).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     /// <summary>The stdout of argv (stderr when stdout is empty), or null when it cannot run or takes too long.</summary>

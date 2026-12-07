@@ -137,10 +137,11 @@ static partial class CodexAccounts
 
     static ProcessStartInfo LoginPsi(Cfg cfg, string home, params string[] args)
     {
-        var psi = new ProcessStartInfo(cfg.Codex) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var codex = cfg.Codex;
+        var psi = new ProcessStartInfo(codex) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         string[] all = ["login", "-c", "cli_auth_credentials_store=\"file\"", .. args];
         foreach (var a in all) psi.ArgumentList.Add(a);
-        Accounts.NoClaudeEnv(psi.Environment);
+        Accounts.CodexEnv(psi.Environment, codex);
         psi.Environment["CODEX_HOME"] = home;
         psi.Environment["NO_COLOR"] = "1";
         return psi;

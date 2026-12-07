@@ -50,7 +50,7 @@ sealed class Term : Hub
             if (model != "default") argv.InsertRange(1, ["-m", model]);
             if (Accounts.CodexEfforts.Contains(effort)) argv.InsertRange(1, ["-c", $"model_reasoning_effort={effort}"]);
             if (sid != null && Store.Doc.O("codex_threads").Str(sid) is { Length: > 0 } th) argv.AddRange(["resume", th]);
-            Accounts.NoClaudeEnv(env);
+            Accounts.CodexEnv(env, argv[0]);
         }
         else
         {
