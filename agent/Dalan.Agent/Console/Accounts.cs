@@ -18,8 +18,11 @@ static partial class Accounts
     [GeneratedRegex(@"^sk-ant-[A-Za-z0-9_\-]{20,}$")]
     private static partial Regex TokenRe();
 
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Spaces();
+    [GeneratedRegex(@"[\s\p{Cf}]+")]
+    private static partial Regex Invisible();  // spaces, and zero-width marks a phone or chat app adds when copying
+
+    [GeneratedRegex(@"[\u2010-\u2015\u2212]")]
+    private static partial Regex Dashes();
 
     public static bool ValidName(string? n) => n != null && NameRe().IsMatch(n);
 
@@ -39,7 +42,7 @@ static partial class Accounts
     public static void Add(string name, string token, string note = "", string label = "")
     {
         if (!ValidName(name) || name == PC) throw new ArgumentException("name: letters, digits, _ . - (1-40), not 'pc'");
-        token = Spaces().Replace(token ?? "", "");  // a pasted token often wraps
+        token = Dashes().Replace(Invisible().Replace(token ?? "", ""), "-");  // CON-86: a pasted token often wraps or carries marks
         if (!TokenRe().IsMatch(token)) throw new ArgumentException("token: paste the sk-ant-… line `claude setup-token` prints");
         Store.Update(d => ((JsonObject)d["accounts"]!)[name] = new JsonObject
         {
