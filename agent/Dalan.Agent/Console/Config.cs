@@ -37,7 +37,7 @@ sealed class Cfg(JsonObject raw)
         ["shell_enabled"] = true,          // CON-19: the 🐚 Shell; ⚙︎ Settings or `dalan console shell off` turns it off
         ["shell_reauth"] = 600,            // seconds: a new shell needs a login newer than this
         ["shell_idle"] = 900,              // seconds: all shells close when no page has watched any shell this long (CON-71)
-        ["shell"] = OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash",
+        ["shell"] = DefaultShell(),        // CON-84: Windows: PowerShell
         ["upload_mb"] = 20,
         ["image_mb"] = 5,                  // CON-54: a photo up to this goes to Claude inside the message, kept only in memory
         ["deny_rules"] = J.Arr(["Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.gnupg/**)", "Edit(~/.gnupg/**)",
@@ -88,7 +88,12 @@ sealed class Cfg(JsonObject raw)
     public bool ShellEnabled => Raw.Bool("shell_enabled", true);
     public long ShellReauth => Raw.Long("shell_reauth", 600);
     public long ShellIdle => Raw.Long("shell_idle", 900);
-    public string Shell => Raw.Str("shell", "/bin/bash");
+    public string Shell => Raw.Str("shell", DefaultShell());
+
+    static string? defaultShell;
+
+    static string DefaultShell() => defaultShell ??= OperatingSystem.IsWindows() ? Proc.Which("pwsh") != null ? "pwsh" : "powershell"
+        : OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash";
     public long UploadMb => Raw.Long("upload_mb", 20);
     public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
     public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
@@ -102,7 +107,9 @@ sealed class Cfg(JsonObject raw)
     /// <summary>The deny rules of every Claude process: the configured ones and the console's own folder.</summary>
     public List<string> DenyRules()
     {
-        var home = Paths.Home.StartsWith(Paths.User + "/") ? "~" + Paths.Home[Paths.User.Length..] : "/" + Paths.Home;
+        // Claude's rules use "/" on every system; "//" starts an absolute path.
+        var sep = Path.DirectorySeparatorChar;
+        var home = Paths.Home.StartsWith(Paths.User + sep) ? "~" + Paths.Home[Paths.User.Length..].Replace('\\', '/') : "/" + Paths.Home.Replace('\\', '/');
         return Raw.Strings("deny_rules").Concat([$"Read({home}/**)", $"Edit({home}/**)"]).Distinct().ToList();
     }
 
@@ -135,7 +142,8 @@ sealed class Cfg(JsonObject raw)
 
 static class Policy
 {
-    static string Expand(string p) => p == "~" ? Paths.User : p.StartsWith("~/") ? Path.Combine(Paths.User, p[2..]) : p;
+    static string Expand(string p) => p == "~" ? Paths.User
+        : p.StartsWith("~/") || (OperatingSystem.IsWindows() && p.StartsWith("~\\")) ? Path.Combine(Paths.User, p[2..]) : p;
 
     /// <summary>The path with every symlink resolved, like Python's os.path.realpath (a missing tail is kept as is).</summary>
     public static string Real(string path)
@@ -155,7 +163,7 @@ static class Policy
         var p = Expand(path);
         if (baseDir != null && !Path.IsPathRooted(p)) p = Path.Combine(baseDir, p);
         var real = Real(p);
-        return allowed.Any(r => real == r || real.StartsWith(r.TrimEnd('/') + "/", StringComparison.Ordinal));
+        return allowed.Any(r => Programs.Under(real, r, OperatingSystem.IsWindows()));  // CON-84: Windows' own rules
     }
 
     static readonly string[] PathKeys = ["file_path", "path", "notebook_path"];
@@ -182,7 +190,7 @@ static class Policy
             if (!names.Add(name)) return (null, $"two projects named {name}");
             var folders = item.Strings("folders").Select(f => f.Trim()).Where(f => f.Length > 0).Select(Real).Distinct().ToList();
             if (folders.Count == 0) return (null, $"project {name} has no folder");
-            var bad = folders.FirstOrDefault(f => !Directory.Exists(f) || f == "/");
+            var bad = folders.FirstOrDefault(f => !Directory.Exists(f) || Path.GetPathRoot(f)?.TrimEnd('\\', '/') == f.TrimEnd('\\', '/'));  // never a whole drive
             if (bad != null) return (null, $"not a folder (or /): {bad}");
             var (icon, color) = (item.Str("icon"), item.Str("color"));
             if (icon.Length > 0 && !Project.Icons.Contains(icon)) return (null, $"no icon {icon} (one of: {string.Join(" ", Project.Icons)})");

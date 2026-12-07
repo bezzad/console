@@ -75,8 +75,8 @@ interface IKeyStore
     void Save(byte[] key);
 }
 
-/// <summary>Linux: a 0600 key file in the console folder (macOS: Keychain, Windows: DPAPI go behind this same
-/// interface later). A copy of the data file without this key opens nowhere.</summary>
+/// <summary>Linux and macOS: a 0600 key file in the console folder (Windows: <see cref="DpapiKey"/>). A copy of the
+/// data file without this key opens nowhere.</summary>
 sealed class KeyFile : IKeyStore
 {
     public byte[]? Load()
@@ -89,9 +89,7 @@ sealed class KeyFile : IKeyStore
 
     public void Save(byte[] key) => Paths.WriteAtomic(Paths.Key, key);
 
-    public static IKeyStore ForThisOs() => OperatingSystem.IsLinux() || OperatingSystem.IsFreeBSD()
-        ? new KeyFile()
-        : throw new PlatformNotSupportedException("this OS's key store (DPAPI / Keychain) is not built yet");
+    public static IKeyStore ForThisOs() => OperatingSystem.IsWindows() ? new DpapiKey() : new KeyFile();
 }
 
 /// <summary>Seals bytes with AES-GCM (built into .NET): magic + nonce(12) + tag(16) + ciphertext, the magic as

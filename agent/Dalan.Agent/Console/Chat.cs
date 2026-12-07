@@ -163,10 +163,10 @@ sealed partial class Chat : Hub
     {
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
         memo = Memory.Prompt(Project);
-        var argv = Argv();
+        var argv = Proc.Resolve(Argv());  // CON-84
         var psi = new ProcessStartInfo(argv[0])
         {
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Cwd, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
             StandardInputEncoding = new System.Text.UTF8Encoding(false),
         };
@@ -694,7 +694,7 @@ sealed partial class Chat : Hub
         var codexFile = cfg.Codex;
         var psi = new ProcessStartInfo(codexFile)
         {
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = Cwd,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Cwd,
             StandardOutputEncoding = System.Text.Encoding.UTF8, StandardInputEncoding = new System.Text.UTF8Encoding(false),
         };
         var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", cfg.CodexSandbox };
@@ -707,7 +707,9 @@ sealed partial class Chat : Hub
         argv.Add("-");
         argv.InsertRange(1, CodexAccounts.Env(psi.Environment, CodexAccount));  // CON-62: a named account runs in its own folder
         Accounts.CodexEnv(psi.Environment, codexFile);  // CON-81
-        foreach (var a in argv) psi.ArgumentList.Add(a);
+        var run = Proc.Resolve([codexFile, .. argv]);  // CON-84
+        psi.FileName = run[0];
+        foreach (var a in run.Skip(1)) psi.ArgumentList.Add(a);
         try { codex = Process.Start(psi)!; }
         catch (System.ComponentModel.Win32Exception e)
         {

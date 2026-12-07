@@ -84,9 +84,9 @@ static partial class Health
     static JsonObject LiveProbe(Cfg cfg, string account = Accounts.PC, int timeoutSec = 90)
     {
         var settings = Accounts.SettingsFile(new JsonObject { ["env"] = new JsonObject { ["CLAUDE_CODE_OAUTH_TOKEN"] = Accounts.Token(account) } });
-        var psi = new ProcessStartInfo(cfg.Claude) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = Paths.Dir(Paths.Home) };
-        foreach (var a in new[] { "--settings", settings, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--max-turns", "1" })
-            psi.ArgumentList.Add(a);
+        var psi = Proc.Info([cfg.Claude, "--settings", settings, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--max-turns", "1"]);
+        psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        psi.WorkingDirectory = Paths.Dir(Paths.Home);
         Accounts.ChildEnv(psi.Environment, account, cfg);
         var got = new HashSet<string>();
         var problems = new List<string>();

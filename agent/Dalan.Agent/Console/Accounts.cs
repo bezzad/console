@@ -209,15 +209,32 @@ static partial class Accounts
 /// <summary>Processes: PATH lookup, a short command's output, and (Linux) the command lines of every process.</summary>
 static class Proc
 {
-    public static string? Which(string cmd)
+    public static string? Which(string cmd) => Programs.Find(cmd, Environment.GetEnvironmentVariable("PATH") ?? "",
+        Environment.GetEnvironmentVariable("PATHEXT"), OperatingSystem.IsWindows(), File.Exists);
+
+    /// <summary>CON-84: argv as the OS runs it. Windows: the full path with its extension, and an npm `.cmd` launcher
+    /// replaced by the program it runs (cmd.exe would cut an argument at its first new line). Elsewhere: as is.</summary>
+    public static List<string> Resolve(IReadOnlyList<string> argv)
     {
-        if (cmd.Contains('/')) return File.Exists(cmd) ? cmd : null;
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-        {
-            var p = Path.Combine(dir, cmd);
-            if (File.Exists(p)) return p;
-        }
-        return null;
+        if (!OperatingSystem.IsWindows() || Which(argv[0]) is not { } path) return [.. argv];
+        if (!path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+            return [path, .. argv.Skip(1)];
+        string text;
+        try { text = File.ReadAllText(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { text = ""; }
+        return Programs.Shim(text, Path.GetDirectoryName(path)!, File.Exists, Which) is { } target
+            ? [.. target, .. argv.Skip(1)]
+            : ["cmd.exe", "/d", "/c", path, .. argv.Skip(1)];
+    }
+
+    /// <summary>A ProcessStartInfo for argv (resolved, CON-84), with no shell and no window.</summary>
+    public static ProcessStartInfo Info(IReadOnlyList<string> argv)
+    {
+        var a = Resolve(argv);
+        // Windows: the agent in the background has no console, so a child would open its own window without this.
+        var psi = new ProcessStartInfo(a[0]) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var x in a.Skip(1)) psi.ArgumentList.Add(x);
+        return psi;
     }
 
     /// <summary>CON-81: Codex from the `codex` setting or PATH, else from the usual install folders (npm, nvm, fnm,
@@ -276,9 +293,8 @@ static class Proc
     /// <summary>The stdout of argv (stderr when stdout is empty), or null when it cannot run or takes too long.</summary>
     public static string? Run(IEnumerable<string> argv, int timeoutMs = 20000, Action<IDictionary<string, string?>>? env = null, string? cwd = null)
     {
-        var a = argv.ToList();
-        var psi = new ProcessStartInfo(a[0]) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false };
-        foreach (var x in a.Skip(1)) psi.ArgumentList.Add(x);
+        var psi = Info(argv.ToList());
+        psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = true;
         if (cwd != null) psi.WorkingDirectory = cwd;
         env?.Invoke(psi.Environment);
         try

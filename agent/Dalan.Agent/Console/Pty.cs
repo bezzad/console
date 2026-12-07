@@ -2,8 +2,8 @@ using System.Runtime.InteropServices;
 
 namespace Dalan.WebConsole;
 
-/// <summary>A program on a pseudo-terminal. One interface for every OS: <see cref="UnixPty"/> on Linux and macOS;
-/// Windows (ConPTY) goes behind it later.</summary>
+/// <summary>A program on a pseudo-terminal. One interface for every OS (CON-84): <see cref="UnixPty"/> on Linux and
+/// macOS, <see cref="WindowsPty"/> (ConPTY) on Windows.</summary>
 interface IPty
 {
     int Pid { get; }
@@ -18,9 +18,8 @@ interface IPty
     void Close();
 
     static IPty Start(IReadOnlyList<string> argv, string cwd, IDictionary<string, string?> env, int cols, int rows) =>
-        OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()
-            ? UnixPty.Spawn(argv, cwd, env, cols, rows)
-            : throw new PlatformNotSupportedException("the terminal (ConPTY) is not built for this OS yet");
+        OperatingSystem.IsWindows() ? WindowsPty.Spawn(Proc.Resolve(argv), cwd, env, cols, rows)
+            : UnixPty.Spawn(argv, cwd, env, cols, rows);
 }
 
 /// <summary>posix_openpt + posix_spawn with POSIX_SPAWN_SETSID and the slave opened as fd 0-2, so it becomes the

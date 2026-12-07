@@ -6,6 +6,17 @@ using System.Text.Json.Nodes;
 
 namespace Dalan.WebConsole;
 
+/// <summary>CON-85: the agent's proof that a request came through it: a random secret made at each start, kept only in
+/// this process's memory, and added by the agent as <see cref="Header"/> to its console site's requests only.</summary>
+public static class AgentProof
+{
+    public const string Header = "X-Dalan-Console-Agent";
+    public static readonly string Secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    public static bool Holds(string value) =>
+        value.Length == Secret.Length && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(value), Encoding.ASCII.GetBytes(Secret));
+}
+
 /// <summary>Who may use the console. The gateway (Dalan) does the real login (passkey); the console checks what it
 /// can see of that, then keeps a short-lived signed cookie. A provider answers (user, auth time, "") or (null, 0, why).
 /// A built-in passkey provider can be added under its own name later without touching the routes.</summary>
@@ -38,14 +49,16 @@ static class Auth
     }
 
     /// <summary>Dalan's "Only me, with my passkey" can add no header, so the console checks that (1) the connection
-    /// is from loopback, from a socket of this same OS user (the local Dalan agent); (2) it was forwarded for
+    /// is from loopback and from the local Dalan agent (its proof, CON-85; on Linux also a socket of this same OS user,
+    /// for a console run by hand in its own process); (2) it was forwarded for
     /// public_url's host; (3) public_url still sends a visitor to the passkey page (<see cref="Guard"/>).</summary>
     static (string?, double, string) DalanPasskey(Request r, Cfg cfg)
     {
         var url = cfg.PublicUrl;
         if (!url.StartsWith("https://") || !Uri.TryCreate(url, UriKind.Absolute, out var u)) return (null, 0, "public_url (https) is not set");
         var remote = (IPEndPoint)r.Socket.RemoteEndPoint!;
-        if (!IPAddress.IsLoopback(remote.Address) || PeerUid(remote.Port, ((IPEndPoint)r.Socket.LocalEndPoint!).Port) != Libc.GetUid())
+        if (!IPAddress.IsLoopback(remote.Address) || !(AgentProof.Holds(r.H(AgentProof.Header))
+                || OperatingSystem.IsLinux() && PeerUid(remote.Port, ((IPEndPoint)r.Socket.LocalEndPoint!).Port) == Libc.GetUid()))
             return (null, 0, "not from the local Dalan agent");
         // The scheme is not checked: Dalan's server sits behind a TLS proxy and sends X-Forwarded-Proto: http.
         if (r.H("X-Forwarded-Host") != u.Authority)

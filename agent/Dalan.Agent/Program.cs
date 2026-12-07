@@ -112,9 +112,8 @@ static async Task<int> SetupAsync(string[] args)
         else if (args[i] == "--name" && i + 1 < args.Length) name = args[++i].ToLowerInvariant();
         else throw new AgentStopException("Use: dalan console setup [--name <name>] [--no-service]");
     }
-    if (!OperatingSystem.IsLinux())
-        throw new AgentStopException("\"dalan console setup\" works on Linux for now. On macOS and Windows see docs/CONSOLE.md (auth proxy).");
-    if (Dalan.WebConsole.Libc.GetEUid() == 0) throw new AgentStopException("Run it as your own user, not as root.");
+    // CON-28, CON-84: every system; root only exists on Linux and macOS.
+    if (!OperatingSystem.IsWindows() && Dalan.WebConsole.Libc.GetEUid() == 0) throw new AgentStopException("Run it as your own user, not as root.");
     var file = ConfigFile.Default();
     var config = file.Load();
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
@@ -222,7 +221,7 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
     {
         OpenBrowser = opener ? BrowserOpener.OpenReal : null,
         Login = command.Login,
-        AddedHeaders = LocalHeaders.Of(sites, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+        AddedHeaders = ConsoleSetup.WithProof(LocalHeaders.Of(sites, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), sites),
     };
     // AGT-26 and AGT-30: only "dalan run" under the launcher updates itself and tells the launcher it is healthy.
     var launched = Environment.GetEnvironmentVariable(Launcher.LaunchedVariable) == "1";

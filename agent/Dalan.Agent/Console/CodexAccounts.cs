@@ -138,10 +138,9 @@ static partial class CodexAccounts
     static ProcessStartInfo LoginPsi(Cfg cfg, string home, params string[] args)
     {
         var codex = cfg.Codex;
-        var psi = new ProcessStartInfo(codex) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        string[] all = ["login", "-c", "cli_auth_credentials_store=\"file\"", .. args];
-        foreach (var a in all) psi.ArgumentList.Add(a);
-        Accounts.CodexEnv(psi.Environment, codex);
+        var psi = Proc.Info([codex, "login", "-c", "cli_auth_credentials_store=\"file\"", .. args]);  // CON-84
+        psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        Accounts.CodexEnv(psi.Environment, codex);  // CON-81
         psi.Environment["CODEX_HOME"] = home;
         psi.Environment["NO_COLOR"] = "1";
         return psi;
@@ -277,6 +276,7 @@ static partial class CodexAccounts
         var home = Fresh(name);
         var psi = LoginPsi(cfg, home, "--device-auth");
         (psi.RedirectStandardInput, psi.RedirectStandardOutput, psi.RedirectStandardError) = (false, false, false);
+        psi.CreateNoWindow = false;  // on this terminal
         psi.Environment.Remove("NO_COLOR");
         int code;
         try

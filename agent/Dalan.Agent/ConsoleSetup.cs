@@ -44,6 +44,16 @@ public static class ConsoleSetup
         return config with { Sites = sites };
     }
 
+    /// <summary>CON-85: the console site's requests also carry the agent's in-memory proof, so the console knows they came
+    /// through this agent on every system. No other site gets it.</summary>
+    public static Dictionary<string, KeyValuePair<string, string>[]> WithProof(Dictionary<string, KeyValuePair<string, string>[]> headers,
+        IEnumerable<SiteEntry> sites)
+    {
+        foreach (var site in sites.Where(s => s.Console == true))
+            headers[site.Name] = [.. headers.GetValueOrDefault(site.Name) ?? [], new(Dalan.WebConsole.AgentProof.Header, Dalan.WebConsole.AgentProof.Secret)];
+        return headers;
+    }
+
     /// <summary>The console site saved before, if any.</summary>
     public static string? SavedName(AgentConfig config) => config.Sites.FirstOrDefault(s => s.Console == true)?.Name;
 

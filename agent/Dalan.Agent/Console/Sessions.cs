@@ -428,11 +428,29 @@ static partial class Sessions
         lock (AgentsGate) agentsAt = 0;
         var pid = Stoppable(cfg, sid);
         if (pid == 0) return "not a background agent on the PC";
+        if (!OperatingSystem.IsLinux()) return StopByName(pid);
         var cmd = Net.ReadOr($"/proc/{pid}/cmdline") ?? "";
         if (!cmd.Contains("claude")) return "that process is not claude";
         if (Libc.Kill(pid, Libc.SIGTERM) != 0) return "cannot stop it";
         for (var i = 0; i < 50 && Directory.Exists($"/proc/{pid}"); i++) Thread.Sleep(100);
         if (Directory.Exists($"/proc/{pid}")) return "it did not stop in 5 seconds";
+        lock (AgentsGate) agentsAt = 0;
+        return "";
+    }
+
+    /// <summary>CON-84: macOS and Windows have no /proc: the process's name must be claude's (or node's, for npm).</summary>
+    static string StopByName(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            if (!p.ProcessName.Contains("claude", StringComparison.OrdinalIgnoreCase) && !p.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase))
+                return "that process is not claude";
+            p.Kill();
+            if (!p.WaitForExit(5000)) return "it did not stop in 5 seconds";
+        }
+        catch (ArgumentException) { }  // already gone
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return "cannot stop it"; }
         lock (AgentsGate) agentsAt = 0;
         return "";
     }
