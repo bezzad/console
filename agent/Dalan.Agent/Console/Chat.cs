@@ -150,7 +150,8 @@ sealed partial class Chat : Hub
     {
         var a = new List<string> { cfg.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + "\n\n" + memo };
-        if (Model.StartsWith(Accounts.Local)) a.AddRange(["--model", Model[Accounts.Local.Length..]]);
+        // CON-90: a local model gets a small prompt; the full one (tools, MCP, skills, CLAUDE.md: 30k+ tokens) froze a CPU for hours
+        if (Model.StartsWith(Accounts.Local)) a.AddRange(["--bare", "--model", Model[Accounts.Local.Length..]]);
         else if (Model is { Length: > 0 } and not "default") a.AddRange(["--model", Model]);
         if (Accounts.ClaudeEfforts.Contains(Effort)) a.AddRange(["--effort", Effort]);
         if (Mode != "default") a.AddRange(["--permission-mode", Mode]);
