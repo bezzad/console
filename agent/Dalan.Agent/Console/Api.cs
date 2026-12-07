@@ -67,9 +67,9 @@ static partial class Api
         var m = Manifest(cfg);
         foreach (var k in new[] { "id", "start_url", "scope" }) m[k] = b;
         m.Remove("shortcuts");
+        // The 512 "any" PNG is left out to keep the page small; the maskable one has its own ground (CON-83).
         var icons = m.A("icons").OfType<JsonObject>()
             .Where(i => !(i.Str("purpose") == "any" && i.Str("type").Contains("png") && i.Str("sizes") == "512x512")).Select(i => (JsonObject)i.DeepClone()).ToList();
-        foreach (var i in icons.Where(i => i.Str("sizes") == "512x512")) i["purpose"] = "any maskable";
         m["icons"] = new JsonArray(icons.ToArray<JsonNode?>());
         return "data:application/manifest+json," + Uri.EscapeDataString(J.Dump(m));
     }
