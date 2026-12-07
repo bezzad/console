@@ -8,7 +8,7 @@ namespace Dalan.Agent;
 /// </summary>
 public static class ConsoleSetup
 {
-    public sealed record Ready(MySite Site, string? PasskeyLink);
+    public sealed record Ready(MySite Site, PasskeyLink? PasskeyLink);
 
     /// <summary>The Dalan half: keep the site (SITE-24), only the owner with a passkey (SITE-29), and a one-time
     /// passkey link (SITE-31) when the user has no passkey yet.</summary>
@@ -24,7 +24,7 @@ public static class ConsoleSetup
             if (passkeys.Passkeys.Length > 0) return new Ready(site, null);
             var link = await PasskeyCommands.SendAsync(server, key, HttpMethod.Post, "/api/sites/passkeys/links",
                 JsonContent.Create(new LinkAsk(site.Name), AgentJson.Default.LinkAsk), AgentJson.Default.PasskeyLink);
-            return new Ready(site, link.Url);
+            return new Ready(site, link);
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {

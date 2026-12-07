@@ -2,16 +2,20 @@ using System.Diagnostics;
 
 namespace Dalan.Agent;
 
-/// <summary>AGT-16: opens the address of the site in the default browser, when a person sits at a desktop.</summary>
+/// <summary>AGT-16, AGT-34: opens the address of the site, or a passkey link, in the default browser, when a person sits at a desktop.</summary>
 public static class BrowserOpener
 {
     /// <summary>
     /// Only "dalan http" opens, not with --no-open, not when output is not a terminal, and on Linux only on a desktop
     /// (DISPLAY or WAYLAND_DISPLAY) and not under systemd (INVOCATION_ID). The service, "start" and "demo" never open.
     /// </summary>
-    public static bool ShouldOpen(CommandKind kind, bool noOpen, bool outputRedirected, bool windows, bool mac, Func<string, string?> environment)
+    public static bool ShouldOpen(CommandKind kind, bool noOpen, bool outputRedirected, bool windows, bool mac, Func<string, string?> environment) =>
+        kind == CommandKind.Http && OnDesktop(noOpen, outputRedirected, windows, mac, environment);
+
+    /// <summary>AGT-34: a person at a desktop: not --no-open, output is a terminal, and on Linux a desktop and not systemd.</summary>
+    public static bool OnDesktop(bool noOpen, bool outputRedirected, bool windows, bool mac, Func<string, string?> environment)
     {
-        if (kind != CommandKind.Http || noOpen || outputRedirected) return false;
+        if (noOpen || outputRedirected) return false;
         if (windows || mac) return true;
         if (!string.IsNullOrEmpty(environment("INVOCATION_ID"))) return false;
         return !string.IsNullOrEmpty(environment("DISPLAY")) || !string.IsNullOrEmpty(environment("WAYLAND_DISPLAY"));
@@ -63,4 +67,9 @@ public static class BrowserOpener
 
     /// <summary>The real opener for <c>TunnelClient.OpenBrowser</c>.</summary>
     public static void OpenReal(string url) => Open(url, info => Process.Start(info)?.Dispose());
+
+    /// <summary>AGT-34: opens the address when a person sits at this desktop; true when it was opened.</summary>
+    public static bool OpenHere(string url, bool noOpen) =>
+        OnDesktop(noOpen, Console.IsOutputRedirected, OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), Environment.GetEnvironmentVariable)
+        && Open(url, info => Process.Start(info)?.Dispose());
 }

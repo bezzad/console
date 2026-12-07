@@ -16,7 +16,7 @@ public static class ConsoleCommand
     const string Help = """
         dalan console: a web page for AI chat and a terminal on this PC (chat + terminal), behind the Dalan gateway.
 
-          setup [--name NAME] [--no-service]
+          setup [--name NAME] [--no-service] [--no-open]
                                      all of it once, on Linux: the Dalan site (only you, with your passkey), on, a
                                      project for this folder, and the dalan service runs the console (no serve needed)
           serve                      run the server by hand (the dalan service runs it for the setup's site)

@@ -9,14 +9,15 @@ namespace Dalan.Agent;
 /// <summary>AGT-19: "dalan passkey link|reset|list|on|off". Returns the text to print; a refusal stops with its message.</summary>
 public static class PasskeyCommands
 {
-    public static async Task<string> RunAsync(HttpClient server, string key, Command command)
+    /// <summary><paramref name="open"/> opens a new link in the browser and says if it did (AGT-34); none prints the plain link.</summary>
+    public static async Task<string> RunAsync(HttpClient server, string key, Command command, Func<string, bool>? open = null, bool hyperlink = false)
     {
         try
         {
             return command.Action switch
             {
-                "link" => await LinkAsync(server, key, command.Site),
-                "reset" => await ResetAsync(server, key, command.Site),
+                "link" => await LinkAsync(server, key, command.Site, open, hyperlink),
+                "reset" => await ResetAsync(server, key, command.Site, open, hyperlink),
                 "list" => await ListAsync(server, key),
                 _ => await ModeAsync(server, key, command.Site!, command.Action == "on", command.Fresh),
             };
@@ -27,23 +28,18 @@ public static class PasskeyCommands
         }
     }
 
-    private static async Task<string> LinkAsync(HttpClient server, string key, string? site)
+    private static async Task<string> LinkAsync(HttpClient server, string key, string? site, Func<string, bool>? open, bool hyperlink)
     {
         var link = await SendAsync(server, key, HttpMethod.Post, "/api/sites/passkeys/links",
             JsonContent.Create(new LinkAsk(site), AgentJson.Default.LinkAsk), AgentJson.Default.PasskeyLink);
-        var until = link.ExpiresAt.ToUniversalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-        return $"""
-            One-time link to add a passkey (works once, until {until} UTC):
-            {link.Url}
-            Open it on the iPhone, Mac or computer that should hold the passkey. Do not share it.
-            """;
+        return PasskeyLinkText.Of(link, open?.Invoke(link.Url) == true, hyperlink);
     }
 
-    private static async Task<string> ResetAsync(HttpClient server, string key, string? site)
+    private static async Task<string> ResetAsync(HttpClient server, string key, string? site, Func<string, bool>? open, bool hyperlink)
     {
         var removed = await SendAsync(server, key, HttpMethod.Delete, "/api/sites/passkeys", null, AgentJson.Default.PasskeysRemoved);
         return $"Removed {removed.Removed} passkey(s); everyone is logged out of your sites.{Environment.NewLine}"
-            + await LinkAsync(server, key, site);
+            + await LinkAsync(server, key, site, open, hyperlink);
     }
 
     private static async Task<string> ListAsync(HttpClient server, string key)

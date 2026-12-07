@@ -54,7 +54,8 @@ public static class CommandLine
 
           --server <url>   another Dalan server (also the environment DALAN_SERVER)
           --config <file>  another config file (also the environment DALAN_CONFIG)
-          --no-open        with "dalan http": do not open the site in the browser (it opens once, on a desktop)
+          --no-open        with "dalan http", "passkey link" or "passkey reset": do not open the site or the link in the
+                           browser (it opens once, on a desktop)
           --login          with "dalan http": visitors log in with Dalan first, and your app gets X-Dalan-User and X-Dalan-Name
                            (it stays on; turn it off in "My apps")
 
@@ -101,7 +102,7 @@ public static class CommandLine
     }
 
     /// <summary>AGT-19: "passkey link|reset [site]", "passkey list", "passkey on|off site".</summary>
-    private static Command Passkey(List<string> rest, string? server)
+    private static Command Passkey(List<string> rest, string? server, bool noOpen)
     {
         const string use = "Use: dalan passkey link [<site>], reset [<site>], list, on <site> [--fresh /admin], or off <site>";
         var action = rest.Count > 1 ? rest[1] : throw new AgentStopException(use);
@@ -113,7 +114,7 @@ public static class CommandLine
             _ => false,
         };
         if (!ok) throw new AgentStopException(use);
-        return new(CommandKind.Passkey, null, server, [], action) { Site = rest.Count == 3 ? rest[2].ToLowerInvariant() : null };
+        return new(CommandKind.Passkey, null, server, [], action, NoOpen: noOpen) { Site = rest.Count == 3 ? rest[2].ToLowerInvariant() : null };
     }
 
     private static Command Read(List<string> rest, string? server, bool noOpen, bool login)
@@ -134,7 +135,7 @@ public static class CommandLine
             "status" => new(CommandKind.Status, null, server, []),
             "update" when rest.Count == 1 => new(CommandKind.Update, null, server, []),
             "update" => throw new AgentStopException("Use: dalan update"),
-            "passkey" => Passkey(rest, server),
+            "passkey" => Passkey(rest, server, noOpen),
             "version" or "--version" => new(CommandKind.Version, null, server, []),
             "help" or "--help" or "-h" => new(CommandKind.Help, null, server, []),
             _ => throw new AgentStopException($"Unknown command \"{rest[0]}\". Run \"dalan help\"."),

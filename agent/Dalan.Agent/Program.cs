@@ -106,11 +106,13 @@ static async Task<int> SetupAsync(string[] args)
 {
     string? name = null;
     var service = true;
+    var noOpen = false;
     for (var i = 0; i < args.Length; i++)
     {
         if (args[i] == "--no-service") service = false;
+        else if (args[i] == "--no-open") noOpen = true;
         else if (args[i] == "--name" && i + 1 < args.Length) name = args[++i].ToLowerInvariant();
-        else throw new AgentStopException("Use: dalan console setup [--name <name>] [--no-service]");
+        else throw new AgentStopException("Use: dalan console setup [--name <name>] [--no-service] [--no-open]");
     }
     // CON-28, CON-84: every system; root only exists on Linux and macOS.
     if (!OperatingSystem.IsWindows() && Dalan.WebConsole.Libc.GetEUid() == 0) throw new AgentStopException("Run it as your own user, not as root.");
@@ -137,8 +139,9 @@ static async Task<int> SetupAsync(string[] args)
     if (project.Length > 0) Console.WriteLine($"Project \"{project}\": {Environment.CurrentDirectory} (more: dalan console projects add <name> <folder>)");
     if (service) Installer(file).Install(config);
     else Console.WriteLine("Start it with: dalan start (or dalan service install)");
+    // AGT-34: the link opens in the browser on a desktop, with steps to follow.
     if (ready.PasskeyLink is { } link)
-        Console.WriteLine($"Add your passkey once, on your phone (the link works once, for a few minutes):{Environment.NewLine}{link}");
+        Console.WriteLine(PasskeyLinkText.Of(link, BrowserOpener.OpenHere(link.Url, noOpen), Hyperlinks()));
     Console.WriteLine($"Then open {ready.Site.Url}");
     return 0;
 }
@@ -168,6 +171,9 @@ static ServiceInstaller Installer(ConfigFile file) => new(ServiceInstaller.Curre
     ServiceInstaller.RealRunner, ServiceInstaller.RealStarter, Console.Out);
 
 // AGT-22: through "proxy" of the config file, else the system's proxy.
+// AGT-34: the passkey link is an OSC 8 link where the terminal shows one.
+static bool Hyperlinks() => PasskeyLinkText.Hyperlinks(Console.IsOutputRedirected, OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable);
+
 static HttpClient Client(string server, TimeSpan timeout, AgentConfig config) =>
     AgentProxy.Of(config) is { } proxy
         ? new HttpClient(new SocketsHttpHandler { Proxy = proxy, UseProxy = true }) { BaseAddress = new Uri(server), Timeout = timeout }
@@ -189,7 +195,7 @@ static async Task<int> PasskeyAsync(Command command, AgentConfig config)
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
     using var http = Client(server, TimeSpan.FromSeconds(20), config);
-    Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command));
+    Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command, url => BrowserOpener.OpenHere(url, command.NoOpen), Hyperlinks()));
     return 0;
 }
 
