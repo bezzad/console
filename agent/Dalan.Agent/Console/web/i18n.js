@@ -131,9 +131,9 @@ const TEXTS = {
     plugins: "افزونه‌ها", pluginsNote: "این افزونه‌ها مصرف توکن را کم می‌کنند. هر کدام با نصب‌کنندهٔ خودش از GitHub نصب می‌شود؛ بدون زدن دکمه چیزی نصب نمی‌شود.",
     pluginsMissing: "{n} نصب نشده", installed: "نصب است", notInstalled: "نصب نیست", install: "نصب", installing: "در حال نصب…", installDone: "{name} نصب شد.", installFailed: "نصب {name} نشد.",
     unixOnly: "فقط روی لینوکس و مک", github: "GitHub",
-    plugin_codebase_memory: "نقشهٔ کد پروژه را می‌سازد تا Claude به‌جای خواندن فایل‌ها، جای کد را بپرسد. خودش بعد از تغییر کد دوباره فهرست می‌سازد (auto_index).",
+    plugin_codebase_memory: "نقشهٔ کد پروژه را می‌سازد تا Claude به‌جای خواندن فایل‌ها، جای کد را بپرسد. بعد از هر کاری که فایل‌ها را عوض کند، کنسول پروژه را دوباره فهرست می‌کند (در کارت پروژه خاموش می‌شود).",
     plugin_rtk: "خروجی دستورهای ترمینال را کوتاه می‌کند، بدون حذف چیز مهم.", plugin_caveman: "جواب‌های Claude را کوتاه می‌کند؛ مهارت lean-build جلوی ساختن چیزهای اضافه را می‌گیرد.",
-    badNumber: "عددی از {min} تا {max} بنویسید.", projectTools: "ابزارهای پروژه", toolOn: "{name}: فعال", toolDone: "{name} در {project} فعال شد.", toolFailed: "{name} در {project} فعال نشد.",
+    badNumber: "عددی از {min} تا {max} بنویسید.", pluginsOn: "افزونه‌ها · {n} از {m} روشن", group_design: "طراحی", group_code: "کد", toolDone: "{name} در {project} روشن شد.", toolOffDone: "{name} در {project} خاموش شد.", toolFailed: "{name} در {project} انجام نشد.",
   },
   en: {
     appName: "Console", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
@@ -258,9 +258,9 @@ const TEXTS = {
     plugins: "Plugins", pluginsNote: "These plugins cut token use. Each one installs with its own installer from GitHub; nothing installs without a tap.",
     pluginsMissing: "{n} missing", installed: "Installed", notInstalled: "Not installed", install: "Install", installing: "Installing…", installDone: "{name} is installed.", installFailed: "{name} could not be installed.",
     unixOnly: "Linux and macOS only", github: "GitHub",
-    plugin_codebase_memory: "Builds a map of the project's code, so Claude asks where code is instead of reading files. It indexes again by itself after code changes (auto_index).",
+    plugin_codebase_memory: "Builds a map of the project's code, so Claude asks where code is instead of reading files. After each turn that changes files, the console indexes the project again (turn it off on the project's card).",
     plugin_rtk: "Makes terminal output short, keeping everything that matters.", plugin_caveman: "Makes Claude's answers short; its lean-build skill stops it from building extra things.",
-    badNumber: "Write a number from {min} to {max}.", projectTools: "Project tools", toolOn: "{name}: on", toolDone: "{name} is on in {project}.", toolFailed: "{name} could not be turned on in {project}.",
+    badNumber: "Write a number from {min} to {max}.", pluginsOn: "Plugins · {n} of {m} on", group_design: "Design", group_code: "Code", toolDone: "{name} is on in {project}.", toolOffDone: "{name} is off in {project}.", toolFailed: "{name} could not be changed in {project}.",
   },
 };
 

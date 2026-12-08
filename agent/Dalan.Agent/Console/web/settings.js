@@ -356,8 +356,11 @@ function renderFolders() {
       field(t("projectName"), name), field(t("firstFolder"), path), button({ type: "submit" }, t("addProject"))));
 }
 
-/* ---- CON-102, CON-103: plugins on the PC and a project's tools, each installed by its own installer on a tap ---- */
-const PLUGIN_NAME = { "codebase-memory": "codebase-memory", rtk: "RTK", caveman: "caveman", openspec: "OpenSpec" };
+/* ---- CON-102, CON-103, CON-115..CON-117: plugins on the PC and a project's toggles, each run by its own commands on a tap ---- */
+const PLUGIN_NAME = { "codebase-memory": "codebase-memory", rtk: "RTK", caveman: "caveman", openspec: "OpenSpec", "frontend-design": "Frontend design",
+  playwright: "Playwright", "code-review": "Code review", "pr-review-toolkit": "PR review", "feature-dev": "Feature dev", "security-guidance": "Security",
+  "code-simplifier": "Simplifier", context7: "Context7" };
+const toolsOpen = new Set();  // CON-117: the projects whose plugins row is open, kept across a redraw
 const pluginName = (id) => PLUGIN_NAME[id] || id;
 /** "2 missing", or "" when every plugin is there. */
 const pluginsMissing = () => S.plugins?.missing ? t("pluginsMissing", { n: L.num(S.plugins.missing) }) : "";
@@ -367,12 +370,12 @@ async function loadPlugins() {
   const was = S.pluginJobs || {}, now = {};
   S.plugins.plugins ||= []; S.plugins.projects ||= [];
   const jobs = [...S.plugins.plugins.map((p) => ["plugin:" + p.id, pluginName(p.id), "", p.job]),
-    ...S.plugins.projects.flatMap((pr) => pr.tools.map((x) => [`project:${pr.name}:${x.id}`, pluginName(x.id), pr.name, x.job]))];
-  for (const [key, name, project, job] of jobs) {  // a job that ended since the last look: say how
+    ...S.plugins.projects.flatMap((pr) => pr.tools.map((x) => [`project:${pr.name}:${x.id}`, pluginName(x.id), pr.name, x.job, x.on]))];
+  for (const [key, name, project, job, on] of jobs) {  // a job that ended since the last look: say how
     if (!job) continue;
     now[key] = job.state;
     if (was[key] === "running" && job.state !== "running")
-      toast(t(job.state === "ok" ? (project ? "toolDone" : "installDone") : project ? "toolFailed" : "installFailed", { name, project }), job.state === "ok" ? "ok" : "error");
+      toast(t(job.state === "ok" ? (project ? (on ? "toolDone" : "toolOffDone") : "installDone") : project ? "toolFailed" : "installFailed", { name, project }), job.state === "ok" ? "ok" : "error");
   }
   S.pluginJobs = now;
   if ($("#set-plugins-n")) $("#set-plugins-n").textContent = pluginsMissing();
@@ -403,17 +406,24 @@ function renderPlugins() {
             : h("small", { class: "note" }, t("unixOnly"))));
     })));
 }
-/** CON-103: a project's buttons (OpenSpec, RTK): "on" when its first folder has it. */
+/** CON-103, CON-117: a project's plugins: one folded row "Plugins · 3 of 11 on"; open, toggle chips in two columns by group. */
 function projectTools(name) {
   const pr = S.plugins?.projects?.find((x) => x.name === name);
-  if (!pr) return null;
-  return h("div", { class: "project-tools" }, h("span", { class: "field-label" }, t("projectTools")),
-    h("div", { class: "actions start" }, ...pr.tools.map((x) => {
-      const busy = x.job?.state === "running";
-      return x.on ? h("span", { class: "status-pill ok", "data-tool": x.id }, t("toolOn", { name: pluginName(x.id) }))
-        : button({ class: "small" + (busy ? " busy" : ""), "data-tool": x.id, disabled: busy, onclick: () => startJob("/api/projects/tool", { project: name, tool: x.id }) },
-          busy ? t("installing") : pluginName(x.id));
-    })), ...pr.tools.map((x) => jobOut(x.job)));
+  if (!pr || !pr.tools.length) return null;
+  const on = pr.tools.filter((x) => x.on).length;
+  const chip = (x) => {
+    const busy = x.job?.state === "running";
+    return button({ class: "chip tool-chip" + (busy ? " busy" : ""), role: "switch", "aria-checked": String(!!x.on), "aria-busy": busy ? "true" : null,
+      "data-tool": x.id, dir: "ltr", disabled: busy, title: x.url || null, onclick: () => startJob("/api/projects/tool", { project: name, tool: x.id, on: !x.on }) },
+    h("span", { class: "tool-mark", "aria-hidden": "true" }, x.on ? "✓" : ""), h("span", { class: "tool-name" }, pluginName(x.id)));
+  };
+  const groups = ["design", "code"].map((g) => [g, pr.tools.filter((x) => (x.group === "design" ? "design" : "code") === g)]).filter(([, l]) => l.length);
+  const d = h("details", { class: "project-tools", open: toolsOpen.has(name) || null },
+    h("summary", {}, h("span", { class: "tools-sum" }, t("pluginsOn", { n: L.num(on), m: L.num(pr.tools.length) })), icon("down", 16)),
+    ...groups.flatMap(([g, l]) => [h("span", { class: "field-label" }, t("group_" + g)), h("div", { class: "tool-grid" }, ...l.map(chip))]),
+    ...pr.tools.map((x) => jobOut(x.job)));
+  d.addEventListener("toggle", () => d.open ? toolsOpen.add(name) : toolsOpen.delete(name));
+  return d;
 }
 /* ---- CON-100, CON-101: Token saving: the automatic compact and how an account switch carries the chat ---- */
 function renderSaving() {

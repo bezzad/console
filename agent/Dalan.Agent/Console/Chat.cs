@@ -101,6 +101,7 @@ sealed partial class Chat : Hub
 
     readonly Cfg cfg;
     public readonly string Cwd, Who;
+    bool edited;  // CON-115: this turn used a tool able to change files
     public readonly string? Project;
     public string Account;
     public string CodexAccount;  // CON-64: the Codex account of this chat
@@ -410,6 +411,7 @@ sealed partial class Chat : Hub
                         var summary = Sessions.ShortInput(b["input"]);
                         Emit(new JsonObject { ["t"] = "tool", ["id"] = b.Str("id"), ["name"] = b.Str("name"), ["summary"] = summary, ["input"] = Audit.Scrub(b["input"] ?? new JsonObject()) });
                         Audit.Write("tool_call", ("sid", Sid), ("account", Account), ("tool", b.Str("name")), ("input", summary));
+                        if (b.Str("name") is "Edit" or "Write" or "MultiEdit" or "NotebookEdit" or "Bash") edited = true;  // CON-115
                     }
                 }
                 break;
@@ -478,6 +480,8 @@ sealed partial class Chat : Hub
         });
         if (Sid != null && Titles.Get(Sid).Length == 0 && turns.Count > 0 && Sessions.Find(cfg, Sid) is { } s && !s.Bool("named"))
             Titles.Want(Sid, Account, turns[0].User);
+        if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
+        edited = false;
         if (endAfter != null) End(endAfter == "archive", "Claude");
         else if (nextAccount != null)
         {
@@ -982,7 +986,10 @@ sealed partial class Chat : Hub
                 Store.Update(d => ((JsonObject)d["codex_threads"]!)[key] = o.Str("thread_id"));
             }
             else if (t == "item.started" && kind == "command_execution")
+            {
+                edited = true;  // CON-115
                 Emit(new JsonObject { ["t"] = "tool", ["id"] = item.Str("id"), ["name"] = "Bash", ["summary"] = Cut(item.Str("command"), 200), ["input"] = new JsonObject { ["command"] = item.Str("command") } });
+            }
             else if (t == "item.completed" && kind == "command_execution")
             {
                 PrWatch.Scan(cfg, Sid, item.Str("aggregated_output"));  // CON-92
@@ -990,6 +997,7 @@ sealed partial class Chat : Hub
             }
             else if (t == "item.completed" && kind == "file_change")
             {
+                edited = true;  // CON-115
                 var paths = string.Join(", ", item.A("changes").Select(c => c.Str("path")));
                 Emit(new JsonObject { ["t"] = "tool", ["id"] = item.Str("id"), ["name"] = "Edit", ["summary"] = Cut(paths, 200), ["input"] = new JsonObject() });
                 Emit(new JsonObject { ["t"] = "result", ["id"] = item.Str("id"), ["error"] = item.Str("status") == "failed", ["text"] = "" });
@@ -1022,6 +1030,8 @@ sealed partial class Chat : Hub
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
             Emit(State(false));
             FlushTells();  // CON-94
+            if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115
+            edited = false;
         }
         p.Dispose();
     }

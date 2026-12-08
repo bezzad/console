@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Dalan.WebConsole;
 
 /// <summary>CON-102: the token-saving plugins Settings suggest, each installed by its own installer from its GitHub on a
-/// click; CON-103: a project's buttons (OpenSpec, RTK) run in its first folder. The commands come from the settings, never
+/// click; CON-103, CON-116: a project's toggles in its first folder; CON-115: codebase-memory indexes a project after work. The commands come from the settings, never
 /// from the page; one job per item, its state and last lines read by the page.</summary>
 static class Plugins
 {
@@ -30,17 +30,47 @@ static class Plugins
             ["install"] = new JsonArray(Cmd("claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"), Cmd("claude", "plugin", "install", "caveman@caveman")),
         });
 
+    const string Official = "anthropics/claude-plugins-official";
+
+    static JsonObject ClaudePlugin(string name, string group) => new()
+    {
+        ["id"] = name, ["url"] = $"https://github.com/anthropics/claude-plugins-official/tree/main/plugins/{name}", ["group"] = group,
+        ["plugin"] = name + "@claude-plugins-official", ["market"] = Official,
+    };
+
+    /// <summary>CON-103, CON-115, CON-116: a project's toggles. Turning one on gets its latest version first; off is only for
+    /// that project and never removes what the project wrote (`openspec/`, `.rtk/`).</summary>
     public static JsonArray ProjectDefaults() => new(
+        ClaudePlugin("frontend-design", "design"),
+        ClaudePlugin("playwright", "design"),
         new JsonObject
         {
-            ["id"] = "openspec", ["url"] = "https://github.com/Fission-AI/OpenSpec", ["bin"] = "openspec", ["on_dir"] = "openspec",
-            ["get"] = Cmd("npm", "install", "-g", "@fission-ai/openspec@latest"), ["run"] = Cmd("openspec", "init", "--tools", "claude"),
+            ["id"] = "openspec", ["url"] = "https://github.com/Fission-AI/OpenSpec", ["group"] = "code", ["bin"] = "openspec",
+            ["on_dir"] = ".claude/skills/openspec-propose",
+            ["get"] = Cmd("npm", "install", "-g", "@fission-ai/openspec@latest"),
+            ["run"] = Cmd("openspec", "init", "--tools", "claude", "--scope", "project", "--no-animation"),
+            ["off_remove"] = J.Arr([".claude/skills/openspec-*", ".claude/commands/opsx"]),
         },
         new JsonObject
         {
-            ["id"] = "rtk", ["url"] = "https://github.com/rtk-ai/rtk", ["bin"] = "rtk", ["on_text"] = "rtk", ["needs"] = "rtk",
+            ["id"] = "rtk", ["url"] = "https://github.com/rtk-ai/rtk", ["group"] = "code", ["bin"] = "rtk", ["needs"] = "rtk",
+            ["on_text"] = J.Arr(["rtk-instructions", "@RTK.md"]),
+            ["get"] = Cmd("sh", "-c", "curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh"),
             ["run"] = Cmd("rtk", "init", "--auto-patch"),
-        });
+            ["off_cut"] = new JsonArray(Cmd("CLAUDE.md", "<!-- rtk-instructions", "<!-- /rtk-instructions -->"), Cmd("CLAUDE.md", "@RTK.md", "@RTK.md")),
+            ["off_remove"] = J.Arr(["RTK.md"]),
+        },
+        new JsonObject
+        {
+            ["id"] = "codebase-memory", ["url"] = "https://github.com/DeusData/codebase-memory-mcp", ["group"] = "code", ["bin"] = "codebase-memory-mcp",
+            ["reindex"] = true, ["get"] = Cmd("sh", "-c", "curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | bash"),
+        },
+        ClaudePlugin("code-review", "code"),
+        ClaudePlugin("pr-review-toolkit", "code"),
+        ClaudePlugin("feature-dev", "code"),
+        ClaudePlugin("security-guidance", "code"),
+        ClaudePlugin("code-simplifier", "code"),
+        ClaudePlugin("context7", "code"));
 
     sealed class Job
     {
@@ -65,13 +95,27 @@ static class Plugins
 
     static JsonObject? JobOf(string key) { lock (Jobs) return Jobs.TryGetValue(key, out var j) ? j.Json() : null; }
 
-    static bool On(JsonObject t, string folder)
+    /// <summary>CON-103, CON-115, CON-116: whether a project has the tool on.</summary>
+    static bool On(Cfg cfg, JsonObject t, Project pr)
     {
+        var folder = pr.Folders[0];
+        if (t.Bool("reindex")) return Bin(t.Str("bin")) != null && !cfg.Raw.Strings("reindex_off").Contains(pr.Name);
+        if (t.Str("plugin") is { Length: > 0 } k) return PluginOn(folder, k);
         if (t.Str("on_dir") is { Length: > 0 } d) return Directory.Exists(Path.Combine(folder, d));
-        if (t.Str("on_text") is not { Length: > 0 } w) return false;
-        if (File.Exists(Path.Combine(folder, w.ToUpperInvariant() + ".md"))) return true;
+        var words = t["on_text"] is JsonArray a ? a.Select(x => x.Text()).ToList() : [t.Str("on_text")];
+        words.RemoveAll(w => w.Length == 0);
+        if (words.Count == 0) return false;
+        if (t["on_text"] is JsonValue && File.Exists(Path.Combine(folder, words[0].ToUpperInvariant() + ".md"))) return true;
         var md = Net.ReadOr(Path.Combine(folder, "CLAUDE.md")) ?? "";
-        return md.Contains(w, StringComparison.OrdinalIgnoreCase);
+        return words.Any(w => md.Contains(w, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>A Claude plugin on in a folder: its local settings, else its shared ones, else the PC's (Claude's own order).</summary>
+    static bool PluginOn(string folder, string key)
+    {
+        foreach (var f in new[] { Path.Combine(folder, ".claude", "settings.local.json"), Path.Combine(folder, ".claude", "settings.json"), Path.Combine(Paths.Claude, "settings.json") })
+            if (J.Obj(Net.ReadOr(f))?.O("enabledPlugins")[key] is JsonValue v && v.TryGetValue(out bool on)) return on;
+        return false;
     }
 
     /// <summary>The page's list: every plugin (installed, can install, its job), how many are missing, and each project's tools.</summary>
@@ -95,7 +139,8 @@ static class Plugins
                 ["name"] = pr.Name, ["folder"] = pr.Folders[0],
                 ["tools"] = new JsonArray(cfg.Raw.A("project_tools").OfType<JsonObject>().Select(t => (JsonNode)new JsonObject
                 {
-                    ["id"] = t.Str("id"), ["url"] = t.Str("url"), ["on"] = On(t, pr.Folders[0]), ["job"] = JobOf($"project:{pr.Name}:{t.Str("id")}"),
+                    ["id"] = t.Str("id"), ["url"] = t.Str("url"), ["group"] = t.Str("group", "code"), ["on"] = On(cfg, t, pr),
+                    ["job"] = JobOf($"project:{pr.Name}:{t.Str("id")}"),
                 }).ToArray()),
             });
         return new JsonObject { ["plugins"] = list, ["missing"] = missing, ["projects"] = projects };
@@ -111,19 +156,88 @@ static class Plugins
         return Start(cfg, "plugin:" + id, Paths.User, p.A("install").OfType<JsonArray>().ToList());
     }
 
-    /// <summary>Run a project's tool in its first folder: "" or why not.</summary>
-    public static string Project(Cfg cfg, string name, string id, string user)
+    /// <summary>CON-103: turn a project's tool on or off (null: the other way) in its first folder: "" or why not.</summary>
+    public static string Project(Cfg cfg, string name, string id, bool? want, string user)
     {
         var pr = cfg.Projects().FirstOrDefault(x => x.Name == name);
         var t = cfg.Raw.A("project_tools").OfType<JsonObject>().FirstOrDefault(x => x.Str("id") == id);
         if (pr == null || t == null) return "no such project or tool";
-        if (t.Str("bin") is { Length: > 0 } b && Bin(b) == null && t["get"] is not JsonArray)
-            return $"{(t.Str("needs") is { Length: > 0 } n ? n : b)} is not on this PC: install it in Settings → Plugins first";
+        var on = want ?? !On(cfg, t, pr);
+        var folder = pr.Folders[0];
+        var bin = t.Str("bin");
+        var get = t["get"] is JsonArray g && g.Count > 0 && Runs([g]) ? g : null;
+        if (on && bin.Length > 0 && Bin(bin) == null && get == null)
+            return $"{(t.Str("needs") is { Length: > 0 } n ? n : bin)} is not on this PC: install it in Settings → Plugins first";
         var cmds = new List<JsonArray>();
-        if (t.Str("bin") is { Length: > 0 } bin && Bin(bin) == null && t["get"] is JsonArray get) cmds.Add(get);
-        cmds.Add(t.A("run"));
-        Audit.Write("project_tool", ("user", user), ("project", name), ("tool", id), ("folder", pr.Folders[0]));
-        return Start(cfg, $"project:{name}:{id}", pr.Folders[0], cmds);
+        if (t.Bool("reindex"))  // CON-115: only the console's own list; turning it on gets the latest version
+        {
+            Cfg.Set(c =>
+            {
+                var off = c.Strings("reindex_off").Where(x => x != name).ToList();
+                if (!on) off.Add(name);
+                c["reindex_off"] = J.Arr(off);
+            });
+            Audit.Write("project_tool", ("user", user), ("project", name), ("tool", id), ("on", on), ("folder", folder));
+            return on && get != null ? Start(cfg, $"project:{name}:{id}", folder, [get]) : "";
+        }
+        if (t.Str("plugin") is { Length: > 0 } key)  // CON-116: downloaded once for the PC; on and off only in this folder
+        {
+            if (on)
+            {
+                if (t.Str("market") is { Length: > 0 } m) cmds.Add(Cmd("claude", "plugin", "marketplace", "add", m));
+                cmds.Add(Cmd("claude", "plugin", "install", key, "--scope", "local", "-y"));
+                cmds.Add(Cmd("claude", "plugin", "update", key, "--scope", "local", "-y"));
+            }
+            cmds.Add(Cmd("@plugin", key, on ? "on" : "off"));
+        }
+        else if (on)
+        {
+            if (get != null) cmds.Add(get);
+            cmds.Add(t.A("run"));
+        }
+        else
+        {
+            cmds.AddRange(t.A("off").OfType<JsonArray>());
+            foreach (var c in t.A("off_cut").OfType<JsonArray>()) cmds.Add(J.Arr(c.Select(x => x.Text()).Prepend("@cut")));
+            foreach (var r in t.A("off_remove")) cmds.Add(Cmd("@remove", r.Text()));
+        }
+        Audit.Write("project_tool", ("user", user), ("project", name), ("tool", id), ("on", on), ("folder", folder));
+        return Start(cfg, $"project:{name}:{id}", folder, cmds);
+    }
+
+    static readonly Dictionary<string, long> Due = new();  // CON-115: project → when its index runs (ms); 0 while it runs with nothing new
+
+    /// <summary>CON-115: a turn that changed files ended: index its project again, once, `reindex_delay` seconds after the last one.</summary>
+    public static void AfterTurn(Cfg cfg, string cwd, string? project)
+    {
+        cfg = Cfg.Load();  // the chat's copy is older than a toggle
+        if (!cfg.Reindex || cfg.ProjectOf(cwd, project) is not { } pr || cfg.Raw.Strings("reindex_off").Contains(pr.Name)) return;
+        var bin = cfg.Raw.A("project_tools").OfType<JsonObject>().FirstOrDefault(x => x.Bool("reindex"))?.Str("bin") is { Length: > 0 } b ? b : "codebase-memory-mcp";
+        if (Bin(bin) == null) return;
+        lock (Due)
+        {
+            var waiting = Due.ContainsKey(pr.Name);
+            Due[pr.Name] = Environment.TickCount64 + cfg.ReindexDelay * 1000;
+            if (waiting) return;
+        }
+        new Thread(() => Reindex(cfg, pr, bin)) { IsBackground = true, Name = "reindex" }.Start();
+    }
+
+    static void Reindex(Cfg cfg, Project pr, string bin)
+    {
+        while (true)
+        {
+            long wait;
+            lock (Due) wait = Due[pr.Name] - Environment.TickCount64;
+            if (wait > 0) { Thread.Sleep((int)Math.Min(wait, int.MaxValue)); continue; }
+            lock (Due) Due[pr.Name] = 0;
+            var job = new Job();
+            var key = "reindex:" + pr.Name;
+            lock (Jobs) Jobs[key] = job;
+            Run(cfg, job, key, pr.Folders[0], pr.Folders.Select(f => Cmd(bin, "cli", "index_repository", J.Dump(new JsonObject { ["repo_path"] = f }))).ToList());
+            lock (Due)
+                if (Due[pr.Name] == 0) { Due.Remove(pr.Name); return; }  // else a turn ended meanwhile: once more
+        }
     }
 
     static string Start(Cfg cfg, string key, string folder, List<JsonArray> cmds)
@@ -146,12 +260,79 @@ static class Plugins
         {
             var argv = c.Select(x => x.Text()).ToList();
             if (argv.Count == 0) continue;
+            if (argv[0].StartsWith('@'))  // the console's own steps (CON-103, CON-116), never a program
+            {
+                Say(job, string.Join(" ", argv));
+                if (!Own(job, argv, folder)) { ok = false; break; }
+                continue;
+            }
             argv[0] = argv[0] == "claude" ? cfg.Claude : Bin(argv[0]) ?? argv[0];  // a program the step before installed
             Say(job, "$ " + string.Join(" ", c.Select(x => x.Text())));
             if (!Step(job, argv, folder, until)) { ok = false; break; }
         }
         lock (job.Out) job.State = ok ? "ok" : "failed";
         Audit.Write("install_done", ("job", key), ("ok", ok));
+    }
+
+    /// <summary>A step the console does itself, only inside the folder: "" on the job's lines when it cannot.</summary>
+    static bool Own(Job job, List<string> argv, string folder)
+    {
+        try
+        {
+            switch (argv[0])
+            {
+                case "@plugin" when argv.Count == 3:  // CON-116: the folder's local settings, as `claude plugin enable --scope local` writes them
+                {
+                    var file = Path.Combine(folder, ".claude", "settings.local.json");
+                    var o = J.Obj(Net.ReadOr(file)) ?? new JsonObject();
+                    if (o["enabledPlugins"] is not JsonObject ep) o["enabledPlugins"] = ep = new JsonObject();
+                    ep[argv[1]] = argv[2] == "on";
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    Paths.WriteAtomic(file, System.Text.Encoding.UTF8.GetBytes(J.Dump(o, true) + "\n"));
+                    return true;
+                }
+                case "@cut" when argv.Count == 4:  // CON-103: from a line with the start to the end of the line with the end
+                {
+                    var file = Inside(folder, argv[1]);
+                    if (file == null || !File.Exists(file)) return true;
+                    var text = File.ReadAllText(file);
+                    var i = text.IndexOf(argv[2], StringComparison.Ordinal);
+                    if (i < 0) return true;
+                    var j = text.IndexOf(argv[3], i, StringComparison.Ordinal);
+                    if (j < 0) return true;
+                    var from = text.LastIndexOf('\n', Math.Max(0, i - 1)) is var nl && nl >= 0 && i > 0 ? nl + 1 : 0;
+                    var to = text.IndexOf('\n', j + argv[3].Length) is var e && e >= 0 ? e + 1 : text.Length;
+                    var rest = text[..from].TrimEnd('\n') + (to < text.Length ? "\n\n" + text[to..].TrimStart('\n') : "\n");
+                    File.WriteAllText(file, rest.TrimStart('\n'));
+                    return true;
+                }
+                case "@remove" when argv.Count == 2:  // CON-103: files or folders, `*` only in the last part; a link goes, not what it points to
+                {
+                    var dir = Inside(folder, Path.GetDirectoryName(argv[1]) ?? "");
+                    if (dir == null || !Directory.Exists(dir)) return true;
+                    foreach (var x in Directory.EnumerateFileSystemEntries(dir, Path.GetFileName(argv[1])))
+                    {
+                        if (Directory.Exists(x) && new DirectoryInfo(x).LinkTarget == null) Directory.Delete(x, true);
+                        else if (Directory.Exists(x)) Directory.Delete(x);
+                        else File.Delete(x);
+                    }
+                    return true;
+                }
+            }
+            Say(job, "unknown step " + argv[0]);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Say(job, e.Message);
+        }
+        return false;
+    }
+
+    /// <summary>A path inside the folder, or null.</summary>
+    static string? Inside(string folder, string rel)
+    {
+        var full = Path.GetFullPath(Path.Combine(folder, rel));
+        return full == folder || full.StartsWith(folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar) ? full : null;
     }
 
     static void Say(Job job, string? line)
@@ -206,9 +387,10 @@ static class Plugins
         foreach (var x in a)
         {
             if (x is not JsonObject o || o.Str("id") is not { Length: > 0 and <= 40 } id || !ids.Add(id)) return (null, "each item needs its own id");
+            if (project && (o.Str("plugin").Length > 0 || o.Bool("reindex"))) continue;  // CON-115, CON-116: the console builds its steps
             var cmds = project ? new[] { o["run"] } : o.A("install").ToArray();
             if (cmds.Length == 0 || cmds.Any(c => c is not JsonArray ca || ca.Count == 0 || ca.Any(y => y.Text().Length == 0)))
-                return (null, $"{id}: {(project ? "run" : "install")} is a list of commands, each a list of words");
+                return (null, $"{id}: {(project ? "run (or plugin, or reindex)" : "install")} is a list of commands, each a list of words");
         }
         return ((JsonArray)a.DeepClone(), "");
     }

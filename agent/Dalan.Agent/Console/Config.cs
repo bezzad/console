@@ -71,6 +71,9 @@ sealed class Cfg(JsonObject raw)
         ["plugins"] = Plugins.Defaults(),  // CON-102: the plugins Settings suggest, and their own installers
         ["project_tools"] = Plugins.ProjectDefaults(),  // CON-103: the buttons of a project
         ["install_timeout"] = 600,         // CON-102: seconds an installer may run
+        ["reindex"] = true,                // CON-115: codebase-memory indexes a project again after a turn that changed files
+        ["reindex_delay"] = 30,            // CON-115: seconds after the last such turn
+        ["reindex_off"] = new JsonArray(), // CON-115: projects that turned it off
     };
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -137,6 +140,8 @@ sealed class Cfg(JsonObject raw)
     public bool CompactBeforeSwitch => Raw.Bool("compact_before_switch", true);
     public string SwitchCarry => Raw.Str("switch_carry", "auto") is "resume" or "text" ? Raw.Str("switch_carry") : "auto";
     public int CarryMaxChars => (int)Math.Clamp(Raw.Long("carry_max_chars", 120000), 1000, 2000000);
+    public bool Reindex => Raw.Bool("reindex", true);
+    public long ReindexDelay => Math.Clamp(Raw.Long("reindex_delay", 30), 0, 86400);
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o

@@ -370,8 +370,8 @@ static partial class Api
                 case "/api/plugins/install":  // CON-102: the plugin's own installer
                     OkOr(r, Plugins.Install(cfg, data.Str("id"), r.User));
                     return;
-                case "/api/projects/tool":  // CON-103: OpenSpec or RTK in a project's first folder
-                    OkOr(r, Plugins.Project(cfg, data.Str("project"), data.Str("tool"), r.User));
+                case "/api/projects/tool":  // CON-103: a project's tool on or off in its first folder
+                    OkOr(r, Plugins.Project(cfg, data.Str("project"), data.Str("tool"), data["on"] is JsonValue ov && ov.TryGetValue(out bool want) ? want : null, r.User));
                     return;
                 case "/api/close":
                     Chat.Open().FirstOrDefault(c => c.Sid == data.Str("sid"))?.Close("closed by owner");
@@ -462,9 +462,9 @@ static partial class Api
         if (!ModelSettings(r, data, changed)) return;  // CON-74
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
-        foreach (var k in new[] { "compact_auto", "compact_before_switch" })  // CON-100
+        foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
