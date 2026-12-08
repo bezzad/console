@@ -102,6 +102,7 @@ static partial class PrWatch
                 }
                 var said = p.Str("said");
                 if (fresh && state is "success" or "failure") said = state;  // the AI just saw it: no message for the first look
+                else if (state == "pending") said = "";  // CI runs again (a push, a rerun): its next end is told again
                 var tell = Told.Contains(state) && said != state;
                 var changed = state != p.Str("state") || title != p.Str("title") || J.Dump(failed) != J.Dump(p["failed"]) || p.ContainsKey("error");
                 if (changed || said != p.Str("said"))
