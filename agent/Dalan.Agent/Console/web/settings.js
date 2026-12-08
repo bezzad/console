@@ -45,7 +45,33 @@ function renderChatCard() {
     field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), S.mode, async (v) => {
       if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
       S.mode = v; pickChanged(); }, { disabled: S.engine !== "claude" })));
-  $("#card-chat").replaceChildren(pageHead(t("chat")), box, h("p", { class: "note" }, t("chatNote")));
+  // CON-121: two parts: the main session (this device, as before) and the threads (kept on the PC)
+  const part = (id, title, note, ...rows) => h("section", { class: "model-part chat-part", "data-part": id },
+    h("div", { class: "model-head" }, h("h3", { class: "model-engine" }, title)), ...rows, h("p", { class: "note" }, note));
+  $("#card-chat").replaceChildren(pageHead(t("chat")), part("main", t("mainSession"), t("chatNote"), box),
+    part("thread", t("threads"), t("threadsNote"), threadBox()));
+}
+/** CON-121: the threads' engine, model, effort and permissions, and the switch for threads at all. */
+function threadBox() {
+  const m = S.st.models, d = S.st.thread_defaults || { on: true, engine: "claude", model: "default", effort: "default", mode: "acceptEdits" };
+  const engine = enginesOn(m).includes(d.engine) ? d.engine : "claude";
+  const save = async (body) => {
+    try { S.st = { ...S.st, ...await api("/api/settings", body) }; toast(t("saved")); }
+    catch (e) { toast(e.message, "error"); }
+    renderChatCard();
+  };
+  const on = h("input", { type: "checkbox", role: "switch", class: "switch", name: "threads", onchange: () => save({ threads: on.checked }) });
+  on.checked = d.on !== false;
+  const models = m[engine] || ["default"], efforts = ["default", ...(m.efforts[engine] || [])];
+  return h("div", { class: "grid" },
+    h("label", { class: "set-row set-toggle" }, icon("threads"), h("span", { class: "set-label" }, t("threadsOn"), h("small", { class: "note" }, t("threadsOnNote"))), on),
+    field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
+      (v) => save({ thread_engine: v, thread_model: "default", thread_effort: "default" }), { id: "thread-engine" })),
+    field(t("model"), choice((models.includes(d.model) ? models : [...models, d.model]).map((x) => [x, modelLabel(x)]), d.model, (v) => save({ thread_model: v }), { id: "thread-model" })),
+    field(t("effort"), choice((efforts.includes(d.effort) ? efforts : [...efforts, d.effort]).map((x) => [x, effortLabel(x)]), d.effort, (v) => save({ thread_effort: v }), { id: "thread-effort" })),
+    field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {
+      if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
+      save({ thread_mode: v }); }, { id: "thread-mode", disabled: engine !== "claude" })));
 }
 
 /* ---- CON-74: Models: which engines and models the pickers offer; kept on the PC, so every device sees the same ---- */

@@ -74,6 +74,11 @@ sealed class Cfg(JsonObject raw)
         ["reindex"] = true,                // CON-115: codebase-memory indexes a project again after a turn that changed files
         ["reindex_delay"] = 30,            // CON-115: seconds after the last such turn
         ["reindex_off"] = new JsonArray(), // CON-115: projects that turned it off
+        ["threads"] = true,                // CON-122: the main session hands real tasks to threads
+        ["thread_engine"] = "claude",      // CON-121: the setup of a new thread
+        ["thread_model"] = "default",
+        ["thread_effort"] = "default",
+        ["thread_mode"] = "acceptEdits",
     };
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -143,6 +148,11 @@ sealed class Cfg(JsonObject raw)
     public bool Reindex => Raw.Bool("reindex", true);
     public long ReindexDelay => Math.Clamp(Raw.Long("reindex_delay", 30), 0, 86400);
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
+    public bool Threads => Raw.Bool("threads", true);
+    public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
+    public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";
+    public string ThreadEffort => Raw.Str("thread_effort", "default") is { Length: > 0 } e ? e : "default";
+    public string ThreadMode => Chat.Modes.Contains(Raw.Str("thread_mode")) ? Raw.Str("thread_mode") : "acceptEdits";
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
         : Environment.GetEnvironmentVariable("OLLAMA_URL") is { Length: > 0 } e ? e : "http://127.0.0.1:11434").TrimEnd('/');

@@ -23,6 +23,14 @@
   <header class="top">
     <a class="brand" href="#chat"><img src="static/icon.svg" alt=""><span data-t="appName"></span><small class="build" dir="ltr" title="{{BUILD}}">v{{VERSION}}</small></a>
     <span id="top-setup" class="top-setup" dir="ltr"></span>
+    <div class="anchor" id="threads-anchor" hidden>
+      <button id="btn-threads" class="button icon-btn threads-btn" type="button" data-icon="threads" aria-controls="threads-pop" aria-expanded="false" data-t-title="threads"><b id="threads-n" class="threads-n" aria-hidden="true"></b></button>
+      <section id="threads-pop" class="popover app-panel" aria-labelledby="threads-title" hidden></section>
+    </div>
+    <div class="anchor" id="acct-anchor" hidden>
+      <button id="chat-acct" class="button usage-btn" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
+      <section id="acct-pop" class="popover app-panel" aria-labelledby="chat-account-title" hidden></section>
+    </div>
     <div class="anchor" id="usage-anchor">
       <button id="btn-usage" class="button usage-btn" type="button" aria-controls="usage-pop" aria-expanded="false" data-t-title="usage"></button>
       <section id="usage-pop" class="popover app-panel" aria-labelledby="app-account-title" hidden></section>
@@ -41,19 +49,20 @@
         </div>
         <div class="chat-tools">
           <div class="chat-info">
-            <div class="anchor" id="acct-anchor">
-              <button id="chat-acct" class="button acct-chip" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
+            <div class="anchor" id="model-anchor">
+              <button id="chat-model" class="button acct-chip model-chip" type="button" aria-controls="model-pop" aria-expanded="false"></button>
             </div>
             <span id="chat-project" class="chat-project"></span>
           </div>
           <div class="chat-actions">
+            <button id="btn-main" class="button icon-btn" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
             <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
             <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
             <button id="btn-end" class="button icon-btn" type="button" data-icon="exit" data-t-title="endSession" hidden></button>
           </div>
         </div>
       </div>
-      <section id="acct-pop" class="popover session-panel" aria-labelledby="chat-account-title" hidden></section>
+      <section id="model-pop" class="popover session-panel" aria-labelledby="model-title" hidden></section>
       <div id="home" class="home scroll">
         <div>
           <h1 data-t="newSession"></h1>

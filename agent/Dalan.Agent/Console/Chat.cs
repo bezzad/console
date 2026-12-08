@@ -109,6 +109,10 @@ sealed partial class Chat : Hub
     public string Engine, Model, Effort, Mode;
     public bool Busy, Closed;
     public string? Fork;  // a session busy elsewhere: the first start copies it (--fork-session) into a new id
+    public string? ThreadId;  // CON-125: this chat is a thread (a worker) of a main session
+    bool orchestrator;        // CON-122: this Claude was told it is the orchestrator (threads on, not a thread)
+    bool threadTurn, asked;   // CON-123, CON-125: a thread's turn runs; its reply asked the owner
+    string lastReply = "";
     readonly Dictionary<string, JsonObject> pending = new();
     Process? proc, codex;
     string? settings;
@@ -178,27 +182,43 @@ sealed partial class Chat : Hub
 
     /// <summary>Tell a session something from the console: now when idle, after its turn when busy; a session with no
     /// open chat is opened on its own account. False when it cannot be told now (busy elsewhere on the PC).</summary>
-    public static bool Tell(Cfg cfg, string sid, string text)
+    public static bool Tell(Cfg cfg, string sid, string text, string? model = null)
     {
         Chat? c;
         lock (All) All.TryGetValue(sid, out c);
         if (c == null || c.Closed)
         {
-            (c, var why) = Open(cfg, sid, Accounts.Default(cfg), CodexAccounts.Default(cfg), null, "console", new JsonObject(), false, null);
+            var setup = model != null ? new JsonObject { ["model"] = model } : new JsonObject();  // CON-122: a thread reopens on its model
+            (c, var why) = Open(cfg, sid, Accounts.Default(cfg), CodexAccounts.Default(cfg), null, "console", setup, false, null);
             if (c == null)
             {
-                Audit.Write("pr_watch_not_told", ("sid", sid), ("why", why));
+                Audit.Write("console_not_told", ("sid", sid), ("why", why));
                 return false;
             }
         }
-        lock (c.Gate)
+        Audit.Write("console_told", ("sid", sid), ("text", text.Length > 200 ? text[..200] : text));
+        return c.Post(text);
+    }
+
+    /// <summary>A console message to this chat: now when idle, after its turn when busy. False when it is closed.</summary>
+    public bool Post(string text)
+    {
+        lock (Gate)
         {
-            if (c.Closed) return false;
-            Audit.Write("pr_watch_told", ("sid", sid), ("text", text.Length > 200 ? text[..200] : text));
-            if (c.Busy) c.tells.Add(text);
-            else c.Send(text, [], "console");
+            if (Closed) return false;
+            if (Busy) tells.Add(text);
+            else Send(text, [], "console");
+            return true;
         }
-        return true;
+    }
+
+    /// <summary>CON-123: a thread's turn ended: its state, and its main session is told (off this chat's lock).</summary>
+    void ThreadTurnEnded(bool error)
+    {
+        if (ThreadId is not { } id || !threadTurn) return;
+        threadTurn = false;
+        var (reply, q, c) = (lastReply, asked, cfg);
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error));
     }
 
     /// <summary>A turn ended: what the console waited to say goes now, as one message.</summary>
@@ -214,7 +234,7 @@ sealed partial class Chat : Hub
     List<string> Argv()
     {
         var a = new List<string> { cfg.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + "\n\n" + memo };
+            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + (orchestrator ? "\n\n" + Threads.Rule : "") + "\n\n" + memo };
         // CON-90: a local model gets a small prompt; the full one (tools, MCP, skills, CLAUDE.md: 30k+ tokens) froze a CPU for hours
         if (Model.StartsWith(Accounts.Local)) a.AddRange(["--bare", "--model", Model[Accounts.Local.Length..]]);
         else if (Model is { Length: > 0 } and not "default") a.AddRange(["--model", Model]);
@@ -230,6 +250,7 @@ sealed partial class Chat : Hub
         lock (stderr) stderr.Clear();  // CON-87: a new process shows only its own errors
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
         memo = Memory.Prompt(Project);
+        orchestrator = ThreadId == null && Cfg.Load().Threads;  // CON-122
         var argv = Proc.Resolve(Argv());  // CON-84
         var psi = new ProcessStartInfo(argv[0])
         {
@@ -332,6 +353,7 @@ sealed partial class Chat : Hub
             string err;
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
             Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
+            if (ThreadId != null && threadTurn) { threadTurn = false; Threads.Note(ThreadId, "failed", err); }
         }
     }
 
@@ -401,9 +423,18 @@ sealed partial class Chat : Hub
                             endAfter = endAfter == "archive" || m.Groups[1].Value == "archive" ? "archive" : "end";
                         text = EndMark().Replace(text, "\n").Trim();
                         (text, var proposed) = Memory.Take(text);
+                        List<(string Title, string Task)> tasks = [];
+                        if (orchestrator) (text, tasks) = Threads.Take(text);  // CON-122
+                        else if (ThreadId != null)  // CON-125
+                        {
+                            (text, var q) = Threads.TakeAsk(text);
+                            asked |= q;
+                        }
+                        if (text.Length > 0) lastReply = text;
                         PrWatch.Scan(cfg, Sid, text);  // CON-92
                         if (text.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = text });
                         foreach (var rule in proposed) Propose(rule, "claude");  // the card after the reply
+                        if (tasks.Count > 0) ThreadPool.QueueUserWorkItem(_ => Threads.Hand(cfg, this, tasks));  // never under this chat's lock
                         if (turns.Count > 0 && turns[^1].Engine == "claude") turns[^1] = turns[^1] with { Reply = text };
                     }
                     else if (b.Str("type") == "tool_use")
@@ -482,6 +513,7 @@ sealed partial class Chat : Hub
             Titles.Want(Sid, Account, turns[0].User);
         if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
         edited = false;
+        ThreadTurnEnded(isError);
         if (endAfter != null) End(endAfter == "archive", "Claude");
         else if (nextAccount != null)
         {
@@ -551,6 +583,7 @@ sealed partial class Chat : Hub
         Sessions.SetEngine(sid, Engine);
         CodexAccounts.SetOf(sid, CodexAccount);
         if (parent != null) Sessions.SetParent(sid, parent);  // CON-101: one thread with the session it carries on
+        if (ThreadId != null) Threads.Adopt(ThreadId, sid, this);  // CON-122
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
@@ -579,6 +612,7 @@ sealed partial class Chat : Hub
             return;
         }
         pending[rid] = new JsonObject { ["tool"] = tool, ["input"] = input.DeepClone() };
+        if (ThreadId != null) Threads.Note(ThreadId, "waiting");  // CON-123
         Audit.Write("permission_asked", ("sid", Sid), ("tool", tool), ("input", summary));
         Emit(new JsonObject
         {
@@ -595,6 +629,7 @@ sealed partial class Chat : Hub
             : new JsonObject { ["behavior"] = "deny", ["message"] = message.Length > 0 ? message : "The owner denied this in the web console." };
         Write(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = rid, ["response"] = resp } });
         if (!known) return;
+        if (ThreadId != null && pending.Count == 0 && Busy) Threads.Note(ThreadId, "working");  // CON-123
         Audit.Write("permission_" + (allow ? "allowed" : "denied"), ("sid", Sid), ("tool", p!.Str("tool")), ("input", Sessions.ShortInput(p!["input"])), ("by", by));
         Emit(new JsonObject { ["t"] = "permission_done", ["id"] = rid, ["allow"] = allow, ["by"] = by });
     }
@@ -695,6 +730,11 @@ sealed partial class Chat : Hub
         }
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
         (Busy, limited, limitedUntil, compacted) = (true, false, null, false);
+        if (ThreadId != null)  // CON-123
+        {
+            (threadTurn, asked, lastReply) = (true, false, "");
+            Threads.Note(ThreadId, "working");
+        }
         if (!quiet) Emit(shown);
         Emit(State(true));
         var prompt = Missed(Engine) + text;
@@ -1005,6 +1045,12 @@ sealed partial class Chat : Hub
             else if (t == "item.completed" && kind is "agent_message" or "assistant_message")
             {
                 (reply, var proposed) = Memory.Take(item.Str("text"));
+                if (ThreadId != null)  // CON-125
+                {
+                    (reply, var q) = Threads.TakeAsk(reply);
+                    asked |= q;
+                }
+                if (reply.Length > 0) lastReply = reply;
                 PrWatch.Scan(cfg, Sid, reply);  // CON-92
                 if (reply.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply });
                 foreach (var rule in proposed) Propose(rule, "codex");
@@ -1029,9 +1075,10 @@ sealed partial class Chat : Hub
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
             Emit(State(false));
-            FlushTells();  // CON-94
             if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115
             edited = false;
+            ThreadTurnEnded(code != 0);
+            FlushTells();  // CON-94
         }
         p.Dispose();
     }
@@ -1071,7 +1118,7 @@ sealed partial class Chat : Hub
     /// <summary>The session's chat (an open one joined, or a new one): (chat, "") or (null, why not). fork: a copy of
     /// sid under a new id (for a session busy on the PC). project: a new session's project (it starts in cwd when that
     /// is one of its folders, else in its first folder); an old session keeps its own.</summary>
-    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project)
+    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread = null)
     {
         if (sid != null && !fork) lock (All) if (All.TryGetValue(sid, out var open)) return (open, "");
         string? source = null;
@@ -1116,7 +1163,8 @@ sealed partial class Chat : Hub
         }
         project = cfg.ProjectOf(cwd, project)?.Name;
         var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, setup.Str("engine") is { Length: > 0 } e ? e : "claude", setup.Str("model") is { Length: > 0 } m ? m : "default",
-            setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project) { Fork = source };
+            setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
+            { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread
         if (sid != null) lock (All) All[sid] = c;
         Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
         if (c.Engine != "claude") { c.Emit(c.State(false)); return (c, ""); }

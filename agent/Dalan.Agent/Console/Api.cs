@@ -220,6 +220,13 @@ static partial class Api
                 r.Reply(200, reply);
                 return;
             }
+            case "/api/threads":  // CON-124
+            {
+                var s = Sessions.Find(cfg, r.Q1("sid"));
+                if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
+                r.Reply(200, Threads.List(cfg, s.Str("id")));
+                return;
+            }
             case "/api/image": Images.Serve(r); return;  // CON-54
             case "/api/health": r.Reply(200, Health.Check(cfg, r.Q1("live") == "1")); return;
             case "/api/audit":
@@ -470,6 +477,24 @@ static partial class Api
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
             changed[k] = v;
         }
+        if (data["threads"] is JsonValue tv && tv.TryGetValue(out bool threads)) changed["threads"] = threads;  // CON-122
+        if (data.ContainsKey("thread_engine"))  // CON-121
+        {
+            if (data.Str("thread_engine") is not ("claude" or "codex")) { r.Error(400, "thread_engine: claude or codex"); return; }
+            changed["thread_engine"] = data.Str("thread_engine");
+        }
+        if (data.ContainsKey("thread_mode"))
+        {
+            if (!Chat.Modes.Contains(data.Str("thread_mode"))) { r.Error(400, $"thread_mode: one of {string.Join(", ", Chat.Modes)}"); return; }
+            changed["thread_mode"] = data.Str("thread_mode");
+        }
+        foreach (var k in new[] { "thread_model", "thread_effort" })
+        {
+            if (!data.ContainsKey(k)) continue;
+            var v = data.Str(k).Trim();
+            if (v.Length is 0 or > 80 || v.Any(char.IsWhiteSpace)) { r.Error(400, $"{k}: a name without spaces, at most 80 characters"); return; }
+            changed[k] = v;
+        }
         if (data.ContainsKey("switch_carry"))  // CON-101
         {
             if (data.Str("switch_carry") is not ("auto" or "resume" or "text")) { r.Error(400, "switch_carry: auto, resume or text"); return; }
@@ -561,6 +586,10 @@ static partial class Api
             ["switch_wait"] = cfg.SwitchWait,
             ["send_wait"] = cfg.SendWait,
             ["time_gap"] = cfg.TimeGap,
+            ["thread_defaults"] = new JsonObject  // CON-121, CON-122
+            {
+                ["on"] = cfg.Threads, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
+            },
             ["compact"] = new JsonObject  // CON-100, CON-101
             {
                 ["auto"] = cfg.CompactAuto, ["min_tokens"] = cfg.CompactMinTokens, ["idle"] = cfg.CompactIdle, ["cache"] = cfg.CompactCache,

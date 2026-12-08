@@ -49,7 +49,7 @@ function sessCard(s, o = {}) {
   const picking = demo ? !!o.picking : S.selMode && live && !compact, picked = demo ? !!o.picked : S.sel.has(s.id);
   const noop = (e) => e.stopPropagation();
   const rows = [
-    h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
+    h("div", { class: "sess-title", dir: "auto", title: s.title }, s.thread_of ? "🧵 " + s.title : s.title),  // CON-125: a thread
     h("div", { class: "sess-row sess-status" }, sessState(s),
       h("span", { class: "sess-time", title: t("lastActivity") }, icon("clock", 14), h("span", {}, L.ago(s.last_activity)))),
     h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s))),

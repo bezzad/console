@@ -15,7 +15,15 @@ function acctLabel(name) {  // the account's label (often the email), else the i
   if (name === "pc") return t("thisPc");
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
-const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(/\s*\[\[console:(end|archive)\]\]\s*/g, "\n").trim();  // the engines' markers
+const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(/^[ \t]*\[\[console:thread\]\][^\n]*$/gm, "")
+  .replace(/\s*\[\[console:(end|archive|question)\]\]\s*/g, "\n").trim();  // the engines' markers (CON-122, CON-125: threads)
+/** CON-120: a model's short name: claude-opus-5-5 is "Opus 5.5"; the default and local models by their own words. */
+function shortModel(m) {
+  if (!m || m === "default") return t("defaultModel");
+  if (m.startsWith("ollama:")) return m.slice(7);
+  const x = m.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?(\[1m\])?$/);
+  return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? "." + x[3] : ""}${x[4] ? " 1M" : ""}` : modelLabel(m);
+}
 const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
 /* CON-64: on Codex the chip is the chat's Codex account */
 const onCodex = () => S.engine === "codex";
@@ -24,7 +32,9 @@ function codexLabel(name) {
   return (S.st?.codex_accounts || []).find((x) => x.name === name)?.label || name;
 }
 
-function closeSessionPanels() { popAcct(false); popUsage(false); }
+function closeSessionPanels() { popAcct(false); popUsage(false); popModel(false); popThreads(false); }
+/** CON-119: a chat (or thread) is on the page: the header's account is its own, else the app's default. */
+const inChat = () => S.view === "chat" && !!S.cwd;
 /* ---- the bar on top of the Claude tab ---- */
 /* CON-68: two rows: the state dot and the title; then the account and project on the left, End, Archive and New on the right */
 /** "rtl" when a text's first strong letter is Persian or Arabic, "ltr" when Latin, else "" (the page's own). */
@@ -52,8 +62,9 @@ function chatBar() {
   $("#chat-state-text").textContent = state;
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
-  acctChip();
-  $(".chat-bar").hidden = home && $("#acct-anchor").hidden;
+  $("#btn-main").hidden = home || !S.mainSid;  // CON-123: back to the main session
+  acctChip(); modelChip();
+  $(".chat-bar").hidden = home && $("#model-anchor").hidden;
 }
 /** CON-98: "Limited · resets 14:30" while the account's limit is full; null when not limited (or its time passed).
     until: an ISO time, null (not known) or false (not limited). */
@@ -141,27 +152,142 @@ function choiceButton(b, cls, name, label, prefix) {
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
-/* ---- CON-32: the session's own account, beside its state; a pick switches only this session ---- */
+/* ---- CON-32, CON-119: the session's own account, in the header while the chat is on the page; a pick switches only
+   this session. Elsewhere the header shows the app's default (#btn-usage). ---- */
 function acctChip() {
   const b = $("#chat-acct"), cur = chatChoice();
-  $("#acct-anchor").hidden = !(S.engine === "claude" || onCodex()) || !menuItems("chat", cur).length;
+  $("#acct-anchor").hidden = !inChat() || !(S.engine === "claude" || onCodex()) || !menuItems("chat", cur).length;
+  $("#usage-anchor").hidden = !$("#acct-anchor").hidden;
   if ($("#acct-anchor").hidden) popAcct(false);
+  if ($("#usage-anchor").hidden) popUsage(false);
   if (onCodex()) {
-    b.className = "button acct-chip";
+    b.className = "button usage-btn";
     b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, codexLabel(cur)));
     b.title = `${t("codexAccount")}: ${codexLabel(cur)}`;
     b.setAttribute("aria-label", b.title);
   } else if (S.switching) {  // CON-95: the picked account, waiting for the console
-    choiceButton(b, "acct-chip", S.switching.name, choiceLabel("chat", S.switching.name), t("sessionAccount"));
+    choiceButton(b, "usage-btn", S.switching.name, "", t("sessionAccount"));
     b.classList.add("waiting");
-  } else choiceButton(b, "acct-chip", cur, choiceLabel("chat", cur), t("sessionAccount"));
+  } else choiceButton(b, "usage-btn", cur, "", t("sessionAccount"));
   b.setAttribute("aria-busy", S.switching && !onCodex() ? "true" : "false");
 }
+/* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
+/** The models the chat's engine offers (the local ones are in the account menu, CON-75). */
+const chatModels = () => (S.st?.models?.[S.engine] || ["default"]).filter((m) => !isLocal(m));
+function modelChip() {
+  const b = $("#chat-model");
+  $("#model-anchor").hidden = !S.st?.models;
+  if ($("#model-anchor").hidden) { popModel(false); return; }
+  const name = shortModel(S.model);
+  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "ltr" }, name));
+  b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${name}`;
+  b.setAttribute("aria-label", b.title);
+}
+function popModel(open) {
+  const pop = $("#model-pop"), b = $("#chat-model");
+  if (!pop || !b) return;
+  setPopover(b, pop, open);
+  if (!open) return;
+  popAcct(false); popUsage(false); popThreads(false);
+  const row = (m) => {
+    const on = m === S.model;
+    return button({ class: "selection-row", "data-model": m, "aria-pressed": String(on), onclick: (e) => { e.stopPropagation(); pickModel(m); } },
+      h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "acct-label", dir: "ltr" }, shortModel(m)),
+      m !== "default" && shortModel(m) !== m ? h("small", { class: "note mono", dir: "ltr" }, m) : null, on ? h("span", { class: "acct-active" }, t("active")) : null);
+  };
+  pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "card-title" }, t(S.cwd ? "chatModel" : "newModel"))),
+    h("div", { class: "acct-menu" }, ...chatModels().map(row)), h("p", { class: "note" }, t("modelPopNote")));
+  pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+}
+function pickModel(m) {
+  closeSessionPanels();
+  $("#chat-model").focus({ preventScroll: true });
+  if (m === S.model) return;
+  if (isLocal(S.model)) S.chatCloud = null;
+  chatModel(m);
+  toast(t(S.cwd && S.busy ? "modelNext" : "modelSet", { name: shortModel(m) }), "info");
+}
+$("#chat-model").onclick = (e) => { e.stopPropagation(); popModel($("#model-pop").hidden); };
+$("#model-pop").onclick = (e) => e.stopPropagation();
+
+/* ---- CON-123, CON-124: threads: a card per thread in the main chat, the list in the header, the way back ---- */
+const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop" };
+const threadBusy = (th) => ["starting", "working", "waiting"].includes(th.state);
+async function loadThreads() {
+  const sid = S.sid;
+  if (!sid) { S.threads = []; S.mainSid = null; drawThreads(); return; }
+  try {
+    const r = await api("/api/threads?sid=" + encodeURIComponent(sid));
+    if (S.sid !== sid) return;
+    Object.assign(S, { mainSid: r.main !== sid ? r.main : null, mainTitle: r.main_title || "", threads: r.threads || [] });
+  } catch { return; }
+  drawThreads();
+}
+function drawThreads() {
+  const list = S.threads || [], busy = list.filter(threadBusy).length;
+  $("#threads-anchor").hidden = !inChat() || !list.length;
+  if ($("#threads-anchor").hidden) popThreads(false);
+  $("#threads-n").textContent = busy ? L.num(busy) : "";
+  $("#btn-threads").title = t("threads") + (busy ? ` · ${t("threadsWorking", { n: L.num(busy) })}` : "");
+  $("#btn-threads").setAttribute("aria-label", $("#btn-threads").title);
+  if (!S.mainSid) list.forEach(threadCard);  // the cards live in the main chat only
+  $("#btn-main").hidden = !S.cwd || !S.mainSid;
+  if (!$("#threads-pop").hidden) popThreads(true);
+}
+/** A thread's state in words, with its icon. */
+const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14), h("span", {}, t("thread_" + th.state)));
+/** CON-123: the thread's card in the main chat, made once and then kept up to date. */
+function threadCard(th) {
+  S.cards ||= {};
+  let el = S.cards[th.id];
+  if (!el) el = S.cards[th.id] = add("", "thread-card");
+  el.dataset.thread = th.id; el.dataset.state = th.state;
+  el.replaceChildren(threadOpen(th, () => openThread(th.id)));
+}
+/** The card's button: the thread icon, its title over "Working in a thread…" (or its state), then its state. */
+const threadOpen = (th, onclick) => button({ type: "button", class: "thread-open", onclick },
+  h("span", { class: "thread-icon" }, icon("threads", 18)),
+  h("span", { class: "thread-text" }, h("b", { dir: "auto" }, th.title), h("small", { class: "note" }, threadBusy(th) ? t("threadIn") : t("thread_" + th.state))),
+  threadState(th));
+/** An event of a thread of this chat: its card, and the list. */
+function threadEvent(ev) {
+  const list = (S.threads ||= []), i = list.findIndex((x) => x.id === ev.id);
+  if (i < 0) list.push(ev); else list[i] = { ...list[i], ...ev };
+  drawThreads();
+}
+function openThread(id) {
+  const th = (S.threads || []).find((x) => x.id === id);
+  if (!th) return;
+  if (!th.sid) { toast(t("threadStarting"), "info"); return; }
+  closeSessionPanels();
+  openSession({ id: th.sid, cwd: S.cwd, project: S.project, title: "🧵 " + th.title, account: th.account, engine: th.engine || "claude" });
+}
+function backToMain() {
+  if (!S.mainSid) return;
+  openSession({ id: S.mainSid, cwd: S.cwd, project: S.project, title: S.mainTitle || "" });
+}
+function popThreads(open) {
+  const pop = $("#threads-pop"), b = $("#btn-threads");
+  if (!pop || !b) return;
+  setPopover(b, pop, open);
+  if (!open) return;
+  popAcct(false); popUsage(false); popModel(false);
+  const list = S.threads || [];
+  pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "threads-title", class: "card-title" }, t("threads")),
+      S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
+    h("div", { class: "acct-menu" }, ...list.map((th) => button({ class: "selection-row thread-row" + (th.sid === S.sid ? " on" : ""), "data-thread": th.id,
+      onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
+      h("span", { class: "acct-label", dir: "auto" }, th.title), threadState(th)))));
+}
+$("#btn-threads").onclick = (e) => { e.stopPropagation(); popThreads($("#threads-pop").hidden); };
+$("#threads-pop").onclick = (e) => e.stopPropagation();
+$("#btn-main").onclick = () => backToMain();
+
 function popAcct(open) {
   const pop = $("#acct-pop");
   setPopover($("#chat-acct"), pop, open);
   if (!open) return;
-  popUsage(false);
+  popUsage(false); popModel(false); popThreads(false);
   pop.replaceChildren(...accountMenu("chat"));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
@@ -268,7 +394,8 @@ $("#acct-pop").onclick = (e) => e.stopPropagation();
 document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const open = !$("#acct-pop").hidden ? "#chat-acct" : !$("#usage-pop").hidden ? "#btn-usage" : null;
+  const open = !$("#acct-pop").hidden ? "#chat-acct" : !$("#usage-pop").hidden ? "#btn-usage" : !$("#model-pop").hidden ? "#chat-model"
+    : !$("#threads-pop").hidden ? "#btn-threads" : null;
   if (!open) return;
   closeSessionPanels();
   $(open).focus({ preventScroll: true });
@@ -320,7 +447,7 @@ function popUsage(open) {
   const pop = $("#usage-pop");
   setPopover($("#btn-usage"), pop, open);
   if (!open) return;
-  popAcct(false);
+  popAcct(false); popModel(false); popThreads(false);
   pop.replaceChildren(...accountMenu("app"));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
@@ -437,7 +564,7 @@ function onEvent(ev) {
       if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       else switchAnswered(ev);
       chatBar(); break;
-    case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title });
+    case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); loadThreads();
       if (S.pending) S.pending.key = ev.sid; } break;
     case "user": stamp(addUser(ev.text, ev.images, ev.from), ev.at); $("#messages").scrollTop = 1e9; break;
     case "ack": acked(ev); break;  // CON-113
@@ -456,6 +583,7 @@ function onEvent(ev) {
     case "permission": addPerm(ev); break;
     case "permission_done": permDone(ev); break;
     case "remember": addRemember(ev); break;
+    case "thread": threadEvent(ev); break;  // CON-123
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
@@ -528,7 +656,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -542,7 +670,7 @@ async function openSession(s) {
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
+  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
@@ -568,7 +696,8 @@ async function openSession(s) {
   } else putBack(s, []);
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
-  chatBar();
+  chatBar(); drawThreads();
+  if (s.id) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
 }
 
 /* ---- the message box and attachments ---- */

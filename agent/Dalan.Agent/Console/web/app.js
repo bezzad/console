@@ -30,6 +30,7 @@ function show(view) {
   if (view === "tokens") loadHistory();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
+  usageRing(); drawThreads();  // CON-119: the header's account and threads follow the page
   location.hash = view === "settings" && S.setPage ? "settings/" + S.setPage : view;
 }
 $$(".tabs button").forEach((b) => b.onclick = () => show(b.dataset.view));

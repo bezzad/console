@@ -156,6 +156,7 @@ static partial class Sessions
         var ids = found.Select(x => Path.GetFileNameWithoutExtension(x.Item2)).ToHashSet();
         var carried = Store.Doc.O("session_parents").Where(kv => ids.Contains(kv.Key)).Select(kv => kv.Value.Text()).ToHashSet();
         var since = OriginSince();
+        var threads = Threads.BySid();  // CON-125
         var res = new List<JsonObject>();
         foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
         {
@@ -183,6 +184,7 @@ static partial class Sessions
             i["busy"] = on is { Busy: true };  // CON-107: answering now
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
             i["archived"] = arch.Contains(id);
+            if (threads.TryGetValue(id, out var th)) (i["thread_of"], i["thread_title"]) = (th.Parent, th.Title);  // CON-125
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
             if (i.Bool("allowed") && !i.Bool("named")) name--;

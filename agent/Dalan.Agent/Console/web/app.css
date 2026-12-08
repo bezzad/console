@@ -181,7 +181,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .chat-prs:empty { display: none; }
 .msg.user.console-note { border: var(--console-border) dashed var(--line); background: transparent; color: var(--muted); font-size: var(--console-text-12); }
 .sr-only { position: absolute; inline-size: var(--console-border); block-size: var(--console-border); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#acct-anchor { min-inline-size: 0; flex: 0 1 auto; }
+#model-anchor { min-inline-size: 0; flex: 0 1 auto; }
 .acct-chip { min-inline-size: 0; max-inline-size: 100%; gap: var(--field-gap); min-block-size: var(--control-s); block-size: var(--control-s); padding-inline: var(--console-space-xs) var(--space-s); border-radius: var(--console-radius-full); font-size: var(--text-small); }
 .acct-chip .ring { flex: none; width: var(--console-size-22); height: var(--console-size-22); }
 .acct-chip .ring circle { stroke-width: 5; }
@@ -205,13 +205,43 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .acct-chip .acct-label, .acct-menu .acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* CON-69: the account picker: one small row per account; the active one has a filled circle, a green border and "Active".
    CON-75: the same menu under the header's usage button (the app's default), scrolled inside the screen */
-#acct-pop, #usage-pop { gap: var(--space-s); padding: var(--space-s); }
-/* the header's menu hangs from the header itself, not from its button, so it stays inside a 320 px screen */
-.top { position: relative; } #usage-anchor { position: static; }
-#usage-pop { inset-block-start: calc(100% - var(--console-space-xs)); inset-inline-end: var(--space-m); inline-size: min(var(--console-size-360), calc(100vw - 2 * var(--space-m))); max-block-size: calc(100dvh - var(--console-size-140)); overflow: auto; overscroll-behavior: contain; }
+#acct-pop, #usage-pop, #model-pop, #threads-pop { gap: var(--space-s); padding: var(--space-s); }
+/* the header's menus hang from the header itself, not from their buttons, so they stay inside a 320 px screen.
+   CON-119: inside a chat the header's account is the chat's own (#chat-acct), elsewhere the app's default (#btn-usage) */
+.top { position: relative; } #usage-anchor, #acct-anchor, #threads-anchor { position: static; }
+#acct-pop, #threads-pop, #usage-pop { inset-block-start: calc(100% - var(--console-space-xs)); inset-inline-end: var(--space-m); inline-size: min(var(--console-size-360), calc(100vw - 2 * var(--space-m))); max-block-size: calc(100dvh - var(--console-size-140)); overflow: auto; overscroll-behavior: contain; }
 #usage-pop > .button.small { align-self: flex-start; }
-#acct-pop .pop-head, #usage-pop .pop-head { align-items: center; padding-inline-start: var(--console-space-xs); }
-#acct-pop .card-title, #usage-pop .card-title { margin: 0; font-size: var(--console-text-14); }
+#acct-pop .pop-head, #usage-pop .pop-head, #model-pop .pop-head, #threads-pop .pop-head { align-items: center; padding-inline-start: var(--console-space-xs); }
+#acct-pop .card-title, #usage-pop .card-title, #model-pop .card-title, #threads-pop .card-title { margin: 0; font-size: var(--console-text-14); }
+#model-pop > .note { margin: 0; padding-inline: var(--console-space-xs); font-size: var(--console-text-12); }
+/* CON-120: the model rows: one small row each, the chosen one green */
+:is(#model-pop, #threads-pop) .button.selection-row { justify-content: flex-start; gap: var(--space-s); min-block-size: var(--control-s); font-size: var(--console-text-14); }
+:is(#model-pop, #threads-pop) .acct-label { flex: 1; text-align: start; }
+#model-pop .selection-row .note { font-size: var(--console-text-12); }
+#threads-pop .thread-row.on { border-color: var(--brand); }
+.model-chip .icon { color: var(--muted); }
+.chat-part + .chat-part { margin-block-start: var(--space-m); }
+/* CON-123, CON-124: threads: the header button with the number still working, the cards in the main chat */
+.threads-btn { position: relative; }
+.threads-n { position: absolute; inset-block-start: calc(-1 * var(--console-space-xs)); inset-inline-end: calc(-1 * var(--console-space-xs));
+  min-inline-size: var(--console-size-18); block-size: var(--console-size-18); padding-inline: var(--console-space-xs); border-radius: var(--console-radius-full);
+  background: var(--brand); color: var(--surface); font-size: var(--console-text-12); line-height: var(--console-size-18); text-align: center; }
+.threads-n:empty { display: none; }
+.thread-card { display: flex; }
+.gallery-threads { display: grid; gap: var(--space-s); }
+.thread-card .thread-open { flex: 1; min-inline-size: 0; justify-content: flex-start; gap: var(--space-s); padding: var(--space-s); border: var(--console-border) solid var(--line);
+  border-radius: var(--radius-m); background: var(--surface); color: var(--text); text-align: start; }
+.thread-card .thread-open:hover { border-color: var(--control-line); }
+.thread-card[data-state="question"] .thread-open, .thread-card[data-state="waiting"] .thread-open { border-color: var(--warn); }
+.thread-card[data-state="done"] .thread-open { border-color: var(--brand); }
+.thread-icon { flex: none; display: inline-grid; place-items: center; inline-size: var(--console-size-34); block-size: var(--console-size-34); border-radius: var(--radius-m); background: var(--brand-soft); color: var(--brand); }
+.thread-text { flex: 1; min-inline-size: 0; display: grid; gap: var(--console-size-3); }
+.thread-text b, .thread-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-state { flex: none; display: inline-flex; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
+.thread-state.working, .thread-state.starting { color: var(--brand); }
+.thread-state.question, .thread-state.waiting { color: var(--warn); }
+.thread-state.failed { color: var(--bad); }
+@media (max-width: 30em) { .thread-card .thread-state span { display: none; } }
 .acct-menu .menu-group { margin-block-start: var(--console-space-xs); padding-inline-start: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); font-weight: 600; }
 .account-option.local > .note { font-size: var(--console-text-12); }
 .acct-menu { display: grid; gap: var(--console-space-xs); }
@@ -576,7 +606,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 #view-settings .page { max-inline-size: var(--console-size-640); margin-inline: auto; }
 .set-bar { display: flex; align-items: center; gap: var(--space-s); min-block-size: var(--console-size-44); }
 .set-bar h1 { margin: 0; }
-:dir(rtl) :is(#set-back, .set-row) :is(.icon-back, .icon-next) { transform: scaleX(-1); }
+:dir(rtl) :is(#set-back, #btn-main, .set-row) :is(.icon-back, .icon-next) { transform: scaleX(-1); }
 .set-home { display: flex; flex-direction: column; gap: var(--console-size-24); }
 .set-group { display: flex; flex-direction: column; gap: var(--space-s); }
 .set-group-title { margin: 0; padding-inline: var(--space-m); font-size: var(--console-text-14); font-weight: 500; color: var(--muted); }

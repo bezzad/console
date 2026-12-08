@@ -40,6 +40,9 @@ function renderGallery() {
     iconButton("cog", label("Settings", "تنظیمات")));
   const status = h("div", { class: "gallery-controls" }, ...pills);
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser),
+    card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" }, ...[["working", label("Fix the login page", "درست کردن صفحهٔ ورود")],
+      ["question", label("Pick the colours", "انتخاب رنگ‌ها")], ["done", label("Update the docs", "به‌روزرسانی مستندات")]]
+      .map(([state, title]) => h("div", { class: "thread-card", "data-state": state }, threadOpen({ id: state, title, state }, () => {}))))),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))));
 }
 
