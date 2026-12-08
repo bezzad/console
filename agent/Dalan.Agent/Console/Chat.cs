@@ -116,6 +116,7 @@ sealed partial class Chat : Hub
     double thinking;
     readonly long[] ctx = [0, 200000];
     string? endAfter, nextAccount;
+    JsonObject? nextSetup;  // CON-104: a setup picked while answering: the next message uses it
     string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
     readonly Dictionary<string, string> remembers = new();  // CON-34: rules an engine proposed, waiting for the owner
     bool limited;
@@ -149,6 +150,7 @@ sealed partial class Chat : Hub
         var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount,
             ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null };
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
+        foreach (var (k, v) in nextSetup ?? []) o[k] = v?.DeepClone();  // CON-104: the setup the next message uses
         return o;
     }
 
@@ -641,6 +643,7 @@ sealed partial class Chat : Hub
         }
         var pics = photos.Select(p => p.Photo!.Value).ToList();
         if (text.Length == 0 && pics.Count == 0) return;
+        if (!Busy && nextSetup is { } next) Configure(next);  // CON-104: the setup picked while it was answering
         var head = text.Length > 500 ? text[..500] : text;
         var shown = new JsonObject { ["t"] = "user", ["text"] = text, ["from"] = from };
         if (pics.Count > 0) shown["images"] = J.Arr(links);
@@ -707,13 +710,16 @@ sealed partial class Chat : Hub
         var model = msg.Str("model") is { Length: > 0 } m ? m : Model;
         var effort = msg.Str("effort") is { Length: > 0 } e ? e : Effort;
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
-        if ((engine, model, effort, mode) == (Engine, Model, Effort, Mode)) return;
         if (Busy)
         {
-            Emit(new JsonObject { ["t"] = "error", ["text"] = "answering now: stop it (■) before switching" });
-            Emit(State());  // CON-87: the picker goes back to the chat's real setup
+            // CON-104: kept, never dropped: the next message uses it (the answer running now is not cut)
+            nextSetup = (engine, model, effort, mode) == (Engine, Model, Effort, Mode) ? null
+                : new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode };
+            Emit(State());
             return;
         }
+        nextSetup = null;
+        if ((engine, model, effort, mode) == (Engine, Model, Effort, Mode)) return;
         DenyAll("switch", "switch");
         Stop();
         Audit.Write("setup_switch", ("sid", Sid), ("old", SetupJson()),
