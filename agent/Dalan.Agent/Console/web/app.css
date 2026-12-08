@@ -470,9 +470,21 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* CON-33: the Memory card; CON-34: the remember card in the chat */
-.mem-list { display: flex; flex-direction: column; gap: var(--space-s); }
-.mem-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); padding: var(--space-s) var(--console-space-sm); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); }
-.mem-text { flex: 1 1 var(--console-size-220); min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--console-text-14); }
+.mem-folders { display: flex; flex-direction: column; gap: var(--space-s); }
+/* CON-105: a folder per project, a rule folds to its title; the chevron turns when open */
+.mem-folder, .mem-rule { border: var(--console-border) solid var(--line); border-radius: var(--radius-m); }
+.mem-folder > summary, .mem-rule > summary { display: flex; align-items: center; gap: var(--space-s); cursor: pointer; list-style: none; }
+.mem-folder > summary::-webkit-details-marker, .mem-rule > summary::-webkit-details-marker { display: none; }
+.mem-folder > summary { min-height: var(--control-s); padding: var(--console-space-xs) var(--console-space-sm); font-size: var(--console-text-14); font-weight: 600; }
+.mem-folder > summary .proj-label { flex: 1; min-width: 0; }
+.mem-folder > summary > svg, .mem-rule > summary > svg { flex: 0 0 auto; color: var(--muted); transition: transform .15s; }
+.mem-folder[open] > summary > svg, .mem-rule[open] > summary > svg { transform: rotate(180deg); }
+.mem-list { display: flex; flex-direction: column; gap: var(--space-s); padding: 0 var(--console-space-sm) var(--console-space-sm); }
+.mem-rule > summary { padding: var(--space-s) var(--console-space-sm); }
+.mem-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-14); }
+.mem-text { padding: 0 var(--console-space-sm); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--console-text-14); }
+.mem-tools { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-s); padding: var(--space-s) var(--console-space-sm); }
+.mem-tools small { margin-inline-end: auto; }
 /* CON-74: ⚙︎ Models: a part per engine, a row per model with its switch at the end */
 .model-part { display: flex; flex-direction: column; gap: var(--space-s); padding-block-start: var(--console-space-sm); border-top: var(--console-border) solid var(--line); }
 .model-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }

@@ -500,7 +500,22 @@ async function loadLog() {
 /* ---- CON-47: the names under the tab icons, kept on this device ---- */
 function tabLabels() { document.body.classList.toggle("icon-tabs", !store.get("tabLabels", true)); }
 
-/* ---- CON-33: the memory: rules every Claude and Codex gets, on any account; for all projects or one ---- */
+/* ---- CON-33: the memory: rules every Claude and Codex gets, on any account; for all projects or one.
+   CON-105: a folder for all projects, then one per project; each rule folds to its title. CON-106: export as Markdown ---- */
+const memOpen = new Set();  // the folders and rules open now: a save draws the page again and keeps them open
+function memTitle(text) { const line = text.split("\n")[0]; return line.length > 80 ? line.slice(0, 79) + "…" : line; }
+function memMarkdown(groups) {
+  const day = new Date().toISOString().slice(0, 10);
+  return `# ${t("memory")} (${day})\n` + groups.map(([name, items]) => `\n## ${name || t("allProjects")}\n\n` +
+    items.map((i) => "- " + i.text.split("\n").join("\n  ")).join("\n") + "\n").join("");
+}
+function memExport(groups, slug) {
+  const url = URL.createObjectURL(new Blob([memMarkdown(groups)], { type: "text/markdown" }));
+  const a = h("a", { class: "button", href: url, download: `memory-${slug}-${new Date().toISOString().slice(0, 10)}.md`, hidden: true });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(t("memoryExported"));
+}
 async function renderMemory() {
   const el = $("#card-memory"); if (!el) return;
   const projects = (S.st.projects || []).map((p) => p.name);
@@ -511,28 +526,45 @@ async function renderMemory() {
   if (!S.memory) { try { S.memory = await api("/api/memory"); } catch (e) { S.memory = { items: [], max: 0, used: 0 }; toast(e.message, "error"); } }
   const m = S.memory;
   const n = $("#set-mem-n"); if (n) n.textContent = m.items.length ? t("rulesN", { n: L.num(m.items.length) }) : "";
-  const row = (i) => h("div", { class: "mem-row" },
+  const fold = (key, cls, head, ...body) => {
+    const d = h("details", { class: cls, open: memOpen.has(key) || null }, h("summary", {}, ...head), ...body);
+    d.addEventListener("toggle", () => d.open ? memOpen.add(key) : memOpen.delete(key));
+    return d;
+  };
+  const rule = (i) => fold("r:" + i.id, "mem-rule",
+    [h("span", { class: "mem-title", dir: "auto" }, memTitle(i.text)), icon("down", 16)],
     h("div", { class: "mem-text", dir: "auto" }, i.text),
-    h("span", { class: "chip small", dir: "auto" }, i.project ? projectLabel(i.project, 14) : t("allProjects")),
-    iconButton("edit", t("edit"), async () => {
-      const text = await askText(t("editRule"), i.text); if (!text.trim() || text === i.text) return;
-      save("/api/memory/edit", { id: i.id, text, project: i.project }, t("saved"));
-    }),
-    iconButton("trash", t("remove"), async () => {
-      if (!await ask(t("removeRuleAsk"), t("remove"), true)) return;
-      save("/api/memory/remove", { id: i.id }, t("removed"));
-    }, "danger"));
+    h("div", { class: "mem-tools" },
+      i.added ? h("small", { class: "note", dir: "ltr" }, i.added) : null,
+      iconButton("edit", t("edit"), async () => {
+        const text = await askText(t("editRule"), i.text); if (!text.trim() || text === i.text) return;
+        save("/api/memory/edit", { id: i.id, text, project: i.project }, t("saved"));
+      }),
+      iconButton("trash", t("remove"), async () => {
+        if (!await ask(t("removeRuleAsk"), t("remove"), true)) return;
+        save("/api/memory/remove", { id: i.id }, t("removed"));
+      }, "danger")));
+  // the folder for all projects first, then each project that has a rule, in the order of ⚙︎ Folders
+  const names = ["", ...projects, ...m.items.map((i) => i.project).filter((p) => p && !projects.includes(p))];
+  const groups = [...new Set(names)].map((p) => [p, m.items.filter((i) => (i.project || "") === p)]).filter(([p, items]) => p === "" || items.length);
+  const folder = ([p, items]) => fold("f:" + p, "mem-folder" + (p ? "" : " all"),
+    [p ? projectLabel(p, 16) : h("span", { class: "proj-label" }, icon("globe", 16), h("span", { class: "proj-name" }, t("allProjects"))),
+      h("span", { class: "chip small", dir: "auto" }, L.num(items.length)),
+      items.length ? iconButton("download", t("exportMemoryOf", { p: p || t("allProjects") }), (e) => { e.preventDefault(); e.stopPropagation(); memExport([[p, items]], p || "all-projects"); }) : null,
+      icon("down", 16)],
+    h("div", { class: "mem-list" }, ...(items.length ? items.map(rule) : [h("p", { class: "note" }, t("memoryEmpty"))])));
   const area = h("textarea", { name: "text", rows: 2, dir: "auto", required: true, placeholder: t("rulePlaceholder") });
   let scope = "";
   const form = h("form", { class: "add-form", onsubmit: (e) => { e.preventDefault(); save("/api/memory/add", { text: area.value, project: scope }, t("memorySaved")); } },
     field(t("newRule"), area),
     field(t("ruleFor"), choice(scopeOpts, "", (v) => (scope = v))),
     h("div", { class: "actions start" }, button({ type: "submit", class: "primary", "data-icon": "plus" }, t("add"))));
-  el.replaceChildren(pageHead(t("memory")),
+  el.replaceChildren(...[
+    pageHead(t("memory"), "memory-title", ...(m.items.length ? [button({ id: "mem-export-all", "data-icon": "download", onclick: () => memExport(groups.filter(([, items]) => items.length), "all") }, t("exportAll"))] : [])),
     h("p", { class: "note" }, t("memoryNote")),
-    h("div", { class: "mem-list" }, ...(m.items.length ? m.items.map(row) : [h("p", { class: "note" }, t("memoryEmpty"))])),
+    h("div", { class: "mem-folders" }, ...groups.map(folder)),
     h("small", { class: "note", dir: "auto" }, t("memoryUsed", { n: L.num(m.used), m: L.num(m.max) })),
-    form);
+    form].filter(Boolean));
   drawIcons(el);
 }
 
