@@ -505,6 +505,7 @@ sealed partial class Chat : Hub
         Sessions.Adopt(sid, "chat");
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
+        Sessions.SetEngine(sid, Engine);
         CodexAccounts.SetOf(sid, CodexAccount);
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
@@ -683,6 +684,7 @@ sealed partial class Chat : Hub
         Audit.Write("setup_switch", ("sid", Sid), ("old", SetupJson()),
             ("new", new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode }));
         (Engine, Model, Effort, Mode) = (engine, model, effort, mode);
+        Sessions.SetEngine(Sid, Engine);  // CON-97: it reopens on this engine
         Emit(State(false));
     }
 
@@ -935,6 +937,11 @@ sealed partial class Chat : Hub
             (cwd, project) = (s.Str("cwd"), s.Str("project"));
             account = Sessions.AccountOf(sid) ?? account;  // CON-32: it reopens on the account it last ran on
             codexAccount = CodexAccounts.Of(sid) ?? codexAccount;  // CON-64: and on its Codex account
+            // CON-97: and on its own engine, never on the one the page showed last (another chat's); a model or effort of
+            // the other engine goes back to the default
+            var engine = Sessions.EngineOf(sid);
+            if (setup.Str("engine") != engine) { setup["model"] = "default"; setup["effort"] = "default"; }
+            setup["engine"] = engine;
         }
         else if (source == null)
         {

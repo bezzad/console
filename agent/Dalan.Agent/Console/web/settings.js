@@ -25,8 +25,12 @@ function renderPicks() {
   if (S.view === "settings") renderChatCard();
 }
 function pickChanged() {
-  if (S.cwd) { S.liveModel = S.model; S.liveEffort = S.effort; } else S.liveModel = S.liveEffort = null;  // a new chat follows the default
-  store.set("engine", S.engine); store.set("model." + S.engine, S.model); store.set("effort." + S.engine, S.effort); store.set("mode", S.mode);
+  // a new chat follows the default; an open chat's pick is its own and never changes the default (CON-75, CON-97)
+  if (S.cwd) { S.liveModel = S.model; S.liveEffort = S.effort; }
+  else {
+    S.liveModel = S.liveEffort = null;
+    store.set("engine", S.engine); store.set("model." + S.engine, S.model); store.set("effort." + S.engine, S.effort); store.set("mode", S.mode);
+  }
   renderPicks();
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
   toast(t("saved"));

@@ -87,13 +87,20 @@ function appChoice() {
 }
 /** What this chat runs on: its Codex account, its local model or its Claude account. */
 const chatChoice = () => onCodex() ? S.codexAccount : isLocal(S.model) ? S.model : S.account;
-/** The rows of a menu: the accounts (This PC only while it is the one in use), then the local models. */
+/* CON-97: in a Codex chat the menu lists the Claude accounts too, as "claude:<name>": a tap brings the chat back to Claude */
+const isClaudeRow = (m) => String(m || "").startsWith("claude:");
+const claudeName = (m) => m.slice(7);
+/** The rows of a menu: the accounts (This PC only while it is the one in use), then the local models; in a Codex chat,
+    its Codex accounts, then the Claude accounts. */
 function menuItems(scope, cur) {
   const codex = scope === "chat" && onCodex();
   const accounts = ((codex ? S.st?.codex_accounts : S.st?.accounts) || []).map((a) => a.name).filter((n) => n !== "pc" || n === cur);
-  return [...accounts, ...(codex ? [] : localModels())];
+  const back = codex && S.st?.models && enginesOn(S.st.models).includes("claude")
+    ? (S.st?.accounts || []).map((a) => a.name).filter((n) => n !== "pc" || n === S.account).map((n) => "claude:" + n) : [];
+  return [...accounts, ...back, ...(codex ? [] : localModels())];
 }
-const choiceLabel = (scope, name) => isLocal(name) ? localName(name) : scope === "chat" && onCodex() ? codexLabel(name) : acctLabel(name);
+const choiceLabel = (scope, name) => isLocal(name) ? localName(name) : isClaudeRow(name) ? acctLabel(claudeName(name))
+  : scope === "chat" && onCodex() ? codexLabel(name) : acctLabel(name);
 /** The menu itself: a title with Manage accounts, one small row per choice (CON-69), then (in the header) Token history. */
 function accountMenu(scope) {
   const codex = scope === "chat" && onCodex(), cur = scope === "app" ? appChoice() : chatChoice();
@@ -102,18 +109,20 @@ function accountMenu(scope) {
     const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: (e) => { e.stopPropagation(); pickChoice(scope, name); } },
       h("span", { class: "radio", "aria-hidden": "true" }), local ? icon("monitor", 16) : null,
       h("span", { class: "acct-label", dir: "auto" }, choiceLabel(scope, name)), selected ? h("span", { class: "acct-active" }, t("active")) : null);
+    const claude = isClaudeRow(name), acct = claude ? claudeName(name) : name;
     const below = local ? h("small", { class: "note" }, t("localNote"))
-      : codex ? null : h("div", { class: "account-windows", "data-account": name }, ...usageParts(name, true));
+      : codex && !claude ? null : h("div", { class: "account-windows", "data-account": acct }, ...usageParts(acct, true));
     return h("div", { class: "account-option" + (local ? " local" : ""), "data-choice": name, onclick: () => pickChoice(scope, name) }, choose, below);
   };
-  const items = menuItems(scope, cur), locals = items.filter(isLocal);
+  const items = menuItems(scope, cur), locals = items.filter(isLocal), claudes = items.filter(isClaudeRow);
   const title = codex ? "codexAccount" : scope === "app" ? "defaultAccount" : "sessionAccount";
   const note = codex ? t("codexPopNote") : scope === "app" ? t("defaultPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew");
   return [
     h("div", { class: "pop-head" },
       h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
       button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
-    h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x)).map(row),
+    h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x)).map(row),
+      claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
       locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)),
     scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
   ].filter(Boolean);  // replaceChildren would write "null" under the session's menu
@@ -161,6 +170,7 @@ function pickChoice(scope, name) {
   closeSessionPanels();
   $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true });
   if (scope === "app") { pickDefault(name); return; }  // the header: new sessions only (CON-75)
+  if (onCodex() && isClaudeRow(name)) { backToClaude(claudeName(name)); return; }
   if (onCodex()) { pickCodexAccount(name); return; }
   // CON-75: the chip changes this chat only (or the new one being drafted), never the app's default in the header
   if (isLocal(name)) {
@@ -169,6 +179,14 @@ function pickChoice(scope, name) {
     chatModel(name); return;
   }
   if (isLocal(S.model)) chatModel(S.chatCloud || cloudDefault());  // back to Claude on the picked account
+  pickAccount(name);
+}
+/** CON-97: a Codex chat goes back to Claude (the app's default Claude model) on the picked account. */
+function backToClaude(name) {
+  if (S.busy) { toast(t("stopFirst"), "error"); return; }
+  S.engine = "claude";
+  S.liveEffort = null;
+  chatModel(S.chatCloud || cloudDefault());
   pickAccount(name);
 }
 /** The Claude model the app's default runs on when its choice is a local model. */
@@ -503,7 +521,7 @@ function goHome(view) {
 }
 $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
-const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account });
+const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine });
 async function openSession(s) {
   closeSessionPanels();
   S.limited = false; clearTimeout(S.limitTimer);
@@ -511,7 +529,8 @@ async function openSession(s) {
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
   Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, lastSeq: 0, busy: false, ctx: null,
-    account: s.id ? s.account || S.st?.default_account || "pc" : S.account });  // CON-32: a session reopens on its own account
+    account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
+    engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
   show("chat");
   renderPicks();

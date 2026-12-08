@@ -162,6 +162,7 @@ static partial class Sessions
             i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), allowed);
             i["project"] = cfg.ProjectOf(i.Str("cwd"), picked.Str(id))?.Name;
             i["account"] = AccountOf(id);
+            i["engine"] = live.TryGetValue(id, out var on) ? on.Engine : EngineOf(id);  // CON-97: the engine it runs on
             // CON-88: the last answer came from a local model (no Claude account): its name, else null
             i["local"] = live.TryGetValue(id, out var open)
                 ? open.Engine == "claude" && open.Model.StartsWith("ollama:", StringComparison.Ordinal) ? open.Model["ollama:".Length..] : null
@@ -269,6 +270,16 @@ static partial class Sessions
     {
         if (sid == null || Store.Doc.O("session_accounts").Str(sid) == name) return;
         Store.Update(d => ((JsonObject)d["session_accounts"]!)[sid] = name);
+    }
+
+    /// <summary>CON-97: the engine the session last ran on ("claude" or "codex"); "claude" when never set.</summary>
+    public static string EngineOf(string? sid) =>
+        sid != null && Store.Doc.O("session_engines").Str(sid) is "codex" ? "codex" : "claude";
+
+    public static void SetEngine(string? sid, string engine)
+    {
+        if (sid == null || EngineOf(sid) == engine) return;
+        Store.Update(d => ((JsonObject)d["session_engines"]!)[sid] = engine);
     }
 
     public static void SetProject(string sid, string? name)
