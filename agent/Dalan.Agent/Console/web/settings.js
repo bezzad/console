@@ -801,6 +801,9 @@ function renderSetHome() {
       shellSwitch(),
       st.can_update && autoUpdateSwitch(),
       setRow("power", t("consoleCard"), "v" + String(st.server_version || "").split("+")[0], () => openSetPage("console"), { "data-page": "console" }),
+      // CON-96: Dalan's device page (SITE-61): a QR for another phone or computer, only for this passkey session.
+      button({ class: "set-row", id: "btn-add-device", onclick: () => location.assign("/.dalan/passkey/device?r=%2F") }, icon("phone"),
+        h("span", { class: "set-label" }, t("addDevice"), h("small", { class: "note" }, t("addDeviceNote"))), icon("next", 18)),
       setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" })),
     setGroup(t("groupLook"), themePicker()),
     h("div", { class: "set-list" }, button({ class: "set-row danger", id: "btn-signout", onclick: signOut }, icon("exit"), h("span", { class: "set-label" }, t("signOut")))));

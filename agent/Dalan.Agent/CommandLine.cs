@@ -44,7 +44,8 @@ public static class CommandLine
                                                   only you can open this site, with Face ID, Touch ID or your device lock;
                                                   paths after --fresh ask for the passkey again after a few minutes
           dalan passkey off <site>                anyone can open the site again
-          dalan passkey link [<site>]             a one-time link to add a passkey on your phone or computer (works once, a few minutes)
+          dalan passkey link [<site>]             a one-time link and QR to add a passkey on your phone or computer (works once,
+                                                  a few minutes); once you have a passkey it asks for the sudo password
           dalan passkey list                      your passkeys
           dalan passkey reset [<site>]            remove all your passkeys (everyone is logged out at once) and print a new link
           dalan update                            download the newest version from Dalan, check its signature, and use it from the
@@ -159,7 +160,8 @@ public static class CommandLine
             var siteName = name?.ToLowerInvariant() ?? saved.FirstOrDefault(s => s.Port == port)?.Name ?? RandomName();
             // AGT-20: the site keeps its saved headers; CON-29: and stays the console site on the same port.
             var before = saved.FirstOrDefault(s => s.Name == siteName);
-            var site = new SiteEntry(siteName, port, before?.Headers, before?.Port == port ? before.Console : null);
+            var same = before?.Port == port;
+            var site = new SiteEntry(siteName, port, before?.Headers, same ? before!.Console : null, same ? before!.Lock : null);
             saved.RemoveAll(s => s.Port == site.Port || s.Name == site.Name);
             saved.Add(site);
             sites.Add(site);

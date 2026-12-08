@@ -185,7 +185,8 @@ public sealed class TunnelClient(
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/tunnel/sessions")
         {
-            Content = JsonContent.Create(new OpenSession([.. sites.Select(s => s.Name)], demo, Login ? true : null, Version), AgentJson.Default.OpenSession),
+            Content = JsonContent.Create(new OpenSession([.. sites.Select(s => s.Name)], demo, Login ? true : null, Version, Locks(sites)),
+                AgentJson.Default.OpenSession),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var response = await server.SendAsync(request, cancellationToken);
@@ -205,6 +206,13 @@ public sealed class TunnelClient(
         if ((int)response.StatusCode is >= 400 and < 500)
             throw new AgentStopException(await MessageAsync(response, cancellationToken));
         throw new HttpRequestException($"server answered {(int)response.StatusCode}");
+    }
+
+    /// <summary>SITE-62, AGT-35: the tunnel token of each locked console site; null when none is locked.</summary>
+    public static Dictionary<string, string>? Locks(IReadOnlyList<SiteEntry> sites)
+    {
+        var locks = sites.Where(s => s.Lock is { Length: > 0 }).ToDictionary(s => s.Name, s => s.Lock!, StringComparer.Ordinal);
+        return locks.Count > 0 ? locks : null;
     }
 
     private static async Task<string> MessageAsync(HttpResponseMessage response, CancellationToken cancellationToken) =>

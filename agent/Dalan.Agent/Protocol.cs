@@ -7,11 +7,12 @@ namespace Dalan.Agent;
 
 /// <summary>
 /// <see cref="Login"/> true (SITE-26, "--login") asks the server to require Dalan's login on these sites; null leaves it.
-/// <see cref="Version"/>: this agent's version (SITE-43).
+/// <see cref="Version"/>: this agent's version (SITE-43). <see cref="Locks"/>: the tunnel token of each locked console site (SITE-62).
 /// </summary>
 public sealed record OpenSession(
     string[] Sites, string? Demo = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Login = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Locks = null);
 
 public sealed record SiteAddress(string Name, string Url);
 
@@ -38,11 +39,11 @@ public sealed record TunnelResponse(long Id, int Status, Dictionary<string, stri
 /// <summary>AGT-15: the builder's sites, as "My apps" lists them.</summary>
 public sealed record MySites(MySite[] Sites);
 
-/// <summary>AGT-19 also reads <see cref="Id"/> and <see cref="LoginMode"/> (SITE-29).</summary>
-public sealed record MySite(string Name, string Url, bool Online, long Id = 0, string? LoginMode = null);
+/// <summary>AGT-19 also reads <see cref="Id"/> and <see cref="LoginMode"/> (SITE-29); AGT-36 <see cref="Locked"/> (SITE-62).</summary>
+public sealed record MySite(string Name, string Url, bool Online, long Id = 0, string? LoginMode = null, bool Locked = false);
 
-/// <summary>AGT-19: a one-time passkey link (SITE-31).</summary>
-public sealed record PasskeyLink(string Site, string Url, DateTimeOffset ExpiresAt);
+/// <summary>AGT-19: a one-time passkey link (SITE-31); AGT-36: <see cref="Qr"/>, the link as a QR in text for the terminal.</summary>
+public sealed record PasskeyLink(string Site, string Url, DateTimeOffset ExpiresAt, string? Qr = null);
 
 public sealed record PasskeyInfo(long Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt);
 
@@ -56,7 +57,16 @@ public sealed record LoginChange(string Mode, string[]? Fresh);
 /// <summary>CON-28: keep a site name (SITE-24).</summary>
 public sealed record SiteAsk(string Name);
 
-public sealed record LinkAsk([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Site);
+/// <summary>SITE-31; AGT-36: <see cref="Proof"/>, the console's proof when Dalan asks for it (SITE-60).</summary>
+public sealed record LinkAsk(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Site,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Proof = null);
+
+/// <summary>AGT-35: lock the console site to this computer (SITE-62).</summary>
+public sealed record LockAsk(string Site, string Proof, string Tunnel);
+
+/// <summary>AGT-35: locked now, or a code to approve on a device with the passkey (SITE-62); <see cref="Qr"/> when the server sends one.</summary>
+public sealed record LockAnswer(bool Locked, string? Code = null, string? ApproveUrl = null, DateTimeOffset? ExpiresAt = null, string? Qr = null);
 
 public sealed record PollAnswer(TunnelRequest[] Requests);
 
@@ -67,10 +77,12 @@ public sealed record ServerError(string Error, string Message, int HealthSeconds
 /// One site of the agent: its name and the local port of the app. AGT-20: <see cref="Headers"/> are added to every visitor
 /// request of the site on this computer (a value "@file" is read from that file); they never go to Dalan.
 /// CON-29: <see cref="Console"/> marks the console site: the agent runs the console's server on <see cref="Port"/>.
+/// AGT-35: <see cref="Lock"/>, the tunnel token of the console's lock (SITE-62), sent when the session opens.
 /// </summary>
 public sealed record SiteEntry(
     string Name, int Port, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Headers = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Console = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Console = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lock = null);
 
 /// <summary>AGT-02: the config file. AGT-22: <see cref="Proxy"/>, the proxy to reach Dalan through (http://, socks5://).</summary>
 public sealed record AgentConfig(
@@ -96,6 +108,8 @@ public sealed record UpdateReportJson(string AgentVersion, string FromVersion, s
 [JsonSerializable(typeof(PasskeysRemoved))]
 [JsonSerializable(typeof(LoginChange))]
 [JsonSerializable(typeof(LinkAsk))]
+[JsonSerializable(typeof(LockAsk))]
+[JsonSerializable(typeof(LockAnswer))]
 [JsonSerializable(typeof(SiteAsk))]
 [JsonSerializable(typeof(MySite))]
 [JsonSerializable(typeof(AgentConfig))]

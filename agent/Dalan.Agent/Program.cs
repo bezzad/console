@@ -5,10 +5,12 @@ using Dalan.Agent;
 // The Dalan agent: "dalan login <key>" once, then "dalan http 3000 --name mysite".
 // CON-01: "dalan console ..." is the web console, in this same file; it reads its own arguments.
 // CON-28: "dalan console setup" also needs the agent's config and Dalan, so the agent runs it.
-if (args is ["console", .. var consoleArgs] && consoleArgs is not ["setup", ..]) return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
+// AGT-35: "dalan console proof" (run by sudo for setup and "passkey link") is the agent's too.
+if (args is ["console", .. var consoleArgs] && consoleArgs is not (["setup", ..] or ["proof", ..])) return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
 try
 {
     if (args is ["console", "setup", .. var setupArgs]) return await SetupAsync(setupArgs);
+    if (args is ["console", "proof", .. var proofArgs]) return ConsoleProof.Run(proofArgs, Console.Out);
 
     var command = CommandLine.Parse(args);
     var file = command.Config is { Length: > 0 } path ? new ConfigFile(path) : ConfigFile.Default();
@@ -122,7 +124,32 @@ static async Task<int> SetupAsync(string[] args)
     name ??= ConsoleSetup.SavedName(config) ?? throw new AgentStopException("Name the console site once: dalan console setup --name <name>");
     var server = CommandLine.ServerOf(new Command(CommandKind.Run, null, null, []), config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
     using var http = Client(server, TimeSpan.FromSeconds(30), config);
-    var ready = await ConsoleSetup.ReserveAsync(http, config.Key, name);
+    // AGT-35: the lock asks for the sudo password once; with no sudo the console works, only not locked.
+    string? tunnel = null;
+    var key = config.Key!;
+    var ready = await ConsoleSetup.ReserveAsync(http, key, name, async site =>
+    {
+        var (proof, why) = ConsoleProof.Get(site.Name);
+        if (proof is null)
+        {
+            Console.WriteLine($"The console is not locked to this computer ({why}). Add a new device from a device with your passkey: Settings > \"Add a device\".");
+            return null;
+        }
+
+        tunnel = ConsoleProof.NewToken();
+        try
+        {
+            // Only a token the lock took is kept; else the one saved before stays.
+            if (!await ConsoleSetup.LockAsync(http, key, site.Name, proof, tunnel, Console.Out)) tunnel = null;
+        }
+        catch (ServerRefusedException refused)
+        {
+            tunnel = null;
+            Console.WriteLine($"The console is not locked to this computer ({refused.Message}).");
+        }
+
+        return proof;
+    });
     int port;
     string project;
     try
@@ -133,7 +160,7 @@ static async Task<int> SetupAsync(string[] args)
     {
         throw new AgentStopException(exception.Message);
     }
-    config = ConsoleSetup.WithConsole(config, ready.Site.Name, port);
+    config = ConsoleSetup.WithConsole(config, ready.Site.Name, port, tunnel);
     file.Save(config);
     Console.WriteLine($"The console site is {ready.Site.Url} (only you, with your passkey).");
     if (project.Length > 0) Console.WriteLine($"Project \"{project}\": {Environment.CurrentDirectory} (more: dalan console projects add <name> <folder>)");
@@ -195,7 +222,9 @@ static async Task<int> PasskeyAsync(Command command, AgentConfig config)
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
     using var http = Client(server, TimeSpan.FromSeconds(20), config);
-    Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command, url => BrowserOpener.OpenHere(url, command.NoOpen), Hyperlinks()));
+    // AGT-36: the proof of this computer's console, through sudo, when Dalan asks for it.
+    Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command, url => BrowserOpener.OpenHere(url, command.NoOpen), Hyperlinks(),
+        ConsoleSetup.SavedName(config), ConsoleProof.Get));
     return 0;
 }
 

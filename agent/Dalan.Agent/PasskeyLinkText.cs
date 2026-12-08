@@ -21,8 +21,13 @@ public static class PasskeyLinkText
             3. On Windows pick "Windows Hello" or "This device". Not in the list? Set a PIN first
                (Settings > Accounts > Sign-in options > PIN), then open the link again.
             Link too old or used? Run: dalan passkey link
-            """;
+            """ + Qr(link);
     }
+
+    /// <summary>AGT-36: the QR the server drew for the link (SITE-31), to scan with the other device's camera.</summary>
+    private static string Qr(PasskeyLink link) => link.Qr is { Length: > 0 } qr
+        ? $"{Environment.NewLine}Or scan this QR with the camera of the other device:{Environment.NewLine}{qr.TrimEnd('\r', '\n')}"
+        : "";
 
     /// <summary>
     /// An OSC 8 link only in a terminal of Linux or macOS whose TERM is set and not "dumb". An old Windows console prints
