@@ -408,6 +408,7 @@ static partial class Sessions
             if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta") || o.Bool("isCompactSummary")) continue;
             var type = o.Str("type");
             var content = o.O("message")["content"];
+            var from = items.Count;
             if (type == "system" && o.Str("subtype") == "compact_boundary")  // CON-99
             {
                 var m = o.O("compactMetadata");
@@ -418,7 +419,6 @@ static partial class Sessions
                 if (content is JsonValue cv)
                 {
                     if (!cv.Text().StartsWith('<')) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
-                    continue;
                 }
                 JsonObject? said = null;
                 var blocks = (content as JsonArray ?? []).ToList();
@@ -453,6 +453,8 @@ static partial class Sessions
                         });
                 }
             }
+            if (When(o.Str("timestamp")) is > 0d and var at)  // CON-114: when it was said
+                foreach (var it in items.Skip(from).Where(i => i.Str("kind") is "user" or "assistant")) it["at"] = at;
         }
         return items;
     }

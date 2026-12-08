@@ -559,6 +559,8 @@ static partial class Api
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
             ["switch_wait"] = cfg.SwitchWait,
+            ["send_wait"] = cfg.SendWait,
+            ["time_gap"] = cfg.TimeGap,
             ["compact"] = new JsonObject  // CON-100, CON-101
             {
                 ["auto"] = cfg.CompactAuto, ["min_tokens"] = cfg.CompactMinTokens, ["idle"] = cfg.CompactIdle, ["cache"] = cfg.CompactCache,

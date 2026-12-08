@@ -21,6 +21,7 @@ class Hub
         lock (Gate)
         {
             ev["n"] = ++seq;
+            if (ev.Str("t") is "user" or "assistant" or "done" && ev["at"] == null) ev["at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();  // CON-114
             // CON-77: a full text makes its streaming pieces useless; when full, the oldest piece goes before any text or tool
             if (ev.Str("t") == "assistant") backlog.RemoveAll(IsDelta);
             backlog.Add(ev);
@@ -118,6 +119,8 @@ sealed partial class Chat : Hub
     string? endAfter, nextAccount;
     JsonObject? nextSetup;  // CON-104: a setup picked while answering: the next message uses it
     string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
+    readonly Dictionary<string, bool> sends = new();  // CON-113: the page's message ids and whether each was taken
+    readonly Queue<string> sendOrder = new();
     readonly Dictionary<string, string> remembers = new();  // CON-34: rules an engine proposed, waiting for the owner
     bool limited;
     string? limitedUntil;  // CON-98: when the account's full limit resets (ISO), when known
@@ -605,14 +608,27 @@ sealed partial class Chat : Hub
             switch (msg.Str("t"))
             {
                 case "send":
-                    // CON-112: only the owner's own message, once it is taken, brings an archived session back
-                    if (Send(msg.Str("text").Trim(), msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList())
-                        && Sid is { } back && Sessions.Archived().Contains(back))
+                {
+                    // CON-113: one id is taken once; a resent id (its ack was lost) only hears its ack again
+                    var id = msg.Str("id");
+                    lock (sends)
                     {
-                        Sessions.SetArchived(back, false);
-                        Audit.Write("session_unarchived", ("sid", back), ("by", "message"));
+                        if (id.Length > 0 && sends.TryGetValue(id, out var was)) { Emit(Ack(id, was)); break; }
+                        var ok = Send(msg.Str("text").Trim(), msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList());
+                        // CON-112: only the owner's own message, once it is taken, brings an archived session back
+                        if (ok && Sid is { } back && Sessions.Archived().Contains(back))
+                        {
+                            Sessions.SetArchived(back, false);
+                            Audit.Write("session_unarchived", ("sid", back), ("by", "message"));
+                        }
+                        if (id.Length == 0) break;
+                        sends[id] = ok;
+                        sendOrder.Enqueue(id);
+                        if (sendOrder.Count > 200) sends.Remove(sendOrder.Dequeue());
+                        Emit(Ack(id, ok));
                     }
                     break;
+                }
                 case "config": Configure(msg); break;
                 case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
@@ -699,6 +715,8 @@ sealed partial class Chat : Hub
         }
         return Taken(Write(UserMessage(prompt, pics)));
     }
+
+    static JsonObject Ack(string id, bool ok) => new() { ["t"] = "ack", ["id"] = id, ["ok"] = ok };
 
     /// <summary>CON-107: a taken message records the model it ran on (a Codex session's model is known only here).</summary>
     bool Taken(bool ok)

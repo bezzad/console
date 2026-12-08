@@ -437,11 +437,13 @@ function onEvent(ev) {
       if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       else switchAnswered(ev);
       chatBar(); break;
-    case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); } break;
-    case "user": addUser(ev.text, ev.images, ev.from); $("#messages").scrollTop = 1e9; break;
+    case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title });
+      if (S.pending) S.pending.key = ev.sid; } break;
+    case "user": stamp(addUser(ev.text, ev.images, ev.from), ev.at); $("#messages").scrollTop = 1e9; break;
+    case "ack": acked(ev); break;  // CON-113
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
-    case "assistant": if (S.stream) { S.stream.innerHTML = md(ev.text); S.stream = null; } else add(md(ev.text), "msg assistant"); break;  // CON-77: in place
+    case "assistant": { const el = S.stream || add("", "msg assistant"); el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); break; }  // CON-77: in place
     case "ended": S.closing = true;
       toast(t(ev.by === "Claude" ? (ev.archived ? "archivedByClaude" : "endedByClaude") : ev.archived ? "archivedDone" : "sessionEnded"));
       goHome("sessions"); break;
@@ -457,7 +459,7 @@ function onEvent(ev) {
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
-      add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : `✓ ${ev.ms ? (ev.ms / 1000).toFixed(1) + "s" : ""}${ev.cost ? " · $" + ev.cost.toFixed(3) : ""}`, "note" + (ev.error ? " bad" : ""));
+      add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : `✓ ${ev.ms ? (ev.ms / 1000).toFixed(1) + "s" : ""}${ev.cost ? " · $" + ev.cost.toFixed(3) : ""}${ev.at ? " · " + esc(hourOf(ev.at)) : ""}`, "note" + (ev.error ? " bad" : ""));  // CON-114: the hour it ended
       loadUsage(false); break;
     case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
@@ -537,9 +539,10 @@ async function openSession(s) {
   closeSessionPanels();
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
+  if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, busy: false, ctx: null,
+  Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
@@ -549,8 +552,8 @@ async function openSession(s) {
     try {
       const hist = await api("/api/history?sid=" + encodeURIComponent(s.id));
       for (const it of hist.items) {
-        if (it.kind === "user") addUser(it.text, it.images);
-        else if (it.kind === "assistant") { if (unmark(it.text)) add(md(unmark(it.text)), "msg assistant"); }
+        if (it.kind === "user") stamp(addUser(it.text, it.images), it.at);
+        else if (it.kind === "assistant") { if (unmark(it.text)) stamp(add(md(unmark(it.text)), "msg assistant"), it.at); }
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
@@ -558,10 +561,11 @@ async function openSession(s) {
       }
       note(t("continued"));
       $("#messages").scrollTop = 1e9;
+      putBack(s, hist.items);
       // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
       if (hist.seq != null) Object.assign(S, { lastSeq: hist.seq, run: hist.run });
     } catch (e) { note("⚠ " + e.message, true); }
-  }
+  } else putBack(s, []);
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
   chatBar();
@@ -650,6 +654,7 @@ chatView.addEventListener("dragleave", (e) => { if (e.target === chatView || !ch
 chatView.addEventListener("drop", (e) => { chatView.classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); uploadAll(e.dataTransfer.files); } });
 $("#composer").onsubmit = async (e) => {
   e.preventDefault(); let text = input.value.trim();
+  if (S.pending) return;  // CON-113: one message at a time, until the console has it
   if (S.files.some((f) => f.busy)) { toast(t("stillUploading"), "info"); return; }
   const files = S.files.filter((f) => f.path), images = S.files.filter((f) => f.image).map((f) => f.image);
   if (!text && !files.length && !images.length) return;
@@ -663,8 +668,77 @@ $("#composer").onsubmit = async (e) => {
     note(t("reconnecting"));
     if (!S.ws) connectChat(chatQuery(), false);
   }
-  send({ t: "send", text, images }); input.value = ""; input.oninput(); S.files = []; renderAttach();
+  sendMessage(text, images);
 };
+
+/* ---- CON-113: a message stays in the box until the console has it ---- */
+const unsentKey = (s) => s.id || s.sid || "new:" + s.cwd;
+/** The text and photos stay; the send button waits for the console's ack. The typed text is kept in the browser too. */
+function sendMessage(text, images) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  S.pending = { id, text, images, typed: input.value, files: S.files.slice(), key: unsentKey(S), tries: 0 };
+  store.set("unsent", { key: S.pending.key, text: input.value, sent: text });
+  sendPending();
+}
+/** Send it and wait send_wait seconds; no ack: a fresh stream and the same message (same id) once more, then give up. */
+function sendPending() {
+  const p = S.pending; if (!p) return;
+  p.tries++;
+  send({ t: "send", id: p.id, text: p.text, images: p.images });
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => {
+    if (S.pending !== p) return;
+    if (p.tries >= 2 || S.closing) { stopPending(); note("⚠ " + t("notSent"), true); return; }
+    if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
+    connectChat(chatQuery(), false);  // a fresh stream; send() keeps the message until it is open
+    sendPending();
+  }, (S.st?.send_wait || 10) * 1000);
+  sendButton();
+}
+function stopPending() {
+  if (!S.pending) return;
+  clearTimeout(S.pending.timer); S.pending = null; sendButton();
+}
+function sendButton() {
+  const b = $("#btn-send");
+  b.classList.toggle("waiting", !!S.pending); b.setAttribute("aria-busy", S.pending ? "true" : "false");
+}
+/** The console's answer: taken clears what was sent (not what was typed since); refused keeps it, its error says why. */
+function acked(ev) {
+  const p = S.pending; if (!p || ev.id !== p.id) return;
+  stopPending();
+  if (!ev.ok) return;
+  if (input.value === p.typed) { input.value = ""; input.oninput(); }
+  S.files = S.files.filter((f) => !p.files.includes(f)); renderAttach();
+  store.set("unsent", null);
+}
+/** Text the console never took comes back to its chat's box, unless the chat already shows it. */
+function putBack(s, items) {
+  const u = store.get("unsent");
+  if (!u || u.key !== unsentKey(s) || input.value || S.pending) return;
+  if (items.some((it) => it.kind === "user" && it.text === u.sent)) { store.set("unsent", null); return; }
+  input.value = u.text; input.oninput();
+}
+
+/* ---- CON-114: when a message was said ---- */
+const timeLang = () => (L.lang === "fa" ? "fa-IR" : "en-GB");
+const hourOf = (at) => new Date(at * 1000).toLocaleTimeString(timeLang(), { hour: "2-digit", minute: "2-digit" });
+/** The hour today; the weekday and hour within a week; else the date and hour, as the Claude app does. */
+function dayTime(at) {
+  const d = new Date(at * 1000), now = new Date(), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 864e5);
+  if (days === 0) return hourOf(at);
+  const part = days > 0 && days < 7 ? { weekday: "long" }
+    : { day: "numeric", month: "long", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) };
+  return d.toLocaleDateString(timeLang(), part) + " " + hourOf(at);
+}
+/** A message's full time in its tooltip; a day-and-hour line above it when it is the first, or time_gap minutes after the last. */
+function stamp(el, at) {
+  if (!el || !at) return;
+  el.title = new Date(at * 1000).toLocaleString(timeLang(), { dateStyle: "full", timeStyle: "short" });
+  if (!S.lastAt || at - S.lastAt >= (S.st?.time_gap || 10) * 60) el.before(h("div", { class: "time-sep", role: "separator" }, dayTime(at)));
+  S.lastAt = Math.max(S.lastAt || 0, at);
+}
 $("#btn-stop").onclick = () => send({ t: "interrupt" });
 /** ⏻ End / 🗄 Archive: the server ends the session (its "ended" takes the page to Sessions); offline, just leave it. */
 async function endSession(archive) {
