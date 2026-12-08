@@ -152,9 +152,13 @@ static partial class Sessions
         var now = Now;
         // CON-88: a chat open in this console runs on the model picked now, even before its first answer
         var live = Chat.Open().Where(c => c.Sid != null).GroupBy(c => c.Sid!).ToDictionary(g => g.Key, g => g.First());
+        // CON-101: a session carried to a new one shows only as the new one (one thread)
+        var ids = found.Select(x => Path.GetFileNameWithoutExtension(x.Item2)).ToHashSet();
+        var carried = Store.Doc.O("session_parents").Where(kv => ids.Contains(kv.Key)).Select(kv => kv.Value.Text()).ToHashSet();
         var res = new List<JsonObject>();
         foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
         {
+            if (carried.Contains(Path.GetFileNameWithoutExtension(p))) continue;
             JsonObject i;
             try { i = (JsonObject)Info(p).DeepClone(); }
             catch (IOException) { continue; }
@@ -327,20 +331,45 @@ static partial class Sessions
         return Cut(J.Dump(o), 300);
     }
 
-    /// <summary>The visible conversation: [{kind: user|assistant|tool|result, ...}], the last `limit` items.</summary>
+    /// <summary>CON-101: the session this one was carried from, or null.</summary>
+    public static string? ParentOf(string? sid) => sid != null && Store.Doc.O("session_parents").Str(sid) is { Length: > 0 } p ? p : null;
+
+    public static void SetParent(string sid, string parent) => Store.Update(d => ((JsonObject)d["session_parents"]!)[sid] = parent);
+
+    /// <summary>The visible conversation: [{kind: user|assistant|tool|result|compact|carried, ...}], the last `limit`
+    /// items; a carried session starts with the one it came from (CON-101).</summary>
     public static JsonArray History(string sid, int limit = 300)
+    {
+        var items = new List<JsonObject>();
+        var seen = new HashSet<string>();
+        string? child = null;
+        for (string? at = sid; at != null && seen.Add(at) && seen.Count <= 10; child = at, at = ParentOf(at))
+        {
+            var part = Items(at);
+            if (child != null) part.Add(new JsonObject { ["kind"] = "carried", ["account"] = Store.Doc.O("session_accounts").Str(child) });
+            items.InsertRange(0, part);
+        }
+        return new JsonArray(items.TakeLast(limit).ToArray<JsonNode?>());
+    }
+
+    static List<JsonObject> Items(string sid)
     {
         var p = Transcript(sid);
         var items = new List<JsonObject>();
-        if (p == null) return [];
+        if (p == null) return items;
         var no = -1;
         foreach (var line in File.ReadLines(p, Encoding.UTF8))
         {
             no++;
-            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
+            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta") || o.Bool("isCompactSummary")) continue;
             var type = o.Str("type");
             var content = o.O("message")["content"];
-            if (type == "user")
+            if (type == "system" && o.Str("subtype") == "compact_boundary")  // CON-99
+            {
+                var m = o.O("compactMetadata");
+                items.Add(new JsonObject { ["kind"] = "compact", ["trigger"] = m.Str("trigger"), ["pre"] = m.Long("preTokens"), ["post"] = m.Long("postTokens") });
+            }
+            else if (type == "user")
             {
                 if (content is JsonValue cv)
                 {
@@ -381,8 +410,40 @@ static partial class Sessions
                 }
             }
         }
-        return new JsonArray(items.TakeLast(limit).ToArray<JsonNode?>());
+        return items;
     }
+
+    /// <summary>CON-101: the session as plain text for another account: what the user said, Claude's replies, one line
+    /// per tool call, no tool output; the text the session itself was carried with, and the last compact summary, stay.
+    /// At most `max` characters (its end).</summary>
+    public static string PlainText(string sid, int max)
+    {
+        var p = Transcript(sid);
+        if (p == null) return "";
+        var lines = new List<string>();
+        foreach (var line in File.ReadLines(p, Encoding.UTF8))
+        {
+            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
+            var type = o.Str("type");
+            var content = o.O("message")["content"];
+            if (o.Bool("isCompactSummary")) { lines.Clear(); lines.Add("[Summary of the earlier part]\n" + TextOf(content)); }
+            else if (type == "user")
+            {
+                var text = TextOf(content).Trim();
+                if (text.Length > 0 && (!text.StartsWith('<') || text.StartsWith(CarryTag))) lines.Add("User: " + text);
+            }
+            else if (type == "assistant")
+                foreach (var b in (content as JsonArray ?? []).OfType<JsonObject>())
+                {
+                    if (b.Str("type") == "text" && b.Str("text").Trim() is { Length: > 0 } t) lines.Add("Claude: " + t);
+                    else if (b.Str("type") == "tool_use") lines.Add($"[tool {b.Str("name")}: {Cut(ShortInput(b["input"]).ReplaceLineEndings(" "), 200)}]");
+                }
+        }
+        var all = string.Join("\n", lines);
+        return all.Length > max ? all[^max..] : all;
+    }
+
+    public const string CarryTag = "<console-carry>";
 
     /// <summary>CON-54: the photo at "line.block" of the session's transcript, or null.</summary>
     public static (string Mime, byte[] Data)? Image(string sid, string where)

@@ -409,6 +409,14 @@ function streamText(ev) {
   S.stream.innerHTML = md(unmark(S.stream.dataset.raw));
   const box = $("#messages"); if (box.scrollHeight - box.scrollTop - box.clientHeight < 200) box.scrollTop = box.scrollHeight;
 }
+/** CON-99: the compact's line: "Compacting the chat…" while it works, then the tokens before and after, in place. */
+function compactLine(ev) {
+  const how = ev.why ? t("why_" + ev.why) : t("how_" + (ev.trigger === "auto" ? "auto" : "manual"));
+  if (ev.state === "start") { S.compactEl ||= add("", "note compact"); S.compactEl.replaceChildren("⏳ " + t("compacting")); return; }
+  const el = S.compactEl || add("", "note compact"); S.compactEl = null;
+  if (ev.state === "failed") { el.className = "note compact bad"; el.replaceChildren("⚠ " + t("compactFailed")); return; }
+  el.replaceChildren("🗜 " + t("compacted") + " ", h("bdi", { dir: "ltr" }, `${tokens(ev.pre || 0)} → ${tokens(ev.post || 0)}`), ` ${t("compactTokens")} (${how})`);
+}
 function onEvent(ev) {
   if (ev.n && ev.n <= S.lastSeq) return;
   if (ev.n) S.lastSeq = ev.n;
@@ -440,6 +448,9 @@ function onEvent(ev) {
     case "tool": S.thinking = false; if (S.stream) { S.stream.innerHTML = md(unmark(S.stream.dataset.raw || "")); S.stream = null; } addTool(ev); break;
     case "result": addResult(ev); break;
     case "ctx": S.ctx = { used: ev.used, max: ev.max }; chatBar(); break;
+    case "compact": compactLine(ev); break;  // CON-99
+    case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
+      note("↪ " + t("carried", { name: acctLabel(ev.account), n: L.num(ev.chars) })); break;
     case "permission": addPerm(ev); break;
     case "permission_done": permDone(ev); break;
     case "remember": addRemember(ev); break;
@@ -515,7 +526,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -528,7 +539,7 @@ async function openSession(s) {
   stopSwitch();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, lastSeq: 0, busy: false, ctx: null,
+  Object.assign(S, { liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
@@ -542,6 +553,8 @@ async function openSession(s) {
         else if (it.kind === "assistant") { if (unmark(it.text)) add(md(unmark(it.text)), "msg assistant"); }
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
+        else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
+        else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
       }
       note(t("continued"));
       $("#messages").scrollTop = 1e9;

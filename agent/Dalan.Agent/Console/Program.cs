@@ -36,6 +36,7 @@ public static class ConsoleCommand
           memory list [--json] | add [--project NAME] TEXT... | remove ID | max N
                                      rules every Claude and Codex gets, on any account (all projects, or one)
           prs [on | off | interval N]
+          plugins [set JSON | tools JSON]   the plugins Settings suggest (CON-102), a project's buttons (CON-103)
                                      the pull requests the console watches (CON-92); on/off; seconds between checks (60)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
@@ -222,6 +223,19 @@ public static class ConsoleCommand
                 return Projects(cfg, args);
             case "memory":
                 return MemoryCmd(cfg, args, json);
+            case "plugins" when args.Length == 0:  // CON-102
+                foreach (var p in Plugins.Json(cfg).A("plugins").OfType<JsonObject>()) Say($"{p.Str("id"),-16} {(p.Bool("installed") ? "installed" : "missing")}  {p.Str("url")}");
+                return 0;
+            case "plugins" when args.Length == 2 && args[0] is "set" or "tools":
+            {
+                var tools = args[0] == "tools";
+                var (list, why) = Plugins.Check(J.Parse(args[1]), tools);
+                if (list == null) { System.Console.Error.WriteLine(why); return 1; }
+                var key = tools ? "project_tools" : "plugins";
+                SetCfg(key, list, c => c[key] = list.DeepClone());
+                Say($"{key}: {list.Count}");
+                return 0;
+            }
             case "prs" when args.Length == 0:  // CON-92
                 foreach (var line in PrWatch.Lines()) Say(line);
                 Say(cfg.PrWatch ? $"watching every {cfg.PrWatchInterval} s" : "off");

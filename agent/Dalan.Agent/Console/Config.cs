@@ -59,6 +59,16 @@ sealed class Cfg(JsonObject raw)
         ["pr_watch_keep"] = 600,           // CON-93: seconds a merged or closed badge stays
         ["pr_watch_max"] = 5,              // CON-92: pull requests watched per session (the oldest goes)
         ["gh"] = "gh",                     // CON-92: GitHub's CLI
+        ["compact_auto"] = true,           // CON-100: the console compacts big idle chats while the prompt cache is warm
+        ["compact_min_tokens"] = 40000,    // CON-100: a smaller chat is never compacted by the console
+        ["compact_idle"] = 1500,           // CON-100: seconds without use before an idle compact (the console closes unwatched chats at 1800)
+        ["compact_cache"] = 3600,          // CON-100: seconds the prompt cache lives (measured: 1 hour on a subscription)
+        ["compact_before_switch"] = true,  // CON-100: compact on the old account before a manual switch
+        ["switch_carry"] = "auto",         // CON-101: auto (as text only when the old account is full), resume, text
+        ["carry_max_chars"] = 120000,      // CON-101: the most characters a chat carries as text (its end)
+        ["plugins"] = Plugins.Defaults(),  // CON-102: the plugins Settings suggest, and their own installers
+        ["project_tools"] = Plugins.ProjectDefaults(),  // CON-103: the buttons of a project
+        ["install_timeout"] = 600,         // CON-102: seconds an installer may run
     };
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -116,6 +126,14 @@ sealed class Cfg(JsonObject raw)
     /// <summary>gh: on PATH, else the usual install folders (the service's PATH is short, like CON-81).</summary>
     public string Gh => Proc.Which(Raw.Str("gh", "gh")) ?? new[] { "/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh", Path.Combine(Paths.User, ".local/bin/gh"),
         @"C:\Program Files\GitHub CLI\gh.exe" }.FirstOrDefault(File.Exists) ?? Raw.Str("gh", "gh");
+    public bool CompactAuto => Raw.Bool("compact_auto", true);
+    public long CompactMinTokens => Math.Max(1000, Raw.Long("compact_min_tokens", 40000));
+    public long CompactIdle => Math.Max(1, Raw.Long("compact_idle", 1500));
+    public long CompactCache => Math.Max(1, Raw.Long("compact_cache", 3600));
+    public bool CompactBeforeSwitch => Raw.Bool("compact_before_switch", true);
+    public string SwitchCarry => Raw.Str("switch_carry", "auto") is "resume" or "text" ? Raw.Str("switch_carry") : "auto";
+    public int CarryMaxChars => (int)Math.Clamp(Raw.Long("carry_max_chars", 120000), 1000, 2000000);
+    public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
         : Environment.GetEnvironmentVariable("OLLAMA_URL") is { Length: > 0 } e ? e : "http://127.0.0.1:11434").TrimEnd('/');

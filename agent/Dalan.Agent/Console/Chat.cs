@@ -120,6 +120,11 @@ sealed partial class Chat : Hub
     readonly Dictionary<string, string> remembers = new();  // CON-34: rules an engine proposed, waiting for the owner
     bool limited;
     string? limitedUntil;  // CON-98: when the account's full limit resets (ISO), when known
+    double lastTurn;       // CON-100: when this visit's last turn ended (0: none yet, so the cache is not known warm)
+    bool compacted;        // CON-100: compacted (or tried) since the last turn: not again until a new one
+    string? compactWhy;    // CON-100: why the console compacts now (limit, idle, switch, carry); null: the owner or Claude
+    string? parent;        // CON-101: the session this new one carries on, until it has its own id
+    bool carrying;         // CON-101: the carried text's turn: compact after it when still big
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
 
     Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
@@ -317,7 +322,7 @@ sealed partial class Chat : Hub
         lock (Gate)
         {
             if (p != proc || Closed) return;  // CON-87: a process stopped on purpose (a switch) says nothing
-            Busy = false;
+            (Busy, compactWhy) = (false, null);
             string err;
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
             Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
@@ -340,6 +345,24 @@ sealed partial class Chat : Hub
                 if (o.Str("session_id") is { Length: > 0 } sid && Sid == null) Adopt(sid);
                 Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid, ["model"] = o["model"]?.DeepClone(), ["cwd"] = o["cwd"]?.DeepClone(), ["mode"] = o["permissionMode"]?.DeepClone() });
                 break;
+            case "system" when o.Str("subtype") == "status":  // CON-99: Claude works on a compact, or it failed
+                if (o.Str("status") == "compacting") Emit(new JsonObject { ["t"] = "compact", ["state"] = "start", ["why"] = compactWhy });
+                else if (o.Str("compact_result") is { Length: > 0 } cr && cr != "success") Emit(new JsonObject { ["t"] = "compact", ["state"] = "failed", ["why"] = compactWhy });
+                break;
+            case "system" when o.Str("subtype") == "compact_boundary":  // CON-99: the tokens before and after
+            {
+                var m = o.O("compact_metadata");
+                var post = m.Long("post_tokens");
+                compacted = true;
+                if (post > 0)
+                {
+                    ctx[0] = post;
+                    Emit(new JsonObject { ["t"] = "ctx", ["used"] = post, ["max"] = ctx[1] });
+                }
+                Audit.Write("compacted", ("sid", Sid), ("account", Account), ("trigger", m.Str("trigger")), ("why", compactWhy), ("pre", m.Long("pre_tokens")), ("post", post));
+                Emit(new JsonObject { ["t"] = "compact", ["state"] = "done", ["trigger"] = m.Str("trigger"), ["why"] = compactWhy, ["pre"] = m.Long("pre_tokens"), ["post"] = post });
+                break;
+            }
             case "stream_event":
             {
                 if (o.Str("parent_tool_use_id").Length > 0) return;
@@ -409,6 +432,9 @@ sealed partial class Chat : Hub
             {
                 var info = o.O("rate_limit_info");
                 Usage.Note(Account, info);  // the header's limits follow every answer, not only the 1-minute reads
+                lock (Warned)  // CON-100: the account's first warning: its warm chats are compacted
+                    if (info.Str("status") == "allowed_warning") Warned.TryAdd(Account, Sessions.Now);
+                    else if (info.Str("status") == "allowed") Warned.Remove(Account);
                 if (info.Str("status") == "rejected")  // CON-98: red dot and the reset time
                 {
                     (limited, limitedUntil) = (true, Usage.ResetAt(info) ?? limitedUntil);
@@ -424,6 +450,8 @@ sealed partial class Chat : Hub
     void OnResult(JsonObject o)
     {
         Busy = false;
+        lastTurn = Sessions.Now;
+        compactWhy = null;
         var w = o.O("modelUsage").Select(kv => kv.Value.Long("contextWindow")).DefaultIfEmpty(0).Max();
         if (w > 0) lock (Windows) Windows[Model] = w;
         if (w > 0 && w != ctx[1])
@@ -451,6 +479,11 @@ sealed partial class Chat : Hub
             var name = nextAccount;
             nextAccount = null;
             SwitchAccount(name);
+        }
+        else if (carrying)  // CON-101: the carried text is still big: compact it on the new account
+        {
+            carrying = false;
+            Compact("carry");
         }
         FlushTells();  // CON-94
     }
@@ -507,6 +540,7 @@ sealed partial class Chat : Hub
         Sessions.SetAccount(sid, Account);
         Sessions.SetEngine(sid, Engine);
         CodexAccounts.SetOf(sid, CodexAccount);
+        if (parent != null) Sessions.SetParent(sid, parent);  // CON-101: one thread with the session it carries on
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
@@ -596,7 +630,7 @@ sealed partial class Chat : Hub
         }
     }
 
-    void Send(string text, List<string> links, string? from = null)
+    void Send(string text, List<string> links, string? from = null, bool quiet = false)
     {
         // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
         var photos = links.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
@@ -610,7 +644,8 @@ sealed partial class Chat : Hub
         var head = text.Length > 500 ? text[..500] : text;
         var shown = new JsonObject { ["t"] = "user", ["text"] = text, ["from"] = from };
         if (pics.Count > 0) shown["images"] = J.Arr(links);
-        var said = pics.Count == 0 ? text : $"{text}\n[{pics.Count} photo(s)]".TrimStart();  // for the other engine's context
+        var said = quiet ? "[the chat so far, carried from another account]"
+            : pics.Count == 0 ? text : $"{text}\n[{pics.Count} photo(s)]".TrimStart();  // for the other engine's context
         if (Busy && Engine == "claude" && Write(UserMessage(text, pics)))
         {
             // like the CLI: Claude reads a message sent mid-answer at its next step, in the same turn
@@ -625,8 +660,8 @@ sealed partial class Chat : Hub
             return;
         }
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
-        (Busy, limited, limitedUntil) = (true, false, null);
-        Emit(shown);
+        (Busy, limited, limitedUntil, compacted) = (true, false, null, false);
+        if (!quiet) Emit(shown);
         Emit(State(true));
         var prompt = Missed(Engine) + text;
         if (Engine == "codex" && Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33: Codex hears it once, and again after a change
@@ -698,6 +733,11 @@ sealed partial class Chat : Hub
             // CON-95: every pick is answered at once, so the page knows it arrived: the account in use, or the one after this answer
             if (name == Account) { nextAccount = null; Emit(State()); return; }
             if (Busy && codex == null) { nextAccount = name; Emit(State()); return; }
+            var c = Cfg.Load();
+            var carry = Engine == "claude" && Sid != null && (c.SwitchCarry == "text" || (c.SwitchCarry == "auto" && limited));
+            // CON-100: first a compact on the old account, while its cache is warm; the switch follows its answer
+            if (!carry && c.CompactBeforeSwitch && Compact("switch")) { nextAccount = name; Emit(State()); return; }
+            if (carry && Carry(name, by)) return;
             DenyAll("account switch", "switch");
             var running = Running;
             Stop();
@@ -705,7 +745,7 @@ sealed partial class Chat : Hub
             Account = name;
             Sessions.SetAccount(Sid, name);
             var resume = limited && Engine == "claude";
-            (limited, limitedUntil) = (false, null);
+            (limited, limitedUntil, lastTurn) = (false, null, 0);  // CON-100: the new account's cache is not warm
             if (Engine == "claude" && (running || resume))
             {
                 try { Start(); }
@@ -714,6 +754,77 @@ sealed partial class Chat : Hub
             else Emit(State(false));
             if (resume) Send(ResumeText, []);
         }
+    }
+
+    // ---- CON-100: compact while the cache is warm; CON-101: carry as plain text ---------------------------------------
+    static readonly Dictionary<string, double> Warned = new();  // account -> when its first limit warning came
+
+    /// <summary>Send /compact now when the chat can and is big enough; true when sent. Once per turn.</summary>
+    bool Compact(string why)
+    {
+        var c = Cfg.Load();
+        if (!c.CompactAuto || Closed || Busy || Engine != "claude" || Model.StartsWith(Accounts.Local) || !Running || IsLimited || compacted || ctx[0] < c.CompactMinTokens) return false;
+        (compacted, compactWhy, Busy) = (true, why, true);
+        Audit.Write("auto_compact", ("sid", Sid), ("account", Account), ("why", why), ("tokens", ctx[0]));
+        Emit(State(true));
+        Emit(new JsonObject { ["t"] = "compact", ["state"] = "start", ["why"] = why });
+        if (Write(UserMessage("/compact", []))) return true;
+        (compactWhy, Busy) = (null, false);
+        Emit(State(false));
+        return false;
+    }
+
+    /// <summary>Every few seconds: one warm chat at a time is compacted, when its account got a limit warning or after
+    /// compact_idle seconds without use; never once the cache (compact_cache) is gone.</summary>
+    public static void Compactor()
+    {
+        while (true)
+        {
+            Thread.Sleep(2000);
+            try
+            {
+                var c = Cfg.Load();
+                if (!c.CompactAuto) continue;
+                var open = Open();
+                if (open.Any(y => y.compactWhy != null)) continue;
+                var now = Sessions.Now;
+                foreach (var x in open.OrderByDescending(y => y.ctx[0]))
+                {
+                    var idle = now - x.lastTurn;
+                    if (x.lastTurn == 0 || idle >= c.CompactCache) continue;
+                    bool warned;
+                    lock (Warned) warned = Warned.ContainsKey(x.Account);
+                    var why = warned ? "limit" : idle >= c.CompactIdle ? "idle" : null;
+                    if (why == null) continue;
+                    bool sent;
+                    lock (x.Gate) sent = x.Compact(why);
+                    if (sent) break;
+                }
+            }
+            catch (Exception e) { Health.Error($"compactor: {e.GetType().Name}: {e.Message}"); }
+        }
+    }
+
+    /// <summary>CON-101: go on in a new session on another account with the chat as plain text (no tool output); the
+    /// two show as one thread. False when there is nothing to carry (the switch then resumes as usual).</summary>
+    bool Carry(string name, string by)
+    {
+        var old = Sid!;
+        var text = Sessions.PlainText(old, Cfg.Load().CarryMaxChars);
+        if (text.Length == 0) return false;
+        DenyAll("account switch", "switch");
+        Stop();
+        var resume = limited;
+        Audit.Write("account_switch", ("sid", old), ("old", Account), ("new", name), ("by", by), ("resumed", resume), ("carried", text.Length));
+        lock (All) if (All.TryGetValue(old, out var me) && me == this) All.Remove(old);
+        Sessions.Release(old);
+        (Account, Sid, Fork, parent, carrying, limited, limitedUntil, ctx[0], lastTurn) = (name, null, null, old, true, false, null, 0, 0);
+        Emit(new JsonObject { ["t"] = "carried", ["from"] = old, ["account"] = name, ["chars"] = text.Length });
+        try { Start(); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"cannot start claude: {e.Message}" }); return true; }
+        Send($"{Sessions.CarryTag}\n[This chat moved here from another Claude account. The conversation so far, as plain text; tool output was left out:]\n" +
+             $"{text}\n</console-carry>\n" + (resume ? ResumeText : "Say in one short line that you have the context, then wait for my next message."), [], "console", quiet: true);
+        return true;
     }
 
     /// <summary>CON-64: this chat's Codex account, from its next Codex message.</summary>

@@ -620,3 +620,12 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .theme-opt:has(input:checked) .theme-pic { border-color: var(--brand); }
 .theme-opt:has(input:focus-visible) .theme-pic { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
 .set-card > .page-tools { justify-content: flex-end; }
+/* CON-102, CON-103: plugins and a project's tools */
+.status-pill.ok { color: var(--brand); border-color: var(--brand); }
+.plugin-list li { align-items: flex-start; flex-wrap: wrap; padding-block: var(--space-s); }
+.plugin .row-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); white-space: normal; font-family: inherit; font-size: var(--console-text-14); }
+.plugin .row-main .note { flex-basis: 100%; }
+.row-actions { display: flex; flex: none; align-items: center; gap: var(--space-s); }
+.job-out { flex-basis: 100%; max-block-size: 12em; margin: 0; overflow: auto; font-size: var(--console-text-12); white-space: pre-wrap; }
+.project-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); margin-block: var(--space-s); }
+.project-tools .actions { margin: 0; }

@@ -341,6 +341,7 @@ function renderFolders() {
         iconButton("trash", t("remove"), async () => {
           if (await ask(t("removeProjectAsk", { name: p.name }), t("remove"), true)) save(swap(i, null), t("removed"));
         }, "danger")),
+      projectTools(p.name),
       h("ul", { class: "rows" }, ...p.folders.map((f) => h("li", {},
         h("span", { class: "row-main", dir: "ltr" }, f),
         p.folders.length > 1 ? iconButton("x", t("remove"), () => save(swap(i, { ...p, folders: p.folders.filter((x) => x !== f) }), t("removed")), "danger") : null))),
@@ -353,6 +354,89 @@ function renderFolders() {
     ...(ps.length ? ps.map(block) : [h("p", { class: "bad" }, t("noFolders"))]),
     h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
       field(t("projectName"), name), field(t("firstFolder"), path), button({ type: "submit" }, t("addProject"))));
+}
+
+/* ---- CON-102, CON-103: plugins on the PC and a project's tools, each installed by its own installer on a tap ---- */
+const PLUGIN_NAME = { "codebase-memory": "codebase-memory", rtk: "RTK", caveman: "caveman", openspec: "OpenSpec" };
+const pluginName = (id) => PLUGIN_NAME[id] || id;
+/** "2 missing", or "" when every plugin is there. */
+const pluginsMissing = () => S.plugins?.missing ? t("pluginsMissing", { n: L.num(S.plugins.missing) }) : "";
+let pluginPoll = null;
+async function loadPlugins() {
+  try { S.plugins = await api("/api/plugins"); } catch { return; }
+  const was = S.pluginJobs || {}, now = {};
+  S.plugins.plugins ||= []; S.plugins.projects ||= [];
+  const jobs = [...S.plugins.plugins.map((p) => ["plugin:" + p.id, pluginName(p.id), "", p.job]),
+    ...S.plugins.projects.flatMap((pr) => pr.tools.map((x) => [`project:${pr.name}:${x.id}`, pluginName(x.id), pr.name, x.job]))];
+  for (const [key, name, project, job] of jobs) {  // a job that ended since the last look: say how
+    if (!job) continue;
+    now[key] = job.state;
+    if (was[key] === "running" && job.state !== "running")
+      toast(t(job.state === "ok" ? (project ? "toolDone" : "installDone") : project ? "toolFailed" : "installFailed", { name, project }), job.state === "ok" ? "ok" : "error");
+  }
+  S.pluginJobs = now;
+  if ($("#set-plugins-n")) $("#set-plugins-n").textContent = pluginsMissing();
+  renderPlugins(); renderFolders();
+  clearTimeout(pluginPoll);
+  if (Object.values(now).includes("running")) pluginPoll = setTimeout(loadPlugins, 1500);
+}
+/** A job's failure: its last lines. */
+const jobOut = (job) => job?.state === "failed" && job.out?.length ? h("pre", { class: "job-out", dir: "ltr" }, job.out.slice(-12).join("\n")) : null;
+async function startJob(path, body) {
+  try { await api(path, body); } catch (e) { toast(e.message, "error"); return; }
+  loadPlugins();
+}
+function renderPlugins() {
+  const el = $("#card-plugins"); if (!el) return;
+  const list = S.plugins?.plugins;
+  el.replaceChildren(pageHead(t("plugins")), h("p", { class: "note" }, t("pluginsNote")),
+    !list ? h("p", { class: "note" }, t("reading")) : h("ul", { class: "rows plugin-list" }, ...list.map((p) => {
+      const busy = p.job?.state === "running";
+      return h("li", { class: "plugin", "data-plugin": p.id },
+        h("div", { class: "row-main" }, h("b", { dir: "ltr" }, pluginName(p.id)),
+          h("span", { class: "status-pill " + (p.installed ? "ok" : "warn") }, t(p.installed ? "installed" : "notInstalled")),
+          h("small", { class: "note" }, t("plugin_" + p.id.replace(/-/g, "_"))), jobOut(p.job)),
+        h("span", { class: "row-actions" },
+          h("a", { class: "button small", href: p.url, target: "_blank", rel: "noopener noreferrer" }, t("github")),
+          p.installed ? null : p.can_install
+            ? button({ class: "small primary install" + (busy ? " busy" : ""), disabled: busy, onclick: () => startJob("/api/plugins/install", { id: p.id }) }, t(busy ? "installing" : "install"))
+            : h("small", { class: "note" }, t("unixOnly"))));
+    })));
+}
+/** CON-103: a project's buttons (OpenSpec, RTK): "on" when its first folder has it. */
+function projectTools(name) {
+  const pr = S.plugins?.projects?.find((x) => x.name === name);
+  if (!pr) return null;
+  return h("div", { class: "project-tools" }, h("span", { class: "field-label" }, t("projectTools")),
+    h("div", { class: "actions start" }, ...pr.tools.map((x) => {
+      const busy = x.job?.state === "running";
+      return x.on ? h("span", { class: "status-pill ok", "data-tool": x.id }, t("toolOn", { name: pluginName(x.id) }))
+        : button({ class: "small" + (busy ? " busy" : ""), "data-tool": x.id, disabled: busy, onclick: () => startJob("/api/projects/tool", { project: name, tool: x.id }) },
+          busy ? t("installing") : pluginName(x.id));
+    })), ...pr.tools.map((x) => jobOut(x.job)));
+}
+/* ---- CON-100, CON-101: Token saving: the automatic compact and how an account switch carries the chat ---- */
+function renderSaving() {
+  const el = $("#card-saving"); if (!el) return;
+  const c = S.st.compact || {};
+  const save = async (body) => {
+    try { S.st = { ...S.st, ...await api("/api/settings", body) }; toast(t("saved")); }
+    catch (e) { toast(e.message, "error"); }
+    renderSaving();
+  };
+  const num = (name, value, min, max, to) => {
+    const inp = h("input", { type: "number", name, min, max, step: 1, dir: "ltr", value: String(value) });
+    inp.onchange = () => { const v = Math.round(Number(inp.value)); if (v >= min && v <= max) save({ [name]: to(v) }); else { toast(t("badNumber", { min: L.num(min), max: L.num(max) }), "error"); renderSaving(); } };
+    return inp;
+  };
+  el.replaceChildren(pageHead(t("saving")), h("p", { class: "note" }, t("savingNote")),
+    h("div", { class: "set-list" },
+      setSwitch("bolt", "compact_auto", "compactAuto", "compactAutoNote", c.auto !== false, (box) => save({ compact_auto: box.checked })),
+      setSwitch("refresh", "compact_before_switch", "compactBefore", "compactBeforeNote", c.before_switch !== false, (box) => save({ compact_before_switch: box.checked }))),
+    h("div", { class: "grid" },
+      field(t("compactMin"), num("compact_min_tokens", Math.round((c.min_tokens || 40000) / 1000), 1, 2000, (v) => v * 1000)),
+      field(t("compactIdle"), num("compact_idle", Math.round((c.idle || 1500) / 60), 1, 1440, (v) => v * 60)),
+      field(t("switchCarry"), choice(["auto", "resume", "text"].map((v) => [v, t("carry_" + v)]), c.switch_carry || "auto", (v) => save({ switch_carry: v })), t("switchCarryNote"))));
 }
 
 /** CON-72: the picker of a project's icon and colour, like Claude's: {icon, color}, or null when cancelled. */
@@ -571,7 +655,7 @@ function pageHead(title, id, ...extra) {
 
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
-const SET_PAGES = { chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", console: "consoleCard", log: "log" };
+const SET_PAGES = { chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", saving: "saving", plugins: "plugins", console: "consoleCard", log: "log" };
 /** The settings page in the address (#settings/models), or "" for the list. */
 function setPageOf(hash = location.hash) {
   const [v, p] = hash.slice(1).split("/");
@@ -674,7 +758,9 @@ function renderSetHome() {
       setRow("bot", t("models"), enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · "), () => openSetPage("models"), { "data-page": "models" }),
       setRow("chart", t("tokenHistory"), "", () => openHistory(), { id: "btn-token-history" }),
       setRow("book", t("memory"), "", () => openSetPage("memory"), { "data-page": "memory", valueId: "set-mem-n" }),
-      setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders" })),
+      setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders" }),
+      setRow("bolt", t("saving"), st.compact?.auto === false ? "" : t("how_auto"), () => openSetPage("saving"), { "data-page": "saving" }),
+      setRow("box", t("plugins"), pluginsMissing(), () => openSetPage("plugins"), { "data-page": "plugins", valueId: "set-plugins-n" })),
     setGroup(t("groupApp"),
       h("label", { class: "set-row" }, icon("globe"), h("span", { class: "set-label" }, t("uiLanguage")),
         choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" })),
@@ -694,6 +780,6 @@ function renderSettings() {
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
-  renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderConsoleCard(); renderLog();
-  renderSetHome(); drawSetPage();
+  renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderSaving(); renderPlugins(); renderConsoleCard(); renderLog();
+  renderSetHome(); drawSetPage(); loadPlugins();
 }
