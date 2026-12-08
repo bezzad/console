@@ -90,6 +90,11 @@ static partial class PrWatch
                 if (done) continue;
                 var fresh = p.Str("state") == "new";
                 var (state, title, failed, err) = Read(gh, repo, n);
+                if (state == null && fresh && err.Contains("Could not resolve"))  // a link to no pull request (CON-92)
+                {
+                    Change(sid, repo, n, null);
+                    continue;
+                }
                 if (state == null)
                 {
                     if (p.Str("error") != err) Change(sid, repo, n, x => x["error"] = err);
