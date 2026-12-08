@@ -22,6 +22,21 @@ button.danger { border-color: var(--danger); background: var(--danger); color: v
 .status-pill .dot { flex: none; width: var(--space-s); height: var(--space-s); border-radius: 50%; background: var(--ok); }
 .status-pill.warn { color: var(--amber); border-color: var(--amber); } .status-pill.warn .dot { background: var(--amber); }
 .status-pill.bad { color: var(--danger); border-color: var(--danger); } .status-pill.bad .dot { background: var(--danger); }
+/* CON-93, CON-108: a pull request badge (prPill): number and line icon; the icon and the 1px border share --pr; the result only in its tooltip */
+:is(.pr-badge, .button.pr-badge) { --pr: var(--muted); position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--console-space-xs); width: auto; min-width: 0;
+  height: var(--console-size-26); min-height: var(--console-size-26); padding: 0 var(--space-s); border: var(--console-border) solid var(--pr); border-radius: var(--console-radius-full);
+  background: transparent; color: var(--text); font-size: var(--console-text-12); font-weight: 600; text-decoration: none; }
+.pr-badge .icon { flex: none; color: var(--pr); }
+.pr-badge.pass { --pr: var(--ok); } .pr-badge.fail { --pr: var(--danger); } .pr-badge.run { --pr: var(--warn); }
+.pr-badge.merged { --pr: var(--brand); } .pr-badge.closed, .pr-badge.open { --pr: var(--muted); }
+.button.pr-badge:hover { border-color: var(--pr); background: var(--surface-2); }
+.pr-badge .button-label { display: contents; }
+.pr-badge:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+.pr-tip { position: absolute; inset-block-end: calc(100% + var(--space-s)); inset-inline-start: 0; z-index: var(--console-layer-popover); display: none; width: max-content; max-width: var(--console-size-240);
+  padding: var(--console-space-xs) var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow); font-size: var(--console-text-12); font-weight: 500; white-space: normal; pointer-events: none; }
+.pr-badge:hover .pr-tip, .pr-badge:focus-visible .pr-tip, .pr-badge.tip-on .pr-tip { display: block; }
+.pr-badge.tip-off .pr-tip { display: none; }                                   /* Escape: hidden while still hovered or focused */
 
 /* ---- popover: a small panel under its button, inside the screen ---- */
 .anchor { position: relative; flex: none; display: flex; align-items: center; }  /* no baseline gap: in line with the buttons */
@@ -46,6 +61,7 @@ button.danger { border-color: var(--danger); background: var(--danger); color: v
 }
 .gallery .card { position: relative; }
 .gallery .popover { max-inline-size: 100%; }
+.gallery .gallery-sessions { display: grid; gap: var(--space-s); }
 .gallery .gallery-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
 .gallery .gallery-actions { position: relative; align-self: flex-start; }
 .gallery .gallery-actions .popover { position: static; inline-size: auto; margin-block-start: var(--space-s); }

@@ -39,5 +39,24 @@ function renderGallery() {
     button({ disabled: true }, label("Unavailable", "در دسترس نیست")),
     iconButton("cog", label("Settings", "تنظیمات")));
   const status = h("div", { class: "gallery-controls" }, ...pills);
-  $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser));
+  $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser),
+    card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))));
+}
+
+/** CON-107..CON-111: synthetic sessions for the real card renderer (sessCard with demo: no request, no navigation). */
+function demoSessions(label) {
+  const now = Date.now() / 1000, base = { allowed: true, archived: false, waiting: false, busy: false, active: "", cwd: "/work/demo", prs: [] };
+  const pr = (n, state) => ({ n, state, repo: "demo/app", title: "Demo", url: "#" });
+  return [
+    [{ ...base, id: "g1", title: label("Check the checkout tests", "بررسی تست‌های پرداخت"), waiting: true, last_activity: now - 15 * 3600, origin: "external",
+      provider: "claude", ai_model: "claude-opus-5-5", ai_account: "work", project: "EasyKala", prs: [pr(353, "failure"), pr(392, "success")] }, {}],
+    [{ ...base, id: "g2", title: label("Tune the local model", "تنظیم گفت‌وگوی محلی"), busy: true, last_activity: now - 3 * 3600, origin: "dalan",
+      provider: "ollama", ai_model: "gemma4:latest", project: "Dalan" }, { current: true }],
+    [{ ...base, id: "g3", title: label("Previous deployment notes", "یادداشت‌های انتشار قبلی"), archived: true, last_activity: now - 3 * 86400, origin: "dalan",
+      provider: "codex", ai_model: "gpt-5", ai_account: "mofid-team", project: "Dalan" }, {}],
+    [{ ...base, id: "g4", title: label("Open and made outside Dalan", "باز و ساخته‌شده بیرون از دالان"), active: "console", last_activity: now - 120, origin: "external",
+      provider: "claude", ai_model: "claude-sonnet-5-5", ai_account: "pc", project: "Dalan", prs: [pr(401, "pending"), pr(377, "merged"), pr(360, "closed")] }, { current: true }],
+    [{ ...base, id: "g5", title: label("Review Ubuntu setup", "مرور نصب سرویس اوبونتو"), busy: true, last_activity: now - 3 * 3600, origin: "unknown",
+      provider: "ollama", ai_model: "gemma4", project: "EasyKala" }, { picking: true, picked: true }],
+  ];
 }

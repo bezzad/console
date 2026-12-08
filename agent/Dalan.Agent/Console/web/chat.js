@@ -40,7 +40,7 @@ function chatBar() {
   $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""),
     lim && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
-  $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, true))));  // CON-93
+  $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
   $("#chat-project").replaceChildren(...(home || !S.project ? [] : [h("span", { class: "badge", dir: "auto", title: S.cwd || "" }, projectLabel(S.project, 14))]));  // the project is a badge (CON-33)
   $("#btn-home").hidden = home;
   $("#btn-end").hidden = home;
@@ -517,7 +517,7 @@ function renderHome() {
     S.sessions = all;
     const live = all.filter((s) => s.allowed && (s.active || s.waiting) && !s.archived), out = [];
     for (const [title, items] of [[t("waitingSessions"), live.filter((s) => s.waiting)], [t("activeSessions"), live.filter((s) => !s.waiting)]])
-      if (items.length) out.push(h("div", { class: "list-title" }, title), ...items.map((s) => sessCard(s, true)));
+      if (items.length) out.push(h("div", { class: "list-title" }, title), ...items.map((s) => sessCard(s, { compact: true })));
     $("#home-active").replaceChildren(...out);
   }).catch(() => {});
 }

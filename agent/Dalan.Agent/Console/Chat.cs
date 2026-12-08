@@ -538,6 +538,7 @@ sealed partial class Chat : Hub
         Sid = sid;
         lock (All) All[sid] = this;
         Sessions.Adopt(sid, "chat");
+        Sessions.SetOrigin(sid);  // CON-110: made here, by Dalan
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
         Sessions.SetEngine(sid, Engine);
@@ -603,7 +604,15 @@ sealed partial class Chat : Hub
         {
             switch (msg.Str("t"))
             {
-                case "send": Send(msg.Str("text").Trim(), msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList()); break;
+                case "send":
+                    // CON-112: only the owner's own message, once it is taken, brings an archived session back
+                    if (Send(msg.Str("text").Trim(), msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList())
+                        && Sid is { } back && Sessions.Archived().Contains(back))
+                    {
+                        Sessions.SetArchived(back, false);
+                        Audit.Write("session_unarchived", ("sid", back), ("by", "message"));
+                    }
+                    break;
                 case "config": Configure(msg); break;
                 case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
@@ -632,17 +641,18 @@ sealed partial class Chat : Hub
         }
     }
 
-    void Send(string text, List<string> links, string? from = null, bool quiet = false)
+    /// <summary>A message to the AI; true when it was taken (sent now, or read mid-answer), false when refused.</summary>
+    bool Send(string text, List<string> links, string? from = null, bool quiet = false)
     {
         // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
         var photos = links.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
         if (photos.Any(p => p.Photo == null))
         {
             Emit(new JsonObject { ["t"] = "error", ["text"] = "a photo has expired: attach it again" });
-            return;
+            return false;
         }
         var pics = photos.Select(p => p.Photo!.Value).ToList();
-        if (text.Length == 0 && pics.Count == 0) return;
+        if (text.Length == 0 && pics.Count == 0) return false;
         if (!Busy && nextSetup is { } next) Configure(next);  // CON-104: the setup picked while it was answering
         var head = text.Length > 500 ? text[..500] : text;
         var shown = new JsonObject { ["t"] = "user", ["text"] = text, ["from"] = from };
@@ -655,12 +665,13 @@ sealed partial class Chat : Hub
             Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true), ("photos", pics.Count));
             if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + said };
             Emit(shown);
-            return;
+            Sessions.SetModel(Sid, Model);
+            return true;
         }
         if (Busy)
         {
             Emit(new JsonObject { ["t"] = "error", ["text"] = "still answering: wait, or stop it (■) first" });
-            return;
+            return false;
         }
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
         (Busy, limited, limitedUntil, compacted) = (true, false, null, false);
@@ -674,7 +685,7 @@ sealed partial class Chat : Hub
         }
         turns.Add((Engine, said, ""));
         caughtUp[Engine] = turns.Count;
-        if (Engine == "codex") { CodexTurn(prompt, pics); return; }
+        if (Engine == "codex") return Taken(CodexTurn(prompt, pics));
         if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
         if (!Running)
         {
@@ -683,10 +694,17 @@ sealed partial class Chat : Hub
             {
                 Busy = false;
                 Emit(new JsonObject { ["t"] = "done", ["subtype"] = "start", ["error"] = true, ["text"] = $"cannot start claude: {e.Message}" });
-                return;
+                return false;
             }
         }
-        Write(UserMessage(prompt, pics));
+        return Taken(Write(UserMessage(prompt, pics)));
+    }
+
+    /// <summary>CON-107: a taken message records the model it ran on (a Codex session's model is known only here).</summary>
+    bool Taken(bool ok)
+    {
+        if (ok) Sessions.SetModel(Sid, Model);
+        return ok;
     }
 
     /// <summary>A user message for Claude: the text, then each photo as an image block (CON-54).</summary>
@@ -877,7 +895,7 @@ sealed partial class Chat : Hub
 
     /// <summary>One `codex exec --json` turn on this session's Codex thread. Codex asks no permissions: its sandbox
     /// (codex_sandbox) decides, with the project's other folders writable too.</summary>
-    void CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
+    bool CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
     {
         var codexFile = cfg.Codex;
         var psi = new ProcessStartInfo(codexFile)
@@ -904,12 +922,13 @@ sealed partial class Chat : Hub
             DeleteAll(files);
             Busy = false;
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = true, ["text"] = $"cannot start codex: {e.Message}" });
-            return;
+            return false;
         }
         codex.StandardInput.Write(prompt);
         codex.StandardInput.Close();
         var p = codex;
         new Thread(() => { try { CodexRead(p, Sessions.Now, files); } finally { DeleteAll(files); } }) { IsBackground = true, Name = "codex" }.Start();
+        return true;
     }
 
     /// <summary>A photo as a file only this user reads, for one Codex turn; deleted when the turn ends.</summary>

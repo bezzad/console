@@ -325,7 +325,7 @@ static partial class Api
                     var changed = new List<string>();
                     foreach (var sid in sids)
                     {
-                        var why = action == "remove" ? Sessions.Remove(cfg, sid) : Sessions.Find(cfg, sid) == null ? "no such session"
+                        var why = action == "remove" ? Sessions.Remove(cfg, sid)  // CON-111: only an archived one : Sessions.Find(cfg, sid) == null ? "no such session"
                             : Sessions.Find(cfg, sid)!.Bool("allowed") ? "" : "session outside the allowed workspace folders";
                         if (why.Length == 0) changed.Add(sid); else failed.Add((JsonNode)new JsonObject { ["sid"] = sid, ["why"] = why });
                         Audit.Write(action switch { "archive" => "session_archived", "unarchive" => "session_unarchived", _ => "session_removed" },

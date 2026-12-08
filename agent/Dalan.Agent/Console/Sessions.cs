@@ -116,7 +116,7 @@ static partial class Sessions
             var res = new JsonObject
             {
                 ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000),
-                ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc),
+                ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc), ["stamped"] = created > 0,
                 ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model,
             };
             Cache[path] = (st.LastWriteTimeUtc, st.Length, res);
@@ -155,6 +155,7 @@ static partial class Sessions
         // CON-101: a session carried to a new one shows only as the new one (one thread)
         var ids = found.Select(x => Path.GetFileNameWithoutExtension(x.Item2)).ToHashSet();
         var carried = Store.Doc.O("session_parents").Where(kv => ids.Contains(kv.Key)).Select(kv => kv.Value.Text()).ToHashSet();
+        var since = OriginSince();
         var res = new List<JsonObject>();
         foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
         {
@@ -171,13 +172,23 @@ static partial class Sessions
             i["local"] = live.TryGetValue(id, out var open)
                 ? open.Engine == "claude" && open.Model.StartsWith("ollama:", StringComparison.Ordinal) ? open.Model["ollama:".Length..] : null
                 : i.Str("model") is { Length: > 0 } lm && !lm.StartsWith("claude", StringComparison.Ordinal) ? lm : null;
+            // CON-107: who answers this session: provider, the model that really ran, and its own account (null when not known)
+            var engine = i.Str("engine");
+            var local = i.Str("local");
+            i["provider"] = local.Length > 0 ? "ollama" : engine;
+            i["ai_model"] = local.Length > 0 ? local
+                : engine == "codex" ? Known(on?.Engine == "codex" ? on.Model : null) ?? Known(ModelOf(id))
+                : Known(i.Str("model")) ?? Known(on?.Engine == "claude" ? on.Model : null) ?? Known(ModelOf(id));
+            i["ai_account"] = local.Length > 0 ? null : engine == "codex" ? CodexAccounts.Of(id) : AccountOf(id);
+            i["busy"] = on is { Busy: true };  // CON-107: answering now
+            i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
             i["archived"] = arch.Contains(id);
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
             if (i.Bool("allowed") && !i.Bool("named")) name--;
             res.Add(i);
         }
-        foreach (var i in res) i.Remove("first");
+        foreach (var i in res) { i.Remove("first"); i.Remove("stamped"); }
         return new JsonArray(res.OrderByDescending(i => i.Num("created")).ToArray<JsonNode?>());
     }
 
@@ -231,13 +242,14 @@ static partial class Sessions
         });
     }
 
-    /// <summary>Delete a session for good (transcript, side folder, file history). Only inside the allowed folders and
-    /// not open anywhere. "" or why not.</summary>
+    /// <summary>Delete a session for good (transcript, side folder, file history). Only an archived one inside the allowed
+    /// folders, not open anywhere. "" or why not.</summary>
     public static string Remove(Cfg cfg, string sid)
     {
         var s = Find(cfg, sid);
         if (s == null) return "no such session";
         if (!s.Bool("allowed")) return "session outside the allowed workspace folders";
+        if (!Archived().Contains(sid)) return "not archived: archive it first";  // CON-111: a stale page never deletes a session back in the list
         lock (Held) if (Held.TryGetValue(sid, out var h)) return $"open in the console ({h.What}): close it first";
         var busy = LiveElsewhere(cfg, sid);
         if (busy.Length > 0) return busy;
@@ -264,6 +276,38 @@ static partial class Sessions
         Named(cfg, i, false);
         i.Remove("first");
         return i;
+    }
+
+    /// <summary>A model name worth showing: not empty, not "default", not a Claude alias of the console's own.</summary>
+    static string? Known(string? m) => m is { Length: > 0 } and not "default" and not "<synthetic>" ? m : null;
+
+    /// <summary>CON-107: the model the session's last taken message ran on (the only record of a Codex session's model).</summary>
+    public static string? ModelOf(string? sid) => sid != null && Store.Doc.O("session_models").Str(sid) is { Length: > 0 } m ? m : null;
+
+    public static void SetModel(string? sid, string model)
+    {
+        if (sid == null || model.Length == 0 || ModelOf(sid) == model) return;
+        Store.Update(d => ((JsonObject)d["session_models"]!)[sid] = model);
+    }
+
+    /// <summary>CON-110: since when every session this console makes is recorded (set once, on the first list).</summary>
+    static double OriginSince()
+    {
+        if (Store.Doc["origin_since"] is JsonValue v && v.TryGetValue(out double at)) return at;
+        var now = Now;
+        Store.Update(d => { d["origin_since"] ??= now; });
+        return Store.Doc.Num("origin_since");
+    }
+
+    /// <summary>CON-110: "dalan" when this console made it, "external" when it was made elsewhere after records began,
+    /// "unknown" for an older one never recorded. Never guessed from its provider, project or age alone.</summary>
+    static string OriginOf(string id, double? created, double since) =>
+        Store.Doc.O("session_origins").Str(id) == "dalan" ? "dalan" : created >= since ? "external" : "unknown";
+
+    public static void SetOrigin(string sid)
+    {
+        if (Store.Doc.O("session_origins").Str(sid) == "dalan") return;
+        Store.Update(d => ((JsonObject)d["session_origins"]!)[sid] = "dalan");
     }
 
     /// <summary>CON-32: the account the session last ran on, while it still exists; else null (the default one).</summary>

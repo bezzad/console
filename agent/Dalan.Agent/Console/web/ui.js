@@ -55,6 +55,17 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  // CON-107, CON-108: a session card's states and its pull requests, line icons
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  pulse: '<path d="M22 12h-4l-3 8-6-16-3 8H2"/>',
+  "chat-wait": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/>',
+  gauge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5M12 16h.01"/>',
+  "pr-pass": '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  "pr-fail": '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  "pr-run": '<circle cx="12" cy="12" r="9" stroke-dasharray="3.5 3"/><circle cx="12" cy="12" r="2"/>',
+  "pr-merged": '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+  "pr-closed": '<circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><circle cx="18" cy="18" r="3"/><path d="M18 11.5V15M21 3l-6 6M15 3l6 6"/>',
+  "pr-open": '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12"/>',
   // bottom tabs: parts that move when the tab is picked (app.css "tab icons")
   "tab-chat": '<path class="t-bubble" d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><g class="t-dots"><circle cx="8" cy="10" r=".6"/><circle cx="12" cy="10" r=".6"/><circle cx="16" cy="10" r=".6"/></g>',
   "tab-term": '<path class="t-prompt" d="m4 17 6-6-6-6"/><path class="t-cursor" d="M12 19h8"/>',
@@ -102,19 +113,37 @@ function icon(name, size = 20) {
   s.innerHTML = ICONS[name] || "";  // our own constants above
   return s;
 }
-/* ---- CON-93: a watched pull request as a small badge, "PR336" and a coloured dot ---- */
-const PR_CLASS = { pending: "warn run", success: "ok", failure: "bad", merged: "merged", open: "", closed: "", new: "run" };
+/* ---- CON-93, CON-108: a watched pull request: its number and a line icon; the icon and the border share one token
+   (--ok passed, --danger failed, --warn running, --brand merged, --muted closed or no CI); the result is never visible
+   text on the badge, only its tooltip ---- */
+const PR_LOOK = { pending: ["run", "pr-run"], new: ["run", "pr-run"], success: ["pass", "pr-pass"], failure: ["fail", "pr-fail"],
+  merged: ["merged", "pr-merged"], closed: ["closed", "pr-closed"], open: ["open", "pr-open"] };
 function prTip(p) {
   return [`PR #${p.n} · ${p.repo}`, p.title, t("pr_" + (p.state || "new")), p.failed?.length ? t("prFailed") + ": " + p.failed.join(", ") : "", p.error || ""].filter(Boolean).join("\n");
 }
-/** link: the chat bar's badge opens the pull request (an a.button, CON-48); on a card it is only a badge. */
-function prPill(p, link = false) {
-  const kids = [h("span", { class: "pr-num", dir: "ltr" }, "PR" + p.n), h("span", { class: "dot", "aria-hidden": "true" })];
-  const cls = "status-pill pr-pill " + (PR_CLASS[p.state] ?? "");
-  const tip = prTip(p);
-  return link ? h("a", { class: "button " + cls, href: p.url, target: "_blank", rel: "noopener noreferrer", title: tip, "aria-label": tip }, ...kids)
-    : h("span", { class: cls, title: tip, "aria-label": tip }, ...kids);
+let prTipSeq = 0;
+/** mode "link": the chat bar's badge opens the pull request (an a.button, CON-48), its result in the tooltip and label.
+ * mode "tip": a session card's badge, a button whose result shows on hover, focus and tap and never opens the card.
+ * mode "badge": the same look, no action (a locked card). */
+function prPill(p, mode = "badge") {
+  const [tone, ic] = PR_LOOK[p.state] || PR_LOOK.new;
+  const cls = "pr-badge " + tone, num = h("span", { class: "pr-num", dir: "ltr" }, "PR" + p.n);
+  if (mode === "link") { const tip = prTip(p); return h("a", { class: "button " + cls, href: p.url, target: "_blank", rel: "noopener noreferrer", title: tip, "aria-label": tip }, icon(ic, 14), num); }
+  const id = "pr-tip-" + (++prTipSeq);
+  const tip = h("span", { class: "pr-tip", role: "tooltip", id, dir: "auto" },
+    h("bdi", { dir: "ltr" }, "PR" + p.n), " ", t("pr_" + (p.state || "new")), p.failed?.length ? " · " + p.failed.join(", ") : "");
+  if (mode !== "tip") return h("span", { class: cls, "aria-describedby": id }, icon(ic, 14), num, tip);
+  const b = button({ class: cls, "aria-describedby": id, "aria-expanded": "false",
+    onclick: (e) => { e.stopPropagation(); const on = !b.classList.contains("tip-on"); closeTips(); b.classList.remove("tip-off"); b.classList.toggle("tip-on", on); b.setAttribute("aria-expanded", on); },
+    onpointerleave: () => b.classList.remove("tip-off"), onblur: () => b.classList.remove("tip-off"),
+    onkeydown: (e) => { e.stopPropagation(); if (e.key === "Escape") hideTips(); } }, icon(ic, 14), num, tip);
+  return b;
 }
+function closeTips() { $$(".pr-badge.tip-on").forEach((b) => { b.classList.remove("tip-on"); b.setAttribute("aria-expanded", "false"); }); }
+/** Escape hides every tooltip, also one shown by hover or focus, until the pointer leaves or the focus moves. */
+function hideTips() { closeTips(); $$(".pr-badge:hover, .pr-badge:focus").forEach((b) => b.classList.add("tip-off")); }
+document.addEventListener("click", (e) => { if (!e.target.closest?.(".pr-badge")) closeTips(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTips(); });
 /** An action using the shared console Button. Keep submit buttons explicit. */
 function button(props = {}, ...children) {
   const { class: variant, ...attributes } = props;

@@ -6,47 +6,81 @@ async function loadSessions() {
   try { S.sessions = await api("/api/sessions"); } catch (e) { toast(e.message, "error"); return; }
   renderSessions();
 }
-/** CON-88: the session's Claude account as a small badge, the name; its label (often the email) on hover. A session whose
- * last answer came from a local model shows that model instead, in blue. */
-function acctBadge(s) {
-  if (s.local) return h("span", { class: "badge sess-acct local", dir: "ltr", title: t("localModel") + ": " + s.local },
-    icon("monitor", 12), h("span", { class: "proj-name" }, s.local));
-  const name = s.account || S.st?.default_account || "pc";
-  return h("span", { class: "badge sess-acct", dir: "auto", title: t("sessionAccount") + ": " + acctLabel(name) },
-    icon(name === "pc" ? "monitor" : "user", 12), h("span", { class: "proj-name" }, name === "pc" ? t("thisPc") : name));
+/* ---- CON-107..CON-111: the session card (A3.1a) ---- */
+const PROVIDERS = { claude: "Claude", codex: "Codex", ollama: "Ollama" };
+/** A model's short name: a Claude model's family ("Opus"), else its own name without ":latest". */
+function modelName(m) {
+  const c = /^(?:claude-)?(opus|sonnet|haiku|fable)\b/i.exec(m);
+  return c ? c[1][0].toUpperCase() + c[1].slice(1).toLowerCase() : m.replace(/^ollama:/, "").replace(/:latest$/, "");
 }
-/** A session's card. compact: the home's list (no actions). */
-function sessCard(s, compact = false) {
-  const meta = h("div", { class: "sess-meta" }, h("span", {}, L.ago(s.last_activity)),
-    s.waiting ? h("span", { class: "wait" }, "⏳ " + t("waitingAnswer")) : null,
-    s.limited && limitNote(s.limited_until ?? null) ? h("span", { class: "limited" }, "● " + limitNote(s.limited_until ?? null))  // CON-98: red, with the reset
-      : s.active ? h("span", { class: "live" }, "● " + t("active_" + s.active)) : null,
-    s.archived ? h("span", {}, t("archived")) : null,
-    ...(s.prs || []).map((p) => prPill(p)),  // CON-93
-    s.project ? projectLabel(s.project, 14) : null,
-    s.allowed ? acctBadge(s) : null,
-    s.allowed ? null : h("span", {}, "🔒 " + t("outsideFolders")),
-    compact ? null : h("span", { dir: "ltr" }, s.id.slice(0, 8)));
-  const acts = compact || !s.allowed ? null : h("div", { class: "sess-acts" },
-    iconButton(s.archived ? "unarchive" : "archive", t(s.archived ? "unarchive" : "archive"), (e) => act(e, async () => {
-      await api("/api/sessions/archive", { sid: s.id, archived: !s.archived });
-      s.archived = !s.archived; toast(t(s.archived ? "archivedDone" : "unarchivedDone")); renderSessions();
-    })),
-    iconButton("trash", t("delete"), (e) => act(e, async () => {
+/** CON-107: provider, the model that really ran and the session's own account; an unknown one is left out. */
+function aiBadges(s) {
+  const badge = (text, title, cls = "") => h("span", { class: "sess-badge " + cls, dir: "auto", title }, h("bdi", {}, text));
+  const out = [];
+  if (PROVIDERS[s.provider]) out.push(badge(PROVIDERS[s.provider], t("aiProvider") + ": " + PROVIDERS[s.provider], "strong"));
+  if (s.ai_model) out.push(badge(modelName(s.ai_model), t("aiModel") + ": " + s.ai_model, "strong"));
+  if (s.provider === "ollama") out.push(badge(t("localAcct"), t("aiAccount") + ": " + t("localAcct")));
+  else if (s.ai_account) out.push(badge(s.ai_account === "pc" ? t("thisPc") : s.ai_account,
+    t("aiAccount") + ": " + (s.provider === "claude" ? acctLabel(s.ai_account) : s.ai_account)));
+  return out;
+}
+/** CON-107: one state, the most urgent: waiting for you, usage limit, locked, working, archived; idle has none. */
+function sessState(s) {
+  const st = (cls, ic, text) => h("span", { class: "sess-state " + cls, title: text }, icon(ic, 14), h("span", {}, text));
+  const lim = s.limited ? limitNote(s.limited_until ?? null) : null;  // CON-98: red, with the reset
+  return s.waiting ? st("wait", "chat-wait", t("waitingAnswer"))
+    : lim ? st("limited", "gauge", lim)
+    : !s.allowed ? st("locked", "lock", t("outsideFolders"))
+    : s.busy ? st("work", "pulse", t("working"))
+    : s.active === "pc" ? st("work", "pulse", t("active_pc"))
+    : s.archived ? st("arch", "archive", t("archived")) : null;
+}
+/** CON-109: the project as a small signature: its name, then its icon outermost at the row's end. */
+function projectSig(name) {
+  return h("span", { class: "sess-sig", title: t("projectOf") + ": " + name },
+    h("span", { class: "proj-name", dir: "auto" }, name), projectIcon(name, 14));
+}
+/** A session's card. o.compact: the home's list (no actions). o.demo: the gallery's example (CON-66): the same card with
+ * no request and no navigation; o.current, o.picking and o.picked stand in for the page's state. */
+function sessCard(s, o = {}) {
+  const { compact = false, demo = false } = o;
+  const live = s.allowed, ext = s.origin === "external";
+  const current = demo ? !!o.current : !!S.sid && s.id === S.sid;
+  const picking = demo ? !!o.picking : S.selMode && live && !compact, picked = demo ? !!o.picked : S.sel.has(s.id);
+  const noop = (e) => e.stopPropagation();
+  const rows = [
+    h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
+    h("div", { class: "sess-row sess-status" }, sessState(s),
+      h("span", { class: "sess-time", title: t("lastActivity") }, icon("clock", 14), h("span", {}, L.ago(s.last_activity)))),
+    h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s))),
+  ];
+  if (s.prs?.length) rows.push(h("div", { class: "sess-row sess-prs" }, h("span", { class: "sess-group" }, ...s.prs.map((p) => prPill(p, live ? "tip" : "badge")))));  // CON-93
+  const last = rows[rows.length - 1];
+  last.classList.add("last");
+  if (s.project) last.append(projectSig(s.project));
+  // CON-111: one action: Archive, or Delete once archived (it asks first); none while picking
+  const acts = compact || !live || picking ? null : h("div", { class: "sess-act" }, s.archived
+    ? iconButton("trash", t("delete"), demo ? noop : (e) => act(e, async () => {
       if (!await ask(t("deleteAsk", { title: s.title }), t("delete"), true)) return;
       await api("/api/sessions/remove", { sid: s.id });
       S.sessions = S.sessions.filter((x) => x.id !== s.id); toast(t("deleted")); renderSessions();
-    }), "danger"));
+    }), "danger")
+    : iconButton("archive", t("archive"), demo ? noop : (e) => act(e, async () => {
+      await api("/api/sessions/archive", { sid: s.id, archived: true });
+      s.archived = true; toast(t("archivedDone")); renderSessions();
+    })));
   const toggle = () => { if (S.sel.has(s.id)) S.sel.delete(s.id); else S.sel.add(s.id); renderSessions(); };
-  const el = h("div", { class: "card sess" + (s.allowed ? "" : " off") + (s.archived ? " arch" : "") + (s.active ? " on" : "") + (s.waiting ? " wait" : "") + (S.selMode && s.allowed ? " picking" + (S.sel.has(s.id) ? " picked" : "") : ""),
-    role: s.allowed ? "button" : null, tabindex: s.allowed ? "0" : null, title: s.cwd, "data-sid": s.id },  // the folder only on hover
-    compact || !s.allowed || !S.selMode ? null : h("label", { class: "sess-pick", onclick: (e) => e.stopPropagation() },
-      h("input", { type: "checkbox", class: "sess-check", title: t("select"), "aria-label": t("select"), checked: S.sel.has(s.id), onchange: toggle })),
-    h("div", { class: "sess-body" }, h("div", { class: "sess-title", dir: "auto" }, s.title), meta), S.selMode ? null : acts);
-  if (s.allowed) {
+  const el = h("div", { class: "card sess" + (live ? "" : " off") + (s.archived ? " arch" : "") + (current ? " on" : "") + (ext ? " ext" : "")
+      + (picking ? " picking" + (picked ? " picked" : "") : ""),
+    role: live ? "button" : null, tabindex: live ? "0" : null, "aria-disabled": live ? null : "true", "aria-label": s.title,
+    title: s.cwd, "data-sid": s.id, "data-origin": s.origin || "unknown" },  // the folder only on hover
+    picking ? h("label", { class: "sess-pick", onclick: (e) => e.stopPropagation() },
+      h("input", { type: "checkbox", class: "sess-check", title: t("select"), "aria-label": t("select") + ": " + s.title, checked: picked, onchange: demo ? null : toggle })) : null,
+    ...rows, acts);
+  if (live && !demo) {
     const go = () => { if (el.dataset.held) { delete el.dataset.held; return; } if (!compact && S.selMode) toggle(); else openSession(s); };
     el.onclick = go;
-    el.onkeydown = (e) => { if (e.key === "Enter" && e.target === el) go(); };
+    el.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); go(); } };
     if (!compact) holdToSelect(el, s);
   }
   return el;
@@ -84,29 +118,31 @@ function renderSessions() {
   $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t("noSessions"))]));
   S.shown = ok.map((s) => s.id); selBar();
 }
-/* ---- select many (CON-36): the bar shows while anything is selected; Delete asks once for all ---- */
+/* ---- select many (CON-36): the bar shows while anything is selected; Delete asks once for all (archived ones only, CON-111) ---- */
 function selBar() {
   S.sel = new Set([...S.sel].filter((id) => S.sessions.some((s) => s.id === id)));  // gone ones drop out
   const bar = $("#sel-bar"), n = S.sel.size, shown = S.shown || [];
   bar.hidden = !S.selMode;
   if (!S.selMode) return;
-  const picked = S.sessions.filter((s) => S.sel.has(s.id)), allArchived = n > 0 && picked.every((s) => s.archived);
+  // CON-111: Archive takes the picked ones not archived yet; Delete only the archived ones (never an open-list session)
+  const picked = S.sessions.filter((s) => S.sel.has(s.id)), toArchive = picked.filter((s) => !s.archived).length, toDelete = picked.filter((s) => s.archived).length;
   const all = h("input", { type: "checkbox", id: "sel-all", checked: shown.length > 0 && shown.every((id) => S.sel.has(id)), "aria-label": t("selectAll"),
     onchange: (e) => { S.sel = new Set(e.target.checked ? shown : []); renderSessions(); } });
   bar.replaceChildren(h("label", { class: "sel-all" }, all, h("span", {}, t("selectAll"))), h("span", { class: "sel-count", role: "status" }, t("selectedN", { n: L.num(n) })),
     h("span", { class: "sel-acts" },
-      button({ type: "button", class: "small", id: "sel-archive", disabled: n === 0, onclick: () => bulk(allArchived ? "unarchive" : "archive") }, t(allArchived ? "unarchive" : "archive")),
-      button({ type: "button", class: "small danger", id: "sel-delete", disabled: n === 0, onclick: () => bulk("remove") }, t("delete")),
+      button({ type: "button", class: "small", id: "sel-archive", disabled: toArchive === 0, onclick: () => bulk("archive") }, t("archive")),
+      button({ type: "button", class: "small danger", id: "sel-delete", disabled: toDelete === 0, title: toDelete ? null : t("archiveFirst"), onclick: () => bulk("remove") }, t("delete")),
       button({ type: "button", class: "small", onclick: () => setSelMode(false) }, t("cancel"))));
 }
 async function bulk(action) {
-  const sids = [...S.sel];
+  const sids = S.sessions.filter((s) => S.sel.has(s.id) && s.archived === (action === "remove")).map((s) => s.id);  // CON-111
+  if (!sids.length) return;
   if (action === "remove" && !await ask(t("deleteManyAsk", { n: L.num(sids.length) }), t("delete"), true)) return;
   try {
     const r = await api("/api/sessions/bulk", { sids, action });
     S.sel = new Set(); S.selMode = false; $("#btn-select").classList.remove("on");
     if (r.failed.length) toast(t("bulkFailed", { n: L.num(r.failed.length), why: r.failed[0].why }), "error");
-    else toast(t(action === "remove" ? "deletedMany" : action === "archive" ? "archivedMany" : "unarchivedMany", { n: L.num(r.done) }));
+    else toast(t(action === "remove" ? "deletedMany" : "archivedMany", { n: L.num(r.done) }));
   } catch (e) { toast(e.message, "error"); }
   loadSessions();
 }

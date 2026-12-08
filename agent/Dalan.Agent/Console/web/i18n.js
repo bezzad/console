@@ -68,7 +68,7 @@ const TEXTS = {
     // Sessions tab
     searchSessions: "جستجو در سشن‌ها", activeSessions: "سشن‌های فعال", waitingSessions: "منتظر جواب شما", waitingAnswer: "منتظر جواب شما",
     pr_new: "در حال بررسی", pr_pending: "CI در حال اجرا", pr_success: "CI پاس شد", pr_failure: "CI خطا داد", pr_open: "بدون CI", pr_merged: "مرج شد", pr_closed: "بسته شد", prFailed: "چک‌های خطادار", fromConsole: "پیام کنسول", otherSessions: "سشن‌های دیگر", noSessions: "سشنی پیدا نشد.",
-    active_console: "باز در کنسول", active_pc: "در حال کار روی PC", active_recent: "همین الان فعال",
+    active_console: "باز در کنسول", active_pc: "در حال کار روی PC", active_recent: "همین الان فعال", lastActivity: "آخرین فعالیت", localAcct: "محلی", aiProvider: "سرویس هوش مصنوعی", aiModel: "مدل", aiAccount: "حساب", projectOf: "پروژه", archiveFirst: "فقط سشن‌های بایگانی‌شده حذف می‌شوند.",
     select: "انتخاب", newVersion: "نسخهٔ تازه‌ای از کنسول آماده است.", reloadNow: "بارگذاری دوباره", selectAll: "انتخاب همه", selectedN: "{n} انتخاب‌شده", deleteManyAsk: "{n} سشن برای همیشه حذف شوند؟", deletedMany: "{n} سشن حذف شد.",
     archivedMany: "{n} سشن بایگانی شد.", unarchivedMany: "{n} سشن از بایگانی خارج شد.", bulkFailed: "{n} سشن انجام نشد: {why}",
     archive: "بایگانی", unarchive: "خروج از بایگانی", archived: "بایگانی‌شده", archivedDone: "بایگانی شد.", unarchivedDone: "از بایگانی خارج شد.",
@@ -198,7 +198,7 @@ const TEXTS = {
     stillUploading: "An attachment is still uploading.", photo: "Photo", uploadSlow: "The upload took too long. Try again.", uploadFailed: "The upload failed. Check the connection and try again.", photoOpen: "Open the photo large", close: "Close", notConnected: "The session is not connected", reconnecting: "Reconnecting; the message is sent once it is back.", textKept: "Your message was kept.",
     searchSessions: "Search sessions", activeSessions: "Active sessions", waitingSessions: "Waiting for you", waitingAnswer: "waiting for your answer",
     pr_new: "checking", pr_pending: "CI running", pr_success: "CI passed", pr_failure: "CI failed", pr_open: "no CI", pr_merged: "merged", pr_closed: "closed", prFailed: "Failed checks", fromConsole: "From the console", otherSessions: "Other sessions", noSessions: "No session found.",
-    active_console: "open in the console", active_pc: "working on the PC", active_recent: "active just now",
+    active_console: "open in the console", active_pc: "working on the PC", active_recent: "active just now", lastActivity: "Last activity", localAcct: "Local", aiProvider: "AI service", aiModel: "Model", aiAccount: "Account", projectOf: "Project", archiveFirst: "Only archived sessions can be deleted.",
     select: "Select", newVersion: "A new version of the console is ready.", reloadNow: "Reload", selectAll: "Select all", selectedN: "{n} selected", deleteManyAsk: "Delete {n} sessions for good?", deletedMany: "{n} sessions deleted.",
     archivedMany: "{n} sessions archived.", unarchivedMany: "{n} sessions unarchived.", bulkFailed: "{n} sessions not done: {why}",
     archive: "Archive", unarchive: "Unarchive", archived: "Archived", archivedDone: "Archived.", unarchivedDone: "Unarchived.",
