@@ -124,11 +124,21 @@ static class Usage
         var rejected = info.Str("status") == "rejected";
         if (key == null || (info["utilization"] == null && !rejected)) return;
         var pct = rejected ? 100 : Math.Round(info.Num("utilization") * 100);
-        string? at = info["resetsAt"] is JsonValue v && v.TryGetValue(out double s)
-            ? DateTimeOffset.FromUnixTimeMilliseconds((long)(s * 1000)).ToString("yyyy-MM-dd'T'HH:mm:sszzz") : info.Str("resetsAt") is { Length: > 0 } t ? t : null;
+        var at = ResetAt(info);
         Cache.AddOrUpdate(name, _ => (0, Entry(new JsonObject(), key, pct, at)),
             (_, old) => (old.At, Entry(old.Data.ContainsKey("error") ? new JsonObject() : (JsonObject)old.Data.DeepClone(), key, pct, at)));
     }
+
+    /// <summary>A rate_limit_event's resetsAt (Unix seconds, or text) as ISO time, or null.</summary>
+    public static string? ResetAt(JsonObject info) => info["resetsAt"] is JsonValue v && v.TryGetValue(out double s)
+        ? DateTimeOffset.FromUnixTimeMilliseconds((long)(s * 1000)).ToString("yyyy-MM-dd'T'HH:mm:sszzz") : info.Str("resetsAt") is { Length: > 0 } t ? t : null;
+
+    /// <summary>CON-98: when the account's full window (100% used) resets, from the last numbers read, or null.</summary>
+    public static string? FullResetOf(string name) =>
+        Cache.TryGetValue(name, out var c) ? Windows.Select(k => c.Data.O(k))
+            .Where(w => w.Num("used") >= 100 && w.Str("resets_at").Length > 0).Select(w => w.Str("resets_at")).FirstOrDefault() : null;
+
+    static readonly string[] Windows = ["seven_day", "five_hour"];
 
     static JsonObject Entry(JsonObject d, string key, double pct, string? at)
     {

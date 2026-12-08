@@ -36,7 +36,9 @@ function chatBar() {
   const home = !S.cwd;
   $(".chat-head").hidden = home;
   $(".chat-head").dir = textDir(S.title);  // the dot starts the title in the title's own direction
-  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || "")]));
+  const lim = home ? null : limitNote(S.limited ? S.limitedUntil : false);  // CON-98
+  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""),
+    lim && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, true))));  // CON-93
   $("#chat-project").replaceChildren(...(home || !S.project ? [] : [h("span", { class: "badge", dir: "auto", title: S.cwd || "" }, projectLabel(S.project, 14))]));  // the project is a badge (CON-33)
@@ -45,13 +47,29 @@ function chatBar() {
   $("#btn-archive").hidden = home || !S.sid;
   const st = $("#chat-state");
   st.hidden = home;
-  const state = S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
-  st.className = "chat-state " + (S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
+  const state = lim ? lim : S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
+  st.className = "chat-state " + (lim ? "limited" : S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
   $("#chat-state-text").textContent = state;
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
   acctChip();
   $(".chat-bar").hidden = home && $("#acct-anchor").hidden;
+}
+/** CON-98: "Limited · resets 14:30" while the account's limit is full; null when not limited (or its time passed).
+    until: an ISO time, null (not known) or false (not limited). */
+function limitNote(until) {
+  if (until === false) return null;
+  const at = Date.parse(until || "");
+  if (!Number.isFinite(at)) return t("limited");
+  if (at <= Date.now()) return null;
+  const opts = { hour: "2-digit", minute: "2-digit", ...(at - Date.now() > 20 * 3600e3 ? { weekday: "short" } : {}) };
+  return t("limitedUntil", { t: new Date(at).toLocaleTimeString(L.lang === "fa" ? "fa-IR" : "en-GB", opts) });
+}
+/** CON-98: at the reset time the dot turns back by itself. */
+function limitTimer() {
+  clearTimeout(S.limitTimer);
+  const at = Date.parse(S.limitedUntil || "");
+  if (S.limited && Number.isFinite(at) && at > Date.now()) S.limitTimer = setTimeout(() => { S.limited = false; chatBar(); }, Math.min(at - Date.now() + 500, 2 ** 31 - 1));
 }
 /* ---- CON-75: one account menu, two places. In the app header it sets the app's default (new sessions); beside the
    session's state only this chat (CON-32). The same rows: the Claude accounts with their usage, then the local models. ---- */
@@ -389,6 +407,7 @@ function onEvent(ev) {
       if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort || (ev.mode && ev.mode !== S.mode))) {
         S.engine = ev.engine; if (ev.mode) S.mode = ev.mode; renderPicks(); }
       if (ev.codex_account) S.codexAccount = ev.codex_account;
+      if ("limited" in ev) { S.limited = !!ev.limited; S.limitedUntil = ev.limited_until || null; limitTimer(); }  // CON-98
       if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       else switchAnswered(ev);
       chatBar(); break;
@@ -475,6 +494,7 @@ function renderHome() {
 }
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
+  S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
   Object.assign(S, { liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
@@ -486,6 +506,7 @@ $("#btn-home").onclick = () => goHome();
 const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account });
 async function openSession(s) {
   closeSessionPanels();
+  S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();

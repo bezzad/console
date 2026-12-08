@@ -119,6 +119,7 @@ sealed partial class Chat : Hub
     string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
     readonly Dictionary<string, string> remembers = new();  // CON-34: rules an engine proposed, waiting for the owner
     bool limited;
+    string? limitedUntil;  // CON-98: when the account's full limit resets (ISO), when known
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
 
     Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
@@ -134,9 +135,14 @@ sealed partial class Chat : Hub
 
     JsonObject SetupJson() => new() { ["engine"] = Engine, ["model"] = Model, ["effort"] = Effort, ["mode"] = Mode, ["project"] = Project };
 
+    /// <summary>CON-98: the account hit its limit on this chat's last answer, and its reset time has not come yet.</summary>
+    public bool IsLimited => limited && !(DateTimeOffset.TryParse(limitedUntil, out var at) && at <= DateTimeOffset.Now);
+    public string? LimitedUntil => IsLimited ? limitedUntil : null;
+
     public JsonObject State(bool? busy = null)
     {
-        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount };
+        var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount,
+            ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null };
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         return o;
     }
@@ -403,7 +409,11 @@ sealed partial class Chat : Hub
             {
                 var info = o.O("rate_limit_info");
                 Usage.Note(Account, info);  // the header's limits follow every answer, not only the 1-minute reads
-                if (info.Str("status") == "rejected") limited = true;
+                if (info.Str("status") == "rejected")  // CON-98: red dot and the reset time
+                {
+                    (limited, limitedUntil) = (true, Usage.ResetAt(info) ?? limitedUntil);
+                    Emit(State());
+                }
                 if (info.Str("status") is { Length: > 0 } st && st != "allowed")
                     Emit(new JsonObject { ["t"] = "rate", ["status"] = st, ["type"] = info["rateLimitType"]?.DeepClone(), ["used"] = info["utilization"]?.DeepClone(), ["resets"] = info["resetsAt"]?.DeepClone() });
                 break;
@@ -422,7 +432,11 @@ sealed partial class Chat : Hub
             Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = w });
         }
         var isError = o.Bool("is_error");
-        if (isError && LimitText().IsMatch(o["result"]?.ToString() ?? "")) limited = true;
+        if (isError && LimitText().IsMatch(o["result"]?.ToString() ?? ""))
+        {
+            (limited, limitedUntil) = (true, limitedUntil ?? Usage.FullResetOf(Account));
+            Emit(State(false));
+        }
         Health.Ok();
         Emit(new JsonObject
         {
@@ -610,7 +624,7 @@ sealed partial class Chat : Hub
             return;
         }
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
-        (Busy, limited) = (true, false);
+        (Busy, limited, limitedUntil) = (true, false, null);
         Emit(shown);
         Emit(State(true));
         var prompt = Missed(Engine) + text;
@@ -689,7 +703,7 @@ sealed partial class Chat : Hub
             Account = name;
             Sessions.SetAccount(Sid, name);
             var resume = limited && Engine == "claude";
-            limited = false;
+            (limited, limitedUntil) = (false, null);
             if (Engine == "claude" && (running || resume))
             {
                 try { Start(); }

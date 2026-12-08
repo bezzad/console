@@ -180,11 +180,13 @@ static partial class Api
             {
                 var all = Sessions.All(cfg);
                 var wait = Chat.Open().Where(c => c.HasPending && c.Sid != null).Select(c => c.Sid!).ToHashSet();
+                var limits = Chat.Open().Where(c => c.Sid != null && c.IsLimited).GroupBy(c => c.Sid!).ToDictionary(g => g.Key, g => g.First().LimitedUntil);
                 wait.UnionWith(Sessions.Running(cfg).Where(kv => kv.Value.Str("state") == "blocked").Select(kv => kv.Key));
                 foreach (var x in all.OfType<JsonObject>())
                 {
                     x["waiting"] = wait.Contains(x.Str("id"));
                     if (PrWatch.Of(x.Str("id")) is { Count: > 0 } prs) x["prs"] = prs;  // CON-93
+                    if (limits.TryGetValue(x.Str("id"), out var until)) (x["limited"], x["limited_until"]) = (true, until);  // CON-98
                 }
                 r.Reply(200, all);
                 return;

@@ -171,6 +171,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .chat-state { position: relative; flex: none; inline-size: var(--space-s); block-size: var(--space-s); border-radius: 50%; background: var(--muted); }
 .chat-state.ok, .chat-state.busy { background: var(--brand); }
 .chat-state.think { background: var(--think); }
+.chat-state.limited { background: var(--bad); }  /* CON-98: the account hit its limit */
+.chat-title:has(.title-limit) { display: flex; align-items: baseline; }
+.chat-title .title-limit { flex: none; margin-inline-start: var(--space-s); color: var(--bad); font-size: var(--console-text-12); font-weight: 600; }
 .chat-state.busy, .chat-state.think { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .chat-state.busy, .chat-state.think { animation: none; } }
@@ -381,6 +384,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 :root[dir="rtl"] .sess-title { text-align: right; }
 .sess-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs) var(--console-size-10); font-size: var(--console-text-12); color: var(--muted); }
 .sess-meta .live { color: var(--brand); }
+.sess-meta .limited { color: var(--bad); font-weight: 600; }  /* CON-98 */
 .sess-meta .wait { color: var(--warn); font-weight: 600; }
 .sess.wait { border-color: var(--warn); }
 .sess-acts { display: flex; flex: none; align-items: center; gap: var(--console-space-sm); }  /* CON-88: apart, so a touch never hits the other */

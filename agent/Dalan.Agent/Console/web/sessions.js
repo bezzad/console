@@ -19,7 +19,8 @@ function acctBadge(s) {
 function sessCard(s, compact = false) {
   const meta = h("div", { class: "sess-meta" }, h("span", {}, L.ago(s.last_activity)),
     s.waiting ? h("span", { class: "wait" }, "⏳ " + t("waitingAnswer")) : null,
-    s.active ? h("span", { class: "live" }, "● " + t("active_" + s.active)) : null,
+    s.limited && limitNote(s.limited_until ?? null) ? h("span", { class: "limited" }, "● " + limitNote(s.limited_until ?? null))  // CON-98: red, with the reset
+      : s.active ? h("span", { class: "live" }, "● " + t("active_" + s.active)) : null,
     s.archived ? h("span", {}, t("archived")) : null,
     ...(s.prs || []).map((p) => prPill(p)),  // CON-93
     s.project ? projectLabel(s.project, 14) : null,
