@@ -375,7 +375,8 @@ async function loadPlugins() {
     if (!job) continue;
     now[key] = job.state;
     if (was[key] === "running" && job.state !== "running")
-      toast(t(job.state === "ok" ? (project ? (on ? "toolDone" : "toolOffDone") : "installDone") : project ? "toolFailed" : "installFailed", { name, project }), job.state === "ok" ? "ok" : "error");
+      toast(job.state === "ok" ? t(project ? (on ? "toolDone" : "toolOffDone") : "installDone", { name, project })
+        : t(project ? "toolFailed" : "installFailed", { name, project }) + " " + jobWhy(job), job.state === "ok" ? "ok" : "error");
   }
   S.pluginJobs = now;
   if ($("#set-plugins-n")) $("#set-plugins-n").textContent = pluginsMissing();
@@ -383,8 +384,9 @@ async function loadPlugins() {
   clearTimeout(pluginPoll);
   if (Object.values(now).includes("running")) pluginPoll = setTimeout(loadPlugins, 1500);
 }
-/** A job's failure: its last lines. */
-const jobOut = (job) => job?.state === "failed" && job.out?.length ? h("pre", { class: "job-out", dir: "ltr" }, job.out.slice(-12).join("\n")) : null;
+/** CON-118: why a job failed, in one short sentence; its output is only in the agent's log. */
+const jobWhy = (job) => t("why_" + (["denied", "network", "timeout", "missing"].includes(job.why) ? job.why + (job.what ? "" : "_any") : "failed"), { what: job.what || "" });
+const jobOut = (job) => job?.state === "failed" ? h("p", { class: "bad job-why", dir: "auto" }, jobWhy(job)) : null;
 async function startJob(path, body) {
   try { await api(path, body); } catch (e) { toast(e.message, "error"); return; }
   loadPlugins();

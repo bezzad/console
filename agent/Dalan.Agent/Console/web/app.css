@@ -650,7 +650,7 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .plugin .row-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); white-space: normal; font-family: inherit; font-size: var(--console-text-14); }
 .plugin .row-main .note { flex-basis: 100%; }
 .row-actions { display: flex; flex: none; align-items: center; gap: var(--space-s); }
-.job-out { flex-basis: 100%; max-block-size: 12em; margin: 0; overflow: auto; font-size: var(--console-text-12); white-space: pre-wrap; }
+.job-why { flex-basis: 100%; margin: 0; font-size: var(--console-text-12); }
 /* CON-117: a project's plugins: one folded row, open to toggle chips in two columns */
 .project-tools { margin-block: var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-s); background: var(--surface); }
 .project-tools > summary { display: flex; align-items: center; gap: var(--space-s); min-height: var(--control-s); padding: var(--console-space-xs) var(--console-space-sm); cursor: pointer; list-style: none; font-size: var(--console-text-14); font-weight: 600; }
@@ -660,7 +660,7 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .project-tools[open] > summary > svg { transform: rotate(180deg); }
 .project-tools[open] { padding-block-end: var(--console-space-sm); }
 .project-tools > .field-label { display: block; padding: var(--space-s) var(--console-space-sm) var(--console-space-xs); }
-.project-tools > .job-out { margin: var(--space-s) var(--console-space-sm) 0; }
+.project-tools > .job-why { margin: var(--space-s) var(--console-space-sm) 0; }
 .tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-s); padding-inline: var(--console-space-sm); }
 .tool-chip { justify-content: flex-start; gap: var(--console-space-xs); min-width: 0; padding-inline: var(--console-size-10); }
 .tool-chip .tool-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

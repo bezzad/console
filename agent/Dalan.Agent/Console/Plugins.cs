@@ -72,11 +72,23 @@ static class Plugins
         ClaudePlugin("code-simplifier", "code"),
         ClaudePlugin("context7", "code"));
 
-    sealed class Job
+    /// <summary>CON-118: the page gets only the state and, on a failure, why in one word (and the folder or program it
+    /// is about); every line a job prints goes to the agent's log, never to the page.</summary>
+    sealed class Job(string key)
     {
+        public readonly string Key = key;
         public string State = "running";  // running, ok, failed
+        public string Why = "", What = "";  // CON-118: denied, network, timeout, missing, failed; a folder or a program
         public readonly List<string> Out = new();
-        public JsonObject Json() { lock (Out) return new() { ["state"] = State, ["out"] = J.Arr(Out) }; }
+        public JsonObject Json()
+        {
+            lock (Out)
+            {
+                var o = new JsonObject { ["state"] = State };
+                if (State == "failed") { o["why"] = Why.Length > 0 ? Why : "failed"; if (What.Length > 0) o["what"] = What; }
+                return o;
+            }
+        }
     }
 
     static readonly Dictionary<string, Job> Jobs = new();
@@ -178,7 +190,7 @@ static class Plugins
                 c["reindex_off"] = J.Arr(off);
             });
             Audit.Write("project_tool", ("user", user), ("project", name), ("tool", id), ("on", on), ("folder", folder));
-            return on && get != null ? Start(cfg, $"project:{name}:{id}", folder, [get]) : "";
+            return on && get != null ? Start(cfg, $"project:{name}:{id}", folder, [Try(get, bin)]) : "";
         }
         if (t.Str("plugin") is { Length: > 0 } key)  // CON-116: downloaded once for the PC; on and off only in this folder
         {
@@ -192,7 +204,7 @@ static class Plugins
         }
         else if (on)
         {
-            if (get != null) cmds.Add(get);
+            if (get != null) cmds.Add(Try(get, bin));
             cmds.Add(t.A("run"));
         }
         else
@@ -204,6 +216,10 @@ static class Plugins
         Audit.Write("project_tool", ("user", user), ("project", name), ("tool", id), ("on", on), ("folder", folder));
         return Start(cfg, $"project:{name}:{id}", folder, cmds);
     }
+
+    /// <summary>CON-118: getting the latest version of a tool already on this PC may fail (no network, a folder not
+    /// ours): the one on the PC is used then.</summary>
+    static JsonArray Try(JsonArray get, string bin) => bin.Length > 0 && Bin(bin) != null ? J.Arr(get.Select(x => x.Text()).Prepend("@try")) : get;
 
     static readonly Dictionary<string, long> Due = new();  // CON-115: project → when its index runs (ms); 0 while it runs with nothing new
 
@@ -231,8 +247,8 @@ static class Plugins
             lock (Due) wait = Due[pr.Name] - Environment.TickCount64;
             if (wait > 0) { Thread.Sleep((int)Math.Min(wait, int.MaxValue)); continue; }
             lock (Due) Due[pr.Name] = 0;
-            var job = new Job();
             var key = "reindex:" + pr.Name;
+            var job = new Job(key);
             lock (Jobs) Jobs[key] = job;
             Run(cfg, job, key, pr.Folders[0], pr.Folders.Select(f => Cmd(bin, "cli", "index_repository", J.Dump(new JsonObject { ["repo_path"] = f }))).ToList());
             lock (Due)
@@ -242,7 +258,7 @@ static class Plugins
 
     static string Start(Cfg cfg, string key, string folder, List<JsonArray> cmds)
     {
-        var job = new Job();
+        var job = new Job(key);
         lock (Jobs)
         {
             if (Jobs.TryGetValue(key, out var old) && old.State == "running") return "it is running already";
@@ -260,17 +276,29 @@ static class Plugins
         {
             var argv = c.Select(x => x.Text()).ToList();
             if (argv.Count == 0) continue;
+            var optional = argv[0] == "@try";  // CON-118
+            if (optional) argv.RemoveAt(0);
+            if (argv.Count == 0) continue;
             if (argv[0].StartsWith('@'))  // the console's own steps (CON-103, CON-116), never a program
             {
                 Say(job, string.Join(" ", argv));
                 if (!Own(job, argv, folder)) { ok = false; break; }
                 continue;
             }
+            var shown = "$ " + string.Join(" ", argv);
             argv[0] = argv[0] == "claude" ? cfg.Claude : Bin(argv[0]) ?? argv[0];  // a program the step before installed
-            Say(job, "$ " + string.Join(" ", c.Select(x => x.Text())));
-            if (!Step(job, argv, folder, until)) { ok = false; break; }
+            Say(job, shown);
+            if (Step(job, argv, folder, until)) continue;
+            if (optional) { Say(job, "could not get the latest version: the one on this PC is used"); lock (job.Out) job.Why = job.What = ""; continue; }
+            ok = false;
+            break;
         }
-        lock (job.Out) job.State = ok ? "ok" : "failed";
+        lock (job.Out)
+        {
+            job.State = ok ? "ok" : "failed";
+            if (!ok && job.Why.Length == 0) (job.Why, job.What) = WhyOf(job.Out);
+        }
+        Log(job.Key, ok ? "done" : $"failed: {job.Why} {job.What}".TrimEnd());
         Audit.Write("install_done", ("job", key), ("ok", ok));
     }
 
@@ -324,6 +352,7 @@ static class Plugins
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Say(job, e.Message);
+            if (e is UnauthorizedAccessException) lock (job.Out) (job.Why, job.What) = ("denied", folder);
         }
         return false;
     }
@@ -335,9 +364,13 @@ static class Plugins
         return full == folder || full.StartsWith(folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar) ? full : null;
     }
 
+    static void Log(string key, string line) => System.Console.Error.WriteLine($"plugins [{key}] {line}");
+
+    /// <summary>A job's line: to the agent's log (CON-118), and the last ones kept to tell why it failed.</summary>
     static void Say(Job job, string? line)
     {
         if (line == null) return;
+        Log(job.Key, line);
         lock (job.Out)
         {
             job.Out.Add(line.Length > 300 ? line[..300] : line);
@@ -345,12 +378,67 @@ static class Plugins
         }
     }
 
+    static readonly System.Text.RegularExpressions.Regex Denied = new(@"EACCES|EPERM|permission denied|access to the path .* is denied|operation not permitted",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly System.Text.RegularExpressions.Regex Offline = new(@"ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|could not resolve host|failed to connect|network is unreachable",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly System.Text.RegularExpressions.Regex PathIn = new(@"(?:\bpath\s+|')(/[^\s']+)");
+
+    /// <summary>CON-118: why a job failed, from its last lines: (denied, the folder), (network, ""), or (failed, "").</summary>
+    internal static (string, string) WhyOf(IReadOnlyList<string> lines)
+    {
+        var first = lines.ToList().FindIndex(l => Denied.IsMatch(l));
+        if (first >= 0)
+        {
+            var where = lines.Skip(first).Select(l => PathIn.Match(l)).FirstOrDefault(m => m.Success)?.Groups[1].Value ?? "";
+            return ("denied", where);
+        }
+        return lines.Any(l => Offline.IsMatch(l)) ? ("network", "") : ("failed", "");
+    }
+
+    /// <summary>CON-118: `npm install -g` on Linux and macOS into ~/.local when npm's global folder is not the user's (a
+    /// system Node under /usr/local), as `npm config set prefix ~/.local` would; the program then sits in ~/.local/bin.</summary>
+    static string? NpmUserPrefix(Job job, List<string> argv, string folder)
+    {
+        if (OperatingSystem.IsWindows() || Path.GetFileName(argv[0]) != "npm" || !argv.Any(a => a is "-g" or "--global")
+            || argv.Any(a => a.StartsWith("--prefix")) || Environment.GetEnvironmentVariable("npm_config_prefix") is { Length: > 0 }
+            || Environment.GetEnvironmentVariable("NPM_CONFIG_PREFIX") is { Length: > 0 }) return null;
+        string prefix;
+        try
+        {
+            var psi = Proc.Info([argv[0], "prefix", "-g"]);
+            psi.WorkingDirectory = folder;
+            psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            using var p = Process.Start(psi)!;
+            prefix = p.StandardOutput.ReadToEnd().Trim();
+            if (!p.WaitForExit(15000) || p.ExitCode != 0 || prefix.Length == 0) return null;
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+        var modules = Path.Combine(prefix, "lib", "node_modules");
+        var dir = Directory.Exists(modules) ? modules : prefix;
+        try
+        {
+            var probe = Path.Combine(dir, ".dalan-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            var mine = Path.Combine(Paths.User, ".local");
+            Say(job, $"npm's global folder {dir} is not this user's: installing into {mine}");
+            return mine;
+        }
+    }
+
     static bool Step(Job job, List<string> argv, string folder, DateTime until)
     {
+        var npmPrefix = NpmUserPrefix(job, argv, folder);
         var psi = Proc.Info(argv);
         psi.WorkingDirectory = folder;
         psi.RedirectStandardOutput = psi.RedirectStandardError = true;
         psi.RedirectStandardInput = true;  // an installer that asks gets an empty answer, never a hang
+        if (npmPrefix != null) psi.Environment["npm_config_prefix"] = npmPrefix;
         var path = Environment.GetEnvironmentVariable("PATH") ?? "";
         psi.Environment["PATH"] = string.Join(Path.PathSeparator, new[] { Path.Combine(Paths.User, ".local/bin"), Path.Combine(Paths.User, ".cargo/bin") }.Append(path));
         try
@@ -366,6 +454,7 @@ static class Plugins
             {
                 try { p.Kill(true); } catch (InvalidOperationException) { }
                 Say(job, "stopped: it ran too long (install_timeout)");
+                lock (job.Out) job.Why = "timeout";
                 return false;
             }
             p.WaitForExit();
@@ -375,6 +464,7 @@ static class Plugins
         catch (System.ComponentModel.Win32Exception e)
         {
             Say(job, $"cannot start {argv[0]}: {e.Message}");
+            lock (job.Out) (job.Why, job.What) = ("missing", Path.GetFileName(argv[0]));
             return false;
         }
     }
