@@ -136,7 +136,8 @@ static class Usage
     /// <summary>CON-98: when the account's full window (100% used) resets, from the last numbers read, or null.</summary>
     public static string? FullResetOf(string name) =>
         Cache.TryGetValue(name, out var c) ? Windows.Select(k => c.Data.O(k))
-            .Where(w => w.Num("used") >= 100 && w.Str("resets_at").Length > 0).Select(w => w.Str("resets_at")).FirstOrDefault() : null;
+            .Where(w => w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)  // a passed reset is not known
+            .Select(w => w.Str("resets_at")).FirstOrDefault() : null;
 
     static readonly string[] Windows = ["seven_day", "five_hour"];
 

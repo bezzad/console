@@ -215,7 +215,7 @@ $("#chat-model").onclick = (e) => { e.stopPropagation(); popModel($("#model-pop"
 $("#model-pop").onclick = (e) => e.stopPropagation();
 
 /* ---- CON-123, CON-124: threads: a card per thread in the main chat, the list in the header, the way back ---- */
-const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop" };
+const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop", limited: "clock" };
 const threadBusy = (th) => ["starting", "working", "waiting"].includes(th.state);
 async function loadThreads() {
   const sid = S.sid;
@@ -239,7 +239,8 @@ function drawThreads() {
   if (!$("#threads-pop").hidden) popThreads(true);
 }
 /** A thread's state in words, with its icon. */
-const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14), h("span", {}, t("thread_" + th.state)));
+const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14),
+  h("span", {}, th.state === "limited" ? limitNote(th.limited_until || null) || t("thread_stopped") : t("thread_" + th.state)));  // CON-139: when it can go on
 /** CON-123: the thread's card in the main chat, made once and then kept up to date. */
 function threadCard(th) {
   S.cards ||= {};
@@ -662,6 +663,8 @@ function onEvent(ev) {
     case "result": addResult(ev); break;
     case "ctx": S.ctx = { used: ev.used, max: ev.max }; chatBar(); break;
     case "compact": compactLine(ev); break;  // CON-99
+    case "title": S.title = ev.title; if (S.sid) store.set("last", { id: S.sid, cwd: S.cwd, title: S.title }); chatBar(); toast(t("renamed"), "ok"); break;  // CON-136
+    case "notice": note("⚠ " + ev.text, true); break;  // CON-138: a limit or error notice, never Claude's answer
     case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
       note("↪ " + t("carried", { name: acctLabel(ev.account), n: L.num(ev.chars) })); break;
     case "permission": addPerm(ev); break;
@@ -777,6 +780,7 @@ async function openSession(s) {
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
         else if (it.kind === "done") add(doneLine(it), "note turn-line");  // CON-130: the same line as a live turn
         else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
+        else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
       }
       note(t("continued"));
       $("#messages").scrollTop = 1e9;

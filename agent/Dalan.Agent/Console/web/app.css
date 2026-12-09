@@ -257,7 +257,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 .thread-state { flex: none; display: inline-flex; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
 .thread-state.working, .thread-state.starting { color: var(--brand); }
 .thread-state.question, .thread-state.waiting { color: var(--warn); }
-.thread-state.failed { color: var(--bad); }
+.thread-state.failed, .thread-state.limited { color: var(--bad); }
 @media (max-width: 30em) { .thread-card .thread-state span { display: none; } }
 .acct-menu .menu-group { margin-block-start: var(--console-space-xs); padding-inline-start: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); font-weight: 600; }
 .account-option.local > .note { font-size: var(--console-text-12); }

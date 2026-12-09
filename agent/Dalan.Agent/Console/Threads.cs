@@ -140,8 +140,9 @@ static partial class Threads
         Changed(id);
     }
 
-    /// <summary>The thread's chat moved on: working, waiting (a permission), question, done, failed.</summary>
-    public static void Note(string id, string state, string? summary = null)
+    /// <summary>The thread's chat moved on: working, waiting (a permission), question, done, failed, limited (until: when
+    /// its account's limit resets, "" when not known; CON-139).</summary>
+    public static void Note(string id, string state, string? summary = null, string? until = null)
     {
         lock (Gate)
         {
@@ -151,19 +152,28 @@ static partial class Threads
             {
                 x["state"] = state;
                 if (summary != null) x["summary"] = summary.Length > 400 ? summary[..400] + "…" : summary;
+                if (until != null) x["until"] = until; else x.Remove("until");
             });
         }
         Changed(id);
     }
 
-    /// <summary>CON-123: a thread's turn ended: its state, and its main session is told.</summary>
-    public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error)
+    /// <summary>CON-123: a thread's turn ended: its state, and its main session is told. CON-139: a turn the usage limit
+    /// stopped (`until` not null) only says so on its card; an error tells only a real reply (never a limit or error text).</summary>
+    public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string? until = null)
     {
+        if (until != null)
+        {
+            Note(id, "limited", "", until);
+            Audit.Write("thread_limited", ("id", id), ("until", until));
+            return;
+        }
         Note(id, error ? "failed" : asked ? "question" : "done", reply);
-        if (Get(id) is not { } t) return;
-        var what = error ? "stopped with an error" : asked ? "has a question" : "is done";
+        if (Get(id) is not { } t || (error && reply.Length == 0)) return;
         var said = reply.Length > 2000 ? reply[..2000] + "…" : reply;
-        Chat.Tell(cfg, t.Str("parent"), $"{Tag} The thread \"{t.Str("title")}\" {what}. Its last reply:\n{said}");
+        Chat.Tell(cfg, t.Str("parent"), error
+            ? $"{Tag} The thread \"{t.Str("title")}\" ended its turn on an error, after this reply:\n{said}"
+            : $"{Tag} The thread \"{t.Str("title")}\" {(asked ? "has a question" : "is done")}. Its last reply:\n{said}");
     }
 
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
@@ -187,6 +197,7 @@ static partial class Threads
         {
             ["id"] = id, ["parent"] = t.Str("parent"), ["title"] = t.Str("title"), ["task"] = t.Str("task"), ["sid"] = sid.Length > 0 ? sid : null,
             ["state"] = state, ["summary"] = t.Str("summary"), ["created"] = t.Num("created"),
+            ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
             ["account"] = sid.Length > 0 ? Sessions.AccountOf(sid) : null, ["engine"] = sid.Length > 0 ? Sessions.EngineOf(sid) : null,
         };
     }
@@ -208,7 +219,9 @@ static partial class Threads
         var lines = ids.Select(Item).OfType<JsonObject>().Select(t =>
         {
             var said = t.Str("summary").ReplaceLineEndings(" ");
-            return $"- \"{t.Str("title")}\" ({t.Str("state")}){(said.Length > 0 ? ": " + (said.Length > 200 ? said[..200] + "…" : said) : "")}";
+            var state = t.Str("state") is "limited" or "failed" ? "stopped" : t.Str("state");  // CON-138: no limit or error text
+            if (state == "stopped") said = "";
+            return $"- \"{t.Str("title")}\" ({state}){(said.Length > 0 ? ": " + (said.Length > 200 ? said[..200] + "…" : said) : "")}";
         });
         var all = string.Join("\n", lines);
         return all.Length > 4000 ? all[^4000..] : all;

@@ -97,9 +97,6 @@ sealed partial class Chat : Hub
     [GeneratedRegex(@"\s*\[\[console:(end|archive)\]\]\s*")]
     private static partial Regex EndMark();
 
-    [GeneratedRegex("usage limit|rate.?limit|limit reached", RegexOptions.IgnoreCase)]
-    private static partial Regex LimitText();
-
     readonly Cfg cfg;
     public readonly string Cwd, Who;
     bool edited;  // CON-115: this turn used a tool able to change files
@@ -136,6 +133,7 @@ sealed partial class Chat : Hub
     string? compactWhy;    // CON-100: why the console compacts now (limit, idle, switch, carry); null: the owner or Claude
     string? parent;        // CON-101: the session this new one carries on, until it has its own id
     bool carrying;         // CON-101: the carried text's turn: compact after it when still big
+    bool noticed;          // CON-138: this turn ended on a limit or error notice, already shown
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
 
     Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
@@ -195,6 +193,7 @@ sealed partial class Chat : Hub
     /// open chat is opened on its own account. False when it cannot be told now (busy elsewhere on the PC).</summary>
     public static bool Tell(Cfg cfg, string sid, string text, string? model = null)
     {
+        sid = Sessions.Latest(sid);  // CON-137: never an old copy of a carried session
         Chat? c;
         lock (All) All.TryGetValue(sid, out c);
         if (c == null || c.Closed)
@@ -228,8 +227,8 @@ sealed partial class Chat : Hub
     {
         if (ThreadId is not { } id || !threadTurn) return;
         threadTurn = false;
-        var (reply, q, c) = (lastReply, asked, cfg);
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error));
+        var (reply, q, c, until) = (lastReply, asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, until));
     }
 
     /// <summary>A turn ended: what the console waited to say goes now, as one message.</summary>
@@ -417,6 +416,17 @@ sealed partial class Chat : Hub
                 }
                 break;
             }
+            case "assistant" when Sessions.IsNotice(o):  // CON-138: a limit or error notice: shown, never content
+            {
+                if (o.Str("parent_tool_use_id").Length > 0) return;
+                var said = Sessions.TextOf(o.O("message")["content"]).Trim();
+                var limit = o.Str("error") == "rate_limit" || Sessions.LimitText().IsMatch(said);
+                if (limit) (limited, limitedUntil) = (true, limitedUntil ?? Usage.FullResetOf(Account));
+                noticed = true;
+                Audit.Write("notice", ("sid", Sid), ("account", Account), ("kind", limit ? "limit" : "error"), ("text", said.Length > 200 ? said[..200] : said));
+                if (said.Length > 0) Emit(new JsonObject { ["t"] = "notice", ["kind"] = limit ? "limit" : "error", ["text"] = said });
+                break;
+            }
             case "assistant":
             {
                 if (o.Str("parent_tool_use_id").Length > 0) return;
@@ -512,7 +522,7 @@ sealed partial class Chat : Hub
             Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = w });
         }
         var isError = o.Bool("is_error");
-        if (isError && LimitText().IsMatch(o["result"]?.ToString() ?? ""))
+        if (isError && Sessions.LimitText().IsMatch(o["result"]?.ToString() ?? ""))
         {
             (limited, limitedUntil) = (true, limitedUntil ?? Usage.FullResetOf(Account));
             Emit(State(false));
@@ -520,13 +530,14 @@ sealed partial class Chat : Hub
         Health.Ok();
         Emit(new JsonObject
         {
-            ["t"] = "done", ["subtype"] = o["subtype"]?.DeepClone(), ["error"] = isError, ["cost"] = o["total_cost_usd"]?.DeepClone(),
+            ["t"] = "done", ["subtype"] = o["subtype"]?.DeepClone(), ["error"] = isError && !noticed,  // CON-138: the notice said it
+            ["cost"] = o["total_cost_usd"]?.DeepClone(),
             ["ms"] = o["duration_ms"]?.DeepClone(), ["turns"] = o["num_turns"]?.DeepClone(), ["text"] = isError ? o["result"]?.DeepClone() : null,
             ["tokens"] = o["usage"] is JsonObject tu  // CON-130: the turn's tokens, like a turn line of the history
                 ? tu.Long("input_tokens") + tu.Long("cache_read_input_tokens") + tu.Long("cache_creation_input_tokens") + tu.Long("output_tokens") : null,
         });
-        if (Sid != null && Titles.Get(Sid).Length == 0 && turns.Count > 0 && Sessions.Find(cfg, Sid) is { } s && !s.Bool("named"))
-            Titles.Want(Sid, Account, turns[0].User);
+        noticed = false;
+        if (Sid != null) Sessions.WantTitle(cfg, Sid);  // CON-136: once, from the first message of its first id
         if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
         edited = false;
         ThreadTurnEnded(isError);
@@ -585,6 +596,17 @@ sealed partial class Chat : Hub
         }
         else Audit.Write("memory_declined", ("sid", Sid), ("text", text));
         Emit(new JsonObject { ["t"] = "remember_done", ["id"] = id, ["saved"] = saved, ["scope"] = saved ? scope : null });
+    }
+
+    /// <summary>CON-136: `/rename <name>` typed in the chat: the only way a session's title changes; nothing goes to the AI.</summary>
+    bool Rename(string name)
+    {
+        var why = Sessions.Rename(Sid, name);
+        if (why.Length > 0) { Emit(new JsonObject { ["t"] = "error", ["text"] = why }); return false; }
+        var title = Sessions.Find(cfg, Sid)?.Str("title") ?? name.Trim();
+        Audit.Write("session_renamed", ("sid", Sid), ("title", title));
+        Emit(new JsonObject { ["t"] = "title", ["title"] = title });
+        return true;
     }
 
     /// <summary>A new session got its id: take its place in the registry and remember its project.</summary>
@@ -736,7 +758,8 @@ sealed partial class Chat : Hub
                     lock (sends)
                     {
                         if (id.Length > 0 && sends.TryGetValue(id, out var was)) { Emit(Ack(id, was)); break; }
-                        var ok = Send(msg.Str("text").Trim(), msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList());
+                        var said = msg.Str("text").Trim();
+                        var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Send(said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList());
                         // CON-112: only the owner's own message, once it is taken, brings an archived session back
                         if (ok && Sid is { } back && Sessions.Archived().Contains(back))
                         {
@@ -947,8 +970,11 @@ sealed partial class Chat : Hub
 
     /// <summary>CON-135: /compact, told to keep this main session's threads in its summary.</summary>
     string CompactText() => orchestrator && Sid != null && Threads.Brief(Sid) is { Length: > 0 } b
-        ? "/compact Keep in the summary every thread of this session, with its title, state and result; a related task goes to the same title.\n" + b
-        : "/compact";
+        ? $"/compact {LeaveOut} Keep in the summary every thread of this session, with its title, state and result; a related task goes to the same title.\n" + b
+        : "/compact " + LeaveOut;
+
+    /// <summary>CON-138: usage-limit and error notices are not part of the work.</summary>
+    const string LeaveOut = "Leave out usage-limit, rate-limit and error notices: they are not part of the work.";
 
     /// <summary>Every few seconds: one warm chat at a time is compacted, when its account got a limit warning or after
     /// compact_idle seconds without use; never once the cache (compact_cache) is gone.</summary>
@@ -1213,6 +1239,7 @@ sealed partial class Chat : Hub
     /// is one of its folders, else in its first folder); an old session keeps its own.</summary>
     public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread = null)
     {
+        if (sid != null && !fork) sid = Sessions.Latest(sid);  // CON-137: a carried session opens its newest id
         if (sid != null && !fork) lock (All) if (All.TryGetValue(sid, out var open)) return (open, "");
         string? source = null;
         if (sid != null && fork)

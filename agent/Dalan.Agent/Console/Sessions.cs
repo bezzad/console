@@ -15,7 +15,10 @@ static partial class Sessions
     [GeneratedRegex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")]
     private static partial Regex SidIn();
 
-    [GeneratedRegex("\"(customTitle|aiTitle)\":\"((?:[^\"\\\\]|\\\\.)*)\"")]
+    [GeneratedRegex("usage limit|rate.?limit|limit reached|hit your .*limit", RegexOptions.IgnoreCase)]
+    public static partial Regex LimitText();
+
+    [GeneratedRegex("\"(customTitle|aiTitle)\":\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")]
     private static partial Regex NameRe();
 
     const int HeadBytes = 96 * 1024, TailBytes = 64 * 1024;
@@ -34,13 +37,22 @@ static partial class Sessions
         _ => "",
     };
 
+    /// <summary>CON-138: Claude Code's usage-limit or API error message (a synthetic answer): a notice, not content.</summary>
+    public static bool IsNotice(JsonObject o) =>
+        o.Str("type") == "assistant" && (o.Bool("isApiErrorMessage") || o.Str("error").Length > 0
+            || o.O("message").Str("model") == "<synthetic>" && LimitText().IsMatch(TextOf(o.O("message")["content"])));
+
+    /// <summary>CON-138, CON-139: an old console report that quoted a thread's limit or error text: not content.</summary>
+    static bool IsErrorReport(string text) => text.StartsWith(Threads.Tag + " The thread ", StringComparison.Ordinal) && text.Contains(" stopped with an error.", StringComparison.Ordinal);
+
     static IEnumerable<JsonObject> Lines(string raw)
     {
         foreach (var line in raw.Split('\n'))
             if (line.Length > 1 && J.Obj(line) is { } o) yield return o;
     }
 
-    /// <summary>(custom title, ai title) Claude Code wrote anywhere in the transcript; read once, then only what was added.</summary>
+    /// <summary>(custom title, ai title) Claude Code wrote in the transcript: the last custom title (a /rename) and the
+    /// first ai title (CON-136: a title is set once); read once, then only what was added.</summary>
     static (string, string) Names(string path, long size)
     {
         var (done, custom, ai) = NamesSeen.GetValueOrDefault(path, (0L, "", ""));
@@ -58,7 +70,7 @@ static partial class Sessions
             foreach (Match m in NameRe().Matches(Encoding.UTF8.GetString(chunk, 0, cut)))
             {
                 var v = J.Parse("\"" + m.Groups[2].Value + "\"").Text();
-                if (m.Groups[1].Value == "customTitle") custom = v; else ai = v;
+                if (m.Groups[1].Value == "customTitle") custom = v; else if (ai.Length == 0) ai = v;
             }
             NamesSeen[path] = (done + cut, custom, ai);
         }
@@ -103,21 +115,19 @@ static partial class Sessions
             }
             foreach (var o in Lines(tail))
             {
-                var type = o.Str("type");
-                if (type is "custom-title" or "ai-title" or "summary")
-                    title = FirstOf(o.Str("customTitle"), o.Str("aiTitle"), o.Str("title"), o.Str("summary"), title);
+                var type = o.Str("type");  // CON-136: a compact's "summary" line never names the session
                 if (type == "last-prompt" && o.Str("lastPrompt").Length > 0) lastPrompt = o.Str("lastPrompt");
                 if (cwd.Length == 0) cwd = o.Str("cwd");
                 if (entry.Length == 0) entry = o.Str("entrypoint");
                 if (type == "assistant" && o.O("message").Str("model") is { Length: > 0 } m && m != "<synthetic>") model = m;  // the last answer's model
             }
             var (custom, ai) = Names(path, st.Length);
-            title = custom.Length > 0 ? custom : ai.Length > 0 ? ai : title;
+            title = custom.Length > 0 ? custom : ai;
             var id = Path.GetFileNameWithoutExtension(path);
             var shown = FirstOf(title, first, lastPrompt, id[..8]);
             var res = new JsonObject
             {
-                ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000),
+                ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000), ["custom"] = custom,
                 ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc), ["stamped"] = created > 0,
                 ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model, ["entrypoint"] = entry,
             };
@@ -194,18 +204,65 @@ static partial class Sessions
             if (i.Bool("allowed") && !i.Bool("named")) name--;
             res.Add(i);
         }
-        foreach (var i in res) { i.Remove("first"); i.Remove("stamped"); }
+        foreach (var i in res) { i.Remove("first"); i.Remove("stamped"); i.Remove("custom"); }
         return new JsonArray(res.OrderByDescending(i => i.Num("created")).ToArray<JsonNode?>());
     }
 
-    /// <summary>The console's title on a session Claude Code did not name; one is asked for when there is none yet.</summary>
+    /// <summary>CON-136, CON-137: a session's one title. A carried chain is one session: the newest /rename of any of its
+    /// ids, else its first id's title (Claude Code's first, else the console's, asked for once from its first message).
+    /// A compact, a carry, an account switch or a new id never names it again.</summary>
     static void Named(Cfg cfg, JsonObject i, bool ask)
     {
-        if (i.Bool("named")) return;
-        var t = Titles.Get(i.Str("id"));
-        if (t.Length > 0) { i["title"] = t; i["named"] = true; }
-        else if (ask && i.Bool("allowed"))
-            Titles.Want(i.Str("id"), Accounts.Default(cfg), i.Str("first") is { Length: > 0 } f ? f : i.Str("last"));
+        var id = i.Str("id");
+        var custom = i.Str("custom");
+        var root = id;
+        for (var (at, n) = (ParentOf(id), 0); at != null && n < 10 && at != id; at = ParentOf(at), n++)
+        {
+            root = at;
+            if (custom.Length == 0 && Transcript(at) is { } pp) custom = Info(pp).Str("custom");
+        }
+        if (custom.Length > 0) { i["title"] = Cut(custom, 120); i["named"] = true; return; }
+        var r = root == id ? i : Transcript(root) is { } rp ? Info(rp) : i;
+        if (r.Bool("named")) { i["title"] = r.Str("title"); i["named"] = true; return; }
+        var t = Titles.Get(root);
+        if (t.Length > 0) { i["title"] = t; i["named"] = true; return; }
+        if (r != i) i["title"] = r.Str("title");  // its first message, until the title comes
+        if (ask && i.Bool("allowed"))
+            Titles.Want(root, Accounts.Default(cfg), r.Str("first") is { Length: > 0 } f ? f : r.Str("last"));
+    }
+
+    /// <summary>CON-136: after a turn, a session with no title yet gets one asked for (from its first id's first message).</summary>
+    public static void WantTitle(Cfg cfg, string sid)
+    {
+        if (Transcript(sid) is not { } p) return;
+        var i = (JsonObject)Info(p).DeepClone();
+        i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Roots());
+        Named(cfg, i, true);
+    }
+
+    /// <summary>CON-136: `/rename`: Claude Code's own custom-title line, so the CLI shows the same name. "" or why not.</summary>
+    public static string Rename(string? sid, string name)
+    {
+        name = string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length == 0) return "write the new name after it: /rename <name>";
+        if (Transcript(sid) is not { } p) return "this chat has no session yet: send a message first";
+        name = Cut(name, 120);
+        File.AppendAllText(p, J.Dump(new JsonObject { ["type"] = "custom-title", ["customTitle"] = name, ["sessionId"] = sid }) + "\n");
+        return "";
+    }
+
+    /// <summary>CON-137: the newest session sid was carried to (sid itself when none): a carried chain is one session.</summary>
+    public static string Latest(string sid)
+    {
+        var parents = Store.Doc.O("session_parents");
+        for (var n = 0; n < 10; n++)
+        {
+            var at = sid;
+            var child = parents.Where(kv => kv.Value.Text() == at).Select(kv => kv.Key).FirstOrDefault(c => Transcript(c) != null);
+            if (child == null) break;
+            sid = child;
+        }
+        return sid;
     }
 
     /// <summary>{sid: "console" | "pc"}: open in this console, or a claude on the PC has it (its id on a command line,
@@ -428,7 +485,7 @@ static partial class Sessions
             {
                 if (content is JsonValue cv)
                 {
-                    if (!cv.Text().StartsWith('<')) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
+                    if (!cv.Text().StartsWith('<') && !IsErrorReport(cv.Text())) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
                 }
                 JsonObject? said = null;
                 var blocks = (content as JsonArray ?? []).ToList();
@@ -449,6 +506,10 @@ static partial class Sessions
                             ["text"] = Cut(b["content"] is JsonValue s ? s.Text() : TextOf(b["content"]), 1500),
                         });
                 }
+            }
+            else if (IsNotice(o))  // CON-138: a red note, never Claude's answer
+            {
+                if (TextOf(content).Trim() is { Length: > 0 } nt) items.Add(new JsonObject { ["kind"] = "notice", ["text"] = nt });
             }
             else if (type == "assistant")
             {
@@ -534,14 +595,14 @@ static partial class Sessions
         var lines = new List<string>();
         foreach (var line in File.ReadLines(p, Encoding.UTF8))
         {
-            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
+            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta") || IsNotice(o)) continue;  // CON-138
             var type = o.Str("type");
             var content = o.O("message")["content"];
             if (o.Bool("isCompactSummary")) { lines.Clear(); lines.Add("[Summary of the earlier part]\n" + TextOf(content)); }
             else if (type == "user")
             {
                 var text = TextOf(content).Trim();
-                if (text.Length > 0 && (!text.StartsWith('<') || text.StartsWith(CarryTag))) lines.Add("User: " + text);
+                if (text.Length > 0 && (!text.StartsWith('<') || text.StartsWith(CarryTag)) && !IsErrorReport(text)) lines.Add("User: " + text);
             }
             else if (type == "assistant")
                 foreach (var b in (content as JsonArray ?? []).OfType<JsonObject>())
