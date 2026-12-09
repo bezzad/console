@@ -619,7 +619,7 @@ sealed partial class Chat : Hub
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
         Sessions.SetEngine(sid, Engine);
-        Sessions.SetModel(sid, Model);  // CON-133: it reopens on this model (a thread's one turn too)
+        Sessions.SetModel(sid, Chosen);  // CON-133: it reopens on this model (a thread's one turn too); CON-141: or the pick waiting
         CodexAccounts.SetOf(sid, CodexAccount);
         if (parent != null)
         {
@@ -827,7 +827,7 @@ sealed partial class Chat : Hub
             Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true), ("photos", pics.Count));
             if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + said };
             Emit(shown);
-            Sessions.SetModel(Sid, Model);
+            Sessions.SetModel(Sid, Chosen);  // CON-141: never back over a pick that waits for the next message
             return true;
         }
         if (Busy)
@@ -872,9 +872,12 @@ sealed partial class Chat : Hub
     /// <summary>CON-107: a taken message records the model it ran on (a Codex session's model is known only here).</summary>
     bool Taken(bool ok)
     {
-        if (ok) Sessions.SetModel(Sid, Model);
+        if (ok) Sessions.SetModel(Sid, Chosen);
         return ok;
     }
+
+    /// <summary>CON-141: the session's model: a pick made while it answered (the next message uses it), else the one it runs.</summary>
+    string Chosen => nextSetup?.Str("model") is { Length: > 0 } m ? m : Model;
 
     /// <summary>A user message for Claude: the text, then each photo as an image block (CON-54).</summary>
     static JsonObject UserMessage(string text, List<(string Mime, byte[] Data)> pics)
@@ -902,6 +905,7 @@ sealed partial class Chat : Hub
             // CON-104: kept, never dropped: the next message uses it (the answer running now is not cut)
             nextSetup = (engine, model, effort, mode) == (Engine, Model, Effort, Mode) ? null
                 : new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode };
+            Sessions.SetModel(Sid, Chosen);  // CON-141: kept for the session at once: a close before the next message keeps it
             Emit(State());
             return;
         }
