@@ -191,6 +191,42 @@ static partial class Threads
         };
     }
 
+    /// <summary>CON-134: does a thread work now (starting, working, or waiting for a permission)?</summary>
+    public static bool Working()
+    {
+        List<string> ids;
+        lock (Gate) ids = Doc.Select(kv => kv.Key).ToList();
+        return ids.Any(id => Item(id)?.Str("state") is "starting" or "working" or "waiting");
+    }
+
+    /// <summary>CON-135: the threads of a main session, one line each (title, state, the start of its result), for a
+    /// compact's summary or a carried chat; "" when it has none.</summary>
+    public static string Brief(string parent)
+    {
+        List<string> ids;
+        lock (Gate) ids = Doc.Where(kv => kv.Value.Str("parent") == parent).OrderBy(kv => kv.Value.Num("created")).Select(kv => kv.Key).ToList();
+        var lines = ids.Select(Item).OfType<JsonObject>().Select(t =>
+        {
+            var said = t.Str("summary").ReplaceLineEndings(" ");
+            return $"- \"{t.Str("title")}\" ({t.Str("state")}){(said.Length > 0 ? ": " + (said.Length > 200 ? said[..200] + "…" : said) : "")}";
+        });
+        var all = string.Join("\n", lines);
+        return all.Length > 4000 ? all[^4000..] : all;
+    }
+
+    /// <summary>CON-135: a main session carried to a new id (CON-101) keeps its threads.</summary>
+    public static void Reparent(string old, string sid)
+    {
+        List<string> ids;
+        lock (Gate)
+        {
+            ids = Doc.Where(kv => kv.Value.Str("parent") == old).Select(kv => kv.Key).ToList();
+            foreach (var id in ids) Save(id, t => t["parent"] = sid);
+        }
+        if (ids.Count > 0) Audit.Write("threads_moved", ("from", old), ("to", sid), ("count", ids.Count));
+        foreach (var id in ids) Changed(id);
+    }
+
     /// <summary>CON-124: GET /api/threads?sid=: the main session of sid (itself, or its thread's parent) and its threads.</summary>
     public static JsonObject List(Cfg cfg, string sid)
     {

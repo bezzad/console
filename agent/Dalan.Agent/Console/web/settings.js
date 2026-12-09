@@ -11,7 +11,8 @@ function renderPicks() {
   if (!on.includes(S.engine)) S.engine = on[0] || "claude";
   const ms = m[S.engine] || ["default"];
   // a chat keeps its own model and effort (an open one, or the new one's own pick); else the app's default (CON-75)
-  S.model = S.liveModel || store.get("model." + S.engine, "default"); if (!ms.includes(S.model)) S.model = "default";
+  // CON-133: a chat's own model is real even when it is not in the menu (a thread's `claude-opus-5-5`); only a stored default falls back
+  S.model = S.liveModel || store.get("model." + S.engine, "default"); if (!ms.includes(S.model) && S.model !== S.liveModel) S.model = "default";
   const es = ["default", ...(m.efforts[S.engine] || [])];
   S.effort = S.liveEffort || store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
   // the header shows the app's default for new sessions, in short ("🤖 Claude · opus · high"); never a chat's own pick

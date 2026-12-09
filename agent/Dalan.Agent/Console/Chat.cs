@@ -82,6 +82,7 @@ class Hub
 sealed partial class Chat : Hub
 {
     public static readonly Dictionary<string, Chat> All = new();
+    static readonly HashSet<Chat> Live = new();  // CON-134: every open chat, also one that has no session id yet
     public const int IdleClose = 30 * 60;  // a chat nobody watches is closed after this (a waiting prompt is denied)
     public static readonly string[] Modes = ["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
     const string EndPrompt = "You run inside a web console. When the user says they are done and asks you to close or end this " +
@@ -113,6 +114,7 @@ sealed partial class Chat : Hub
     bool orchestrator;        // CON-122: this Claude was told it is the orchestrator (threads on, not a thread)
     bool threadTurn, asked;   // CON-123, CON-125: a thread's turn runs; its reply asked the owner
     string lastReply = "";
+    string? realModel;        // CON-133: the model Claude says it runs (its init), e.g. for "default"
     readonly Dictionary<string, JsonObject> pending = new();
     Process? proc, codex;
     string? settings;
@@ -143,6 +145,15 @@ sealed partial class Chat : Hub
         Mode = Modes.Contains(mode) ? mode : "default";
         if (model.Contains("[1m]")) ctx[1] = 1000000;
         lock (Windows) if (Windows.TryGetValue(model, out var w)) ctx[1] = w;
+        lock (Live) Live.Add(this);
+    }
+
+    /// <summary>CON-134: does any open chat answer or wait for the owner (a new one without its id yet too)?</summary>
+    public static bool AnyWorking()
+    {
+        List<Chat> l;
+        lock (Live) l = Live.ToList();
+        return l.Any(c => !c.Closed && (c.Busy || c.HasPending));
     }
 
     public bool HasPending { get { lock (Gate) return pending.Count > 0; } }
@@ -156,7 +167,7 @@ sealed partial class Chat : Hub
     public JsonObject State(bool? busy = null)
     {
         var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount,
-            ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null };
+            ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null, ["real_model"] = realModel };
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         foreach (var (k, v) in nextSetup ?? []) o[k] = v?.DeepClone();  // CON-104: the setup the next message uses
         return o;
@@ -371,6 +382,7 @@ sealed partial class Chat : Hub
         {
             case "system" when o.Str("subtype") == "init":
                 if (o.Str("session_id") is { Length: > 0 } sid && Sid == null) Adopt(sid);
+                if (o.Str("model") is { Length: > 0 } rm && rm != realModel) { realModel = rm; Emit(State()); }  // CON-133
                 Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid, ["model"] = o["model"]?.DeepClone(), ["cwd"] = o["cwd"]?.DeepClone(), ["mode"] = o["permissionMode"]?.DeepClone() });
                 break;
             case "system" when o.Str("subtype") == "status":  // CON-99: Claude works on a compact, or it failed
@@ -585,8 +597,13 @@ sealed partial class Chat : Hub
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
         Sessions.SetEngine(sid, Engine);
+        Sessions.SetModel(sid, Model);  // CON-133: it reopens on this model (a thread's one turn too)
         CodexAccounts.SetOf(sid, CodexAccount);
-        if (parent != null) Sessions.SetParent(sid, parent);  // CON-101: one thread with the session it carries on
+        if (parent != null)
+        {
+            Sessions.SetParent(sid, parent);  // CON-101: one thread with the session it carries on
+            Threads.Reparent(parent, sid);    // CON-135: and its threads go with it
+        }
         if (ThreadId != null) Threads.Adopt(ThreadId, sid, this);  // CON-122
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
@@ -804,7 +821,7 @@ sealed partial class Chat : Hub
         }
         if (!quiet) Emit(shown);
         Emit(State(true));
-        var prompt = Missed(Engine) + text;
+        var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + text;  // CON-135
         if (Engine == "codex" && Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33: Codex hears it once, and again after a change
         {
             prompt = $"[Console memory and rules:]\n{m}\n[End of console memory.]\n" + prompt;
@@ -873,6 +890,7 @@ sealed partial class Chat : Hub
             ("new", new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode }));
         (Engine, Model, Effort, Mode) = (engine, model, effort, mode);
         Sessions.SetEngine(Sid, Engine);  // CON-97: it reopens on this engine
+        Sessions.SetModel(Sid, Model);    // CON-133: and on this model
         Emit(State(false));
     }
 
@@ -921,11 +939,16 @@ sealed partial class Chat : Hub
         Audit.Write("auto_compact", ("sid", Sid), ("account", Account), ("why", why), ("tokens", ctx[0]));
         Emit(State(true));
         Emit(new JsonObject { ["t"] = "compact", ["state"] = "start", ["why"] = why });
-        if (Write(UserMessage("/compact", []))) return true;
+        if (Write(UserMessage(CompactText(), []))) return true;
         (compactWhy, Busy) = (null, false);
         Emit(State(false));
         return false;
     }
+
+    /// <summary>CON-135: /compact, told to keep this main session's threads in its summary.</summary>
+    string CompactText() => orchestrator && Sid != null && Threads.Brief(Sid) is { Length: > 0 } b
+        ? "/compact Keep in the summary every thread of this session, with its title, state and result; a related task goes to the same title.\n" + b
+        : "/compact";
 
     /// <summary>Every few seconds: one warm chat at a time is compacted, when its account got a limit warning or after
     /// compact_idle seconds without use; never once the cache (compact_cache) is gone.</summary>
@@ -975,8 +998,9 @@ sealed partial class Chat : Hub
         Emit(new JsonObject { ["t"] = "carried", ["from"] = old, ["account"] = name, ["chars"] = text.Length });
         try { Start(); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"cannot start claude: {e.Message}" }); return true; }
+        var threads = orchestrator ? Threads.Brief(old) : "";  // CON-135: the threads come along, even when the text was cut
         Send($"{Sessions.CarryTag}\n[This chat moved here from another Claude account. The conversation so far, as plain text; tool output was left out:]\n" +
-             $"{text}\n</console-carry>\n" + (resume ? ResumeText : "Say in one short line that you have the context, then wait for my next message."), [], "console", quiet: true);
+             $"{text}\n" + (threads.Length > 0 ? $"[The threads of this session:]\n{threads}\n" : "") + "</console-carry>\n" + (resume ? ResumeText : "Say in one short line that you have the context, then wait for my next message."), [], "console", quiet: true);
         return true;
     }
 
@@ -1139,6 +1163,7 @@ sealed partial class Chat : Hub
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
             Busy = false;
+            lastTurn = Sessions.Now;  // CON-135: the reaper counts from the last turn
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
             Emit(State(false));
@@ -1172,6 +1197,7 @@ sealed partial class Chat : Hub
             if (codex != null) try { codex.Kill(true); } catch (InvalidOperationException) { }
             Stop();
         }
+        lock (Live) Live.Remove(this);
         if (Sid != null)
         {
             lock (All) if (All.TryGetValue(Sid, out var c) && c == this) All.Remove(Sid);
@@ -1220,6 +1246,7 @@ sealed partial class Chat : Hub
             var engine = Sessions.EngineOf(sid);
             if (setup.Str("engine") != engine) { setup["model"] = "default"; setup["effort"] = "default"; }
             setup["engine"] = engine;
+            if (Sessions.ModelOf(sid) is { } own) setup["model"] = own;  // CON-133: and on its own model, not the page's default
         }
         else if (source == null)
         {
@@ -1246,13 +1273,16 @@ sealed partial class Chat : Hub
 
     public static List<Chat> Open() { lock (All) return All.Values.ToList(); }
 
-    /// <summary>Close chats nobody has watched for IdleClose seconds (a dropped phone gets that long to come back).</summary>
+    /// <summary>Close chats nobody has watched or used for IdleClose seconds (a dropped phone gets that long to come
+    /// back; CON-135: a thread nobody watches counts from its last turn, so the compactor gets its warm minutes).</summary>
     public static void Reaper()
     {
         while (true)
         {
             Thread.Sleep(60000);
-            foreach (var c in Open().Where(c => !c.Watched && !c.Busy && Sessions.Now - c.Seen > IdleClose)) c.Close("idle");
+            List<Chat> live;
+            lock (Live) live = Live.ToList();
+            foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending, c.Seen, c.lastTurn, Sessions.Now, IdleClose))) c.Close("idle");
             Term.Reap();
         }
     }

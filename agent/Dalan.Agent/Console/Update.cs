@@ -113,17 +113,27 @@ public static class Idle
 
     static TimeSpan SinceUse => TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref used));
 
-    /// <summary>"" when idle, else why not. A PC session's state counts unless it is idle or ended.</summary>
-    public static string Why(bool chatWorking, TimeSpan sinceUse, TimeSpan quiet, Func<IEnumerable<string>> pcStates)
+    /// <summary>"" when idle, else why not. A PC session's state counts unless it is idle or ended. CON-134: a thread at
+    /// work keeps its main session (which only waits for it) and so the console busy.</summary>
+    public static string Why(bool chatWorking, bool threadWorking, TimeSpan sinceUse, TimeSpan quiet, Func<IEnumerable<string>> pcStates)
     {
         if (sinceUse < quiet) return "used in the last minutes";
         if (chatWorking) return "a chat is working or waits for an answer";
+        if (threadWorking) return "a thread is working for its main session";
         // asked last: `claude agents` starts a process
         if (pcStates().Any(s => s is not ("" or "idle" or "stopped" or "exited" or "done"))) return "a Claude session on the PC is busy";
         return "";
     }
 
-    internal static string Why(Cfg cfg) => Why(Chat.Open().Any(c => c.Busy || c.HasPending), SinceUse,
+    internal static string Why(Cfg cfg) => Why(Chat.AnyWorking(), Threads.Working(), SinceUse,
         TimeSpan.FromSeconds(cfg.AutoUpdateQuiet),
         () => Sessions.Running(cfg).Values.Select(s => s.Str("status") is { Length: > 0 } st ? st : s.Str("state")));
+
+    /// <summary>CON-134: what in the console's own chats and threads works now ("" when nothing), for GET /api/state.</summary>
+    internal static string Work() => Why(Chat.AnyWorking(), Threads.Working(), TimeSpan.MaxValue, TimeSpan.Zero, () => []);
+
+    /// <summary>CON-135: may an open chat be closed? Not while watched, answering or waiting; else after `after` seconds
+    /// from the later of the last look and the last turn.</summary>
+    public static bool Unused(bool watched, bool working, double seen, double lastTurn, double now, double after) =>
+        !watched && !working && now - Math.Max(seen, lastTurn) > after;
 }

@@ -178,9 +178,11 @@ function modelChip() {
   const b = $("#chat-model");
   $("#model-anchor").hidden = !S.st?.models;
   if ($("#model-anchor").hidden) { popModel(false); return; }
-  const name = shortModel(S.model);
+  // CON-133: "default" is Claude's own pick; once Claude says which model it runs, the chip shows that one
+  const real = S.model === "default" && S.cwd && S.realModel ? S.realModel : null;
+  const name = real ? shortModel(real) : shortModel(S.model);
   b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "ltr" }, name));
-  b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${name}`;
+  b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${real ? `${t("defaultModel")} · ${name}` : name}`;
   b.setAttribute("aria-label", b.title);
 }
 function popModel(open) {
@@ -193,7 +195,9 @@ function popModel(open) {
     const on = m === S.model;
     return button({ class: "selection-row", "data-model": m, "aria-pressed": String(on), onclick: (e) => { e.stopPropagation(); pickModel(m); } },
       h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "acct-label", dir: "ltr" }, shortModel(m)),
-      m !== "default" && shortModel(m) !== m ? h("small", { class: "note mono", dir: "ltr" }, m) : null, on ? h("span", { class: "acct-active" }, t("active")) : null);
+      m !== "default" && shortModel(m) !== m ? h("small", { class: "note mono", dir: "ltr" }, m)
+        : m === "default" && S.cwd && S.realModel ? h("small", { class: "note mono", dir: "ltr" }, S.realModel) : null,  // CON-133
+      on ? h("span", { class: "acct-active" }, t("active")) : null);
   };
   pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "card-title" }, t(S.cwd ? "chatModel" : "newModel"))),
     h("div", { class: "acct-menu" }, ...chatModels().map(row)), h("p", { class: "note" }, t("modelPopNote")));
@@ -635,6 +639,7 @@ function onEvent(ev) {
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
     case "state": S.busy = ev.busy; if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
       if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own setup; the app's stored default stays as it is
+      if ("real_model" in ev) S.realModel = ev.real_model || null;  // CON-133: the model Claude says it runs
       if (ev.effort) S.liveEffort = ev.effort;
       if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort || (ev.mode && ev.mode !== S.mode))) {
         S.engine = ev.engine; if (ev.mode) S.mode = ev.mode; renderPicks(); }
@@ -741,7 +746,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -755,7 +760,7 @@ async function openSession(s) {
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
+  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";

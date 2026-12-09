@@ -584,6 +584,7 @@ static partial class Api
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
+            ["working"] = Idle.Work(),  // CON-134: what keeps an automatic update from restarting now ("" when nothing)
             ["switch_wait"] = cfg.SwitchWait,
             ["send_wait"] = cfg.SendWait,
             ["time_gap"] = cfg.TimeGap,
