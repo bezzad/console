@@ -1231,6 +1231,7 @@ sealed partial class Chat : Hub
         }
         Audit.Write("chat_closed", ("sid", Sid), ("why", why));
         Emit(new JsonObject { ["t"] = "closed", ["why"] = why });
+        if (ThreadId is { } tid) ThreadPool.QueueUserWorkItem(_ => Threads.Refresh(tid));  // CON-140: its card follows at once
     }
 
     // ---- open / registry ------------------------------------------------------------------------------------------------
@@ -1299,6 +1300,12 @@ sealed partial class Chat : Hub
     }
 
     public static List<Chat> Open() { lock (All) return All.Values.ToList(); }
+
+    /// <summary>CON-140: the open chat of a session, or null.</summary>
+    public static Chat? OpenOf(string sid)
+    {
+        lock (All) return All.TryGetValue(sid, out var c) && !c.Closed ? c : null;
+    }
 
     /// <summary>Close chats nobody has watched or used for IdleClose seconds (a dropped phone gets that long to come
     /// back; CON-135: a thread nobody watches counts from its last turn, so the compactor gets its warm minutes).</summary>

@@ -121,9 +121,8 @@ static partial class Threads
         var t = Get(id);
         if (t == null) return false;
         var text = $"{Tag} A new task from the main session:\n{task}";
-        Chat? chat;
-        lock (Gate) Chats.TryGetValue(id, out chat);
-        var ok = chat is { Closed: false } ? chat.Post(text) : t.Str("sid") is { Length: > 0 } sid && Chat.Tell(cfg, sid, text, Sessions.ModelOf(sid));
+        var chat = Live(id, t.Str("sid"));
+        var ok = chat != null ? chat.Post(text) : t.Str("sid") is { Length: > 0 } sid && Chat.Tell(cfg, sid, text, Sessions.ModelOf(sid));
         if (!ok) return false;
         Audit.Write("thread_task", ("id", id), ("title", t.Str("title")), ("task", task.Length > 200 ? task[..200] : task));
         return true;
@@ -141,21 +140,39 @@ static partial class Threads
     }
 
     /// <summary>The thread's chat moved on: working, waiting (a permission), question, done, failed, limited (until: when
-    /// its account's limit resets, "" when not known; CON-139).</summary>
+    /// its account's limit resets, "" when not known; CON-139). The card is sent again even when the kept state is the
+    /// same: a run after a stop shows "working" again (CON-140).</summary>
     public static void Note(string id, string state, string? summary = null, string? until = null)
     {
         lock (Gate)
         {
             if (Get(id) is not { } t) return;
-            if (t.Str("state") == state && summary == null) return;
-            Save(id, x =>
-            {
-                x["state"] = state;
-                if (summary != null) x["summary"] = summary.Length > 400 ? summary[..400] + "…" : summary;
-                if (until != null) x["until"] = until; else x.Remove("until");
-            });
+            if (t.Str("state") != state || summary != null || until != null || t.Str("until").Length > 0)
+                Save(id, x =>
+                {
+                    x["state"] = state;
+                    if (summary != null) x["summary"] = summary.Length > 400 ? summary[..400] + "…" : summary;
+                    if (until != null) x["until"] = until; else x.Remove("until");
+                });
         }
         Changed(id);
+    }
+
+    /// <summary>CON-140: a thread's chat closed: its card says it at once.</summary>
+    public static void Refresh(string id) => Changed(id);
+
+    /// <summary>CON-140: the thread's running chat: the one it started with, or any chat open on its session now (a new
+    /// task, the owner's tap, a reopen after a restart, a limit or an account switch).</summary>
+    static Chat? Live(string id, string sid)
+    {
+        Chat? chat;
+        lock (Gate) chat = Chats.TryGetValue(id, out var c) && !c.Closed ? c : null;
+        if (chat == null && sid.Length > 0 && Chat.OpenOf(sid) is { } open)
+        {
+            chat = open;
+            lock (Gate) Chats[id] = open;
+        }
+        return chat;
     }
 
     /// <summary>CON-123: a thread's turn ended: its state, and its main session is told. CON-139: a turn the usage limit
@@ -189,10 +206,8 @@ static partial class Threads
     {
         if (Get(id) is not { } t) return null;
         var state = t.Str("state");
-        Chat? chat;
-        lock (Gate) Chats.TryGetValue(id, out chat);
-        if (state is "starting" or "working" or "waiting" && chat is not { Closed: false }) state = state == "starting" && Sessions.Now - t.Num("created") < 60 ? state : "stopped";
         var sid = t.Str("sid");
+        if (state is "starting" or "working" or "waiting" && Live(id, sid) == null) state = state == "starting" && Sessions.Now - t.Num("created") < 60 ? state : "stopped";
         return new JsonObject
         {
             ["id"] = id, ["parent"] = t.Str("parent"), ["title"] = t.Str("title"), ["task"] = t.Str("task"), ["sid"] = sid.Length > 0 ? sid : null,
