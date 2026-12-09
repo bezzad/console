@@ -493,15 +493,28 @@ function toolDetail(name, input) {
   if (name === "Bash") return "$ " + input.command;
   return JSON.stringify(input, null, 2);
 }
+const ASK = "AskUserQuestion";
+/** CON-132: the AskUserQuestion card in words, never raw JSON: each question (header, question, its options). */
+const askTool = (input) => `<ol class="ask-list ask-tool">${(input?.questions || []).map((q) => `<li dir="auto">${q.header ? `<span class="ask-head">${esc(q.header)}</span> ` : ""}<span class="ask-question">${esc(q.question)}</span>
+  <div class="note" dir="auto">${(q.options || []).map((o) => esc(o.label)).join(" · ")}</div></li>`).join("")}</ol>`;
+/** Its result: Claude Code writes `"question"="answer", …`; shown as question and answer, else that it got none. */
+function askResult(text, error) {
+  const pairs = [...String(text).matchAll(/"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g)];
+  if (!error && pairs.length) return `<div class="note">✅ ${esc(t("askAnswered"))}</div><ul class="ask-list ask-tool">${pairs.map(([, q, a]) =>
+    `<li dir="auto"><span class="ask-question">${esc(q)}</span> <b>${esc(a)}</b></li>`).join("")}</ul>`;
+  return `<div class="note">❌ ${esc(t("askCancelled"))}</div>`;
+}
 function addTool(ev) {
-  S.tools[ev.id] = add(`<details class="tool"><summary><span>${TOOL_ICON[ev.name] || "🔧"}</span><span class="name">${esc(ev.name)}</span>
-    <span class="sum">${esc(ev.summary)}</span><span class="st">…</span></summary><pre class="in">${esc(toolDetail(ev.name, ev.input))}</pre></details>`, "msg");
+  const ask = ev.name === ASK;
+  S.tools[ev.id] = add(`<details class="tool${ask ? " ask" : ""}"${ask ? " open" : ""}><summary><span>${ask ? "❓" : TOOL_ICON[ev.name] || "🔧"}</span><span class="name">${esc(ask ? t("askTool") : ev.name)}</span>
+    <span class="sum"${ask ? ' dir="auto"' : ""}>${esc(ev.summary)}</span><span class="st">…</span></summary>${ask ? askTool(ev.input) : `<pre class="in">${esc(toolDetail(ev.name, ev.input))}</pre>`}</details>`, "msg");
 }
 function addResult(ev) {
   const el = S.tools[ev.id]; if (!el) return;
   const d = $(".tool", el); d.classList.toggle("err", ev.error);
   $(".st", el).textContent = ev.error ? "✗" : "✓";
-  if (ev.text) d.insertAdjacentHTML("beforeend", `<pre class="out">${esc(ev.text)}</pre>`);
+  if (d.classList.contains("ask")) d.insertAdjacentHTML("beforeend", `<div class="ask-out">${askResult(ev.text || "", ev.error)}</div>`);
+  else if (ev.text) d.insertAdjacentHTML("beforeend", `<pre class="out">${esc(ev.text)}</pre>`);
 }
 function addPerm(ev) {
   if (S.perms[ev.id]) return;
@@ -512,6 +525,66 @@ function addPerm(ev) {
   $(".allow", el).onclick = () => send({ t: "perm", id: ev.id, allow: true });
   $(".deny", el).onclick = () => send({ t: "perm", id: ev.id, allow: false });
   if (navigator.vibrate) navigator.vibrate(80);
+}
+/** CON-132: Claude's AskUserQuestion: a card in the chat, and the form in a dialog.modal (opened at once). */
+function addQuestion(ev) {
+  if (S.perms[ev.id]) return;
+  const qs = ev.questions || [];
+  const el = add("", "perm ask");
+  el.append(h("div", { class: "q", dir: "auto" }, "❓ " + t(qs.length > 1 ? "askTitleMany" : "askTitle")),
+    h("ul", { class: "ask-list" }, ...qs.map((q) => h("li", { dir: "auto" }, q.question))),
+    h("div", { class: "actions" }, button({ class: "primary open-ask", onclick: () => questionForm(ev) }, t("askAnswer"))));
+  S.perms[ev.id] = el;
+  if (navigator.vibrate) navigator.vibrate(80);
+  if (!document.querySelector("dialog[open]")) questionForm(ev);
+}
+const OTHER = "\u0000other";
+/** The form: per question its header, the question, its options (one or many) with their descriptions, and Other with its
+ * own text. Send is on only when every question has an answer; Cancel tells Claude there is no answer; Esc keeps it. */
+function questionForm(ev, opts = {}) {
+  if (!opts.demo && (!S.perms[ev.id] || S.perms[ev.id].classList.contains("done") || $(`dialog.ask-sheet[data-id="${CSS.escape(ev.id)}"]`))) return;
+  const qs = ev.questions || [];
+  const blocks = qs.map((q, i) => {
+    const name = `ask-${i}`, type = q.multiSelect ? "checkbox" : "radio";
+    const option = (o) => h("label", { class: "ask-option" }, h("input", { type, name, value: o.label }),
+      h("span", { class: "ask-text" }, h("span", { class: "ask-label", dir: "auto" }, o.label), o.description ? h("small", { class: "note", dir: "auto" }, o.description) : null));
+    const otherPick = h("input", { type, name, value: OTHER, "aria-label": t("askOther") });
+    const otherText = h("input", { type: "text", class: "ask-other-text", dir: "auto", placeholder: t("askOtherHint"), "aria-label": t("askOtherHint"), maxlength: 2000,
+      oninput: () => { if (otherText.value.trim()) otherPick.checked = true; check(); } });
+    return h("fieldset", { class: "ask-q", "data-q": q.question },
+      h("legend", {}, q.header ? h("span", { class: "ask-head", dir: "auto" }, q.header) : null, h("span", { class: "ask-question", dir: "auto" }, q.question)),
+      q.multiSelect ? h("small", { class: "note" }, t("askMany")) : null,
+      ...(q.options || []).map(option),
+      h("label", { class: "ask-option other" }, otherPick, h("span", { class: "ask-text" }, h("span", { class: "ask-label" }, t("askOther")), otherText)));
+  });
+  const answerOf = (f) => {
+    const picked = [...f.querySelectorAll("input:checked")].map((x) => x.value === OTHER ? $(".ask-other-text", f).value.trim() : x.value);
+    return picked.filter(Boolean).join(", ");
+  };
+  const sendBtn = button({ type: "submit", value: "send", class: "primary", disabled: true }, t("askSend"));
+  const check = () => { sendBtn.disabled = !blocks.every((f) => answerOf(f)); };
+  const d = h("dialog", { class: "modal ask-sheet", "data-id": ev.id, "aria-label": t("askTitle") },
+    h("form", { method: "dialog", onchange: check },
+      h("h2", { class: "card-title", dir: "auto" }, t(qs.length > 1 ? "askTitleMany" : "askTitle")), ...blocks,
+      h("div", { class: "actions" }, button({ type: "submit", value: "skip", formnovalidate: true }, t("cancel")), sendBtn)));
+  d.addEventListener("close", () => {
+    const v = d.returnValue; d.remove();
+    if (opts.demo) return;
+    if (v === "send") send({ t: "answer", id: ev.id, answers: Object.fromEntries(blocks.map((f) => [f.dataset.q, answerOf(f)])) });
+    else if (v === "skip") send({ t: "answer", id: ev.id, cancel: true });
+  });
+  document.body.append(d); d.showModal();
+  return d;
+}
+function questionDone(ev) {
+  const el = S.perms[ev.id]; if (!el) return;
+  el.classList.add("done");
+  $(`dialog.ask-sheet[data-id="${CSS.escape(ev.id)}"]`)?.close();
+  const said = ev.cancelled ? [h("div", { class: "note" }, "❌ " + t("askCancelled"))]
+    : [h("div", { class: "note" }, "✅ " + t("askAnswered")), h("ul", { class: "ask-list" }, ...Object.entries(ev.answers || {}).map(([q, a]) =>
+      h("li", { dir: "auto" }, h("span", { class: "ask-question" }, q), " ", h("b", {}, a))))];
+  $(".actions", el)?.remove(); $(".ask-list", el)?.remove();
+  el.append(...said);
 }
 /** CON-34: a rule the engine proposes for the console's memory: saved only when the owner says so. */
 function addRemember(ev) {
@@ -588,6 +661,8 @@ function onEvent(ev) {
       note("↪ " + t("carried", { name: acctLabel(ev.account), n: L.num(ev.chars) })); break;
     case "permission": addPerm(ev); break;
     case "permission_done": permDone(ev); break;
+    case "question": addQuestion(ev); break;  // CON-132
+    case "question_done": questionDone(ev); break;
     case "remember": addRemember(ev); break;
     case "thread": threadEvent(ev); break;  // CON-123
     case "remember_done": rememberDone(ev); break;

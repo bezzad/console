@@ -342,6 +342,26 @@ dialog.threads-sheet:not([open]) { display: none; }
 .perm pre { max-height: var(--console-size-240); margin: 0; padding: var(--space-s) var(--console-size-10); overflow: auto; border-radius: var(--radius-s); background: var(--code-bg); color: var(--code-text); direction: ltr; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--console-text-12-5); }
 .perm .actions button, .lockbox .actions button { flex: 1 1 var(--console-size-160); }
 .perm.done { border-color: var(--line); opacity: .75; }
+/* CON-132: Claude's questions: a card in the chat and the form in dialog.modal */
+.ask-list { display: flex; flex-direction: column; gap: var(--console-space-xs); margin: 0; padding-inline-start: var(--console-size-20); overflow-wrap: anywhere; }
+.tool.ask > summary { direction: inherit; }
+.tool.ask .name { font-family: var(--font); }
+.tool.ask .sum { font-family: var(--font); }
+.tool.ask > .ask-list, .tool.ask > .ask-out { padding: var(--space-s) var(--console-size-10); border-top: var(--console-border) solid var(--line); }
+.tool.ask .ask-list { padding-inline-start: var(--console-size-28); }
+.ask-out .ask-list { padding-block: var(--console-space-xs) 0; }
+dialog.ask-sheet { width: min(var(--console-size-640), calc(100vw - var(--console-size-32))); max-height: calc(100dvh - var(--console-size-32)); overflow: auto; }
+.ask-q { display: flex; flex-direction: column; gap: var(--space-s); min-width: 0; margin: 0; padding: 0; border: 0; }
+.ask-q legend { display: flex; flex-direction: column; align-items: flex-start; gap: var(--console-space-xs); padding: 0; margin-block-end: var(--space-s); font-weight: 600; overflow-wrap: anywhere; }
+.ask-head { display: inline-flex; align-items: center; min-height: var(--console-size-24); padding: 0 var(--console-size-10); border-radius: var(--console-radius-full); background: var(--brand-soft); color: var(--brand); font: 600 var(--text-small)/1.2 var(--font); }
+.ask-option { display: flex; align-items: flex-start; gap: var(--space-s); min-height: var(--control); padding: var(--console-size-10) var(--console-space-sm); border: var(--console-border) solid var(--control-line); border-radius: var(--radius-m); cursor: pointer; }
+.ask-option > input { margin-block-start: calc((1lh - var(--console-size-18)) / 2); }
+.ask-option:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+.ask-option:focus-within { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+.ask-text { display: flex; flex-direction: column; gap: var(--console-size-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ask-label { font-weight: 500; }
+.ask-other-text { width: 100%; font-size: var(--console-text-16); }
+dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-s); }
 .lockbox { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 6%, var(--surface)); font-size: var(--console-text-14); }
 .lockbox .why { font-size: var(--console-text-12); color: var(--muted); text-align: left; }
 .note.bad { color: var(--bad); }

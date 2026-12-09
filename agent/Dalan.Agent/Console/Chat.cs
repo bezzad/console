@@ -460,8 +460,10 @@ sealed partial class Chat : Hub
                 OnControl(o);
                 break;
             case "control_cancel_request":
-                if (pending.Remove(o.Str("request_id")))
-                    Emit(new JsonObject { ["t"] = "permission_done", ["id"] = o.Str("request_id"), ["allow"] = false, ["by"] = "cancelled" });
+                if (pending.Remove(o.Str("request_id"), out var gone))
+                    Emit(gone.Str("tool") == AskTool
+                        ? new JsonObject { ["t"] = "question_done", ["id"] = o.Str("request_id"), ["cancelled"] = true }
+                        : new JsonObject { ["t"] = "permission_done", ["id"] = o.Str("request_id"), ["allow"] = false, ["by"] = "cancelled" });
                 break;
             case "result":
                 OnResult(o);
@@ -534,7 +536,7 @@ sealed partial class Chat : Hub
     protected override IEnumerable<JsonObject> Waiting()
     {
         lock (Gate)
-            return pending.Select(kv => new JsonObject
+            return pending.Select(kv => kv.Value.Str("tool") == AskTool ? QuestionEvent(kv.Key, kv.Value["input"]) : new JsonObject
             {
                 ["t"] = "permission", ["id"] = kv.Key, ["tool"] = kv.Value.Str("tool"), ["summary"] = Sessions.ShortInput(kv.Value["input"]),
                 ["input"] = Audit.Scrub(kv.Value["input"]),
@@ -614,6 +616,13 @@ sealed partial class Chat : Hub
             return;
         }
         pending[rid] = new JsonObject { ["tool"] = tool, ["input"] = input.DeepClone() };
+        if (tool == AskTool)  // CON-132: a question for the owner, not a permission
+        {
+            if (ThreadId != null) Threads.Note(ThreadId, "question");
+            Audit.Write("question_asked", ("sid", Sid), ("input", summary));
+            Emit(QuestionEvent(rid, input));
+            return;
+        }
         if (ThreadId != null) Threads.Note(ThreadId, "waiting");  // CON-123
         Audit.Write("permission_asked", ("sid", Sid), ("tool", tool), ("input", summary));
         Emit(new JsonObject
@@ -623,8 +632,63 @@ sealed partial class Chat : Hub
         });
     }
 
+    // ---- CON-132: Claude's AskUserQuestion: the owner's answers go back as the tool's allowed input -------------------
+    const string AskTool = "AskUserQuestion";
+    const int AnswerMax = 2000;
+
+    static JsonObject QuestionEvent(string rid, JsonNode? input) => new() { ["t"] = "question", ["id"] = rid, ["questions"] = input.A("questions").DeepClone() };
+
+    bool IsQuestion(string rid) => pending.TryGetValue(rid, out var p) && p.Str("tool") == AskTool;
+
+    /// <summary>The page's answers: only to questions Claude asked, never empty; any other answer is dropped.</summary>
+    void AnswerQuestion(string rid, JsonObject? answers, bool cancel)
+    {
+        if (!IsQuestion(rid)) return;
+        if (cancel)
+        {
+            pending.Remove(rid);
+            Write(Response(rid, new JsonObject { ["behavior"] = "deny", ["message"] = "The owner closed the questions without answering. Do not assume an answer: go on only with what is certain, or ask again in plain text." }));
+            QuestionDone(rid, null);
+            return;
+        }
+        var input = (JsonObject)pending[rid]["input"]!;
+        var asked = input.A("questions").OfType<JsonObject>().Select(q => q.Str("question")).ToList();
+        var given = new JsonObject();
+        foreach (var q in asked)
+        {
+            var a = answers?[q] is JsonValue v && v.TryGetValue<string>(out var text) ? text.Trim() : "";
+            if (a.Length == 0 || a.Length > AnswerMax) return;  // every question needs its answer
+            given[q] = a;
+        }
+        if (asked.Count == 0) return;
+        pending.Remove(rid);
+        var updated = (JsonObject)input.DeepClone();
+        updated["answers"] = given;
+        Write(Response(rid, new JsonObject { ["behavior"] = "allow", ["updatedInput"] = updated }));
+        QuestionDone(rid, given);
+    }
+
+    static JsonObject Response(string rid, JsonObject resp) =>
+        new() { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = rid, ["response"] = resp } };
+
+    void QuestionDone(string rid, JsonObject? answers)
+    {
+        if (ThreadId != null && pending.Count == 0 && Busy) Threads.Note(ThreadId, "working");
+        Audit.Write(answers != null ? "question_answered" : "question_cancelled", ("sid", Sid));
+        Emit(new JsonObject { ["t"] = "question_done", ["id"] = rid, ["answers"] = answers?.DeepClone(), ["cancelled"] = answers == null });
+    }
+
     void Answer(string rid, bool allow, string message = "", string by = "owner")
     {
+        if (IsQuestion(rid))  // CON-132: Allow alone is no answer; a deny (Cancel, End, a new message) is the owner's no
+        {
+            if (allow) return;
+            if (by == "owner") { AnswerQuestion(rid, null, true); return; }
+            pending.Remove(rid);
+            Write(Response(rid, new JsonObject { ["behavior"] = "deny", ["message"] = message.Length > 0 ? message : "The owner did not answer." }));
+            QuestionDone(rid, null);
+            return;
+        }
         var known = pending.Remove(rid, out var p);
         var resp = allow && known
             ? new JsonObject { ["behavior"] = "allow", ["updatedInput"] = p!["input"]?.DeepClone() }
@@ -672,6 +736,7 @@ sealed partial class Chat : Hub
                 }
                 case "config": Configure(msg); break;
                 case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
+                case "answer": AnswerQuestion(msg.Str("id"), msg["answers"] as JsonObject, msg.Bool("cancel")); break;  // CON-132
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
                 case "interrupt" when codex != null:

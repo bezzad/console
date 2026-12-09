@@ -367,6 +367,8 @@ static partial class Sessions
     public static string ShortInput(JsonNode? input)
     {
         if (input is not JsonObject o) return Cut(input?.ToJsonString() ?? "", 300);
+        if (o["questions"] is JsonArray qs)  // CON-132: AskUserQuestion in words: its questions
+            return Cut(string.Join(" · ", qs.OfType<JsonObject>().Select(q => q.Str("question")).Where(q => q.Length > 0)), 400);
         foreach (var k in new[] { "command", "file_path", "path", "pattern", "url", "query", "description", "prompt" })
         {
             var text = o[k] switch

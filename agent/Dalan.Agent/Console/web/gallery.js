@@ -43,12 +43,24 @@ function renderGallery() {
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" }, ...[["working", label("Fix the login page", "درست کردن صفحهٔ ورود")],
       ["question", label("Pick the colours", "انتخاب رنگ‌ها")], ["done", label("Update the docs", "به‌روزرسانی مستندات")]]
       .map(([state, title]) => h("div", { class: "thread-card", "data-state": state }, threadOpen({ id: state, title, state }, () => {}))))),
+    // CON-132: Claude's question form, with the same factory as a chat
+    card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
+      button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
     // CON-129: section heads that fold, one per app that made the sessions
     card(label("Session sections", "بخش‌های سشن"), h("div", { class: "gallery-sessions gallery-sections" },
       ...foldSection("gallery-console", t("consoleSessions"), demoSessions(label).slice(1, 2).map(([s]) => sessCard({ ...s, source: "console" }, { demo: true })), renderGallery),
       ...foldSection("gallery-app", "ArcaneBot", demoSessions(label).slice(0, 1).map(([s]) => sessCard({ ...s, source: "app:ArcaneBot" }, { demo: true })), renderGallery),
       ...foldSection("gallery-other", t("srcOthers"), [], renderGallery))));
+}
+
+/** CON-132: a synthetic AskUserQuestion: one question with one answer, one with many. */
+function demoQuestion(label) {
+  return { id: "gallery-ask", questions: [
+    { header: label("Colour", "رنگ"), question: label("Which colour should the button be?", "دکمه چه رنگی باشد؟"), multiSelect: false, options: [
+      { label: label("Green", "سبز"), description: label("The brand colour", "رنگ اصلی برند") }, { label: label("Blue", "آبی"), description: label("Calmer, like links", "آرام‌تر، مثل پیوندها") }] },
+    { header: label("Sizes", "اندازه‌ها"), question: label("Which sizes do we need?", "کدام اندازه‌ها لازم است؟"), multiSelect: true, options: [
+      { label: "S", description: label("Phones", "گوشی") }, { label: "M", description: label("Tablets", "تبلت") }, { label: "L", description: label("Desktops", "رایانه") }] }] };
 }
 
 /** CON-107..CON-111: synthetic sessions for the real card renderer (sessCard with demo: no request, no navigation). */
