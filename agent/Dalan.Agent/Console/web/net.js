@@ -2,11 +2,36 @@
 "use strict";
 const S = {
   st: null, usage: [], sid: null, cwd: null, title: "", account: "pc", codexAccount: "pc", ws: null, lastSeq: 0,
-  engine: store.get("engine", "claude"), mode: store.get("mode", "auto"),
-  model: store.get("model.claude", "default"), effort: store.get("effort.claude", "default"), thinking: false,
+  engine: "claude", mode: "auto", model: "default", effort: "default", thinking: false,  // CON-142: then the PC's defaults
   busy: false, tools: {}, perms: {}, stream: null, view: "chat", term: null, tws: null, kind: "shell",
   ctrl: false, shift: false, sessions: [], files: [], sel: new Set(), selMode: false,
 };
+
+/* CON-142: the main session's defaults (engine, mode, each engine's model and effort) are kept on the PC, like the
+   threads' (CON-121): the page reads them from /api/state and saves each change there, never only in this browser.
+   The changes of one moment go up in one POST. */
+const MAIN_KEYS = ["engine", "mode", "model.claude", "model.codex", "model.cloud", "effort.claude", "effort.codex"];
+const mainKey = (k) => "main_" + k.replace(".", "_");
+let prefsOut = null;
+const prefs = {
+  get: (k, d) => S.st?.main_defaults?.[k] ?? d,
+  set(k, v) {
+    if (!S.st) return;
+    S.st.main_defaults = { ...S.st.main_defaults, [k]: v };
+    if (!prefsOut) { prefsOut = {}; queueMicrotask(prefsSave); }
+    prefsOut[mainKey(k)] = v;
+  },
+};
+async function prefsSave() {
+  const body = prefsOut; prefsOut = null;
+  try { const r = await api("/api/settings", body); S.st = { ...S.st, main_defaults: r?.main_defaults ?? S.st.main_defaults, main_saved: true }; }
+  catch (e) { toast(e.message, "error"); }
+}
+/** CON-142: once, the defaults this browser kept before (localStorage) go to the PC. */
+function prefsMove() {
+  if (S.st.main_saved) return;
+  for (const k of MAIN_KEYS) { const v = store.get(k, null); if (typeof v === "string" && v) prefs.set(k, v); }
+}
 
 /* Every address is relative to the page: the same app works on any host and under any path a gateway gives it
    (one console per bot, each its own installed app). "/api/x" -> "api/x". */

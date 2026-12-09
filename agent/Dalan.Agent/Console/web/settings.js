@@ -12,13 +12,13 @@ function renderPicks() {
   const ms = m[S.engine] || ["default"];
   // a chat keeps its own model and effort (an open one, or the new one's own pick); else the app's default (CON-75)
   // CON-133: a chat's own model is real even when it is not in the menu (a thread's `claude-opus-5-5`); only a stored default falls back
-  S.model = S.liveModel || store.get("model." + S.engine, "default"); if (!ms.includes(S.model) && S.model !== S.liveModel) S.model = "default";
+  S.model = S.liveModel || prefs.get("model." + S.engine, "default"); if (!ms.includes(S.model) && S.model !== S.liveModel) S.model = "default";
   const es = ["default", ...(m.efforts[S.engine] || [])];
-  S.effort = S.liveEffort || store.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
+  S.effort = S.liveEffort || prefs.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
   // the header shows the app's default for new sessions, in short ("🤖 Claude · opus · high"); never a chat's own pick
-  const de = on.includes(store.get("engine", "claude")) ? store.get("engine", "claude") : on[0] || "claude";
-  const dm = store.get("model." + de, "default"), dx = store.get("effort." + de, "default");
-  const setup = [`${MODE_ICON[store.get("mode", "auto")] || ""} ${ENGINE_NAME[de]}`,
+  const de = on.includes(prefs.get("engine", "claude")) ? prefs.get("engine", "claude") : on[0] || "claude";
+  const dm = prefs.get("model." + de, "default"), dx = prefs.get("effort." + de, "default");
+  const setup = [`${MODE_ICON[prefs.get("mode", "auto")] || ""} ${ENGINE_NAME[de]}`,
     dm !== "default" && (m[de] || []).includes(dm) && modelLabel(dm), dx !== "default" && dx].filter(Boolean).join(" · ");
   $("#top-setup").textContent = setup;
   $("#input").placeholder = S.cwd ? t("messageTo", { engine: ENGINE_NAME[S.engine] }) : t("firstMessage", { engine: ENGINE_NAME[S.engine] });
@@ -30,7 +30,7 @@ function pickChanged() {
   if (S.cwd) { S.liveModel = S.model; S.liveEffort = S.effort; }
   else {
     S.liveModel = S.liveEffort = null;
-    store.set("engine", S.engine); store.set("model." + S.engine, S.model); store.set("effort." + S.engine, S.effort); store.set("mode", S.mode);
+    prefs.set("engine", S.engine); prefs.set("model." + S.engine, S.model); prefs.set("effort." + S.engine, S.effort); prefs.set("mode", S.mode);
   }
   renderPicks();
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
@@ -40,7 +40,7 @@ function renderChatCard() {
   const m = S.st.models;
   const box = h("div", { class: "grid" },
     field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), S.engine, (v) => {
-      S.engine = v; S.model = store.get("model." + v, "default"); S.effort = store.get("effort." + v, "default"); pickChanged(); })),
+      S.engine = v; S.model = prefs.get("model." + v, "default"); S.effort = prefs.get("effort." + v, "default"); pickChanged(); })),
     field(t("model"), choice((m[S.engine] || ["default"]).map((x) => [x, modelLabel(x)]), S.model, (v) => { S.model = v; pickChanged(); })),
     field(t("effort"), choice(["default", ...(m.efforts[S.engine] || [])].map((x) => [x, effortLabel(x)]), S.effort, (v) => { S.effort = v; pickChanged(); })),
     field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), S.mode, async (v) => {

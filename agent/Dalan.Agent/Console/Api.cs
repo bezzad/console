@@ -489,7 +489,10 @@ static partial class Api
             if (!Chat.Modes.Contains(data.Str("thread_mode"))) { r.Error(400, $"thread_mode: one of {string.Join(", ", Chat.Modes)}"); return; }
             changed["thread_mode"] = data.Str("thread_mode");
         }
-        foreach (var k in new[] { "thread_model", "thread_effort" })
+        if (data.ContainsKey("main_engine") && data.Str("main_engine") is not ("claude" or "codex")) { r.Error(400, "main_engine: claude or codex"); return; }  // CON-142
+        if (data.ContainsKey("main_mode") && !Chat.Modes.Contains(data.Str("main_mode"))) { r.Error(400, $"main_mode: one of {string.Join(", ", Chat.Modes)}"); return; }
+        foreach (var k in new[] { "main_engine", "main_mode" }) if (data.ContainsKey(k)) changed[k] = data.Str(k);
+        foreach (var k in new[] { "thread_model", "thread_effort", "main_model_claude", "main_model_codex", "main_model_cloud", "main_effort_claude", "main_effort_codex" })
         {
             if (!data.ContainsKey(k)) continue;
             var v = data.Str(k).Trim();
@@ -592,6 +595,7 @@ static partial class Api
             {
                 ["on"] = cfg.Threads, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
             },
+            ["main_defaults"] = cfg.MainDefaults(), ["main_saved"] = Cfg.MainSaved(),  // CON-142
             ["compact"] = new JsonObject  // CON-100, CON-101
             {
                 ["auto"] = cfg.CompactAuto, ["min_tokens"] = cfg.CompactMinTokens, ["idle"] = cfg.CompactIdle, ["cache"] = cfg.CompactCache,

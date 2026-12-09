@@ -79,7 +79,20 @@ sealed class Cfg(JsonObject raw)
         ["thread_model"] = "default",
         ["thread_effort"] = "default",
         ["thread_mode"] = "acceptEdits",
+        ["main_engine"] = "claude",        // CON-142: the setup of a new main session, kept here (never only in a browser)
+        ["main_mode"] = "auto",
+        ["main_model_claude"] = "default", // its Claude model (or a local model, "ollama:…")
+        ["main_model_codex"] = "default",
+        ["main_model_cloud"] = "default",  // the Claude model to go back to when the default is a local model
+        ["main_effort_claude"] = "default",
+        ["main_effort_codex"] = "default",
     };
+
+    /// <summary>CON-142: the main session's defaults, as the page names them ("model.claude"), and whether any was saved here.</summary>
+    public static readonly string[] MainKeys = ["engine", "mode", "model.claude", "model.codex", "model.cloud", "effort.claude", "effort.codex"];
+    public static string MainKey(string k) => "main_" + k.Replace('.', '_');
+    public JsonObject MainDefaults() => new(MainKeys.Select(k => KeyValuePair.Create(k, (JsonNode?)Raw.Str(MainKey(k), "default"))));
+    public static bool MainSaved() => MainKeys.Any(k => Store.Doc.O("config").ContainsKey(MainKey(k)));
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
 

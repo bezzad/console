@@ -93,7 +93,7 @@ function localModels() {
 }
 /** The app's default: a local model, or else the default Claude account. */
 function appChoice() {
-  const m = store.get("model.claude", "default");
+  const m = prefs.get("model.claude", "default");
   return isLocal(m) && localModels().includes(m) ? m : S.st?.default_account || "pc";
 }
 /** What this chat runs on: its Codex account, its local model or its Claude account. */
@@ -321,7 +321,7 @@ function backToClaude(name) {
   pickAccount(name);
 }
 /** The Claude model the app's default runs on when its choice is a local model. */
-const cloudDefault = () => { const m = store.get("model.claude", "default"); return isLocal(m) ? store.get("model.cloud", "default") : m; };
+const cloudDefault = () => { const m = prefs.get("model.claude", "default"); return isLocal(m) ? prefs.get("model.cloud", "default") : m; };
 /** This chat's model: kept on the chat (S.liveModel), never in the app's stored default. */
 function chatModel(m) {
   S.model = S.liveModel = m;
@@ -330,16 +330,16 @@ function chatModel(m) {
 }
 /** The header's menu: the app's default, for new sessions only; an open chat keeps its own (CON-32, CON-75). */
 function pickDefault(name) {
-  const was = store.get("model.claude", "default");
+  const was = prefs.get("model.claude", "default");
   if (isLocal(name)) {
-    if (!isLocal(was)) store.set("model.cloud", was);
-    store.set("model.claude", name); store.set("engine", "claude");
+    if (!isLocal(was)) prefs.set("model.cloud", was);
+    prefs.set("model.claude", name); prefs.set("engine", "claude");
     if (!S.cwd) S.engine = "claude";  // the new one being drafted follows the default
     renderPicks();
     toast(t("defaultSet", { name: localName(name) }));
     return;
   }
-  if (isLocal(was)) store.set("model.claude", store.get("model.cloud", "default"));
+  if (isLocal(was)) prefs.set("model.claude", prefs.get("model.cloud", "default"));
   toast(t("defaultSet", { name: acctLabel(name) }));
   if (name === S.st?.default_account) { renderPicks(); return; }
   S.st = { ...S.st, default_account: name };
@@ -749,7 +749,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: store.get("engine", "claude"), mode: store.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
