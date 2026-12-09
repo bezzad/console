@@ -215,8 +215,15 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 #acct-pop .card-title, #usage-pop .card-title, #model-pop .card-title, #threads-pop .card-title { margin: 0; font-size: var(--console-text-14); }
 #model-pop > .note { margin: 0; padding-inline: var(--console-space-xs); font-size: var(--console-text-12); }
 /* CON-120: the model rows: one small row each, the chosen one green */
-:is(#model-pop, #threads-pop) .button.selection-row { justify-content: flex-start; gap: var(--space-s); min-block-size: var(--control-s); font-size: var(--console-text-14); }
-:is(#model-pop, #threads-pop) .acct-label { flex: 1; text-align: start; }
+:is(#model-pop, #threads-pop, .threads-sheet) .button.selection-row { justify-content: flex-start; gap: var(--space-s); min-block-size: var(--control-s); font-size: var(--console-text-14); }
+:is(#model-pop, #threads-pop, .threads-sheet) .acct-label { flex: 1; text-align: start; }
+/* CON-126: the sheet of a session's threads (its card's Threads button): the title with Close on one line, then the rows */
+dialog.threads-sheet { display: grid; gap: var(--space-s); padding: var(--space-m); }
+dialog.threads-sheet:not([open]) { display: none; }
+.threads-sheet .pop-head { align-items: center; padding-inline-start: var(--console-space-xs); }
+.threads-sheet .card-title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-14); }
+.threads-sheet .pop-head .icon-btn { flex: none; width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
+.threads-sheet .sess-state { color: var(--text); font-size: var(--console-text-12); }
 #model-pop .selection-row .note { font-size: var(--console-text-12); }
 #threads-pop .thread-row.on { border-color: var(--brand); }
 .model-chip .icon { color: var(--muted); }
@@ -402,7 +409,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .sess > .sess-pick { grid-column: 1; grid-row: 1 / span 2; align-self: start; margin-inline-end: var(--space-s); }
 .sess > .sess-title, .sess > .sess-row { grid-column: 2; min-width: 0; }
 .sess > .sess-row.last { grid-column: 2 / -1; }
-.sess > .sess-act { grid-column: 3; grid-row: 1 / span 2; align-self: start; margin-inline-start: var(--space-s); }
+.sess > .sess-act { grid-column: 3; grid-row: 1 / span 2; align-self: start; display: flex; align-items: center; gap: var(--space-s); margin-inline-start: var(--space-s); }  /* CON-126: Threads, then Archive, one line */
 .sess:not(.ext):hover, .sess.on { border-color: var(--brand); }
 .sess.ext { border-color: var(--text); }                                        /* CON-110: made outside Dalan */
 .sess.ext.on { box-shadow: 0 0 0 var(--console-focus) var(--surface), 0 0 0 calc(var(--console-focus) * 2) var(--brand); }  /* and open: a green ring outside */

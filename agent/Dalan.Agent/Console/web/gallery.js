@@ -58,7 +58,7 @@ function demoSessions(label) {
     [{ ...base, id: "g3", title: label("Previous deployment notes", "یادداشت‌های انتشار قبلی"), archived: true, last_activity: now - 3 * 86400, origin: "dalan",
       provider: "codex", ai_model: "gpt-5", ai_account: "mofid-team", project: "Dalan" }, {}],
     [{ ...base, id: "g4", title: label("Open and made outside Dalan", "باز و ساخته‌شده بیرون از دالان"), active: "console", last_activity: now - 120, origin: "external",
-      provider: "claude", ai_model: "claude-sonnet-5-5", ai_account: "pc", project: "Dalan", prs: [pr(401, "pending"), pr(377, "merged"), pr(360, "closed")] }, { current: true }],
+      provider: "claude", ai_model: "claude-sonnet-5-5", ai_account: "pc", project: "Dalan", prs: [pr(401, "pending"), pr(377, "merged"), pr(360, "closed")] }, { current: true, threads: [{ id: "g4a" }, { id: "g4b" }] }],  // CON-126
     [{ ...base, id: "g5", title: label("Review Ubuntu setup", "مرور نصب سرویس اوبونتو"), busy: true, last_activity: now - 3 * 3600, origin: "unknown",
       provider: "ollama", ai_model: "gemma4", project: "EasyKala" }, { picking: true, picked: true }],
   ];

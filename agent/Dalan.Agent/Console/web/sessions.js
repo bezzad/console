@@ -49,7 +49,7 @@ function sessCard(s, o = {}) {
   const picking = demo ? !!o.picking : S.selMode && live && !compact, picked = demo ? !!o.picked : S.sel.has(s.id);
   const noop = (e) => e.stopPropagation();
   const rows = [
-    h("div", { class: "sess-title", dir: "auto", title: s.title }, s.thread_of ? "🧵 " + s.title : s.title),  // CON-125: a thread
+    h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
     h("div", { class: "sess-row sess-status" }, sessState(s),
       h("span", { class: "sess-time", title: t("lastActivity") }, icon("clock", 14), h("span", {}, L.ago(s.last_activity)))),
     h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s))),
@@ -58,8 +58,11 @@ function sessCard(s, o = {}) {
   const last = rows[rows.length - 1];
   last.classList.add("last");
   if (s.project) last.append(projectSig(s.project));
+  // CON-126: the session's threads: one button just before Archive (on the home too), never a card of their own
+  const ths = o.threads ?? threadsOf(s);
+  const thBtn = !ths.length || !live || picking ? null : threadsButton(s, ths, demo);
   // CON-111: one action: Archive, or Delete once archived (it asks first); none while picking
-  const acts = compact || !live || picking ? null : h("div", { class: "sess-act" }, s.archived
+  const arch = compact || !live || picking ? null : s.archived
     ? iconButton("trash", t("delete"), demo ? noop : (e) => act(e, async () => {
       if (!await ask(t("deleteAsk", { title: s.title }), t("delete"), true)) return;
       await api("/api/sessions/remove", { sid: s.id });
@@ -68,7 +71,8 @@ function sessCard(s, o = {}) {
     : iconButton("archive", t("archive"), demo ? noop : (e) => act(e, async () => {
       await api("/api/sessions/archive", { sid: s.id, archived: true });
       s.archived = true; toast(t("archivedDone")); renderSessions();
-    })));
+    }));
+  const acts = thBtn || arch ? h("div", { class: "sess-act" }, thBtn, arch) : null;
   const toggle = () => { if (S.sel.has(s.id)) S.sel.delete(s.id); else S.sel.add(s.id); renderSessions(); };
   const el = h("div", { class: "card sess" + (live ? "" : " off") + (s.archived ? " arch" : "") + (current ? " on" : "") + (ext ? " ext" : "")
       + (picking ? " picking" + (picked ? " picked" : "") : ""),
@@ -84,6 +88,32 @@ function sessCard(s, o = {}) {
     if (!compact) holdToSelect(el, s);
   }
   return el;
+}
+/** CON-126: the threads of a main session, from the same list. */
+const threadsOf = (s) => (S.sessions || []).filter((x) => x.thread_of === s.id);
+/** A session the lists show: never a thread (CON-125). */
+const notThread = (s) => !s.thread_of;
+/** CON-126: live on the home: the session or one of its threads is active or waiting. */
+const liveWithThreads = (s) => [s, ...threadsOf(s)].some((x) => x.active || x.waiting);
+const waitingWithThreads = (s) => [s, ...threadsOf(s)].some((x) => x.waiting);
+/** CON-126: the Threads icon button of a session card, the number of its threads on its corner. */
+function threadsButton(s, ths, demo) {
+  const label = t("threads") + " (" + L.num(ths.length) + ")";
+  const b = iconButton("threads", label, (e) => { e.stopPropagation(); if (!demo) threadsSheet(s, ths); }, "threads-btn");
+  b.append(h("b", { class: "threads-n", "aria-hidden": "true" }, L.num(ths.length)));
+  return b;
+}
+/** CON-126: the sheet of a session's threads: its name, one row per thread with its state; a tap opens the thread. */
+function threadsSheet(s, ths) {
+  const d = h("dialog", { class: "modal threads-sheet", "aria-labelledby": "threads-sheet-title" },
+    h("div", { class: "pop-head" }, h("h2", { id: "threads-sheet-title", class: "card-title", dir: "auto" }, t("threads") + " · " + s.title),
+      iconButton("x", t("close"), () => d.close())),
+    h("div", { class: "acct-menu" }, ...ths.map((x) => button({ class: "selection-row thread-row", "data-sid": x.id, onclick: () => { d.close(); openSession(x); } },
+      h("span", { class: "acct-label", dir: "auto" }, x.thread_title || x.title), sessState(x)))));
+  d.addEventListener("close", () => d.remove());
+  d.addEventListener("click", (e) => { if (e.target === d) d.close(); });  // a tap outside closes it
+  document.body.append(d); d.showModal();
+  return d;
 }
 /** CON-39: a long press (half a second, no move) turns select mode on and ticks the card; the click after it is not a tap. */
 function holdToSelect(el, s) {
@@ -107,10 +137,10 @@ $("#btn-select").onclick = () => setSelMode(!S.selMode);
 async function act(e, fn) { e.stopPropagation(); try { await fn(); } catch (err) { toast(err.message, "error"); } }
 function renderSessions() {
   const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), arch = S.showArchived;
-  const list = S.sessions.filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
+  const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
   const ok = list.filter((s) => s.allowed), out = [];
-  const live = ok.filter((s) => !s.archived && (s.active || s.waiting || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93
-  for (const [title, items] of [[t("waitingSessions"), live.filter((s) => s.waiting)], [t("activeSessions"), live.filter((s) => !s.waiting)],
+  const live = ok.filter((s) => !s.archived && (liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93, CON-126
+  for (const [title, items] of [[t("waitingSessions"), live.filter(waitingWithThreads)], [t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
     [t("otherSessions"), ok.filter((s) => !live.includes(s))], [t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
     if (!items.length) continue;
     out.push(h("div", { class: "list-title" }, `${title} (${L.num(items.length)})`), ...items.map((s) => sessCard(s)));

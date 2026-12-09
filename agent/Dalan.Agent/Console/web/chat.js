@@ -645,8 +645,8 @@ function renderHome() {
   $("#input").placeholder = t("firstMessage", { engine: ENGINE_NAME[S.engine] });
   api("/api/sessions").then((all) => {
     S.sessions = all;
-    const live = all.filter((s) => s.allowed && (s.active || s.waiting) && !s.archived), out = [];
-    for (const [title, items] of [[t("waitingSessions"), live.filter((s) => s.waiting)], [t("activeSessions"), live.filter((s) => !s.waiting)]])
+    const live = all.filter((s) => notThread(s) && s.allowed && !s.archived && liveWithThreads(s)), out = [];  // CON-126: sessions only
+    for (const [title, items] of [[t("waitingSessions"), live.filter(waitingWithThreads)], [t("activeSessions"), live.filter((s) => !waitingWithThreads(s))]])
       if (items.length) out.push(h("div", { class: "list-title" }, title), ...items.map((s) => sessCard(s, { compact: true })));
     $("#home-active").replaceChildren(...out);
   }).catch(() => {});
