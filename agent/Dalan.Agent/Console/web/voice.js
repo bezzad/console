@@ -45,14 +45,21 @@
     if (ending !== r) return;
     ending = null; if (queued) { queued = false; start(); }
   }
-  /** The heard text: a browser that repeats the whole phrase in each new result (iOS) gives it once. */
+  /** Preserve final segments. Only fold an apparent cumulative extension of an interim segment. */
   function heardText(results) {
     const parts = [];
     for (let i = 0; i < results.length; i++) {
-      const said = results[i][0].transcript, last = parts.at(-1);
-      if (last !== undefined && said.trim().startsWith(last.trim()) && last.trim()) parts[parts.length - 1] = said; else parts.push(said);
+      const result = results[i], text = result[0].transcript, last = parts.at(-1);
+      const prefix = last?.text.trimEnd();
+      const part = { text, isFinal: result.isFinal };
+      if (last?.isFinal === false && prefix?.trim() && text.startsWith(prefix)
+          && /^[\s\p{P}]/u.test(text.slice(prefix.length))) {
+        parts[parts.length - 1] = part;
+      } else {
+        parts.push(part);
+      }
     }
-    return parts.join("");
+    return parts.map(part => part.text).join("");
   }
   function start() {
     if (ending) { queued = true; paint(true); return; }  // wait for the old one to end (the button is on meanwhile)
