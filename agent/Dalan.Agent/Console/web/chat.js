@@ -430,6 +430,12 @@ function usedOf(name, key) {
   const u = S.usage.find((a) => a.name === name);
   return !u?.error && Number.isFinite(u?.[key]?.used) ? u[key].used : null;
 }
+/** CON-130: a finished turn: ✓ time · tokens · cost · hour (each part only when known); HTML of our own text. */
+function doneLine(ev) {
+  const parts = [ev.ms ? L.num(+(ev.ms / 1000).toFixed(1)) + t("secShort") : "", ev.tokens ? t("tokensN", { n: tokens(ev.tokens) }) : "",
+    ev.cost ? "$" + ev.cost.toLocaleString(L.lang === "fa" ? "fa-IR" : "en-GB", { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : "", ev.at ? hourOf(ev.at) : ""].filter(Boolean);
+  return "✓ " + parts.map((x) => `<bdi>${esc(x)}</bdi>`).join(" · ");
+}
 /** Tokens in short: 45k, 1M, 1.5M. */
 const tokens = (n) => n >= 1e6 ? L.num(+(n / 1e6).toFixed(1)) + "M" : L.num(Math.round(n / 1000)) + "k";
 /** The session's context: {used %, note "45k of 1M tokens"} or null before its first reply. */
@@ -587,7 +593,7 @@ function onEvent(ev) {
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
-      add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : `✓ ${ev.ms ? (ev.ms / 1000).toFixed(1) + "s" : ""}${ev.cost ? " · $" + ev.cost.toFixed(3) : ""}${ev.at ? " · " + esc(hourOf(ev.at)) : ""}`, "note" + (ev.error ? " bad" : ""));  // CON-114: the hour it ended
+      add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : doneLine(ev), "note" + (ev.error ? " bad" : ""));  // CON-114: the hour it ended
       loadUsage(false); break;
     case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
@@ -645,10 +651,14 @@ function renderHome() {
   $("#input").placeholder = t("firstMessage", { engine: ENGINE_NAME[S.engine] });
   api("/api/sessions").then((all) => {
     S.sessions = all;
-    const live = all.filter((s) => notThread(s) && s.allowed && !s.archived && liveWithThreads(s)), out = [];  // CON-126: sessions only
-    for (const [title, items] of [[t("waitingSessions"), live.filter(waitingWithThreads)], [t("activeSessions"), live.filter((s) => !waitingWithThreads(s))]])
-      if (items.length) out.push(h("div", { class: "list-title" }, title), ...items.map((s) => sessCard(s, { compact: true })));
-    $("#home-active").replaceChildren(...out);
+    const live = all.filter((s) => notThread(s) && s.allowed && !s.archived && liveWithThreads(s));  // CON-126: sessions only
+    const draw = () => {
+      const out = [];
+      for (const [id, title, items] of [["home-waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["home-active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))]])
+        if (items.length) out.push(...foldSection(id, title, items.map((s) => sessCard(s, { compact: true })), draw));  // CON-129
+      $("#home-active").replaceChildren(...out);
+    };
+    draw();
   }).catch(() => {});
 }
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
@@ -685,6 +695,7 @@ async function openSession(s) {
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
+        else if (it.kind === "done") add(doneLine(it), "note turn-line");  // CON-130: the same line as a live turn
         else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
       }
       note(t("continued"));

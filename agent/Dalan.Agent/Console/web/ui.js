@@ -160,6 +160,20 @@ function setPopover(trigger, panel, open) {
 function iconButton(name, label, onclick, cls = "") {
   return button({ class: "icon-btn " + cls, title: label, "aria-label": label, onclick }, icon(name));
 }
+/** CON-129: a section head that folds its list: a button (chevron, title, count) with aria-expanded; the choice is kept
+ * in this browser under "sec.<id>". Returns the head and, while open, the items. redraw() draws the list again. */
+function foldSection(id, title, items, redraw, extra = {}) {
+  const open = !store.get("sec." + id, false);
+  const head = button({ class: "list-title sec-head", "aria-expanded": String(open), "data-sec": id, ...extra,
+    onclick: () => { store.set("sec." + id, open); redraw(); } },
+    icon("down", 16), h("span", { class: "sec-title", dir: "auto" }, title), h("span", { class: "sec-count" }, "(" + L.num(items.length) + ")"));
+  return [head, ...(open ? items : [])];
+}
+/** CON-128: a session's source app in words: Claude Code, Console, an app's own name, Others. */
+const SOURCE_NAMES = { cli: "Claude Code", desktop: "Claude Desktop", vscode: "VS Code", codex: "Codex CLI" };
+function sourceName(src) {
+  return src === "console" ? t("srcConsole") : src === "other" || !src ? t("srcOthers") : SOURCE_NAMES[src] || src.replace(/^app:/, "");
+}
 /** Put the icons named in data-icon into static buttons (index.html). */
 function drawIcons(root = document) { $$("[data-icon]", root).forEach((el) => { if (!el.querySelector("svg")) el.prepend(icon(el.dataset.icon)); }); }
 

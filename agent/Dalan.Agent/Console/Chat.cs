@@ -508,6 +508,8 @@ sealed partial class Chat : Hub
         {
             ["t"] = "done", ["subtype"] = o["subtype"]?.DeepClone(), ["error"] = isError, ["cost"] = o["total_cost_usd"]?.DeepClone(),
             ["ms"] = o["duration_ms"]?.DeepClone(), ["turns"] = o["num_turns"]?.DeepClone(), ["text"] = isError ? o["result"]?.DeepClone() : null,
+            ["tokens"] = o["usage"] is JsonObject tu  // CON-130: the turn's tokens, like a turn line of the history
+                ? tu.Long("input_tokens") + tu.Long("cache_read_input_tokens") + tu.Long("cache_creation_input_tokens") + tu.Long("output_tokens") : null,
         });
         if (Sid != null && Titles.Get(Sid).Length == 0 && turns.Count > 0 && Sessions.Find(cfg, Sid) is { } s && !s.Bool("named"))
             Titles.Want(Sid, Account, turns[0].User);

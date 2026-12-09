@@ -43,7 +43,12 @@ function renderGallery() {
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" }, ...[["working", label("Fix the login page", "درست کردن صفحهٔ ورود")],
       ["question", label("Pick the colours", "انتخاب رنگ‌ها")], ["done", label("Update the docs", "به‌روزرسانی مستندات")]]
       .map(([state, title]) => h("div", { class: "thread-card", "data-state": state }, threadOpen({ id: state, title, state }, () => {}))))),
-    card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))));
+    card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
+    // CON-129: section heads that fold, one per app that made the sessions
+    card(label("Session sections", "بخش‌های سشن"), h("div", { class: "gallery-sessions gallery-sections" },
+      ...foldSection("gallery-console", t("consoleSessions"), demoSessions(label).slice(1, 2).map(([s]) => sessCard({ ...s, source: "console" }, { demo: true })), renderGallery),
+      ...foldSection("gallery-app", "ArcaneBot", demoSessions(label).slice(0, 1).map(([s]) => sessCard({ ...s, source: "app:ArcaneBot" }, { demo: true })), renderGallery),
+      ...foldSection("gallery-other", t("srcOthers"), [], renderGallery))));
 }
 
 /** CON-107..CON-111: synthetic sessions for the real card renderer (sessCard with demo: no request, no navigation). */

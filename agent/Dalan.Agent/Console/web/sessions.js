@@ -140,13 +140,18 @@ function renderSessions() {
   const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
   const ok = list.filter((s) => s.allowed), out = [];
   const live = ok.filter((s) => !s.archived && (liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93, CON-126
-  for (const [title, items] of [[t("waitingSessions"), live.filter(waitingWithThreads)], [t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
-    [t("otherSessions"), ok.filter((s) => !live.includes(s))], [t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
+  // CON-129: the console's own sessions keep their sections; every other one is in its app's section, Others last
+  const rest = ok.filter((s) => !live.includes(s)), mine = rest.filter((s) => (s.source || "other") === "console");
+  const apps = new Map();
+  for (const s of rest.filter((x) => !mine.includes(x))) { const k = s.source || "other"; apps.set(k, [...(apps.get(k) || []), s]); }
+  const byApp = [...apps].sort(([a, x], [b, y]) => (a === "other") - (b === "other") || y.length - x.length || sourceName(a).localeCompare(sourceName(b)));
+  for (const [id, title, items] of [["waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
+    ["console", t("consoleSessions"), mine], ...byApp.map(([k, items]) => ["src:" + k, sourceName(k), items]), ["outside", t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
     if (!items.length) continue;
-    out.push(h("div", { class: "list-title" }, `${title} (${L.num(items.length)})`), ...items.map((s) => sessCard(s)));
+    out.push(...foldSection(id, title, items.map((s) => sessCard(s)), renderSessions));
   }
   $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t("noSessions"))]));
-  S.shown = ok.map((s) => s.id); selBar();
+  S.shown = $$("#sessions > .sess").map((el) => el.dataset.sid).filter((id) => ok.some((s) => s.id === id)); selBar();  // folded ones are not picked by Select all
 }
 /* ---- select many (CON-36): the bar shows while anything is selected; Delete asks once for all (archived ones only, CON-111) ---- */
 function selBar() {

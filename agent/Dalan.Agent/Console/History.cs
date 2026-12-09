@@ -12,7 +12,7 @@ static class TokenHistory
     public static readonly int[] Ranges = [1, 7, 30, 90];
     const int Slot = 900;  // seconds: a quarter hour, so a day of any time zone (Iran is +3:30) is made of whole slots
     const int Chunk = 8 << 20;
-    static readonly byte[] ClaudeMark = "\"usage\""u8.ToArray(), TokenMark = "token_count"u8.ToArray(), TurnMark = "turn_context"u8.ToArray();
+    static readonly byte[] ClaudeMark = "\"usage\""u8.ToArray(), TokenMark = "token_count"u8.ToArray(), TurnMark = "turn_context"u8.ToArray(), MetaMark = "session_meta"u8.ToArray();
 
     /// <summary>One transcript: how far it was read and its tokens by (slot, model): input, cache read, cache write, output.</summary>
     sealed class Seen(string engine, string? session)
@@ -23,6 +23,11 @@ static class TokenHistory
         public string Model = "";               // Codex: the model of the last turn
         public long[] Total = new long[5];      // Codex: the last total (input, cached, cache write, output, all)
         public readonly HashSet<string> Ids = []; // Claude: answers already counted (one answer is written on many lines)
+        public string Entry = "", Thread = "", Origin = "";  // CON-131: Claude's entrypoint; Codex's thread and originator
+
+        /// <summary>CON-128: the app this transcript belongs to, asked each time (a source seen running comes later).</summary>
+        public string Source => Engine == "codex" ? Sources.OfCodex(Thread, Origin)
+            : Session is { } sid ? Sources.Of(sid["claude:".Length..], Entry) : "other";
         public readonly Dictionary<(long, string), long[]> Slots = new();
     }
 
@@ -95,7 +100,7 @@ static class TokenHistory
                 var end = span.IndexOf((byte)'\n');
                 var line = end < 0 ? span : span[..end];
                 span = end < 0 ? Span<byte>.Empty : span[(end + 1)..];
-                if (engine == "claude" ? line.IndexOf(ClaudeMark) >= 0 : line.IndexOf(TokenMark) >= 0 || line.IndexOf(TurnMark) >= 0)
+                if (engine == "claude" ? line.IndexOf(ClaudeMark) >= 0 : line.IndexOf(TokenMark) >= 0 || line.IndexOf(TurnMark) >= 0 || line.IndexOf(MetaMark) >= 0)
                     if (J.Obj(Encoding.UTF8.GetString(line)) is { } o)
                     {
                         if (engine == "claude") Claude(s, o); else Codex(s, o);
@@ -108,6 +113,7 @@ static class TokenHistory
     static void Claude(Seen s, JsonObject o)
     {
         if (o.Str("type") != "assistant") return;
+        if (s.Entry.Length == 0) s.Entry = o.Str("entrypoint");
         var m = o.O("message");
         var model = m.Str("model");
         if (model.Length == 0 || model.StartsWith('<') || m["usage"] is not JsonObject u) return;  // "<synthetic>": no model ran
@@ -121,6 +127,7 @@ static class TokenHistory
     static void Codex(Seen s, JsonObject o)
     {
         var p = o.O("payload");
+        if (o.Str("type") == "session_meta") { s.Thread = p.Str("id"); s.Origin = p.Str("originator"); return; }
         if (o.Str("type") == "turn_context") { if (p.Str("model") is { Length: > 0 } m) s.Model = m; return; }
         if (p.Str("type") != "token_count" || p.O("info")["total_token_usage"] is not JsonObject t) return;
         long[] now = [t.Long("input_tokens"), t.Long("cached_input_tokens"), t.Long("cache_write_input_tokens"), t.Long("output_tokens"), t.Long("total_tokens")];
@@ -152,7 +159,7 @@ static class TokenHistory
     static void Into(long[] to, long[] v) { for (var i = 0; i < 4; i++) to[i] += v[i]; }
 
     /// <summary>The page's numbers for the last `days` (1: by hour) and one engine or all.</summary>
-    public static JsonObject Query(int days, string engine)
+    public static JsonObject Query(int days, string engine, string source = "all")
     {
         var now = DateTimeOffset.Now;
         long start, step;
@@ -173,16 +180,26 @@ static class TokenHistory
         var engines = new Dictionary<string, long[]>();
         var byDay = new SortedDictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
         var sessions = new Dictionary<string, HashSet<string>>();
+        var sources = new Dictionary<string, long[]>();  // CON-131
+        var sourceSessions = new Dictionary<string, HashSet<string>>();
         var total = new long[4];
         lock (Gate)
         {
             Refresh();
             foreach (var s in Files.Values.Where(x => engine == "all" || x.Engine == engine))
+            {
+                var src = s.Source;
+                var picked = source == "all" || src == source;  // every source is listed; only the picked one is counted
                 foreach (var ((slot, model), v) in s.Slots)
                 {
                     var local = DateTimeOffset.FromUnixTimeSeconds(slot).ToLocalTime();
                     var i = step > 0 ? (slot - start) / step : (local.Date - firstDay).Days;
                     if (slot < start || i < 0 || i >= count || v.Sum() == 0) continue;
+                    if (!sources.TryGetValue(src, out var sv)) sources[src] = sv = new long[4];
+                    Into(sv, v);
+                    if (!sourceSessions.TryGetValue(src, out var ss)) sourceSessions[src] = ss = [];
+                    if (s.Session != null) ss.Add(s.Session);
+                    if (!picked) continue;
                     var n = v.Sum();
                     series[i][s.Engine] = series[i].GetValueOrDefault(s.Engine) + n;
                     var key = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -195,11 +212,14 @@ static class TokenHistory
                     Into(total, v);
                     if (s.Session != null) { if (!sessions.TryGetValue(s.Engine, out var set)) sessions[s.Engine] = set = []; set.Add(s.Session); }
                 }
+            }
         }
         var all = sessions.Values.Sum(x => x.Count);
         return new JsonObject
         {
-            ["days"] = days, ["engine"] = engine, ["from"] = start,
+            ["days"] = days, ["engine"] = engine, ["source"] = source, ["from"] = start,
+            ["sources"] = new JsonArray(sources.OrderByDescending(x => x.Value.Sum())
+                .Select(x => (JsonNode)Sums(x.Value, new JsonObject { ["source"] = x.Key, ["sessions"] = sourceSessions[x.Key].Count })).ToArray()),
             ["total"] = Sums(total, new JsonObject { ["sessions"] = all }),
             ["engines"] = new JsonArray(engines.OrderByDescending(x => x.Value.Sum())
                 .Select(x => (JsonNode)Sums(x.Value, new JsonObject { ["engine"] = x.Key, ["sessions"] = sessions.GetValueOrDefault(x.Key)?.Count ?? 0 })).ToArray()),

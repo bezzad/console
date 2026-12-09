@@ -1,9 +1,9 @@
-/* CON-73: Token history: the tokens of every Claude and Codex session on this PC, by engine, model and day.
+/* CON-73: Token history: the tokens of every Claude and Codex session on this PC, by engine, model, day and app (CON-131).
    Opened from ⚙︎ Settings and the usage popover. The numbers come from /api/usage/history; nothing is stored. */
 "use strict";
 const HIST_RANGES = [[1, "range24h"], [7, "range7d"], [30, "range30d"], [90, "range90d"]];
 const HIST_KINDS = [["input", "kindInput"], ["cache_read", "kindCacheRead"], ["cache_write", "kindCacheWrite"], ["output", "kindOutput"]];
-const hist = { days: store.get("hist.days", 30), engine: store.get("hist.engine", "all"), by: store.get("hist.by", "model"), data: null };
+const hist = { days: store.get("hist.days", 30), engine: store.get("hist.engine", "all"), source: store.get("hist.source", "all"), by: store.get("hist.by", "model"), data: null };
 if (!HIST_RANGES.some(([v]) => v === hist.days)) hist.days = 30;
 if (!["all", "claude", "codex"].includes(hist.engine)) hist.engine = "all";
 
@@ -26,8 +26,11 @@ function openHistory() { popUsage(false); show("tokens"); }
 async function loadHistory() {
   const box = $("#hist");
   if (!hist.data) box.replaceChildren(h("p", { class: "note" }, t("reading")));
-  try { hist.data = await api(`/api/usage/history?days=${hist.days}&engine=${hist.engine}`); }
-  catch (e) { toast(e.message, "error"); return; }
+  try { hist.data = await api(`/api/usage/history?days=${hist.days}&engine=${hist.engine}` + (hist.source === "all" ? "" : `&source=${encodeURIComponent(hist.source)}`)); }
+  catch (e) {
+    if (hist.source !== "all") { hist.source = "all"; store.set("hist.source", "all"); return loadHistory(); }  // a kept app no longer valid
+    toast(e.message, "error"); return;
+  }
   renderHistory();
 }
 
@@ -38,6 +41,10 @@ function renderHistory() {
     segment(t("histRange"), HIST_RANGES.map(([v, k]) => [v, t(k)]), hist.days, (v) => pick("days", v)),
     segment(t("engine"), [["all", t("allEngines")], ["claude", "Claude"], ["codex", "Codex"]], hist.engine, (v) => pick("engine", v)),
     iconButton("refresh", t("refresh"), () => loadHistory()));
+  // CON-131: which app: All and every source found in the range
+  const srcs = d.sources || [];
+  if (srcs.length > 1 || hist.source !== "all")
+    tools.append(segment(t("histSource"), [["all", t("allSources")], ...srcs.map((x) => [x.source, sourceName(x.source)])], hist.source, (v) => pick("source", v)));
   const tot = d.total;
   if (!tot.processed) {
     $("#hist").replaceChildren(tools, h("section", { class: "card" }, h("p", { class: "note" }, t("histEmpty"))));
@@ -66,7 +73,17 @@ function renderHistory() {
     h("div", { class: "card-head" }, h("h2", { class: "card-title" }, t("histBreakdown")),
       segment(t("histBreakdown"), [["model", t("model")], ["day", t("histDay")]], hist.by, (v) => { hist.by = v; store.set("hist.by", v); renderHistory(); })),
     hist.by === "day" ? dayTable(d) : modelTable(d));
-  $("#hist").replaceChildren(tools, hero, totals, types, table);
+  // CON-131: each app's tokens and share, to compare what each one burns
+  const all = srcs.reduce((n, x) => n + x.processed, 0), top = srcs[0]?.processed || 1;
+  const apps = h("section", { class: "card hist-apps" }, h("h2", { class: "card-title" }, t("histByApp")),
+    h("table", { class: "hist-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, t("histSource")), h("th", {}, t("histShareCol")), h("th", {}, t("histTokens")))),
+      h("tbody", {}, ...srcs.map((x) => h("tr", { "data-source": x.source, class: x.source === hist.source ? "on" : null },
+        h("td", {}, h("span", { class: "hist-model" }, h("b", { dir: "auto" }, sourceName(x.source)), h("small", { class: "note" }, t("histSessions", { n: L.num(x.sessions) }))),
+          h("span", { class: "hist-line src", style: `inline-size:${Math.max(2, x.processed * 100 / top)}%` })),
+        h("td", {}, pct(x.processed, all)),
+        h("td", { dir: "ltr", title: L.num(x.processed) }, short(x.processed)))))));
+  $("#hist").replaceChildren(tools, hero, srcs.length ? apps : null, totals, types, table);
   drawIcons($("#hist"));
 }
 

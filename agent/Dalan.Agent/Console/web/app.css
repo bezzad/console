@@ -89,6 +89,16 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .look-colors .look-opt:has(input:checked) { border-color: var(--text); box-shadow: 0 0 0 var(--console-border) var(--text); background: transparent; }
 .swatch { width: var(--console-size-24); height: var(--console-size-24); border-radius: var(--console-radius-full); background: var(--pc); }
 .list-title { margin-block-start: var(--space-s); font-size: var(--text-small); color: var(--muted); }
+/* CON-129: a section head folds its list: one quiet row (chevron, title, count), the whole width, no box */
+.button.sec-head { display: flex; align-items: center; justify-content: flex-start; gap: var(--console-space-xs); inline-size: 100%;
+  min-height: var(--console-size-32); padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-weight: 500; cursor: pointer; }
+.button.sec-head:hover { color: var(--text); background: none; }
+.button.sec-head:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); border-radius: var(--radius-s); }
+.button.sec-head .icon { flex: none; }
+.button.sec-head[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+.button.sec-head[aria-expanded="false"]:dir(rtl) .icon { transform: rotate(90deg); }
+.sec-head .sec-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-head .sec-count { flex: none; }
 
 /* ---- usage meter: label and number, the bar, when it resets; colour always beside the number ---- */
 .meter { display: flex; flex-direction: column; gap: var(--console-space-xs); min-width: 0; }
@@ -607,6 +617,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .hist-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-s); overflow-wrap: anywhere; }
 .hist-line { display: block; height: var(--console-size-3); margin-top: var(--console-space-xs); border-radius: var(--console-radius-full); }
 .hist-line.claude { background: var(--engine-claude); } .hist-line.codex { background: var(--engine-codex); }
+.hist-line.src { background: var(--brand); } .hist-apps tr.on td { background: var(--brand-soft); }  /* CON-131 */
 
 /* ---- CON-78: Settings is one list, like a phone's: groups of rows in one rounded box, lines between the rows; a row with ›
    opens its page (back button and the page's name on top); CON-79: the theme as three pictures; CON-80: Sign out last ---- */

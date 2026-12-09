@@ -23,6 +23,7 @@ dalan console serve             # http://127.0.0.1:8792
 | `audit.sealed` | the audit log: one sealed line per event, appended; `dalan console audit` reads it |
 | `runtime/` | the 0600 `--settings` file of each running Claude (it holds the account's token), deleted when that Claude ends and at every start |
 | `locks/` | one lock file per open session |
+| (in `store`) `session_sources` | CON-128: {sid: "app:Name"} of a headless session the console saw running under another program |
 | (in `store`) `pr_watch` | CON-92: {sid: [pull request]} the agent watches with `gh pr view` (`PrWatch.cs`) |
 | `codex/NAME/` | a Codex account's `CODEX_HOME` (CON-62): its own `auth.json` (written by Codex), links to every other entry of `~/.codex` |
 
@@ -48,5 +49,5 @@ login newer than `shell_reauth` (600 s). The page has tabs, one per shell (CON-7
 policy), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
 SSE), `Auth` (gateway secret, Dalan passkey guard, cookie, CSRF), `Api` (routes), `Sessions`, `Chat`, `Term`, `Pty`,
 `Programs` (CON-84: a program on PATH, an npm `.cmd`, a Windows command line, folder rules), `Windows` (DPAPI key, ConPTY),
-`Memory` (the shared memory and the remember marker), `PrWatch` (CON-92..94: pull requests a session printed, their badges, the message to the session), `Usage` (limits and titles), `History` (token history, CON-73: read from the transcripts, nothing stored), `Health`, `Json`, `Libc`. JSON is `JsonNode` only (no reflection); P/Invoke is source
+`Memory` (the shared memory and the remember marker), `PrWatch` (CON-92..94: pull requests a session printed, their badges, the message to the session), `Usage` (limits and titles), `History` (token history, CON-73: read from the transcripts, nothing stored), `Sources` (CON-128: the app that made a session), `Health`, `Json`, `Libc`. JSON is `JsonNode` only (no reflection); P/Invoke is source
 generated. Warnings are errors, so an AOT or trimming warning fails the build.

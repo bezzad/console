@@ -76,7 +76,7 @@ static partial class Sessions
         lock (CacheGate)
         {
             if (Cache.TryGetValue(path, out var hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
-            string cwd = "", first = "", title = "", lastPrompt = "", model = "";
+            string cwd = "", first = "", title = "", lastPrompt = "", model = "", entry = "";
             double created = 0;
             string head, tail;
             using (var f = File.OpenRead(path))
@@ -92,13 +92,14 @@ static partial class Sessions
             foreach (var o in Lines(head))
             {
                 if (cwd.Length == 0) cwd = o.Str("cwd");
+                if (entry.Length == 0) entry = o.Str("entrypoint");  // CON-128
                 if (created == 0) created = When(o.Str("timestamp"));
                 if (first.Length == 0 && o.Str("type") == "user" && !o.Bool("isMeta") && !o.Bool("isSidechain"))
                 {
                     var t = TextOf(o.O("message")["content"]);
                     if (t.Length > 0 && !t.StartsWith('<')) first = t;
                 }
-                if (cwd.Length > 0 && first.Length > 0 && created > 0) break;
+                if (cwd.Length > 0 && first.Length > 0 && created > 0 && entry.Length > 0) break;
             }
             foreach (var o in Lines(tail))
             {
@@ -107,6 +108,7 @@ static partial class Sessions
                     title = FirstOf(o.Str("customTitle"), o.Str("aiTitle"), o.Str("title"), o.Str("summary"), title);
                 if (type == "last-prompt" && o.Str("lastPrompt").Length > 0) lastPrompt = o.Str("lastPrompt");
                 if (cwd.Length == 0) cwd = o.Str("cwd");
+                if (entry.Length == 0) entry = o.Str("entrypoint");
                 if (type == "assistant" && o.O("message").Str("model") is { Length: > 0 } m && m != "<synthetic>") model = m;  // the last answer's model
             }
             var (custom, ai) = Names(path, st.Length);
@@ -117,7 +119,7 @@ static partial class Sessions
             {
                 ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000),
                 ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc), ["stamped"] = created > 0,
-                ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model,
+                ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model, ["entrypoint"] = entry,
             };
             Cache[path] = (st.LastWriteTimeUtc, st.Length, res);
             return res;
@@ -156,6 +158,7 @@ static partial class Sessions
         var ids = found.Select(x => Path.GetFileNameWithoutExtension(x.Item2)).ToHashSet();
         var carried = Store.Doc.O("session_parents").Where(kv => ids.Contains(kv.Key)).Select(kv => kv.Value.Text()).ToHashSet();
         var since = OriginSince();
+        try { Sources.Scan(); } catch (Exception) { }  // CON-128: a claude running now names its app
         var threads = Threads.BySid();  // CON-125
         var res = new List<JsonObject>();
         foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
@@ -183,6 +186,7 @@ static partial class Sessions
             i["ai_account"] = local.Length > 0 ? null : engine == "codex" ? CodexAccounts.Of(id) : AccountOf(id);
             i["busy"] = on is { Busy: true };  // CON-107: answering now
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
+            i["source"] = Sources.Of(id, i.Str("entrypoint"));  // CON-128
             i["archived"] = arch.Contains(id);
             if (threads.TryGetValue(id, out var th)) (i["thread_of"], i["thread_title"]) = (th.Parent, th.Title);  // CON-125
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
@@ -404,11 +408,13 @@ static partial class Sessions
         var items = new List<JsonObject>();
         if (p == null) return items;
         var no = -1;
+        var turn = new Turn();
         foreach (var line in File.ReadLines(p, Encoding.UTF8))
         {
             no++;
             if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta") || o.Bool("isCompactSummary")) continue;
             var type = o.Str("type");
+            if (type == "cost-state") { turn.Cost(o); continue; }  // CON-130
             var content = o.O("message")["content"];
             var from = items.Count;
             if (type == "system" && o.Str("subtype") == "compact_boundary")  // CON-99
@@ -457,8 +463,63 @@ static partial class Sessions
             }
             if (When(o.Str("timestamp")) is > 0d and var at)  // CON-114: when it was said
                 foreach (var it in items.Skip(from).Where(i => i.Str("kind") is "user" or "assistant")) it["at"] = at;
+            if (type == "user" && items.Skip(from).Any(i => i.Str("kind") == "user"))  // CON-130: a new turn: the one before is over
+            {
+                turn.End(items, from, true);
+                turn.Start(When(o.Str("timestamp")));
+            }
+            else if (type == "assistant") turn.Answer(o);
         }
+        turn.End(items, items.Count, false);
         return items;
+    }
+
+    /// <summary>CON-130: one turn of a transcript: its time, its tokens (each answer once) and the cost Claude Code wrote.</summary>
+    sealed class Turn
+    {
+        double start, last;
+        long tokens;
+        double cost;
+        string stop = "";
+        readonly HashSet<string> ids = [];
+        readonly Dictionary<string, double> costs = new();  // cost-state: a running total per process (startTime)
+        JsonObject? done;  // the line of the turn before, for a cost written after the next message
+
+        public void Start(double at) { start = at; last = 0; tokens = 0; cost = 0; stop = ""; ids.Clear(); }
+
+        public void Answer(JsonObject o)
+        {
+            var m = o.O("message");
+            if (m.Str("stop_reason") is { Length: > 0 } sr) stop = sr;
+            if (When(o.Str("timestamp")) is > 0d and var at) last = at;
+            if (m["usage"] is not JsonObject u || m.Str("model").StartsWith('<')) return;
+            var id = m.Str("id") is { Length: > 0 } x ? x : o.Str("requestId");
+            if (id.Length > 0 && !ids.Add(id)) return;
+            tokens += u.Long("input_tokens") + u.Long("cache_read_input_tokens") + u.Long("cache_creation_input_tokens") + u.Long("output_tokens");
+        }
+
+        public void Cost(JsonObject o)
+        {
+            if (o["totalCostUSD"] is not JsonValue v || !v.TryGetValue(out double total)) return;
+            var key = o["startTime"]?.ToJsonString() ?? "";
+            var add = total - costs.GetValueOrDefault(key);
+            costs[key] = total;
+            if (add <= 0) return;
+            if (tokens == 0 && done != null) done["cost"] = Math.Round(done.Num("cost") + add, 6);
+            else cost += add;
+        }
+
+        /// <summary>The turn's line, put at `at` (before the next message). The last turn only when its answer ended.</summary>
+        public void End(List<JsonObject> items, int at, bool next)
+        {
+            if (tokens > 0 && (next || stop is not ("" or "tool_use")))
+            {
+                done = new JsonObject { ["kind"] = "done", ["tokens"] = tokens, ["ms"] = start > 0 && last > start ? (long)((last - start) * 1000) : null,
+                    ["cost"] = cost > 0 ? Math.Round(cost, 6) : null, ["at"] = last > 0 ? last : null };
+                items.Insert(at, done);
+            }
+            Start(0);
+        }
     }
 
     /// <summary>CON-101: the session as plain text for another account: what the user said, Claude's replies, one line

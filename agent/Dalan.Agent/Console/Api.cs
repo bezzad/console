@@ -199,8 +199,9 @@ static partial class Api
             {
                 var days = r.Q1("days") is { Length: > 0 } qd ? (int.TryParse(qd, out var qn) ? qn : 0) : 30;
                 var engine = r.Q1("engine") is { Length: > 0 } qe ? qe : "all";
-                if (!TokenHistory.Ranges.Contains(days) || engine is not ("all" or "claude" or "codex")) { r.Error(400, "days is 1, 7, 30 or 90; engine is all, claude or codex"); return; }
-                r.Reply(200, TokenHistory.Query(days, engine));
+                var source = r.Q1("source") is { Length: > 0 } qs ? qs : "all";  // CON-131
+                if (!TokenHistory.Ranges.Contains(days) || engine is not ("all" or "claude" or "codex") || !Sources.Valid(source)) { r.Error(400, "days is 1, 7, 30 or 90; engine is all, claude or codex; source is all or one app"); return; }
+                r.Reply(200, TokenHistory.Query(days, engine, source));
                 return;
             }
             case "/api/history":
@@ -711,6 +712,7 @@ static partial class Api
         Updates.Serving = true;
         new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
         new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
+        new Thread(Sources.Loop) { IsBackground = true, Name = "sources" }.Start();  // CON-128
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var c in Chat.Open()) c.Close("server stopped"); };
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
