@@ -160,6 +160,7 @@ static partial class Sessions
         var allowed = cfg.Roots();
         var picked = Store.Doc.O("session_projects");
         var arch = Archived();
+        var pins = Pinned();
         var act = Active(cfg);
         var now = Now;
         // CON-88: a chat open in this console runs on the model picked now, even before its first answer
@@ -199,6 +200,7 @@ static partial class Sessions
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
             i["source"] = Sources.Of(id, i.Str("entrypoint"));  // CON-128
             i["archived"] = arch.Contains(id);
+            i["pinned"] = pins.Contains(id);  // CON-156
             i["main"] = mains.Contains(id);  // CON-152: its project's main session
             if (threads.TryGetValue(id, out var th)) (i["thread_of"], i["thread_title"]) = (th.Parent, th.Title);  // CON-125
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
@@ -282,6 +284,19 @@ static partial class Sessions
 
     // ---- archive / remove ----------------------------------------------------------------------------------------
     public static HashSet<string> Archived() => Store.Doc.Strings("archived").ToHashSet();
+    /// <summary>CON-156: the pinned sessions, first in the chat list on every device.</summary>
+    public static HashSet<string> Pinned() => Store.Doc.Strings("pinned").ToHashSet();
+
+    public static void SetPinned(string sid, bool on)
+    {
+        if (!Sid().IsMatch(sid ?? "")) throw new ArgumentException("bad session id");
+        Store.Update(d =>
+        {
+            var ids = d.Strings("pinned").ToHashSet();
+            if (on) ids.Add(sid!); else ids.Remove(sid!);
+            d["pinned"] = J.Arr(ids.Order(StringComparer.Ordinal));
+        });
+    }
 
     public static void SetArchived(string sid, bool on)
     {

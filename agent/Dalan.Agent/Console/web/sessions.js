@@ -74,7 +74,13 @@ function sessCard(s, o = {}) {
       await api("/api/sessions/archive", { sid: s.id, archived: true });
       s.archived = true; toast(t("archivedDone")); renderSessions();
     }));
-  const acts = thBtn || arch ? h("div", { class: "sess-act" }, thBtn, arch) : null;
+  // CON-156: Pin, inside the card; a pinned chat comes first on every device
+  const pin = compact || !live || picking || s.archived ? null : iconButton("pin", t(s.pinned ? "unpin" : "pin"), demo ? noop : (e) => act(e, async () => {
+    await api("/api/sessions/pin", { sid: s.id, pinned: !s.pinned });
+    s.pinned = !s.pinned; toast(t(s.pinned ? "pinnedDone" : "unpinnedDone")); renderSessions();
+  }), "pin" + (s.pinned ? " on" : ""));
+  pin?.setAttribute("aria-pressed", s.pinned ? "true" : "false");
+  const acts = pin || thBtn || arch ? h("div", { class: "sess-act" }, pin, thBtn, arch) : null;
   const toggle = () => { if (S.sel.has(s.id)) S.sel.delete(s.id); else S.sel.add(s.id); renderSessions(); };
   const el = h("div", { class: "card sess" + (live ? "" : " off") + (s.archived ? " arch" : "") + (current ? " on" : "") + (ext ? " ext" : "")
       + (picking ? " picking" + (picked ? " picked" : "") : ""),
@@ -139,15 +145,17 @@ $("#btn-select").onclick = () => setSelMode(!S.selMode);
 async function act(e, fn) { e.stopPropagation(); try { await fn(); } catch (err) { toast(err.message, "error"); } }
 function renderSessions() {
   const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), arch = S.showArchived;
-  const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
+  const src = sourceFilter();  // CON-156: the app picked beside Search
+  const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!src || (s.source || "other") === src) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
   const ok = list.filter((s) => s.allowed), out = [];
-  const live = ok.filter((s) => !s.archived && (liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93, CON-126
+  const pinned = ok.filter((s) => s.pinned && !s.archived);  // CON-156: first, in a section of their own
+  const live = ok.filter((s) => !s.pinned && !s.archived && (liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93, CON-126
   // CON-129: the console's own sessions keep their sections; every other one is in its app's section, Others last
-  const rest = ok.filter((s) => !live.includes(s)), mine = rest.filter((s) => (s.source || "other") === "console");
+  const rest = ok.filter((s) => !live.includes(s) && !pinned.includes(s)), mine = rest.filter((s) => (s.source || "other") === "console");
   const apps = new Map();
   for (const s of rest.filter((x) => !mine.includes(x))) { const k = s.source || "other"; apps.set(k, [...(apps.get(k) || []), s]); }
   const byApp = [...apps].sort(([a, x], [b, y]) => (a === "other") - (b === "other") || y.length - x.length || sourceName(a).localeCompare(sourceName(b)));
-  for (const [id, title, items] of [["waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
+  for (const [id, title, items] of [["pinned", t("pinnedSessions"), pinned], ["waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
     ["console", t("consoleSessions"), mine], ...byApp.map(([k, items]) => ["src:" + k, sourceName(k), items]), ["outside", t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
     if (!items.length) continue;
     out.push(...foldSection(id, title, items.map((s) => sessCard(s)), renderSessions));
@@ -155,6 +163,17 @@ function renderSessions() {
   $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t("noSessions"))]));
   S.shown = $$("#sessions > .sess").map((el) => el.dataset.sid).filter((id) => ok.some((s) => s.id === id)); selBar();  // folded ones are not picked by Select all
 }
+/** CON-156: the source filter beside Search: All apps, then each app that made a session; kept in this browser. */
+function sourceFilter() {
+  const sel = $("#source-filter"), kept = store.get("sessSource", "");
+  const apps = [...new Set((S.sessions || []).filter(notThread).map((s) => s.source || "other"))]
+    .sort((a, b) => (a === "other") - (b === "other") || sourceName(a).localeCompare(sourceName(b)));
+  const pick = apps.includes(kept) ? kept : "";
+  sel.replaceChildren(h("option", { value: "" }, t("allApps")), ...apps.map((k) => h("option", { value: k }, sourceName(k))));
+  sel.value = pick; sel.hidden = apps.length < 2 && !pick;
+  return pick;
+}
+$("#source-filter").onchange = (e) => { store.set("sessSource", e.target.value); renderSessions(); };
 /* ---- select many (CON-36): the bar shows while anything is selected; Delete asks once for all (archived ones only, CON-111) ---- */
 function selBar() {
   S.sel = new Set([...S.sel].filter((id) => S.sessions.some((s) => s.id === id)));  // gone ones drop out

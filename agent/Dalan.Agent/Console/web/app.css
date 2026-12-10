@@ -854,3 +854,14 @@ html.pane .top, html.pane nav.tabs { display: none; }
   border-inline-start: var(--console-size-3) solid var(--brand); color: var(--text); white-space: normal; }
 .reply-quote b { font-size: var(--console-text-12); color: var(--brand); }
 .reply-quote span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--console-text-13); color: var(--muted); }
+
+/* CON-156: the chat list: the app filter beside Search; Pin inside each card, filled while pinned */
+.list-head > .source-filter { flex: 0 1 auto; inline-size: auto; min-inline-size: 0; max-inline-size: 32%; height: var(--header-btn); min-height: var(--header-btn); padding-block: 0; border-color: var(--line); border-radius: var(--radius-m); }  /* the size and look of Search beside it */
+.list-head > .source-filter[hidden] { display: none; }
+.sess-act .icon-btn.pin.on { color: var(--brand); }
+.sess-act .icon-btn.pin.on svg { fill: currentColor; }
+@media (max-width: 30em) {  /* a phone: Search has its own row; the app filter and the list's buttons share the next */
+  .list-head:has(> .source-filter:not([hidden])) { flex-wrap: wrap; }
+  .list-head:has(> .source-filter:not([hidden])) #search { flex-basis: 100%; }
+  .list-head > .source-filter { flex: 1 1 0; max-inline-size: none; }
+}

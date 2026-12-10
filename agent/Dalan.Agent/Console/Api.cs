@@ -338,6 +338,14 @@ static partial class Api
                     r.Reply(200, new JsonObject { ["ok"] = true });
                     return;
                 }
+                case "/api/sessions/pin":  // CON-156: {sid, pinned}
+                {
+                    var (sid, on) = (data.Str("sid"), data.Bool("pinned", true));
+                    Sessions.SetPinned(sid, on);
+                    Audit.Write(on ? "session_pinned" : "session_unpinned", ("user", r.User), ("sid", sid));
+                    r.Reply(200, new JsonObject { ["ok"] = true });
+                    return;
+                }
                 case "/api/sessions/remove":
                 {
                     var sid = data.Str("sid");
