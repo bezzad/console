@@ -644,6 +644,25 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 :dir(rtl) :is(#set-back, #btn-main, .set-row) :is(.icon-back, .icon-next) { transform: scaleX(-1); }
 .set-home { display: flex; flex-direction: column; gap: var(--console-size-24); }
 .set-group { display: flex; flex-direction: column; gap: var(--space-s); }
+/* CON-158: "Settings" heads the menu only on a computer; on a phone it is the page title */
+.set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
+.set-way { cursor: default; align-items: flex-start; }
+/* the menu's own pages are groups of rows, not a card around them */
+:is(#card-general, #card-devices, #card-appearance, #card-language) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
+.set-way .codebox { margin-block-start: var(--space-s); }
+.set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }
+.set-row[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
+.set-row[aria-current="page"] > .icon { color: var(--brand); }
+@media (min-width: 50em) {
+  #view-settings.set-wide .page { max-inline-size: var(--console-size-960); display: grid; grid-template-columns: minmax(var(--console-size-220), var(--console-size-300)) minmax(0, 1fr);
+    grid-template-rows: auto 1fr; column-gap: var(--space-l); align-items: start; }
+  #view-settings.set-wide #settings { display: contents; }
+  #view-settings.set-wide .set-bar { grid-column: 2; grid-row: 1; }
+  #view-settings.set-wide #set-home { grid-column: 1; grid-row: 1 / span 2; position: sticky; inset-block-start: 0; }
+  #view-settings.set-wide #set-home .set-menu-title { display: flex; align-items: center; min-block-size: var(--console-size-44); }
+  #view-settings.set-wide .set-card { grid-column: 2; grid-row: 2; }
+}
 .set-group-title { margin: 0; padding-inline: var(--space-m); font-size: var(--console-text-14); font-weight: 500; color: var(--muted); }
 .set-list { display: flex; flex-direction: column; border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); overflow: hidden; }
 .set-list > * + * { border-block-start: var(--console-border) solid var(--line); }
@@ -818,9 +837,10 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 html.pane .top, html.pane nav.tabs { display: none; }
 /* CON-154: the Projects tab: one row per project, its icon on a soft tile of its colour, the name over its active threads */
 .projects { flex: 1; display: grid; align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
-.projects > .button.project-row { display: flex; justify-content: flex-start; align-items: center; gap: var(--console-size-14); inline-size: 100%; min-block-size: var(--console-size-56);
+.projects .project-item { display: flex; align-items: center; gap: var(--space-s); }
+.projects .button.project-row { flex: 1; min-inline-size: 0; display: flex; justify-content: flex-start; align-items: center; gap: var(--console-size-14); inline-size: 100%; min-block-size: var(--console-size-56);
   padding: var(--console-size-10) var(--console-size-14); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); color: var(--text); font: inherit; text-align: start; }
-.projects > .button.project-row:hover { background: var(--surface-2); border-color: var(--control-line); }
+.projects .button.project-row:hover { background: var(--surface-2); border-color: var(--control-line); }
 .project-row .proj-icon { display: grid; place-items: center; inline-size: var(--console-size-40); block-size: var(--console-size-40); border-radius: var(--radius-s); background: color-mix(in srgb, var(--pc) 14%, transparent); }
 .project-copy { display: flex; flex: 1 1 0; flex-direction: column; min-inline-size: 0; gap: var(--console-size-2-5); }
 .project-copy strong { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

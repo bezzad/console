@@ -217,8 +217,10 @@ function renderAccounts() {
       ...accts.map(row)),
     edit,
     h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
-    add].filter(Boolean));
-  drawIcons(el); renderSetAccounts();
+    add,
+    // CON-158: the Codex accounts sit under AI accounts too
+    codexThere() ? h("div", { class: "set-list" }, setRow("bot", t("codexAccounts"), "", () => openSetPage("codex"), { "data-page": "codex" })) : null].filter(Boolean));
+  drawIcons(el);
 }
 async function setDefault(name) {
   try {
@@ -227,6 +229,8 @@ async function setDefault(name) {
     toast(t("defaultSet", { name: acctLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
   renderAccounts(); usageRing(); chatBar();
+  const v = $('#set-home .set-row[data-page="accounts"] .set-value');  // CON-158: the menu shows the default account
+  if (v) v.textContent = acctLabel(S.st.default_account || "pc");
 }
 
 /* ---- CON-62..65: Codex accounts: the default one of new Codex chats, add (ChatGPT sign-in or API key), edit, remove ---- */
@@ -337,7 +341,7 @@ function renderCodex() {
     edit, login,
     h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addCodexAccount"))),
     add);
-  drawIcons(el); renderSetAccounts();
+  drawIcons(el);
 }
 /** Codex accounts are shown when Codex is installed or an account was added. */
 function codexThere() { return !!(S.st.models?.codex_installed || S.st.codex_accounts?.length > 1); }
@@ -360,7 +364,7 @@ function renderFolders() {
   const swap = (i, p) => ps.map((x, j) => (j === i ? p : x)).filter(Boolean);
   const block = (p, i) => {
     const inp = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/repo" });
-    return h("div", { class: "project" },
+    return h("div", { class: "project", "data-project": p.name },
       h("div", { class: "card-head" }, h("h3", { class: "project-name", dir: "auto" },
         button({ class: "icon-btn proj-pick", title: t("projectIcon"), "aria-label": t("projectIcon"), onclick: async () => {
           const look = await pickProjectLook(p.name); if (look) save(swap(i, { ...p, ...look }), t("saved"));
@@ -377,10 +381,14 @@ function renderFolders() {
   };
   const name = h("input", { name: "name", dir: "auto", required: true, maxlength: 60, placeholder: "trading" });
   const path = h("input", { name: "path", dir: "ltr", required: true, placeholder: "/home/me/Documents/sources/project" });
+  // the plugins arrive later and draw this page again: the focus stays on the same project or form
+  const was = document.activeElement?.closest("#card-folders") ? document.activeElement : null;
+  const keep = was && (was.closest(".project")?.dataset.project ?? (was.closest(".new-project") ? true : null));
   $("#card-folders").replaceChildren(pageHead(t("folders")), h("p", { class: "note" }, t("foldersNote")),
     ...(ps.length ? ps.map(block) : [h("p", { class: "bad" }, t("noFolders"))]),
-    h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
+    h("form", { class: "inline-form new-project", onsubmit: (e) => { e.preventDefault(); save([...ps, { name: name.value.trim(), folders: [path.value.trim()] }], t("projectAdded")); } },
       field(t("projectName"), name), field(t("firstFolder"), path), button({ type: "submit" }, t("addProject"))));
+  if (keep != null && !S.focusProject) { S.focusProject = keep; focusProjectPart("folders", false); }
 }
 
 /* ---- CON-102, CON-103, CON-115..CON-117: plugins on the PC and a project's toggles, each run by its own commands on a tap ---- */
@@ -612,7 +620,7 @@ async function renderMemory() {
 
 /* ---- CON-35: the console itself: its version, its data folder, and Restart (reads everything again from the store) ---- */
 function renderConsoleCard() {
-  $("#card-console").replaceChildren(pageHead(t("consoleCard")),
+  $("#card-console").replaceChildren(...[pageHead(t("consoleCard")),
     h("dl", { class: "facts" },
       h("dt", {}, t("version")), h("dd", { dir: "ltr" }, "v" + (S.st.server_version || "")),
       h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
@@ -622,7 +630,10 @@ function renderConsoleCard() {
       S.st.can_update && updateButton()),
     h("p", { class: "note" }, t("hardRefreshNote")),
     h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
-    S.st.can_update && h("p", { class: "note" }, t("updateNote")));
+    S.st.can_update && h("p", { class: "note" }, t("updateNote")),
+    // CON-158: Updates live inside Console, with the log
+    S.st.can_update && setGroup(t("updates"), autoUpdateSwitch()),
+    h("div", { class: "set-list" }, setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" }))].filter(Boolean));
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
   else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});
@@ -729,7 +740,12 @@ function pageHead(title, id, ...extra) {
 
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
-const SET_PAGES = { chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", saving: "saving", plugins: "plugins", console: "consoleCard", log: "log" };
+const SET_PAGES = { general: "general", chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", saving: "saving", plugins: "plugins",
+  devices: "devices", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
+/* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
+   one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
+const SET_WIDE = matchMedia("(min-width: 50em)");
+SET_WIDE.addEventListener("change", () => { if (S.view === "settings") drawSetPage(); });
 /** The settings page in the address (#settings/models), or "" for the list. */
 function setPageOf(hash = location.hash) {
   const [v, p] = hash.slice(1).split("/");
@@ -746,12 +762,29 @@ function drawSetPage() {
   let p = S.setPage || "";
   if (p === "codex" && !codexThere()) p = S.setPage = "";
   if (!$("#set-home")) return;
-  $("#set-home").hidden = !!p;
+  const wide = SET_WIDE.matches;
+  if (!p && wide) p = "general";
+  $("#view-settings").classList.toggle("set-wide", wide);
+  $("#set-home").hidden = !!p && !wide;
   for (const k in SET_PAGES) $("#card-" + k).hidden = k !== p;
-  $("#set-back").hidden = !p;
+  $("#set-back").hidden = !p || wide;
   $("#set-title").textContent = t(p ? SET_PAGES[p] : "settings");
+  const menu = MENU_OF[p] || p;
+  for (const r of $$("#set-home .set-row[data-page]")) if (r.dataset.page === menu) r.setAttribute("aria-current", "page"); else r.removeAttribute("aria-current");
   $("#view-settings").scrollTop = 0;
   if (p === "log") loadLog();
+  focusProjectPart(p);
+}
+/* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
+const MENU_OF = { chat: "general", folders: "general", saving: "general", codex: "accounts", log: "console" };
+/** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
+function focusProjectPart(p, scroll = true) {
+  if (p !== "folders" || !S.focusProject) return;
+  const want = S.focusProject; S.focusProject = null;
+  const part = want === true ? $("#card-folders .new-project") : $$("#card-folders .project").find((x) => x.dataset.project === want);
+  if (!part) return;
+  if (scroll) part.scrollIntoView({ block: "start" });
+  (want === true ? part.querySelector("input") : part.querySelector(".proj-pick"))?.focus({ preventScroll: true });
 }
 
 /* the parts of the list */
@@ -774,30 +807,6 @@ function setLocal(iconName, key, label, note, after) {
 }
 const setGroup = (title, ...rows) => h("section", { class: "set-group" },
   title && h("h2", { class: "set-group-title" }, title), h("div", { class: "set-list" }, ...rows.filter(Boolean)));
-
-/** The accounts on top: Claude, then Codex; a tap makes one the default, ··· opens its page. */
-function renderSetAccounts() {
-  const el = $("#set-accts"); if (!el) return;
-  const row = (engine, a, on, label, detail, pick, page) => h("div", { class: "set-row acct-item" + (on ? " on" : "") },
-    button({ class: "set-pick", role: "radio", "aria-checked": String(on), "data-engine": engine, "data-account": a.name, onclick: () => !on && pick(a.name) },
-      icon(a.name === "pc" ? "monitor" : "user"),
-      h("span", { class: "set-label" }, h("b", { dir: "auto" }, label), h("small", { class: "note", dir: "auto" }, detail)),
-      on ? icon("check", 18) : h("span", { class: "set-tick" })),
-    iconButton("more", t("accountMenu"), () => openSetPage(page), "acct-more"));
-  const usage = (name) => {
-    const f = usedOf(name, "five_hour"), w = usedOf(name, "seven_day");
-    return [f != null && `${t("fiveHour")} ${usedPct(f)}`, w != null && `${t("weekly")} ${usedPct(w)}`].filter(Boolean).join(" · ");
-  };
-  const claude = (S.st.accounts || []).map((a) => row("claude", a, a.name === (S.st.default_account || "pc"), acctLabel(a.name),
-    ["Claude", usage(a.name)].filter(Boolean).join(" · "), setDefault, "accounts"));
-  const codex = codexThere() ? (S.st.codex_accounts || []).map((a) => row("codex", a, a.name === (S.st.default_codex_account || "pc"), codexLabel(a.name),
-    "Codex", setCodexDefault, "codex")) : [];
-  el.replaceChildren(h("div", { class: "set-list", role: "radiogroup", "aria-label": t("accounts") }, ...claude, ...codex,
-    button({ class: "set-row set-add", id: "set-add-account", onclick: () => {
-      openSetPage("accounts");
-      const { add } = accountForms(); add.hidden = false; add.elements.name.focus();
-    } }, icon("plus"), h("span", { class: "set-label" }, t("addAccount")))));
-}
 
 /** CON-79: the theme as three small pictures of the page. */
 function themePicker() {
@@ -822,34 +831,61 @@ async function signOut() {
   location.replace(next);
 }
 
+/* CON-158: the list is the approved design's menu, General first; each row opens its page */
 function renderSetHome() {
   const el = $("#set-home"); if (!el) return;
-  const st = S.st, ps = st.projects || [];
+  const st = S.st, page = (id, ic, label, value, extra = {}) => setRow(ic, t(label), value, () => openSetPage(id), { "data-page": id, ...extra });
+  const look = { light: "themeLight", dark: "themeDark", system: "themeSystem" }[L.themePick()];
   el.replaceChildren(
-    h("div", { id: "set-accts" }),
-    setGroup(t("groupAi"),
-      setRow("chat", t("chat"), $("#top-setup")?.textContent.trim(), () => openSetPage("chat"), { "data-page": "chat" }),
-      setRow("bot", t("models"), enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · "), () => openSetPage("models"), { "data-page": "models" }),
+    h("h2", { class: "set-menu-title" }, t("settings")),
+    h("div", { class: "set-list set-menu" },
+      page("general", "cog", "general", ""),
+      page("accounts", "user", "accounts", acctLabel(st.default_account || "pc")),
+      page("models", "bot", "models", enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · ")),
       setRow("chart", t("tokenHistory"), "", () => openHistory(), { id: "btn-token-history" }),
-      setRow("book", t("memory"), "", () => openSetPage("memory"), { "data-page": "memory", valueId: "set-mem-n" }),
+      page("memory", "book", "memory", "", { valueId: "set-mem-n" }),
+      page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
+      page("devices", "phone", "devices", ""),
+      page("appearance", "sun", "groupLook", look ? t(look) : ""),
+      page("language", "globe", "uiLanguage", L.lang === "fa" ? "فارسی" : "English"),
+      page("console", "power", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : "")),
+    h("div", { class: "set-list" }, button({ class: "set-row danger", id: "btn-signout", onclick: signOut }, icon("exit"), h("span", { class: "set-label" }, t("signOut")))));
+}
+/** A page's own groups (CON-158): its title for screen readers, one grey line, then its groups. */
+const setPage = (id, title, note, ...parts) => $("#card-" + id)?.replaceChildren(pageHead(t(title)), note && h("p", { class: "note" }, t(note)), ...parts.filter(Boolean));
+function renderGeneral() {
+  const st = S.st, ps = st.projects || [];
+  setPage("general", "general", "generalNote",
+    setGroup(t("groupWorkspace"),
       setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders" }),
-      setRow("bolt", t("saving"), st.compact?.auto === false ? "" : t("how_auto"), () => openSetPage("saving"), { "data-page": "saving" }),
-      setRow("box", t("plugins"), pluginsMissing(), () => openSetPage("plugins"), { "data-page": "plugins", valueId: "set-plugins-n" })),
-    setGroup(t("groupApp"),
-      h("label", { class: "set-row" }, icon("globe"), h("span", { class: "set-label" }, t("uiLanguage")),
-        choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" })),
-      setLocal("phone", "tabLabels", "tabLabels", "tabLabelsNote", tabLabels),
+      setRow("chat", t("chat"), $("#top-setup")?.textContent.trim(), () => openSetPage("chat"), { "data-page": "chat" }),
+      shellSwitch()),
+    setGroup(t("groupNav"),
       setLocal("archive", "showOutside", "showOutside", "showOutsideNote"),
-      shellSwitch(),
-      st.can_update && autoUpdateSwitch(),
-      setRow("power", t("consoleCard"), "v" + String(st.server_version || "").split("+")[0], () => openSetPage("console"), { "data-page": "console" }),
+      setLocal("phone", "tabLabels", "tabLabels", "tabLabelsNote", tabLabels)),
+    setGroup(t("groupContext"),
+      setRow("bolt", t("saving"), st.compact?.auto === false ? "" : t("how_auto"), () => openSetPage("saving"), { "data-page": "saving" })));
+}
+/** CON-96, CON-158: the real ways to add a device: Dalan's QR page, the code from setup on a new computer, or the link here. */
+function renderDevices() {
+  const cmd = (text) => h("div", { class: "codebox", dir: "ltr" }, h("pre", {}, text),
+    iconButton("copy", t("copy"), async () => { const ok = await copyText(text); toast(t(ok ? "copied" : "copyFailed"), ok ? "ok" : "error"); }, "copy-btn"));
+  const way = (ic, title, note, ...rest) => h("div", { class: "set-row set-way" }, icon(ic),
+    h("span", { class: "set-label" }, t(title), h("small", { class: "note" }, t(note)), ...rest));
+  setPage("devices", "devices", "devicesNote",
+    h("div", { class: "set-list" },
       // CON-96: Dalan's device page (SITE-61): a QR for another phone or computer, only for this passkey session.
       button({ class: "set-row", id: "btn-add-device", onclick: () => location.assign("/.dalan/passkey/device?r=%2F") }, icon("phone"),
-        h("span", { class: "set-label" }, t("addDevice"), h("small", { class: "note" }, t("addDeviceNote"))), icon("next", 18)),
-      setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" })),
-    setGroup(t("groupLook"), themePicker()),
-    h("div", { class: "set-list" }, button({ class: "set-row danger", id: "btn-signout", onclick: signOut }, icon("exit"), h("span", { class: "set-label" }, t("signOut")))));
-  renderSetAccounts();
+        h("span", { class: "set-label" }, t("addDevice"), h("small", { class: "note" }, t("addDeviceNote"))), icon("next", 18))),
+    h("div", { class: "set-list" }, way("phone", "devPhone", "devPhoneNote"),
+      way("monitor", "devComputer", "devComputerNote", cmd("dalan console setup --name mypc")),
+      way("terminal", "devHere", "devHereNote", cmd("dalan passkey link"))));
+}
+function renderLook() { setPage("appearance", "groupLook", "appearanceNote", themePicker()); }
+function renderLanguage() {
+  setPage("language", "uiLanguage", "languageNote", h("div", { class: "set-list" },
+    h("label", { class: "set-row" }, icon("globe"), h("span", { class: "set-label" }, t("uiLanguage")),
+      choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" }))));
 }
 
 function renderSettings() {
@@ -858,5 +894,6 @@ function renderSettings() {
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderSaving(); renderPlugins(); renderConsoleCard(); renderLog();
+  renderGeneral(); renderDevices(); renderLook(); renderLanguage();
   renderSetHome(); drawSetPage(); loadPlugins();
 }

@@ -226,14 +226,16 @@ function renderProjects() {
   const q = $("#project-search").value.trim().toLowerCase(), ss = S.sessions || [];
   const rows = (S.st?.projects || []).filter((p) => !q || p.name.toLowerCase().includes(q)).map((p) => {
     const n = ss.filter((s) => s.thread_of && s.project === p.name && !s.archived && (s.active || s.waiting || s.busy)).length;
-    return button({ type: "button", class: "project-row", "data-project": p.name,
+    // CON-158: the project's own settings open from its gear, never from the app's Settings tab
+    return h("div", { class: "project-item" }, button({ type: "button", class: "project-row", "data-project": p.name,
       onclick: () => { store.set("home.project", p.name); S.from = "projects"; openSession(projectStart(p.name)); } },
       projectIcon(p.name, 20),
       h("span", { class: "project-copy" }, h("strong", {}, h("bdi", {}, p.name)),  // beside its icon in both languages
         h("small", {}, n ? (n === 1 ? t("oneActiveThread") : t("activeThreads", { n: L.num(n) })) : t("projectIdle"))),
-      h("span", { class: "project-chevron" }, icon("next", 16)));
+      h("span", { class: "project-chevron" }, icon("next", 16))),
+      iconButton("cog", t("projectSettings") + ": " + p.name, () => { S.setPage = "folders"; S.focusProject = p.name; show("settings"); }, "project-gear"));
   });
   $("#projects").replaceChildren(...(rows.length ? rows : [h("div", { class: "empty" }, t("noProjects"))]),
-    button({ type: "button", class: "project-new", onclick: () => { S.setPage = "folders"; show("settings"); } }, icon("plus", 16), h("span", {}, t("newProject"))));
+    button({ type: "button", class: "project-new", onclick: () => { S.setPage = "folders"; S.focusProject = true; show("settings"); } }, icon("plus", 16), h("span", {}, t("newProject"))));
 }
 $("#project-search").oninput = renderProjects;

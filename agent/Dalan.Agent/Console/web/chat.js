@@ -1157,7 +1157,7 @@ $("#composer").onsubmit = async (e) => {
   if (!text && !files.length && !images.length) return;
   if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
-    const s = projectStart($("#home-project")?.value); if (!s) { S.setPage = "folders"; show("settings"); return; }
+    const s = projectStart($("#home-project")?.value); if (!s) { S.setPage = "folders"; S.focusProject = true; show("settings"); return; }
     await openSession(s);
   } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go
     note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return;
