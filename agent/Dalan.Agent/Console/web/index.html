@@ -43,8 +43,10 @@
     <section id="view-chat" class="view">
       <div class="chat-bar">
         <div class="chat-head">
+          <button id="btn-main" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
           <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
           <h1 id="chat-title" class="chat-title"></h1>
+          <span id="chat-thread-state" class="thread-badge" role="status" hidden></span>
           <span id="chat-prs" class="chat-prs"></span>
         </div>
         <div class="chat-tools">
@@ -55,7 +57,6 @@
             <span id="chat-project" class="chat-project"></span>
           </div>
           <div class="chat-actions">
-            <button id="btn-main" class="button icon-btn" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
             <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
             <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
             <button id="btn-end" class="button icon-btn" type="button" data-icon="exit" data-t-title="endSession" hidden></button>

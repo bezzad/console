@@ -86,3 +86,27 @@
 
 /* CON-73: one colour per AI engine in Token history */
 :root { --engine-claude: var(--amber); --engine-codex: var(--blue); }
+
+/* CON-148, CON-149: a thread's reference under its message and the thread's header, sized as the owner-approved design */
+:root {
+  --thread-arrow-w: 64px; --thread-arrow-h: 40px; --thread-arrow-stroke: 1.7;
+  --thread-ref-top: 46px; --thread-ref-margin: 8px 0 4px; --thread-ref-list-gap: 6px;
+  --thread-ref-h: 44px; --thread-ref-pad: 9px 12px; --thread-ref-gap: 10px; --thread-ref-copy-gap: 11px;
+  --thread-ref-icon: 24px; --thread-ref-icon-radius: 7px; --thread-ref-chevron: 17px;
+  --thread-ref-title: .83rem; --thread-ref-state: .72rem;
+  --thread-ref-bg: color-mix(in srgb, var(--surface-2) 74%, var(--surface) 26%);
+  --thread-ref-ok-soft: color-mix(in srgb, var(--ok) 12%, transparent);
+  --thread-ref-warn-soft: color-mix(in srgb, var(--warn) 12%, transparent);
+  --thread-ref-bad-soft: color-mix(in srgb, var(--bad) 12%, transparent);
+  --thread-badge-h: 29px; --thread-badge-pad: 4px 9px; --thread-badge-gap: 6px; --thread-badge-text: .75rem;
+  --thread-badge-line: color-mix(in srgb, currentColor 34%, transparent);
+  --thread-badge-fill: color-mix(in srgb, currentColor 8%, transparent);
+}
+@media (max-width: 37.5em) {
+  :root {
+    --thread-arrow-w: 59px; --thread-arrow-h: 37px; --thread-ref-top: 43px; --thread-ref-margin: 7px 0 4px;
+    --thread-ref-h: 42px; --thread-ref-pad: 8px 9px; --thread-ref-gap: 8px; --thread-ref-copy-gap: 7px;
+    --thread-ref-title: .79rem; --thread-ref-state: .67rem;
+    --thread-badge-h: 28px; --thread-badge-pad: 4px 7px; --thread-badge-gap: 4px; --thread-badge-text: .7rem;
+  }
+}

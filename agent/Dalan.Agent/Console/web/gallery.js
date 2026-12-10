@@ -40,9 +40,13 @@ function renderGallery() {
     iconButton("cog", label("Settings", "تنظیمات")));
   const status = h("div", { class: "gallery-controls" }, ...pills);
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser),
-    card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" }, ...[["working", label("Fix the login page", "درست کردن صفحهٔ ورود")],
-      ["question", label("Pick the colours", "انتخاب رنگ‌ها")], ["done", label("Update the docs", "به‌روزرسانی مستندات")]]
-      .map(([state, title]) => h("div", { class: "thread-card", "data-state": state }, threadOpen({ id: state, title, state }, () => {}))))),
+    // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
+    card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
+      h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into two threads.", "کار را به دو ترد دادم.")),
+      refGroup("delegation", [{ id: "g1", state: "working", title: label("Fix the login page", "درست کردن صفحهٔ ورود") },
+        { id: "g2", state: "queued", title: label("Pick the colours", "انتخاب رنگ‌ها") }], document.documentElement.dir || "ltr"),
+      h("div", { class: "msg assistant", dir: "auto" }, label("The docs need one more change.", "مستندات یک تغییر دیگر می‌خواهد.")),
+      refGroup("followup", [{ id: "g3", state: "done", title: label("Update the docs", "به‌روزرسانی مستندات") }], document.documentElement.dir || "ltr"))),
     // CON-132: Claude's question form, with the same factory as a chat
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),

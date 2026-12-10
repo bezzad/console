@@ -55,8 +55,11 @@ function chatBar() {
   $("#btn-home").hidden = home;
   $("#btn-end").hidden = home;
   $("#btn-archive").hidden = home || !S.sid;
-  const st = $("#chat-state");
-  st.hidden = home;
+  const st = $("#chat-state"), me = !home && S.mainSid ? (S.threads || []).find((x) => x.sid === S.sid) : null;
+  st.hidden = home || !!S.mainSid;  // CON-149: inside a thread its one state is the badge
+  $("#chat-thread-state").hidden = !me;
+  $("#chat-thread-state").className = "thread-badge" + (me ? " " + me.state : "");
+  $("#chat-thread-state").replaceChildren(...(me ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));
   const state = lim ? lim : S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
   st.className = "chat-state " + (lim ? "limited" : S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
   $("#chat-state-text").textContent = state;
@@ -230,31 +233,84 @@ async function loadThreads() {
 }
 function drawThreads() {
   const list = S.threads || [], busy = list.filter(threadBusy).length;
-  $("#threads-anchor").hidden = !inChat() || !list.length;
+  $("#threads-anchor").hidden = !inChat() || !list.length || !!S.mainSid;  // CON-149: not inside a thread
   if ($("#threads-anchor").hidden) popThreads(false);
   $("#threads-n").textContent = busy ? L.num(busy) : "";
   $("#btn-threads").title = t("threads") + (busy ? ` · ${t("threadsWorking", { n: L.num(busy) })}` : "");
   $("#btn-threads").setAttribute("aria-label", $("#btn-threads").title);
-  if (!S.mainSid) list.forEach(threadCard);  // the cards live in the main chat only
-  $("#btn-main").hidden = !S.cwd || !S.mainSid;
+  fillRefs();  // CON-148: the cards under the messages that name the threads
+  chatBar();
   if (!$("#threads-pop").hidden) popThreads(true);
 }
 /** A thread's state in words, with its icon. */
 const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14),
-  h("span", {}, th.state === "limited" ? limitNote(th.limited_until || null) || t("thread_stopped") : t("thread_" + th.state)));  // CON-139: when it can go on
-/** CON-123: the thread's card in the main chat, made once and then kept up to date. */
-function threadCard(th) {
-  S.cards ||= {};
-  let el = S.cards[th.id];
-  if (!el) el = S.cards[th.id] = add("", "thread-card");
-  el.dataset.thread = th.id; el.dataset.state = th.state;
-  el.replaceChildren(threadOpen(th, () => openThread(th.id)));
+  h("span", {}, threadWord(th)));  // CON-139: when it can go on
+/* CON-148: a thread's reference under the message that named it: the owner-approved curved arrow, then one card per
+   thread. The arrow's paths are frozen artwork (viewBox 64×40): never redraw them. */
+const ARROWS = {
+  down: '<path d="M58 3 C55 19 27 14 12 33"/><path d="M11 24.6 L12 33 L20.5 32"/>',  // a new thread, or its result
+  up: '<path d="M58 35 C54 17 27 24 12 5"/><path d="M50.8 30.4 L58 35 L62.6 27.8"/>' };  // a thread named before
+function threadArrow(kind) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 64 40"); s.setAttribute("aria-hidden", "true"); s.setAttribute("focusable", "false");
+  s.innerHTML = ARROWS[kind === "followup" ? "up" : "down"];  // our own constants above
+  return h("span", { class: "thread-branch" }, s);
 }
-/** The card's button: the thread icon, its title over "Working in a thread…" (or its state), then its state. */
-const threadOpen = (th, onclick) => button({ type: "button", class: "thread-open", onclick },
-  h("span", { class: "thread-icon" }, icon("threads", 18)),
-  h("span", { class: "thread-text" }, h("b", { dir: "auto" }, th.title), h("small", { class: "note" }, threadBusy(th) ? t("threadIn") : t("thread_" + th.state))),
-  threadState(th));
+/** The titles an answer handed tasks to, read from its markers (the transcript keeps them, CON-143). */
+function handedTitles(raw) {
+  const out = [];
+  for (const m of String(raw || "").matchAll(/^[ \t]*\[\[console:thread\]\][ \t]*(\{.*\})[ \t]*$/gm)) {
+    try { const o = JSON.parse(m[1]); if (o && typeof o.title === "string" && o.title.trim()) out.push(o.title.trim()); } catch { /* not a task */ }
+  }
+  return [...new Set(out)];
+}
+/** The thread a console report is about: "[Console thread] The thread "X" is done…" (CON-123). */
+const reportedTitle = (text) => /^\[Console thread\] The thread "(.+?)" (?:is done|has a question|ended its turn)/.exec(String(text || ""))?.[1] || null;
+/** The cards under one message: titles handed by an answer (a new thread or one named before), or a result. */
+function threadRefs(titles, result, el, text) {
+  if (!titles.length) return null;
+  S.seen ||= new Set();
+  const groups = [];
+  for (const title of titles) {
+    const kind = result ? "result" : S.seen.has(title) ? "followup" : "delegation";
+    S.seen.add(title);
+    if (groups.at(-1)?.kind === kind) groups.at(-1).titles.push(title); else groups.push({ kind, titles: [title] });
+  }
+  // the arrow starts where its message sits: an answer by its text's direction, the console's report (a user-side
+  // bubble, always on the left of the left-to-right scroller) from the left
+  const dir = result ? "ltr" : textDir(text) || document.documentElement.dir || "ltr";
+  const box = h("div", { class: "thread-refs" }, ...groups.map((g) => h("section", { class: "thread-ref-group " + g.kind, dir, "data-kind": g.kind, "aria-label": t("threadRefs") },
+    threadArrow(g.kind), h("div", { class: "thread-ref-list" }, ...g.titles.map((title) =>
+      button({ class: "thread-ref", "data-title": title, hidden: true, onclick: () => openThreadTitled(title) }))))));
+  if (el) el.after(box); else add("", "thread-refs-only").replaceWith(box);
+  fillRefs();
+  return box;
+}
+/** Each card shows its thread's live state; a title with no thread (yet) stays hidden. */
+function fillRefs() {
+  const list = S.threads || [];
+  for (const el of document.querySelectorAll("#messages .thread-ref")) {
+    const th = list.find((x) => x.title === el.dataset.title);
+    el.hidden = !th;
+    if (th) fillRef(el, th);
+  }
+  for (const g of document.querySelectorAll("#messages .thread-ref-group")) g.hidden = !g.querySelector(".thread-ref:not([hidden])");
+}
+/** One card: the state's icon, the title in its own direction, the state, a chevron. */
+function fillRef(el, th) {
+    el.dataset.thread = th.id; el.dataset.state = th.state;
+    el.dir = textDir(th.title) || "auto";
+    el.setAttribute("aria-label", `${t("openThread")}: ${th.title}`);
+    el.replaceChildren(h("span", { class: "thread-ref-icon" }, icon(THREAD_ICON[th.state] || "pulse", 15)),
+      h("span", { class: "thread-ref-copy" }, h("strong", { dir: "auto" }, th.title), h("small", { dir: "auto" }, threadWord(th))),
+      h("span", { class: "thread-ref-chevron" }, icon("next", 16)));
+  return el;
+}
+/** The gallery's example: one group of cards for given threads. */
+const refGroup = (kind, threads, dir) => h("section", { class: "thread-ref-group " + kind, dir, "data-kind": kind, "aria-label": t("threadRefs") },
+  threadArrow(kind), h("div", { class: "thread-ref-list" }, ...threads.map((th) => fillRef(button({ class: "thread-ref" }), th))));
+const threadWord = (th) => th.state === "limited" ? limitNote(th.limited_until || null) || t("thread_stopped") : t("thread_" + th.state);
+function openThreadTitled(title) { const th = (S.threads || []).find((x) => x.title === title); if (th) openThread(th.id); }
 /** An event of a thread of this chat: its card, and the list. */
 function threadEvent(ev) {
   const list = (S.threads ||= []), i = list.findIndex((x) => x.id === ev.id);
@@ -266,7 +322,7 @@ function openThread(id) {
   if (!th) return;
   if (!th.sid) { toast(t("threadStarting"), "info"); return; }
   closeSessionPanels();
-  openSession({ id: th.sid, cwd: S.cwd, project: S.project, title: "🧵 " + th.title, account: th.account, engine: th.engine || "claude" });
+  openSession({ id: th.sid, cwd: S.cwd, project: S.project, title: th.title, account: th.account, engine: th.engine || "claude" });
 }
 function backToMain() {
   if (!S.mainSid) return;
@@ -652,12 +708,18 @@ function onEvent(ev) {
       chatBar(); break;
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); loadThreads();
       if (S.pending) S.pending.key = ev.sid; } break;
-    case "user": stamp(addUser(ev.text, ev.images, ev.from), ev.at); $("#messages").scrollTop = 1e9; break;
+    case "user": { const el = addUser(ev.text, ev.images, ev.from); stamp(el, ev.at);
+      if (ev.from === "console") threadRefs([reportedTitle(ev.text)].filter(Boolean), true, el, "");  // CON-148: the thread's result
+      $("#messages").scrollTop = 1e9; break; }
     case "ack": acked(ev); break;  // CON-113
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
-    case "assistant": { if (!ev.text) { S.stream?.remove(); S.stream = null; break; }  // CON-143: an answer that only handed tasks
-      const el = S.stream || add("", "msg assistant"); el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); break; }  // CON-77: in place
+    case "assistant": { const handed = (ev.threads || []).map(String);
+      if (!ev.text) { S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
+      const el = !ev.text ? null : S.stream || add("", "msg assistant");
+      if (el) { el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); }  // CON-77: in place
+      if (handed.length) threadRefs(handed, false, el, ev.text);  // CON-148: its threads under it (their states come as thread events)
+      break; }
     case "ended": S.closing = true;
       toast(t(ev.by === "Claude" ? (ev.archived ? "archivedByClaude" : "endedByClaude") : ev.archived ? "archivedDone" : "sessionEnded"));
       goHome("sessions"); break;
@@ -751,7 +813,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -765,7 +827,7 @@ async function openSession(s) {
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { threads: [], cards: {}, mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
@@ -775,8 +837,16 @@ async function openSession(s) {
     try {
       const hist = await api("/api/history?sid=" + encodeURIComponent(s.id));
       for (const it of hist.items) {
-        if (it.kind === "user") stamp(addUser(it.text, it.images), it.at);
-        else if (it.kind === "assistant") { if (unmark(it.text)) stamp(add(md(unmark(it.text)), "msg assistant"), it.at); }
+        if (it.kind === "user") {
+          const report = String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
+          const el = addUser(it.text, it.images, report ? "console" : undefined); stamp(el, it.at);
+          if (report) threadRefs([reportedTitle(it.text)].filter(Boolean), true, el, "");
+        }
+        else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
+          const text = unmark(it.text), el = text ? add(md(text), "msg assistant") : null;
+          stamp(el, it.at);
+          threadRefs(handedTitles(it.text), false, el, text);
+        }
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99

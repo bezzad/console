@@ -98,7 +98,7 @@ const TEXTS = {
     // CON-119..CON-125: the chat's model, threads
     defaultModel: "مدل پیش‌فرض", chatModel: "مدل این سشن", newModel: "مدل سشن جدید", modelPopNote: "فقط همین سشن؛ از پیام بعدی اعمال می‌شود.",
     modelSet: "مدل این سشن: {name}", modelNext: "از پیام بعدی با {name} ادامه می‌دهد.",
-    threads: "تردها", threadsWorking: "{n} در حال کار", mainSession: "سشن اصلی", threadIn: "در حال انجام در ترد…", threadStarting: "ترد هنوز شروع نشده؛ چند لحظه صبر کنید.",
+    threads: "تردها", threadRefs: "تردهای این پیام", openThread: "باز کردن ترد", threadsWorking: "{n} در حال کار", mainSession: "سشن اصلی", threadStarting: "ترد هنوز شروع نشده؛ چند لحظه صبر کنید.",
     thread_starting: "در حال شروع", thread_working: "در حال کار", thread_waiting: "منتظر اجازه", thread_question: "سؤال دارد", thread_done: "تمام شد", thread_failed: "خطا داد", thread_stopped: "متوقف شد", thread_queued: "در صف", thread_blocked: "منتظر پیش‌نیاز", thread_cancelled: "لغو شد",
     threadsNote: "پیش‌فرض تردهای جدید، روی همین کامپیوتر. هر ترد مدلش را از بالای صفحهٔ خودش عوض می‌کند.",
     threadsOn: "تردها روشن", threadsOnNote: "سشن اصلی فقط گفتگو و هماهنگی می‌کند و کار واقعی را به ترد می‌دهد.",
@@ -240,7 +240,7 @@ const TEXTS = {
     // CON-119..CON-125: the chat's model, threads
     defaultModel: "Default model", chatModel: "This session's model", newModel: "The new session's model", modelPopNote: "This session only; from its next message.",
     modelSet: "This session's model: {name}", modelNext: "From the next message it goes on with {name}.",
-    threads: "Threads", threadsWorking: "{n} working", mainSession: "Main session", threadIn: "Working in a thread…", threadStarting: "The thread has not started yet; wait a moment.",
+    threads: "Threads", threadRefs: "Threads of this message", openThread: "Open thread", threadsWorking: "{n} working", mainSession: "Main session", threadStarting: "The thread has not started yet; wait a moment.",
     thread_starting: "Starting", thread_working: "Working", thread_waiting: "Waiting for a permission", thread_question: "Has a question", thread_done: "Done", thread_failed: "Failed", thread_stopped: "Stopped", thread_queued: "Queued", thread_blocked: "Blocked", thread_cancelled: "Cancelled",
     threadsNote: "The defaults of new threads, kept on this PC. A thread changes its own model at the top of its page.",
     threadsOn: "Threads on", threadsOnNote: "The main session only talks and coordinates, and hands the real work to threads.",

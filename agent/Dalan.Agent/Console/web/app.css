@@ -238,28 +238,18 @@ dialog.threads-sheet:not([open]) { display: none; }
 #threads-pop .thread-row.on { border-color: var(--brand); }
 .model-chip .icon { color: var(--muted); }
 .chat-part + .chat-part { margin-block-start: var(--space-m); }
-/* CON-123, CON-124: threads: the header button with the number still working, the cards in the main chat */
+/* CON-123, CON-124: threads: the header button with the number still working (the cards: CON-148 below) */
 .threads-btn { position: relative; }
 .threads-n { position: absolute; inset-block-start: calc(-1 * var(--console-space-xs)); inset-inline-end: calc(-1 * var(--console-space-xs));
   min-inline-size: var(--console-size-18); block-size: var(--console-size-18); padding-inline: var(--console-space-xs); border-radius: var(--console-radius-full);
   background: var(--brand); color: var(--surface); font-size: var(--console-text-12); line-height: var(--console-size-18); text-align: center; }
 .threads-n:empty { display: none; }
-.thread-card { display: flex; }
 .gallery-threads { display: grid; gap: var(--space-s); }
-.thread-card .thread-open { flex: 1; min-inline-size: 0; justify-content: flex-start; gap: var(--space-s); padding: var(--space-s); border: var(--console-border) solid var(--line);
-  border-radius: var(--radius-m); background: var(--surface); color: var(--text); text-align: start; }
-.thread-card .thread-open:hover { border-color: var(--control-line); }
-.thread-card[data-state="question"] .thread-open, .thread-card[data-state="waiting"] .thread-open { border-color: var(--warn); }
-.thread-card[data-state="done"] .thread-open { border-color: var(--brand); }
-.thread-icon { flex: none; display: inline-grid; place-items: center; inline-size: var(--console-size-34); block-size: var(--console-size-34); border-radius: var(--radius-m); background: var(--brand-soft); color: var(--brand); }
-.thread-text { flex: 1; min-inline-size: 0; display: grid; gap: var(--console-size-3); }
-.thread-text b, .thread-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-state { flex: none; display: inline-flex; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
 .thread-state.working, .thread-state.starting { color: var(--brand); }
 .thread-state.question, .thread-state.waiting { color: var(--warn); }
 .thread-state.failed, .thread-state.limited { color: var(--bad); }
 .thread-state.blocked { color: var(--warn); }  /* CON-144: waits for a prerequisite */
-@media (max-width: 30em) { .thread-card .thread-state span { display: none; } }
 .acct-menu .menu-group { margin-block-start: var(--console-space-xs); padding-inline-start: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); font-weight: 600; }
 .account-option.local > .note { font-size: var(--console-text-12); }
 .acct-menu { display: grid; gap: var(--console-space-xs); }
@@ -737,3 +727,40 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .tool-chip[aria-checked="true"] .tool-mark { background: var(--brand); border-color: var(--brand); color: var(--surface); }
 .tool-chip.busy { cursor: progress; animation: pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .tool-chip.busy { animation: none; } }
+
+/* CON-148: a thread's reference under the message that named it: the approved curved arrow (frozen artwork, never
+   redrawn; it stays inside its own message), then one card per thread. Mirrored in LTR. */
+.thread-refs { display: grid; gap: var(--console-size-5); min-inline-size: 0; }
+.messages > .thread-refs { margin-block-start: calc(-1 * var(--console-size-10)); }  /* the arrow starts right under its message */
+.thread-ref-group { position: relative; min-inline-size: 0; max-inline-size: 100%; margin: var(--thread-ref-margin); padding-block-start: var(--thread-ref-top); }
+.thread-ref-group[hidden], .thread-ref[hidden] { display: none; }
+.thread-branch { position: absolute; inset-block-start: var(--console-border); inset-inline-start: 0; inline-size: var(--thread-arrow-w); block-size: var(--thread-arrow-h); pointer-events: none; color: var(--brand); }
+.thread-ref-group.followup .thread-branch { color: var(--muted); }
+.thread-branch svg { display: block; inline-size: var(--thread-arrow-w); block-size: var(--thread-arrow-h); overflow: visible; }
+.thread-branch path { fill: none; stroke: currentColor; stroke-width: var(--thread-arrow-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.thread-ref-group[dir="ltr"] .thread-branch svg { transform: scaleX(-1); }
+.thread-ref-list { display: flex; flex-direction: column; gap: var(--thread-ref-list-gap); min-inline-size: 0; }
+.thread-ref-list .button.thread-ref { display: flex; justify-content: flex-start; align-items: center; inline-size: 100%; min-block-size: var(--thread-ref-h); padding: var(--thread-ref-pad); gap: var(--thread-ref-gap);
+  border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--thread-ref-bg); color: var(--text); font: inherit; text-align: start; }
+.thread-ref-list .button.thread-ref:hover { background: var(--surface-2); border-color: var(--control-line); }
+.thread-ref-list .button.thread-ref:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+.thread-ref-icon { display: grid; place-items: center; flex: 0 0 var(--thread-ref-icon); inline-size: var(--thread-ref-icon); block-size: var(--thread-ref-icon); border-radius: var(--thread-ref-icon-radius); background: var(--brand-soft); color: var(--brand); }
+.thread-ref[data-state="done"] .thread-ref-icon { background: var(--thread-ref-ok-soft); color: var(--ok); }
+.thread-ref:is([data-state="starting"], [data-state="working"], [data-state="waiting"], [data-state="question"], [data-state="blocked"]) .thread-ref-icon { background: var(--thread-ref-warn-soft); color: var(--warn); }
+.thread-ref:is([data-state="failed"], [data-state="limited"]) .thread-ref-icon { background: var(--thread-ref-bad-soft); color: var(--bad); }
+.thread-ref:is([data-state="stopped"], [data-state="cancelled"]) .thread-ref-icon { background: var(--surface-2); color: var(--muted); }
+.thread-ref-copy { display: flex; flex: 1 1 0; align-items: center; min-inline-size: 0; gap: var(--thread-ref-copy-gap); line-height: 1.5; text-align: start; }
+.thread-ref-copy strong { flex: 1 1 auto; min-inline-size: 0; font-size: var(--thread-ref-title); font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; }
+.thread-ref-copy small { flex: none; font-size: var(--thread-ref-state); color: var(--muted); white-space: nowrap; }
+.thread-ref-chevron { display: grid; place-items: center; flex: 0 0 var(--thread-ref-chevron); inline-size: var(--thread-ref-chevron); block-size: var(--thread-ref-chevron); color: var(--muted); }
+.thread-ref[dir="rtl"] .thread-ref-chevron svg { transform: scaleX(-1); }
+@media (prefers-reduced-motion: no-preference) { .thread-ref-list .button.thread-ref { transition: background-color .15s ease-out, border-color .15s ease-out; } }
+/* CON-149: inside a thread: back to the main session, the title, one state badge; no threads button */
+.chat-head .thread-back { flex: none; }
+.thread-badge { flex: none; display: inline-flex; align-items: center; gap: var(--thread-badge-gap); min-block-size: var(--thread-badge-h); padding: var(--thread-badge-pad); border-radius: var(--radius-s);
+  border: var(--console-border) solid var(--thread-badge-line); background: var(--thread-badge-fill); color: var(--muted); font-size: var(--thread-badge-text); font-weight: 600; white-space: nowrap; line-height: 1.2; }
+.thread-badge[hidden] { display: none; }
+.thread-badge:is(.working, .starting, .waiting, .question, .blocked) { color: var(--warn); }
+.thread-badge.done { color: var(--ok); }
+.thread-badge:is(.failed, .limited) { color: var(--bad); }
+@media (max-width: 21.875em) { .thread-ref-copy small, .thread-badge span { display: none; } }
