@@ -764,3 +764,33 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .thread-badge.done { color: var(--ok); }
 .thread-badge:is(.failed, .limited) { color: var(--bad); }
 @media (max-width: 21.875em) { .thread-ref-copy small, .thread-badge span { display: none; } }
+
+/* CON-150: the parent's tasks as a checklist card: a tick (done, struck through), a turning ring (running), a dotted
+   circle (queued), a lock (blocked); the priority when not normal; the owner's controls at the row's end */
+.task-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--console-space-xs); padding: var(--console-space-xs) var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--thread-ref-bg); }
+.task-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.task-row { display: flex; align-items: center; gap: var(--space-s); min-inline-size: 0; min-block-size: var(--task-row-h); }
+.task-mark { flex: none; display: inline-grid; place-items: center; inline-size: var(--task-mark); block-size: var(--task-mark); border-radius: var(--console-radius-full); color: var(--muted); box-sizing: border-box; }
+.task-mark.done { background: var(--muted); color: var(--surface); }
+.task-mark.running { border: var(--task-ring) solid var(--line); border-block-start-color: var(--brand); }
+.task-mark.queued { border: var(--task-ring) dashed var(--muted); }
+.task-mark.blocked { color: var(--warn); }
+.task-mark.failed { color: var(--bad); }
+@media (prefers-reduced-motion: no-preference) { .task-mark.running { animation: task-turn 1s linear infinite; } }
+@keyframes task-turn { to { transform: rotate(1turn); } }
+.task-row .button.task-text { flex: 1; min-inline-size: 0; min-block-size: var(--task-row-h); padding: 0; border: 0; background: none; justify-content: flex-start; align-items: center; gap: var(--space-s); overflow: hidden; color: var(--text); font-weight: normal; text-align: start; }
+.task-title { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--console-text-14); }
+.task-note { flex: none; color: var(--muted); font-size: var(--console-text-12); white-space: nowrap; }
+.task-row.done .task-title { color: var(--muted); text-decoration: line-through; }
+.task-row.cancelled .task-title { color: var(--muted); }
+.task-prio { flex: none; padding-inline: var(--console-space-xs); border-radius: var(--radius-s); background: var(--surface-2); color: var(--muted); font-size: var(--console-text-11); }
+.task-prio.high { background: var(--brand-soft); color: var(--brand); }
+.task-row .button.icon-btn.task-act { flex: none; inline-size: var(--task-act); block-size: var(--task-act); min-block-size: var(--task-act); padding: 0; }
+.task-row .task-act .icon { inline-size: var(--console-size-15); block-size: var(--console-size-15); }
+.task-card .button.task-more { justify-self: start; }
+@media (max-width: 21.875em) { .task-note { display: none; } }
+/* CON-151: the folded line above the main session's box, and the "N threads" chip */
+.task-strip { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-m) 0; min-inline-size: 0; }
+.task-strip[hidden] { display: none; }
+.task-strip .button.task-line { flex: 1; min-inline-size: 0; overflow: hidden; justify-content: flex-start; gap: var(--space-s); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--thread-ref-bg); font-weight: normal; }
+.task-strip .button.task-chip { flex: none; gap: var(--console-space-xs); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border-radius: var(--console-radius-full); font-size: var(--console-text-13); }

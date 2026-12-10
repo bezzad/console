@@ -66,7 +66,7 @@ function chatBar() {
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
   $("#btn-main").hidden = home || !S.mainSid;  // CON-123: back to the main session
-  acctChip(); modelChip();
+  acctChip(); modelChip(); taskStrip();  // CON-151
   $(".chat-bar").hidden = home && $("#model-anchor").hidden;
 }
 /** CON-98: "Limited · resets 14:30" while the account's limit is full; null when not limited (or its time passed).
@@ -337,9 +337,77 @@ function popThreads(open) {
   const list = S.threads || [];
   pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "threads-title", class: "card-title" }, t("threads")),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
-    h("div", { class: "acct-menu" }, ...list.map((th) => button({ class: "selection-row thread-row" + (th.sid === S.sid ? " on" : ""), "data-thread": th.id,
+    taskChecklist(list),
+    h("div", { class: "acct-menu" }, ...list.filter((th) => !(th.tasks || []).length).map((th) => /* a thread from before the queue */ button({ class: "selection-row thread-row" + (th.sid === S.sid ? " on" : ""), "data-thread": th.id,
       onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
       h("span", { class: "acct-label", dir: "auto" }, th.title), threadState(th)))));
+}
+/* ---- CON-150, CON-151: the parent's tasks as a checklist (like a to-do card), and its folded line above the box ---- */
+const TASK_ORDER = ["done", "running", "queued", "blocked", "stopped", "failed", "cancelled"];
+const PRIO_RANK = { high: 0, normal: 1, low: 2 };
+/** Every task of the main session's threads, one row each, in the queue's order. */
+function taskRows(list) {
+  const rows = [];
+  for (const th of list) {
+    const tasks = th.tasks || [], live = tasks.find((k) => k.state === "running") || tasks.find((k) => k.state === "queued" || k.state === "blocked") || tasks.at(-1);
+    tasks.forEach((k, n) => rows.push({ th, k, n, current: k === live, state: k.state }));
+  }
+  const at = (r) => TASK_ORDER.indexOf(r.state) < 0 ? TASK_ORDER.length : TASK_ORDER.indexOf(r.state);
+  return rows.sort((a, b) => at(a) - at(b) || (PRIO_RANK[a.k.priority] ?? 1) - (PRIO_RANK[b.k.priority] ?? 1) || (a.k.created || 0) - (b.k.created || 0));
+}
+/** The mark at a row's start: a tick, a turning ring, a dotted circle, a lock, or the end's icon. */
+function taskMark(state) {
+  const ic = { done: "check", blocked: "lock", stopped: "stop", failed: "x", cancelled: "x" }[state];
+  return h("span", { class: "task-mark " + state, "aria-hidden": "true" }, ...(ic ? [icon(ic, 12)] : []));
+}
+/** The owner's controls that fit a thread's current task (CON-145), as small icon buttons. */
+function taskControls(r) {
+  if (!r.current) return [];
+  const go = (action, extra = {}) => async (e) => {
+    e.stopPropagation();
+    try {
+      const res = await api("/api/threads/control", { sid: S.mainSid || S.sid, title: r.th.title, action, ...extra });
+      if (res.threads) { S.threads = res.threads; drawThreads(); }
+      toast(t("taskDone_" + action, { name: r.th.title }), "ok");
+    } catch (err) { toast(err.message, "error"); }
+  };
+  const next = { high: "normal", normal: "low", low: "high" }[r.k.priority || "normal"];
+  const out = [];
+  if (r.state === "running") out.push(iconButton("stop", t("taskStop"), go("stop"), "task-act"));
+  if (r.state === "stopped" || r.state === "failed") out.push(iconButton("next", t("taskContinue"), go("continue"), "task-act"));
+  if (r.state === "queued" || r.state === "blocked") out.push(iconButton("bolt", t("taskPriority", { p: t("prio_" + next) }), go("priority", { priority: next }), "task-act"));
+  if (["running", "queued", "blocked", "stopped", "failed"].includes(r.state)) out.push(iconButton("x", t("taskCancel"), go("cancel"), "task-act"));
+  return out;
+}
+/** The checklist card: five rows, then Show more; done rows struck through. */
+function taskChecklist(list, opts = {}) {
+  const rows = taskRows(list);
+  if (!rows.length) return null;
+  const open = S.tasksOpen || opts.all, shown = open ? rows : rows.slice(0, 5);
+  const row = (r) => h("li", { class: "task-row " + r.state, "data-thread": r.th.id, "data-state": r.state },
+    taskMark(r.state),
+    button({ class: "task-text", onclick: (e) => { e.stopPropagation(); openThread(r.th.id); }, title: r.k.task || r.th.title },
+      h("span", { class: "task-title", dir: "auto" }, r.th.title + (r.n ? ` · ${L.num(r.n + 1)}` : "")),
+      h("small", { class: "task-note", dir: "auto" }, r.state === "blocked" && r.k.waits_for ? t("waitsFor", { name: r.k.waits_for })
+        : t("thread_" + (r.state === "running" ? "working" : r.state)))),
+    r.k.priority && r.k.priority !== "normal" ? h("span", { class: "task-prio " + r.k.priority }, t("prio_" + r.k.priority)) : null,
+    ...taskControls(r));
+  return h("section", { class: "task-card", "aria-label": t("tasks") },
+    h("ol", { class: "task-list" }, ...shown.map(row)),
+    rows.length > 5 ? button({ class: "small task-more", "aria-expanded": String(!!open), onclick: (e) => { e.stopPropagation(); S.tasksOpen = !open; popThreads(true); } },
+      open ? t("showLess") : t("showMore", { n: L.num(rows.length - 5) })) : null);
+}
+/** CON-151: above the main session's box while work is not done: the running task, "+N", and an "N threads" chip. */
+function taskStrip() {
+  const el = $("#task-strip"), list = !S.mainSid && inChat() ? S.threads || [] : [];
+  const open = taskRows(list).filter((r) => r.state !== "done" && r.state !== "cancelled");
+  el.hidden = !open.length;
+  if (!open.length) { el.replaceChildren(); return; }
+  const first = open[0], rest = open.length - 1, pop = (e) => { e.stopPropagation(); popThreads(true); };
+  el.replaceChildren(
+    button({ class: "task-line", onclick: pop, "aria-label": t("threads") }, taskMark(first.state),
+      h("span", { class: "task-title", dir: "auto" }, first.th.title), rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null),
+    button({ class: "task-chip", onclick: pop }, icon("threads", 14), h("span", {}, t("threadsChip", { n: L.num(list.length) }))));
 }
 $("#btn-threads").onclick = (e) => { e.stopPropagation(); popThreads($("#threads-pop").hidden); };
 $("#threads-pop").onclick = (e) => e.stopPropagation();

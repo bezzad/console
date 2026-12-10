@@ -110,3 +110,6 @@
     --thread-badge-h: 28px; --thread-badge-pad: 4px 7px; --thread-badge-gap: 4px; --thread-badge-text: .7rem;
   }
 }
+
+/* CON-150, CON-151: the task checklist (after the Claude app's to-do card) and its folded line above the message box */
+:root { --task-mark: 16px; --task-ring: 1.5px; --task-row-h: 36px; --task-act: 28px; --task-chip-h: 32px; }
