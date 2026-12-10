@@ -231,6 +231,25 @@ sealed partial class Chat : Hub
         ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, until));
     }
 
+    /// <summary>CON-145: stop the turn that runs now (the owner's Stop, or the main session's stop of a thread). The
+    /// conversation stays; a new message goes on with it.</summary>
+    public void Interrupt(string by)
+    {
+        lock (Gate) if (!Closed && Busy) InterruptNow(by);
+    }
+
+    void InterruptNow(string by)
+    {
+        if (codex != null)
+        {
+            try { codex.Kill(true); } catch (InvalidOperationException) { }
+            Audit.Write("interrupt", ("sid", Sid), ("engine", "codex"), ("by", by));
+            return;
+        }
+        Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"int-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
+        Audit.Write("interrupt", ("sid", Sid), ("by", by));
+    }
+
     /// <summary>A turn ended: what the console waited to say goes now, as one message.</summary>
     void FlushTells()
     {
@@ -445,8 +464,8 @@ sealed partial class Chat : Hub
                             endAfter = endAfter == "archive" || m.Groups[1].Value == "archive" ? "archive" : "end";
                         text = EndMark().Replace(text, "\n").Trim();
                         (text, var proposed) = Memory.Take(text);
-                        List<(string Title, string Task)> tasks = [];
-                        if (orchestrator) (text, tasks) = Threads.Take(text);  // CON-122
+                        Threads.Orders orders = new([], []);
+                        if (orchestrator) (text, orders) = Threads.Take(text);  // CON-122, CON-145
                         else if (ThreadId != null)  // CON-125
                         {
                             (text, var q) = Threads.TakeAsk(text);
@@ -454,9 +473,11 @@ sealed partial class Chat : Hub
                         }
                         if (text.Length > 0) lastReply = text;
                         PrWatch.Scan(cfg, Sid, text);  // CON-92
-                        if (text.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = text });
+                        if (text.Length > 0 || orders.Hands.Count > 0)
+                            Emit(new JsonObject { ["t"] = "assistant", ["text"] = text,
+                                ["threads"] = orders.Hands.Count > 0 ? new JsonArray(orders.Hands.Select(h => (JsonNode?)h.Title).ToArray()) : null });  // CON-143: the cards under it
                         foreach (var rule in proposed) Propose(rule, "claude");  // the card after the reply
-                        if (tasks.Count > 0) ThreadPool.QueueUserWorkItem(_ => Threads.Hand(cfg, this, tasks));  // never under this chat's lock
+                        if (orders.Any) ThreadPool.QueueUserWorkItem(_ => Threads.Hand(cfg, this, orders));  // never under this chat's lock
                         if (turns.Count > 0 && turns[^1].Engine == "claude") turns[^1] = turns[^1] with { Reply = text };
                     }
                     else if (b.Str("type") == "tool_use")
@@ -779,14 +800,7 @@ sealed partial class Chat : Hub
                 case "answer": AnswerQuestion(msg.Str("id"), msg["answers"] as JsonObject, msg.Bool("cancel")); break;  // CON-132
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
-                case "interrupt" when codex != null:
-                    try { codex.Kill(true); } catch (InvalidOperationException) { }
-                    Audit.Write("interrupt", ("sid", Sid), ("engine", "codex"));
-                    break;
-                case "interrupt":
-                    Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"int-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
-                    Audit.Write("interrupt", ("sid", Sid));
-                    break;
+                case "interrupt": InterruptNow("owner"); break;
                 case "codex_account":  // CON-64: this chat only, from its next Codex message; the default stays
                 {
                     var cn = msg.Str("name");

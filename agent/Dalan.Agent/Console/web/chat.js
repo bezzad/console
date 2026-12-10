@@ -15,7 +15,7 @@ function acctLabel(name) {  // the account's label (often the email), else the i
   if (name === "pc") return t("thisPc");
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
-const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(/^[ \t]*\[\[console:thread\]\][^\n]*$/gm, "")
+const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(/^[ \t]*\[\[console:(thread|control)\]\][^\n]*$/gm, "")
   .replace(/\s*\[\[console:(end|archive|question)\]\]\s*/g, "\n").trim();  // the engines' markers (CON-122, CON-125: threads)
 /** CON-120: a model's short name: claude-opus-5-5 is "Opus 5.5"; the default and local models by their own words. */
 function shortModel(m) {
@@ -215,7 +215,8 @@ $("#chat-model").onclick = (e) => { e.stopPropagation(); popModel($("#model-pop"
 $("#model-pop").onclick = (e) => e.stopPropagation();
 
 /* ---- CON-123, CON-124: threads: a card per thread in the main chat, the list in the header, the way back ---- */
-const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop", limited: "clock" };
+const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop", limited: "clock",
+  queued: "clock", blocked: "lock", cancelled: "x" };  // CON-143..CON-145: the queue's own states
 const threadBusy = (th) => ["starting", "working", "waiting"].includes(th.state);
 async function loadThreads() {
   const sid = S.sid;
@@ -655,7 +656,8 @@ function onEvent(ev) {
     case "ack": acked(ev); break;  // CON-113
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
-    case "assistant": { const el = S.stream || add("", "msg assistant"); el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); break; }  // CON-77: in place
+    case "assistant": { if (!ev.text) { S.stream?.remove(); S.stream = null; break; }  // CON-143: an answer that only handed tasks
+      const el = S.stream || add("", "msg assistant"); el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); break; }  // CON-77: in place
     case "ended": S.closing = true;
       toast(t(ev.by === "Claude" ? (ev.archived ? "archivedByClaude" : "endedByClaude") : ev.archived ? "archivedDone" : "sessionEnded"));
       goHome("sessions"); break;

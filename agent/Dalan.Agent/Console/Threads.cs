@@ -20,14 +20,37 @@ static partial class Threads
     [GeneratedRegex(@"\s*\[\[console:question\]\]\s*")]
     private static partial Regex AskRe();
 
-    /// <summary>What the orchestrator is told (CON-122).</summary>
+    public const string ControlMarker = "[[console:control]]";
+
+    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147).</summary>
     public const string Rule = "You are the main session (the orchestrator) of this project in a web console. Talk with the owner, plan " +
         "and coordinate; do not do the real work yourself (editing files, builds, tests, long commands or long research). Hand each " +
         "real task to a thread, a worker session in the same folder: put on its own line\n" + Marker +
-        " {\"title\": \"<a short title>\", \"task\": \"<the whole task, with everything the thread needs to know>\"}\n" +
-        "The console starts the thread, shows it to the owner as a card, and tells you in a new message when the thread is done or " +
-        "has a question. A related task goes to the same thread: use the same title. Unrelated tasks may run in several threads at " +
-        "once. Short answers and questions you answer yourself.";
+        " {\"title\": \"<a short title>\", \"task\": \"<the whole task, with everything the thread needs to know>\", \"priority\": \"high|normal|low\", \"after\": [\"<title of a thread this task waits for>\"]}\n" +
+        "priority and after are optional. The console keeps a queue: it starts the most urgent tasks whose prerequisites are done, a few " +
+        "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. A related task " +
+        "goes to the same thread: use the same title. To control a thread, put on its own line\n" + ControlMarker +
+        " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
+        "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (a new task opens it " +
+        "again), priority changes a waiting task. Do what the owner asks of the threads with these lines. Short answers and questions you " +
+        "answer yourself.";
+
+    static readonly string[] Priorities = ["high", "normal", "low"];
+    static readonly string[] Actions = ["stop", "continue", "cancel", "close", "priority"];
+    static int Rank(string p) => Math.Max(0, Array.IndexOf(Priorities, p));
+
+    /// <summary>One task handed by the main session (CON-143).</summary>
+    public sealed record HandOrder(string Title, string Task, string Priority, List<string> After);
+    /// <summary>One control of a thread (CON-145).</summary>
+    public sealed record ControlOrder(string Title, string Action, string Priority);
+    /// <summary>Everything one answer of the main session asked of its threads.</summary>
+    public sealed record Orders(List<HandOrder> Hands, List<ControlOrder> Controls)
+    {
+        public bool Any => Hands.Count > 0 || Controls.Count > 0;
+    }
+
+    [GeneratedRegex(@"^[ \t]*\[\[console:control\]\][ \t]*(.*)$", RegexOptions.Multiline)]
+    private static partial Regex ControlRe();
 
     static readonly object Gate = new();
     static readonly Dictionary<string, Chat> Chats = new();  // thread id -> its chat while it runs here
@@ -44,14 +67,27 @@ static partial class Threads
         t["updated"] = Sessions.Now;
     });
 
-    /// <summary>The reply without the thread lines, and each (title, task) they hold (a bad line is dropped).</summary>
-    public static (string Text, List<(string Title, string Task)> Tasks) Take(string text)
+    /// <summary>Change one task of a thread (by its id) in the store.</summary>
+    static void SaveTask(string id, string task, Action<JsonObject> change) => Save(id, t =>
     {
-        var tasks = new List<(string, string)>();
+        if (t["tasks"] is JsonArray ks && ks.OfType<JsonObject>().FirstOrDefault(k => k.Str("id") == task) is { } k) change(k);
+    });
+
+    static string Cut(string s, int n) => s.Length > n ? s[..n] + "…" : s;
+
+    /// <summary>The reply without the thread and control lines, and what they hold (a bad line is dropped).</summary>
+    public static (string Text, Orders Orders) Take(string text)
+    {
+        var hands = new List<HandOrder>();
         foreach (Match m in ThreadRe().Matches(text))
             if (J.Obj(m.Groups[1].Value.Trim()) is { } o && o.Str("title").Trim() is { Length: > 0 } title && o.Str("task").Trim() is { Length: > 0 } task)
-                tasks.Add((title.Length > 80 ? title[..80] : title, task));
-        return (ThreadRe().Replace(text, "").Trim(), tasks);
+                hands.Add(new HandOrder(Cut(title, 80).TrimEnd('…'), task, Priorities.Contains(o.Str("priority")) ? o.Str("priority") : "normal",
+                    o.A("after").Select(a => (a as JsonValue)?.TryGetValue(out string? x) == true ? x!.Trim() : "").Where(x => x.Length > 0).Distinct().ToList()));
+        var controls = new List<ControlOrder>();
+        foreach (Match m in ControlRe().Matches(text))
+            if (J.Obj(m.Groups[1].Value.Trim()) is { } o && o.Str("title").Trim() is { Length: > 0 } title && Actions.Contains(o.Str("action")))
+                controls.Add(new ControlOrder(title, o.Str("action"), o.Str("priority")));
+        return (ControlRe().Replace(ThreadRe().Replace(text, ""), "").Trim(), new Orders(hands, controls));
     }
 
     /// <summary>CON-125: the reply without the question marker, and whether it had one.</summary>
@@ -79,53 +115,191 @@ static partial class Threads
 
     public static string? TitleOf(string? sid) => OfSid(sid) is { } id ? Get(id)?.Str("title") : null;
 
-    /// <summary>The orchestrator's answer handed tasks: each starts a thread, or goes to the thread of the same title.</summary>
-    public static void Hand(Cfg cfg, Chat main, List<(string Title, string Task)> tasks)
+    static string? IdOf(string parent, string title) =>
+        Doc.FirstOrDefault(kv => kv.Value.Str("parent") == parent && kv.Value.Str("title") == title).Key;
+
+    static IEnumerable<JsonObject> TasksOf(JsonNode? t) => t.A("tasks").OfType<JsonObject>();
+
+    /// <summary>Every task of the store: (thread id, task).</summary>
+    static IEnumerable<(string Id, JsonObject Task)> AllTasks() =>
+        Doc.SelectMany(kv => TasksOf(kv.Value).Select(k => (kv.Key, k)));
+
+    static long seq;
+    public static volatile bool ShuttingDown;
+    static long NextSeq() => Math.Max(Interlocked.Increment(ref seq), AllTasks().Select(x => x.Task.Long("seq")).DefaultIfEmpty(0).Max() + 1);
+
+    /// <summary>CON-143..CON-145: the orchestrator's answer: each hand is queued on its thread (a new one, or the thread of
+    /// the same title), then each control runs; the queue moves on. The main session is told what failed and what a
+    /// control did.</summary>
+    public static void Hand(Cfg cfg, Chat main, Orders orders)
     {
-        foreach (var (title, task) in tasks)
+        if (main.Sid is not { } parent) { main.Emit(new JsonObject { ["t"] = "error", ["text"] = "a thread needs the session's id: send the task again" }); return; }
+        var said = Queue(parent, main.Cwd, main.Project, main.Account, main.CodexAccount, orders.Hands);
+        foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session"));
+        Schedule(cfg);
+        if (said.Count > 0) Chat.Tell(cfg, parent, $"{Tag} {string.Join("\n", said)}{QueueText(cfg, parent)}");
+    }
+
+    /// <summary>CON-143, CON-144: put the hands in the store as queued tasks; a hand that names an unknown thread or makes a
+    /// cycle is refused. Returns the refusals, for the main session.</summary>
+    static List<string> Queue(string parent, string? cwd, string? project, string account, string codexAccount, List<HandOrder> hands)
+    {
+        var said = new List<string>();
+        var made = new List<string>();
+        lock (Gate)
         {
-            if (main.Sid is not { } parent) { main.Emit(new JsonObject { ["t"] = "error", ["text"] = "a thread needs the session's id: send the task again" }); return; }
-            string? id;
-            lock (Gate) id = Doc.FirstOrDefault(kv => kv.Value.Str("parent") == parent && kv.Value.Str("title") == title).Key;
-            if (id != null && Feed(cfg, id, task)) continue;
-            Start(main, parent, title, task);
+            // 1. a task id for each hand, and its thread (an existing one, or one to make)
+            var plan = hands.Select(h => (Hand: h, Task: "k" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5)),
+                Thread: IdOf(parent, h.Title) ?? "", After: new List<string>(), Ok: true)).ToList();
+            var newIds = new Dictionary<string, string>();
+            for (var i = 0; i < plan.Count; i++)
+                if (plan[i].Thread.Length == 0)
+                    plan[i] = plan[i] with { Thread = newIds.TryGetValue(plan[i].Hand.Title, out var nid) ? nid : newIds[plan[i].Hand.Title] = "t" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5)) };
+            // 2. each prerequisite: the last task of that title in this answer before it, else the thread's latest task
+            for (var i = 0; i < plan.Count; i++)
+                foreach (var a in plan[i].Hand.After)
+                {
+                    var here = plan.Take(i).LastOrDefault(p => p.Hand.Title == a);
+                    var later = plan.Skip(i + 1).FirstOrDefault(p => p.Hand.Title == a);
+                    if (here.Task != null) plan[i].After.Add(here.Task);
+                    else if (later.Task != null) plan[i].After.Add(later.Task);  // checked for a cycle below
+                    else if (IdOf(parent, a) is { } tid)
+                    {
+                        if (TasksOf(Get(tid)).LastOrDefault() is { } last) plan[i].After.Add(last.Str("id"));
+                    }
+                    else { said.Add($"The task for \"{plan[i].Hand.Title}\" was not queued: there is no thread \"{a}\" to wait for."); plan[i] = plan[i] with { Ok = false }; }
+                }
+            // 3. a cycle among the new tasks (A after B and B after A) is refused
+            var edges = plan.Where(p => p.Ok).ToDictionary(p => p.Task, p => p.After);
+            bool Cycles(string from, string at, HashSet<string> seen) =>
+                edges.TryGetValue(at, out var next) && next.Any(n => n == from || (seen.Add(n) && Cycles(from, n, seen)));
+            for (var i = 0; i < plan.Count; i++)
+                if (plan[i].Ok && Cycles(plan[i].Task, plan[i].Task, []))
+                {
+                    said.Add($"The task for \"{plan[i].Hand.Title}\" was not queued: its prerequisites make a cycle.");
+                    plan[i] = plan[i] with { Ok = false };
+                }
+            // a task that waits for a refused one is refused too
+            var refused = plan.Where(p => !p.Ok).Select(p => p.Task).ToHashSet();
+            for (var changed = true; changed;)
+            {
+                changed = false;
+                for (var i = 0; i < plan.Count; i++)
+                    if (plan[i].Ok && plan[i].After.Any(refused.Contains))
+                    {
+                        said.Add($"The task for \"{plan[i].Hand.Title}\" was not queued: a task it waits for was not queued.");
+                        plan[i] = plan[i] with { Ok = false };
+                        refused.Add(plan[i].Task);
+                        changed = true;
+                    }
+            }
+            // 4. saved
+            foreach (var p in plan.Where(p => p.Ok))
+            {
+                var fresh = Get(p.Thread) == null;
+                var s = NextSeq();
+                Save(p.Thread, t =>
+                {
+                    if (fresh)
+                    {
+                        t["parent"] = parent; t["title"] = p.Hand.Title; t["state"] = "queued"; t["created"] = Sessions.Now;
+                        t["cwd"] = cwd; t["project"] = project; t["account"] = account; t["codex_account"] = codexAccount;
+                    }
+                    t["task"] = p.Hand.Task;
+                    if (t["tasks"] is not JsonArray ks) t["tasks"] = ks = [];
+                    ks.Add((JsonNode)new JsonObject
+                    {
+                        ["id"] = p.Task, ["task"] = p.Hand.Task, ["priority"] = p.Hand.Priority,
+                        ["after"] = new JsonArray(p.After.Select(x => (JsonNode?)x).ToArray()), ["state"] = "queued", ["seq"] = s, ["created"] = Sessions.Now,
+                    });
+                });
+                Audit.Write("thread_task_queued", ("id", p.Thread), ("task_id", p.Task), ("parent", parent), ("title", p.Hand.Title),
+                    ("priority", p.Hand.Priority), ("after", string.Join(",", p.After)), ("task", Cut(p.Hand.Task, 200)));
+                made.Add(p.Thread);
+            }
+        }
+        foreach (var id in made.Distinct()) Changed(id);
+        return said;
+    }
+
+    /// <summary>CON-144: a task may start when each task it waits for is done.</summary>
+    static bool Ready(JsonObject k, Dictionary<string, string> states) =>
+        k.A("after").All(a => (a as JsonValue)?.TryGetValue(out string? x) != true || !states.TryGetValue(x!, out var st) || st == "done");
+
+    /// <summary>The first prerequisite of a task that is not done: its thread's title, or null.</summary>
+    static string? WaitsFor(JsonObject k)
+    {
+        foreach (var a in k.A("after"))
+            if ((a as JsonValue)?.TryGetValue(out string? x) == true && AllTasks().FirstOrDefault(p => p.Task.Str("id") == x) is { Task: not null } p && p.Task.Str("state") != "done")
+                return Get(p.Id)?.Str("title");
+        return null;
+    }
+
+    /// <summary>CON-143: start the eligible tasks (queued, prerequisites done, their thread free) by priority, then age,
+    /// while fewer than thread_max threads work. The change to running is made once, under the lock (CON-146).</summary>
+    public static void Schedule(Cfg cfg)
+    {
+        if (ShuttingDown) return;  // the chats close as the console stops: nothing new starts (CON-146)
+        cfg = Cfg.Load();  // a chat's own copy may be older than a change of thread_max
+        var start = new List<(string Id, JsonObject Task)>();
+        lock (Gate)
+        {
+            var all = AllTasks().ToList();
+            var states = all.ToDictionary(x => x.Task.Str("id"), x => x.Task.Str("state"));
+            var busy = all.Where(x => x.Task.Str("state") == "running").Select(x => x.Id).ToHashSet();
+            // a thread that waits for the owner's answer or for its account's limit holds its task, not a place
+            var free = cfg.ThreadMax - busy.Count(id => Get(id)?.Str("state") is not ("question" or "limited"));
+            var next = all.Where(x => x.Task.Str("state") == "queued" && !busy.Contains(x.Id))
+                .GroupBy(x => x.Id).Select(g => g.OrderBy(x => x.Task.Long("seq")).First())  // a thread runs its tasks in order
+                .Where(x => Ready(x.Task, states))
+                .OrderBy(x => Rank(x.Task.Str("priority"))).ThenBy(x => x.Task.Long("seq"));
+            foreach (var (id, k) in next)
+            {
+                if (free <= 0) break;
+                free--;
+                SaveTask(id, k.Str("id"), x => { x["state"] = "running"; x["started"] = Sessions.Now; });
+                start.Add((id, k));
+            }
+        }
+        foreach (var (id, k) in start)
+        {
+            Audit.Write("thread_task_started", ("id", id), ("task_id", k.Str("id")), ("priority", k.Str("priority")));
+            Launch(cfg, id, k);
         }
     }
 
-    static void Start(Chat main, string parent, string title, string task)
-    {
-        var id = "t" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5));
-        lock (Gate) Save(id, t => { t["parent"] = parent; t["title"] = title; t["task"] = task; t["state"] = "starting"; t["created"] = Sessions.Now; });
-        Audit.Write("thread_started", ("id", id), ("parent", parent), ("title", title), ("task", task.Length > 200 ? task[..200] : task));
-        Changed(id);
-        var (cwd, project, account, codexAccount) = (main.Cwd, main.Project, main.Account, main.CodexAccount);
-        new Thread(() =>
-        {
-            var c = Cfg.Load();
-            var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = c.ThreadModel, ["effort"] = c.ThreadEffort, ["mode"] = c.ThreadMode };
-            var (chat, why) = Chat.Open(c, null, account, codexAccount, cwd, "console", setup, false, project, id);
-            if (chat == null)
-            {
-                Note(id, "failed", why);
-                return;
-            }
-            lock (Gate) Chats[id] = chat;
-            chat.Post($"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n{task}\n\n" +
-                      $"Do the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did.");
-        }) { IsBackground = true, Name = "thread" }.Start();
-    }
-
-    /// <summary>A new task for a thread: to its chat, or its session opened again. False when it cannot take it.</summary>
-    static bool Feed(Cfg cfg, string id, string task)
+    /// <summary>Give a started task to its thread: a new chat for a new thread, else its chat or its session opened again.</summary>
+    static void Launch(Cfg cfg, string id, JsonObject k)
     {
         var t = Get(id);
-        if (t == null) return false;
-        var text = $"{Tag} A new task from the main session:\n{task}";
+        if (t == null) return;
+        var resume = k.Bool("resume");
+        if (t.Str("sid").Length == 0 && Live(id, "") == null)
+        {
+            Note(id, "starting");
+            new Thread(() =>
+            {
+                var c = Cfg.Load();
+                var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = c.ThreadModel, ["effort"] = c.ThreadEffort, ["mode"] = c.ThreadMode };
+                var (chat, why) = Chat.Open(c, null, t.Str("account", "pc"), t.Str("codex_account", "pc"), t.Str("cwd"), "console", setup, false,
+                    t.Str("project") is { Length: > 0 } pr ? pr : null, id);
+                if (chat == null)
+                {
+                    Note(id, "failed", why);
+                    return;
+                }
+                lock (Gate) Chats[id] = chat;
+                chat.Post($"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n{k.Str("task")}\n\n" +
+                          $"Do the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did.");
+            }) { IsBackground = true, Name = "thread" }.Start();
+            return;
+        }
+        var text = resume ? $"{Tag} Go on with your task where you stopped; check what was already done before you repeat a step:\n{k.Str("task")}"
+            : $"{Tag} A new task from the main session:\n{k.Str("task")}";
         var chat = Live(id, t.Str("sid"));
         var ok = chat != null ? chat.Post(text) : t.Str("sid") is { Length: > 0 } sid && Chat.Tell(cfg, sid, text, Sessions.ModelOf(sid));
-        if (!ok) return false;
-        Audit.Write("thread_task", ("id", id), ("title", t.Str("title")), ("task", task.Length > 200 ? task[..200] : task));
-        return true;
+        if (ok) return;
+        Note(id, "failed", "the thread's session could not be opened");
     }
 
     /// <summary>A thread's chat got its session id (or a new one, after a carry).</summary>
@@ -141,9 +315,11 @@ static partial class Threads
 
     /// <summary>The thread's chat moved on: working, waiting (a permission), question, done, failed, limited (until: when
     /// its account's limit resets, "" when not known; CON-139). The card is sent again even when the kept state is the
-    /// same: a run after a stop shows "working" again (CON-140).</summary>
+    /// same: a run after a stop shows "working" again (CON-140). A failure ends its running task (CON-144: tasks after it
+    /// stay blocked) and the queue moves on.</summary>
     public static void Note(string id, string state, string? summary = null, string? until = null)
     {
+        var ended = false;
         lock (Gate)
         {
             if (Get(id) is not { } t) return;
@@ -154,12 +330,30 @@ static partial class Threads
                     if (summary != null) x["summary"] = summary.Length > 400 ? summary[..400] + "…" : summary;
                     if (until != null) x["until"] = until; else x.Remove("until");
                 });
+            if (state == "failed" && TasksOf(Get(id)).FirstOrDefault(k => k.Str("state") == "running") is { } run)
+            {
+                SaveTask(id, run.Str("id"), k => { k["state"] = "failed"; k["ended"] = Sessions.Now; });
+                ended = true;
+            }
         }
         Changed(id);
+        if (ended) Schedule(Cfg.Load());
     }
 
-    /// <summary>CON-140: a thread's chat closed: its card says it at once.</summary>
-    public static void Refresh(string id) => Changed(id);
+    /// <summary>CON-140: a thread's chat closed: its card says it at once. A task that ran in it is stopped (CON-146) and
+    /// never run again by itself.</summary>
+    public static void Refresh(string id)
+    {
+        var stopped = false;
+        lock (Gate)
+            if (Get(id) is { } t && TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is { } run && Live(id, t.Str("sid")) == null)
+            {
+                SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; });
+                stopped = true;
+            }
+        Changed(id);
+        if (stopped) Schedule(Cfg.Load());
+    }
 
     /// <summary>CON-140: the thread's running chat: the one it started with, or any chat open on its session now (a new
     /// task, the owner's tap, a reopen after a restart, a limit or an account switch).</summary>
@@ -175,8 +369,10 @@ static partial class Threads
         return chat;
     }
 
-    /// <summary>CON-123: a thread's turn ended: its state, and its main session is told. CON-139: a turn the usage limit
-    /// stopped (`until` not null) only says so on its card; an error tells only a real reply (never a limit or error text).</summary>
+    /// <summary>CON-123: a thread's turn ended: its state and its task's, the main session is told (with the queue,
+    /// CON-147), and the queue moves on. CON-139: a turn the usage limit stopped (`until` not null) only says so on its
+    /// card, and its task keeps its place; an error tells only a real reply (never a limit or error text). A turn the main
+    /// session or the owner stopped tells nothing more: they were told already.</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string? until = null)
     {
         if (until != null)
@@ -186,11 +382,137 @@ static partial class Threads
             return;
         }
         Note(id, error ? "failed" : asked ? "question" : "done", reply);
-        if (Get(id) is not { } t || (error && reply.Length == 0)) return;
+        bool quiet;
+        lock (Gate)
+        {
+            if (Get(id) is not { } th) return;
+            quiet = th.Bool("quiet");
+            if (quiet) Save(id, x => x.Remove("quiet"));
+            if (!error && !asked && TasksOf(th).FirstOrDefault(k => k.Str("state") == "running") is { } run)  // a question keeps its place
+                SaveTask(id, run.Str("id"), k => { k["state"] = "done"; k["ended"] = Sessions.Now; });
+        }
+        Changed(id);
+        Schedule(cfg);
+        if (quiet || Get(id) is not { } t || (error && reply.Length == 0)) return;
         var said = reply.Length > 2000 ? reply[..2000] + "…" : reply;
-        Chat.Tell(cfg, t.Str("parent"), error
+        Chat.Tell(cfg, t.Str("parent"), (error
             ? $"{Tag} The thread \"{t.Str("title")}\" ended its turn on an error, after this reply:\n{said}"
-            : $"{Tag} The thread \"{t.Str("title")}\" {(asked ? "has a question" : "is done")}. Its last reply:\n{said}");
+            : $"{Tag} The thread \"{t.Str("title")}\" {(asked ? "has a question" : "is done")}. Its last reply:\n{said}") + QueueText(cfg, t.Str("parent")));
+    }
+
+    /// <summary>CON-145: the main session (or the owner) controls a thread: stop, continue, cancel, close, priority. Returns
+    /// what really happened, in one line for the main session.</summary>
+    public static string Control(Cfg cfg, string parent, string title, string action, string priority, string by)
+    {
+        Chat? chat = null;
+        string res;
+        string? id;
+        lock (Gate)
+        {
+            id = IdOf(parent, title);
+            if (id == null || Get(id) is not { } t) return $"There is no thread \"{title}\": nothing to {action}.";
+            var tasks = TasksOf(t).ToList();
+            var run = tasks.FirstOrDefault(k => k.Str("state") == "running");
+            switch (action)
+            {
+                case "stop" when run == null:
+                    res = $"\"{title}\" runs no task: nothing to stop.";
+                    break;
+                case "stop":
+                    SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; });
+                    Save(id, x => x["quiet"] = true);
+                    chat = Live(id, t.Str("sid"));
+                    res = $"\"{title}\" was stopped{(chat?.Busy == true ? " (its turn was interrupted)" : "")}; its history stays. Continue goes on with it.";
+                    break;
+                case "continue":
+                {
+                    var k = tasks.LastOrDefault(x => x.Str("state") is "stopped" or "failed");
+                    if (k == null) { res = $"\"{title}\" has no stopped or failed task to continue."; break; }
+                    SaveTask(id, k.Str("id"), x => { x["state"] = "queued"; x["resume"] = true; x.Remove("ended"); });
+                    res = $"\"{title}\" is queued again; it goes on in the same thread.";
+                    break;
+                }
+                case "cancel":
+                {
+                    var k = run ?? tasks.LastOrDefault(x => x.Str("state") is "queued" or "stopped" or "failed");
+                    if (k == null) { res = $"\"{title}\" has no task to cancel."; break; }
+                    SaveTask(id, k.Str("id"), x => { x["state"] = "cancelled"; x["ended"] = Sessions.Now; });
+                    if (run != null) { Save(id, x => x["quiet"] = true); chat = Live(id, t.Str("sid")); }
+                    res = $"\"{title}\": its task was cancelled; tasks that wait for it stay blocked.";
+                    break;
+                }
+                case "close":
+                    chat = Live(id, t.Str("sid"));
+                    if (run != null)
+                    {
+                        SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; });
+                        Save(id, x => x["quiet"] = true);
+                    }
+                    res = chat == null ? $"\"{title}\" was already closed; its history stays." : $"\"{title}\" was closed; its history stays and a new task opens it again.";
+                    break;
+                case "priority" when !Priorities.Contains(priority):
+                    res = $"\"{priority}\" is not a priority: use high, normal or low.";
+                    break;
+                case "priority":
+                {
+                    var waiting = tasks.Where(k => k.Str("state") == "queued").ToList();
+                    if (waiting.Count == 0) { res = $"\"{title}\" has no waiting task; a running task keeps going."; break; }
+                    foreach (var k in waiting) SaveTask(id, k.Str("id"), x => x["priority"] = priority);
+                    res = $"\"{title}\" now has the priority {priority}.";
+                    break;
+                }
+                default:
+                    res = $"Unknown action {action}.";
+                    break;
+            }
+        }
+        Audit.Write("thread_control", ("id", id), ("title", title), ("action", action), ("priority", priority), ("by", by), ("result", res));
+        if (action is "stop" or "cancel") chat?.Interrupt(by);
+        if (action == "close") chat?.Close($"closed by the {by}");
+        Changed(id);
+        return res;
+    }
+
+    /// <summary>CON-145: the owner's control from the page: the same as the main session's, and the main session is told.</summary>
+    public static string OwnerControl(Cfg cfg, string sid, string title, string action, string priority)
+    {
+        var parent = ParentOf(sid) ?? sid;
+        var res = Control(cfg, parent, title, action, priority, "owner");
+        Schedule(cfg);
+        Chat.Tell(cfg, parent, $"{Tag} The owner, from the threads list: {res}{QueueText(cfg, parent)}");
+        return res;
+    }
+
+    /// <summary>CON-146: at start no thread's chat runs: a task that was running is stopped, never run again by itself;
+    /// the queue starts.</summary>
+    public static void Recover(Cfg cfg)
+    {
+        lock (Gate)
+            foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "running").ToList())
+            {
+                SaveTask(id, k.Str("id"), x => { x["state"] = "stopped"; x["ended"] = Sessions.Now; });
+                Audit.Write("thread_task_stopped_by_restart", ("id", id), ("task_id", k.Str("id")));
+            }
+        Schedule(cfg);
+    }
+
+    /// <summary>CON-147: the main session's queue in a few lines (running, next, blocked with its reason, stopped, failed),
+    /// after a blank line; "" when nothing is open.</summary>
+    public static string QueueText(Cfg cfg, string parent)
+    {
+        var lines = new List<string>();
+        lock (Gate)
+        {
+            var mine = Doc.Where(kv => kv.Value.Str("parent") == parent)
+                .SelectMany(kv => TasksOf(kv.Value).Select(k => (Title: kv.Value.Str("title"), Task: k))).ToList();
+            foreach (var (title, k) in mine.Where(x => x.Task.Str("state") == "running"))
+                lines.Add($"- running: \"{title}\" ({k.Str("priority")})");
+            foreach (var (title, k) in mine.Where(x => x.Task.Str("state") == "queued").OrderBy(x => Rank(x.Task.Str("priority"))).ThenBy(x => x.Task.Long("seq")))
+                lines.Add(WaitsFor(k) is { } w ? $"- blocked: \"{title}\" ({k.Str("priority")}), waits for \"{w}\"" : $"- next: \"{title}\" ({k.Str("priority")})");
+            foreach (var (title, k) in mine.Where(x => x.Task.Str("state") is "stopped" or "failed"))
+                lines.Add($"- {k.Str("state")}: \"{title}\"");
+        }
+        return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadMax} threads at once):\n{string.Join("\n", lines)}";
     }
 
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
@@ -201,17 +523,30 @@ static partial class Threads
         Chat.Notice(ev.Str("parent"), ev);
     }
 
-    /// <summary>One thread for the page: a running one says its live state; one stopped mid-turn says stopped.</summary>
+    /// <summary>One thread for the page: a running one says its live state; one stopped mid-turn says stopped. A thread
+    /// with no running task says its queue's state: queued, blocked, stopped, failed or cancelled (CON-143..CON-145).</summary>
     static JsonObject? Item(string id)
     {
         if (Get(id) is not { } t) return null;
         var state = t.Str("state");
         var sid = t.Str("sid");
         if (state is "starting" or "working" or "waiting" && Live(id, sid) == null) state = state == "starting" && Sessions.Now - t.Num("created") < 60 ? state : "stopped";
+        var tasks = TasksOf(t).ToList();
+        var run = tasks.FirstOrDefault(k => k.Str("state") == "running");
+        var waiting = tasks.FirstOrDefault(k => k.Str("state") == "queued");
+        if (run != null && state is ("done" or "queued" or "stopped" or "failed" or "cancelled")) state = "starting";
+        else if (run == null && waiting != null) state = WaitsFor(waiting) != null ? "blocked" : "queued";
+        else if (run == null && tasks.LastOrDefault()?.Str("state") is ("cancelled" or "stopped" or "failed") and var last) state = last;
         return new JsonObject
         {
             ["id"] = id, ["parent"] = t.Str("parent"), ["title"] = t.Str("title"), ["task"] = t.Str("task"), ["sid"] = sid.Length > 0 ? sid : null,
             ["state"] = state, ["summary"] = t.Str("summary"), ["created"] = t.Num("created"),
+            ["priority"] = (run ?? waiting ?? tasks.LastOrDefault())?.Str("priority"),
+            ["tasks"] = new JsonArray(tasks.Select(k => (JsonNode?)new JsonObject
+            {
+                ["id"] = k.Str("id"), ["task"] = Cut(k.Str("task"), 300), ["priority"] = k.Str("priority"), ["created"] = k.Long("created"),
+                ["state"] = k.Str("state") == "queued" && WaitsFor(k) != null ? "blocked" : k.Str("state"), ["waits_for"] = k.Str("state") == "queued" ? WaitsFor(k) : null,
+            }).ToArray()),
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
             ["account"] = sid.Length > 0 ? Sessions.AccountOf(sid) : null, ["engine"] = sid.Length > 0 ? Sessions.EngineOf(sid) : null,
         };
@@ -265,6 +600,7 @@ static partial class Threads
         {
             ["main"] = main, ["main_title"] = Sessions.Find(cfg, main)?.Str("title"),
             ["threads"] = new JsonArray(ids.Select(Item).Where(i => i != null).ToArray<JsonNode?>()),
+            ["thread_max"] = cfg.ThreadMax,  // CON-147
         };
     }
 }

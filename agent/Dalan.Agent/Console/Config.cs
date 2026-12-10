@@ -75,6 +75,7 @@ sealed class Cfg(JsonObject raw)
         ["reindex_delay"] = 30,            // CON-115: seconds after the last such turn
         ["reindex_off"] = new JsonArray(), // CON-115: projects that turned it off
         ["threads"] = true,                // CON-122: the main session hands real tasks to threads
+        ["thread_max"] = 3,                // CON-143: threads that may work at once; a queued task waits for a place
         ["thread_engine"] = "claude",      // CON-121: the setup of a new thread
         ["thread_model"] = "default",
         ["thread_effort"] = "default",
@@ -162,6 +163,7 @@ sealed class Cfg(JsonObject raw)
     public long ReindexDelay => Math.Clamp(Raw.Long("reindex_delay", 30), 0, 86400);
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
     public bool Threads => Raw.Bool("threads", true);
+    public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), 1, 20);
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";
     public string ThreadEffort => Raw.Str("thread_effort", "default") is { Length: > 0 } e ? e : "default";
