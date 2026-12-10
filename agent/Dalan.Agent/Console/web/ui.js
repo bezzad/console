@@ -239,13 +239,13 @@ function meter(label, v) {
     h("small", { class: "note" }, v.note ?? (Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable"))));
 }
 /** Nested usage rings (outer to inner), each its own colour by its own level: used % or null (an empty grey track). */
-function ring(values) {
+function ring(values, names = []) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 36 36"); s.setAttribute("aria-hidden", "true");
   s.innerHTML = values.map((used, i) => {
-    const r = 16 - i * 5, c = `cx="18" cy="18" r="${r}" pathLength="100"`;
+    const r = 16 - i * 5, c = `cx="18" cy="18" r="${r}" pathLength="100"`, w = names[i] ? ` data-window="${names[i]}"` : "";
     return `<circle class="track" ${c}/>` + (used == null ? "" :
-      `<circle class="value ${level(used)}" ${c} stroke-dasharray="${Math.max(0.5, Math.min(100, used))} 100"/>`);
+      `<circle class="value ${level(used)}"${w} ${c} stroke-dasharray="${Math.max(0.5, Math.min(100, used))} 100"/>`);
   }).join("");
   return h("span", { class: "ring" }, s);
 }

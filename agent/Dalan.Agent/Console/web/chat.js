@@ -134,15 +134,19 @@ function accountMenu(scope) {
   const items = menuItems(scope, cur), locals = items.filter(isLocal), claudes = items.filter(isClaudeRow);
   const title = codex ? "codexAccount" : scope === "app" ? "defaultAccount" : "sessionAccount";
   const note = codex ? t("codexPopNote") : scope === "app" ? t("defaultPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew");
+  // CON-157: a non-modal panel: the title with the chosen account under it and Close, the rows, then its two actions
   return [
     h("div", { class: "pop-head" },
-      h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
-      button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
+      h("div", { class: "pop-title" }, h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
+        h("small", { class: "note", dir: "auto" }, choiceLabel(scope, cur))),
+      iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true }); }, "pop-close")),
     h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x)).map(row),
       claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
       locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)),
-    scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
-  ].filter(Boolean);  // replaceChildren would write "null" under the session's menu
+    h("div", { class: "pop-actions" },
+      scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
+      button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
+  ].filter(Boolean);  // replaceChildren would write "null"
 }
 /** A chip or header button: the account's usage ring and both numbers, or the local model's name. */
 function choiceButton(b, cls, name, label, prefix) {
@@ -153,7 +157,10 @@ function choiceButton(b, cls, name, label, prefix) {
   } else {
     const h5 = usedOf(name, "five_hour"), wk = usedOf(name, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
     b.className = "button " + cls + " " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
-    b.replaceChildren(...[ring([h5, wk]), label && h("span", { class: "acct-label", dir: "auto" }, label), h("span", { class: "usage-num", dir: "ltr" }, `${pct(h5)} · ${pct(wk)}`)].filter(Boolean));  // replaceChildren would write "null"  // CON-69: 5-hour · weekly
+    // CON-157: the outer ring is the 5 hours, the inner one the week; each number takes its own window's colour
+    const num = (v, w) => h("span", { class: v == null ? null : level(v), "data-window": w }, pct(v));
+    b.replaceChildren(...[ring([h5, wk], ["five-hour", "seven-day"]), label && h("span", { class: "acct-label", dir: "auto" }, label),
+      h("span", { class: "usage-num", dir: "ltr" }, num(h5, "five-hour"), h("span", { class: "usage-sep" }, " · "), num(wk, "seven-day"))].filter(Boolean));  // replaceChildren would write "null"  // CON-69: 5-hour · weekly
     b.title = `${prefix}: ${acctLabel(name)}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));

@@ -126,7 +126,8 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .usage-btn .ring { width: var(--console-size-28); height: var(--console-size-28); }
 .usage-btn .acct-label { max-inline-size: var(--console-size-140); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* CON-75: a local model as the default */
 .usage-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.usage-btn.warn .usage-num { color: var(--warn); } .usage-btn.bad .usage-num { color: var(--bad); font-weight: 600; }
+/* CON-157: each number takes its own window's colour; the dot between them stays quiet */
+.usage-num .warn { color: var(--warn); } .usage-num .bad { color: var(--bad); font-weight: 600; } .usage-sep { color: var(--muted); }
 @media (max-width: 40em) { .usage-btn { padding-inline: var(--console-space-xs); } }
 
 /* ---- dialog: the page's own question box ---- */
@@ -197,7 +198,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .acct-chip .ring circle { stroke-width: 5; }
 .acct-chip .icon { flex: none; }
 .acct-chip .usage-num { color: var(--muted); font-size: var(--console-text-12); }
-.acct-chip.warn .usage-num { color: var(--warn); } .acct-chip.bad .usage-num { color: var(--bad); font-weight: 600; }
+
 @media (max-width: 30em) { .acct-chip .usage-num { display: none; } }
 /* CON-95: a pick waits for the console with a moving skeleton (as CLI-53) */
 .acct-chip.waiting, .send.waiting { position: relative; overflow: hidden; }
@@ -220,7 +221,12 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
    CON-119: inside a chat the header's account is the chat's own (#chat-acct), elsewhere the app's default (#btn-usage) */
 .top { position: relative; } #usage-anchor, #acct-anchor, #threads-anchor { position: static; }
 #acct-pop, #threads-pop, #usage-pop { inset-block-start: calc(100% - var(--console-space-xs)); inset-inline-end: var(--space-m); inline-size: min(var(--console-size-360), calc(100vw - 2 * var(--space-m))); max-block-size: calc(100dvh - var(--console-size-140)); overflow: auto; overscroll-behavior: contain; }
-#usage-pop > .button.small { align-self: flex-start; }
+/* CON-157: the account panel's head (title, the chosen account, Close) and its actions row at the foot */
+.pop-title { display: grid; gap: 0; min-width: 0; }
+.pop-title .note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); }
+:is(#acct-pop, #usage-pop) .pop-close { flex: none; width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
+.pop-actions { display: flex; flex-wrap: wrap; gap: var(--space-s); padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
+.pop-actions .button { flex: 1 1 0; min-inline-size: 0; justify-content: center; }
 #acct-pop .pop-head, #usage-pop .pop-head, #model-pop .pop-head, #threads-pop .pop-head { align-items: center; padding-inline-start: var(--console-space-xs); }
 #acct-pop .card-title, #usage-pop .card-title, #model-pop .card-title, #threads-pop .card-title { margin: 0; font-size: var(--console-text-14); }
 #model-pop > .note { margin: 0; padding-inline: var(--console-space-xs); font-size: var(--console-text-12); }
