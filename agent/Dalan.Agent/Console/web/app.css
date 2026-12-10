@@ -151,7 +151,8 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .brand img { width: var(--console-size-28); height: var(--console-size-28); flex: none; }
 .brand .build { padding: var(--console-border) var(--console-size-7); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); font: 500 var(--console-text-11)/1.5 var(--mono); color: var(--muted); white-space: nowrap; }
 .top-setup { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); color: var(--muted); }
-.brand > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* a narrow phone: the name gives way, the version stays */
+.brand > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 22.5em) { .brand { gap: var(--console-space-xs); } .brand > span { flex-shrink: 0; } .usage-btn { gap: var(--console-space-xs); } .usage-num { font-size: var(--console-text-11); } }  /* CON-159: at 320 px the name and the version stay whole */
 @media (max-width: 40em) { .top-setup { display: none; } }
 .banner { padding: var(--space-s) var(--space-m); border-bottom: var(--console-border) solid var(--line); background: color-mix(in srgb, var(--warn) 18%, var(--surface)); font-size: var(--console-text-13); }
 .banner.error { background: color-mix(in srgb, var(--bad) 20%, var(--surface)); }
@@ -849,8 +850,9 @@ html.pane .top, html.pane nav.tabs { display: none; }
 [dir="rtl"] .project-chevron svg { transform: scaleX(-1); }
 .projects > .button.project-new { justify-self: start; gap: var(--space-s); border: 0; background: transparent; color: var(--muted); }
 .projects > .button.project-new:hover { color: var(--text); }
-/* CON-154: on a computer the navigation is a dock at the start side, Settings at its foot; a phone keeps the bottom bar */
-@media (min-width: 50em) {
+/* CON-154: on a computer the navigation is a dock at the start side, Settings at its foot; a phone keeps the bottom bar.
+   CON-159: a phone on its side (740×360) takes the dock too, so the chat keeps its height */
+@media (min-width: 50em), (orientation: landscape) and (max-height: 30em) and (min-width: 40em) {
   #app { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
   #app > .top, #app > .banner { grid-column: 1 / -1; }
   #app > main { grid-column: 2; grid-row: 3; }
