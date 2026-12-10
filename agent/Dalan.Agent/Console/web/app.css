@@ -810,3 +810,29 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .thread-frame { flex: 1; inline-size: 100%; block-size: 100%; border: 0; background: var(--bg); }
 .thread-ref-list .button.thread-ref[aria-current="true"] { border-color: var(--brand); background: var(--brand-soft); }
 html.pane .top, html.pane nav.tabs { display: none; }
+/* CON-154: the Projects tab: one row per project, its icon on a soft tile of its colour, the name over its active threads */
+.projects { flex: 1; display: grid; align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
+.projects > .button.project-row { display: flex; justify-content: flex-start; align-items: center; gap: var(--console-size-14); inline-size: 100%; min-block-size: var(--console-size-56);
+  padding: var(--console-size-10) var(--console-size-14); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); color: var(--text); font: inherit; text-align: start; }
+.projects > .button.project-row:hover { background: var(--surface-2); border-color: var(--control-line); }
+.project-row .proj-icon { display: grid; place-items: center; inline-size: var(--console-size-40); block-size: var(--console-size-40); border-radius: var(--radius-s); background: color-mix(in srgb, var(--pc) 14%, transparent); }
+.project-copy { display: flex; flex: 1 1 0; flex-direction: column; min-inline-size: 0; gap: var(--console-size-2-5); }
+.project-copy strong { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-copy small { font-size: var(--console-text-12-5); color: var(--muted); }
+.project-chevron { display: grid; place-items: center; flex: none; color: var(--muted); }
+[dir="rtl"] .project-chevron svg { transform: scaleX(-1); }
+.projects > .button.project-new { justify-self: start; gap: var(--space-s); border: 0; background: transparent; color: var(--muted); }
+.projects > .button.project-new:hover { color: var(--text); }
+/* CON-154: on a computer the navigation is a dock at the start side, Settings at its foot; a phone keeps the bottom bar */
+@media (min-width: 50em) {
+  #app { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  #app > .top, #app > .banner { grid-column: 1 / -1; }
+  #app > main { grid-column: 2; grid-row: 3; }
+  #app > nav.tabs { grid-column: 1; grid-row: 3; flex-direction: column; justify-content: flex-start; gap: var(--console-space-xs); inline-size: var(--console-size-76);
+    padding: var(--console-space-sm) var(--console-space-xs); border-top: 0; border-inline-end: var(--console-border) solid var(--line); }
+  #app > nav.tabs button { flex: none; border-radius: var(--radius-m); }
+  #app > nav.tabs button.on { background: var(--brand-soft); }
+  #app > nav.tabs button[data-view="settings"] { margin-block-start: auto; }
+  .projects { grid-template-columns: 1fr 1fr; }  /* two columns, like the chat list */
+  .projects > .project-new, .projects > .empty { grid-column: 1 / -1; }
+}

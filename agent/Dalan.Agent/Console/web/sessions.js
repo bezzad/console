@@ -5,6 +5,7 @@
 async function loadSessions() {
   try { S.sessions = await api("/api/sessions"); } catch (e) { toast(e.message, "error"); return; }
   renderSessions();
+  if (S.view === "projects") renderProjects();
 }
 /* ---- CON-107..CON-111: the session card (A3.1a) ---- */
 const PROVIDERS = { claude: "Claude", codex: "Codex", ollama: "Ollama" };
@@ -83,7 +84,7 @@ function sessCard(s, o = {}) {
       h("input", { type: "checkbox", class: "sess-check", title: t("select"), "aria-label": t("select") + ": " + s.title, checked: picked, onchange: demo ? null : toggle })) : null,
     ...rows, acts);
   if (live && !demo) {
-    const go = () => { if (el.dataset.held) { delete el.dataset.held; return; } if (!compact && S.selMode) toggle(); else openSession(s); };
+    const go = () => { if (el.dataset.held) { delete el.dataset.held; return; } if (!compact && S.selMode) toggle(); else { S.from = "sessions"; openSession(s); } };
     el.onclick = go;
     el.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); go(); } };
     if (!compact) holdToSelect(el, s);
@@ -199,3 +200,21 @@ $("#btn-new").onclick = () => {
     onclick: () => { store.set("home.project", p.name); box.hidden = true; btn.classList.remove("on"); openSession(projectStart(p.name)); } }, projectLabel(p.name)))
     : [h("small", { class: "note" }, t("noFolders"))]));
 };
+
+/* ---- CON-154: the Projects tab: each project as one row (its icon, its name, its active threads); a tap opens the
+   project's main session (CON-152), or a new one in it; New project opens Settings › Projects ---- */
+function renderProjects() {
+  const q = $("#project-search").value.trim().toLowerCase(), ss = S.sessions || [];
+  const rows = (S.st?.projects || []).filter((p) => !q || p.name.toLowerCase().includes(q)).map((p) => {
+    const n = ss.filter((s) => s.thread_of && s.project === p.name && !s.archived && (s.active || s.waiting || s.busy)).length;
+    return button({ type: "button", class: "project-row", "data-project": p.name,
+      onclick: () => { store.set("home.project", p.name); S.from = "projects"; openSession(projectStart(p.name)); } },
+      projectIcon(p.name, 20),
+      h("span", { class: "project-copy" }, h("strong", {}, h("bdi", {}, p.name)),  // beside its icon in both languages
+        h("small", {}, n ? (n === 1 ? t("oneActiveThread") : t("activeThreads", { n: L.num(n) })) : t("projectIdle"))),
+      h("span", { class: "project-chevron" }, icon("next", 16)));
+  });
+  $("#projects").replaceChildren(...(rows.length ? rows : [h("div", { class: "empty" }, t("noProjects"))]),
+    button({ type: "button", class: "project-new", onclick: () => { S.setPage = "folders"; show("settings"); } }, icon("plus", 16), h("span", {}, t("newProject"))));
+}
+$("#project-search").oninput = renderProjects;

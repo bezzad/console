@@ -68,6 +68,7 @@ function chatBar() {
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
   $("#btn-main").hidden = home || !S.mainSid;  // CON-123: back to the main session
+  $("#btn-list").hidden = home || !!S.mainSid || !!PANE;  // CON-154: back to the list the chat was opened from
   acctChip(); modelChip(); taskStrip(); mainNote();  // CON-151, CON-152
   $(".chat-bar").hidden = home && $("#model-anchor").hidden;
 }

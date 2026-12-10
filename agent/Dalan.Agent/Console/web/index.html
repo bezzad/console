@@ -35,7 +35,6 @@
       <button id="btn-usage" class="button usage-btn" type="button" aria-controls="usage-pop" aria-expanded="false" data-t-title="usage"></button>
       <section id="usage-pop" class="popover app-panel" aria-labelledby="app-account-title" hidden></section>
     </div>
-    <button id="btn-settings" class="button icon-btn" type="button" data-icon="cog" data-t-title="settings"></button>
   </header>
   <div id="banner" class="banner" role="alert" hidden></div>
 
@@ -43,6 +42,7 @@
     <section id="view-chat" class="view">
       <div class="chat-bar">
         <div class="chat-head">
+          <button id="btn-list" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="back" hidden></button>
           <button id="btn-main" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
           <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
           <h1 id="chat-title" class="chat-title"></h1>
@@ -107,6 +107,13 @@
       </div>
     </section>
 
+    <section id="view-projects" class="view" hidden>
+      <div class="list-head">
+        <input id="project-search" type="search" dir="auto" data-t-ph="searchProjects" data-t-label="searchProjects">
+      </div>
+      <div id="projects" class="projects scroll"></div>
+    </section>
+
     <section id="view-sessions" class="view" hidden>
       <div class="list-head">
         <input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions">
@@ -139,10 +146,11 @@
     </section>
   </main>
 
-  <nav class="tabs">
+  <nav class="tabs" data-t-label="navigation">
+    <button class="button" type="button" data-view="projects" data-icon="tab-sessions" data-t-title="projects"><span data-t="projects"></span></button>
     <button class="button" type="button" data-view="chat" data-icon="tab-chat" data-t-title="chat"><span data-t="chat"></span></button>
     <button class="button" type="button" data-view="term" data-icon="tab-term" data-t-title="terminal"><span data-t="terminal"></span></button>
-    <button class="button" type="button" data-view="sessions" data-icon="tab-sessions" data-t-title="sessions"><span data-t="sessions"></span></button>
+    <button class="button" type="button" data-view="settings" data-icon="cog" data-t-title="settings"><span data-t="settings"></span></button>
   </nav>
 </div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
