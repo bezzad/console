@@ -803,3 +803,10 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
   border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface-2); }
 .main-note[hidden] { display: none; }
 .main-note .note { flex: 1 1 16em; margin: 0; }
+/* CON-153: on a wide screen the open thread sits in a second pane beside its main session; the pane is the same page,
+   framed, showing only the thread's chat (no header, no tabs); the card of the open thread is marked */
+.thread-pane { flex: 1; min-inline-size: 0; display: flex; border-inline-start: var(--console-border) solid var(--line); background: var(--bg); }
+.thread-pane[hidden] { display: none; }
+.thread-frame { flex: 1; inline-size: 100%; block-size: 100%; border: 0; background: var(--bg); }
+.thread-ref-list .button.thread-ref[aria-current="true"] { border-color: var(--brand); background: var(--brand-soft); }
+html.pane .top, html.pane nav.tabs { display: none; }

@@ -23,6 +23,7 @@ function show(view) {
   closeSessionPanels();
   S.view = view;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
+  $("#thread-pane").hidden = view !== "chat" || !S.paneSid;  // CON-153: the thread's pane only beside the chat
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   $("#btn-settings").classList.toggle("on", view === "settings");
   document.body.classList.toggle("term-open", view === "term");
@@ -79,9 +80,18 @@ addEventListener("focusout", () => setTimeout(() => fitKeyboard()));  // a field
 vv?.addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("scroll", () => fitKeyboard()); fitKeyboard();
 
 /* ---- start ---- */
+/** CON-153: the pane of a thread beside its main session shows only that thread's chat. */
+async function paneStart() {
+  const q = new URLSearchParams(location.search);
+  try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
+  openSession({ id: PANE, title: q.get("title") || "", cwd: q.get("cwd") || null, project: q.get("project") || null,
+    account: q.get("account") || undefined, engine: q.get("engine") || "claude" });
+}
 codeCopy($("#messages"));
 (async function start() {
+  if (PANE) Object.assign($("#btn-main").dataset, { icon: "x", tTitle: "closeThread" });  // CON-153: the pane's Back closes it
   tabLabels(); L.paint(); drawIcons();
+  if (PANE) { await paneStart(); return; }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });

@@ -3,6 +3,8 @@
 const ENGINE_NAME = { claude: "Claude", codex: "Codex" };
 const MODE_ICON = { default: "🔐", auto: "🤖", acceptEdits: "✏️", plan: "📝", bypassPermissions: "⚡" };
 const TOOL_ICON = { Bash: "⌘", Read: "📄", Edit: "✏️", Write: "📝", MultiEdit: "✏️", Grep: "🔎", Glob: "🗂", WebFetch: "🌐", WebSearch: "🌐", Task: "🤖", TodoWrite: "☑️" };
+/** CON-153: this page is the pane of a thread (?pane=<sid>), and a screen wide enough for two panes. */
+const PANE = new URLSearchParams(location.search).get("pane"), WIDE = matchMedia("(min-width: 68.75em)");
 const chatQuery = (extra) => ({ sid: S.sid || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
 
 function modelLabel(m) {
@@ -52,7 +54,7 @@ function chatBar() {
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
   $("#chat-project").replaceChildren(...(home || !S.project ? [] : [h("span", { class: "badge", dir: "auto", title: S.cwd || "" }, projectLabel(S.project, 14))]));  // the project is a badge (CON-33)
-  $("#btn-home").hidden = home;
+  $("#btn-home").hidden = home || !!PANE;
   $("#btn-end").hidden = home;
   $("#btn-archive").hidden = home || !S.sid;
   const st = $("#chat-state"), me = !home && S.mainSid ? (S.threads || []).find((x) => x.sid === S.sid) : null;
@@ -293,6 +295,7 @@ function fillRefs() {
     const th = list.find((x) => x.title === el.dataset.title);
     el.hidden = !th;
     if (th) fillRef(el, th);
+    if (th?.sid && th.sid === S.paneSid) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");  // CON-153
   }
   for (const g of document.querySelectorAll("#messages .thread-ref-group")) g.hidden = !g.querySelector(".thread-ref:not([hidden])");
 }
@@ -322,9 +325,43 @@ function openThread(id) {
   if (!th) return;
   if (!th.sid) { toast(t("threadStarting"), "info"); return; }
   closeSessionPanels();
+  if (!PANE && WIDE.matches && S.sid && !S.mainSid) { openPane(th); return; }  // CON-153: beside the main session
   openSession({ id: th.sid, cwd: S.cwd, project: S.project, title: th.title, account: th.account, engine: th.engine || "claude" });
 }
+/* ---- CON-153: on a wide screen a thread opens in a second pane beside its main session: the same page, framed, with only
+   the thread's chat (?pane=<sid>); both are live. Its Close (the Back of a thread) closes the pane; the main chat stays. ---- */
+function openPane(th) {
+  const pane = $("#thread-pane");
+  if (S.paneSid !== th.sid) {
+    const q = new URLSearchParams({ pane: th.sid, title: th.title, cwd: S.cwd || "", project: S.project || "", account: th.account || "", engine: th.engine || "claude" });
+    pane.replaceChildren(h("iframe", { class: "thread-frame", src: "./?" + q + "#chat", title: th.title }));
+  }
+  S.paneSid = th.sid; pane.hidden = S.view !== "chat";
+  document.body.classList.add("split");
+  fillRefs();
+}
+function closePane() {
+  if (!S.paneSid) return;
+  S.paneSid = null;
+  const pane = $("#thread-pane"); pane.replaceChildren(); pane.hidden = true;
+  document.body.classList.remove("split");
+  fillRefs();
+}
+if (PANE) document.documentElement.classList.add("pane");
+else {
+  addEventListener("message", (e) => {  // only the pane's own page, never another window
+    if (e.origin !== location.origin || e.source !== $("#thread-pane iframe")?.contentWindow) return;
+    if (e.data?.pane === "close") closePane();
+  });
+  WIDE.addEventListener("change", () => {  // narrow again: one pane, the thread in it with Back
+    if (WIDE.matches || !S.paneSid) return;
+    const th = (S.threads || []).find((x) => x.sid === S.paneSid);
+    closePane(); if (th) openThread(th.id);
+  });
+}
+const leavePane = () => parent.postMessage({ pane: "close" }, location.origin);
 function backToMain() {
+  if (PANE) { leavePane(); return; }
   if (!S.mainSid) return;
   openSession({ id: S.mainSid, cwd: S.cwd, project: S.project, title: S.mainTitle || "" });
 }
@@ -894,6 +931,8 @@ function renderHome() {
 }
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
+  if (PANE) { leavePane(); return; }  // CON-153: a thread's pane closes, it never shows a home
+  closePane();
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
@@ -906,6 +945,7 @@ $("#btn-home").onclick = () => goHome();
 const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine });
 async function openSession(s) {
   closeSessionPanels();
+  if (s.id !== S.sid) closePane();  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack

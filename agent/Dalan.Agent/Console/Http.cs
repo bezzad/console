@@ -147,8 +147,10 @@ sealed class Request
     }
 
     // ---- answers -------------------------------------------------------------------------------------------------
+    /// <summary>frame-ancestors 'self': only the console's own page may frame it (CON-153, the thread's pane); another
+    /// site never can.</summary>
     public const string Csp = "default-src 'self'; manifest-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-        "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 
     public void Reply(int code, JsonNode body, params (string, string)[] headers) =>
         Reply(code, Encoding.UTF8.GetBytes(J.Dump(body)), "application/json; charset=utf-8", headers);
