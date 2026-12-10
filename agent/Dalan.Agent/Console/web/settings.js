@@ -520,7 +520,10 @@ function projectChips(id) {
 }
 function projectStart(name) {
   const p = (S.st?.projects || []).find((x) => x.name === name);
-  return p ? { id: null, cwd: p.folders[0], project: p.name, title: t("newSession") } : null;
+  const main = S.st?.project_mains?.[p?.name];  // CON-152: a project's first message goes to its one main session
+  const known = main && (S.sessions || []).find((x) => x.id === main);
+  return !p ? null : main ? { id: main, cwd: known?.cwd || p.folders[0], project: p.name, title: known?.title || "" }
+    : { id: null, cwd: p.folders[0], project: p.name, title: t("newSession") };
 }
 
 /* ---- activity log: read only when its page opens ---- */

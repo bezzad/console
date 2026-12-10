@@ -794,3 +794,12 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .task-strip[hidden] { display: none; }
 .task-strip .button.task-line { flex: 1; min-inline-size: 0; overflow: hidden; justify-content: flex-start; gap: var(--space-s); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--thread-ref-bg); font-weight: normal; }
 .task-strip .button.task-chip { flex: none; gap: var(--console-space-xs); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border-radius: var(--console-radius-full); font-size: var(--console-text-13); }
+
+/* CON-152: the project's one main session: a small badge in its card's state row */
+.sess-main { display: inline-flex; flex: none; align-items: center; gap: var(--console-space-xs); min-height: var(--console-size-24); padding-inline: var(--space-s); border-radius: var(--console-radius-full); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.sess-main .icon { flex: none; }
+/* CON-152: a project's other chat: one line that it is not the main session, then its one small button */
+.main-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); margin: var(--space-s) var(--space-m) 0; padding: var(--space-s) var(--space-m);
+  border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface-2); }
+.main-note[hidden] { display: none; }
+.main-note .note { flex: 1 1 16em; margin: 0; }

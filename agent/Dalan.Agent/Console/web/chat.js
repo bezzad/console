@@ -66,7 +66,7 @@ function chatBar() {
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
   $("#btn-main").hidden = home || !S.mainSid;  // CON-123: back to the main session
-  acctChip(); modelChip(); taskStrip();  // CON-151
+  acctChip(); modelChip(); taskStrip(); mainNote();  // CON-151, CON-152
   $(".chat-bar").hidden = home && $("#model-anchor").hidden;
 }
 /** CON-98: "Limited · resets 14:30" while the account's limit is full; null when not limited (or its time passed).
@@ -341,6 +341,22 @@ function popThreads(open) {
     h("div", { class: "acct-menu" }, ...list.filter((th) => !(th.tasks || []).length).map((th) => /* a thread from before the queue */ button({ class: "selection-row thread-row" + (th.sid === S.sid ? " on" : ""), "data-thread": th.id,
       onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
       h("span", { class: "acct-label", dir: "auto" }, th.title), threadState(th)))));
+}
+/* ---- CON-152: one main session per project: a chat of the project that is not it says so, with one button ---- */
+function mainNote() {
+  const el = $("#main-note"), main = S.project ? S.st?.project_mains?.[S.project] : null;
+  const isThread = !!S.mainSid || (S.sessions || []).some((x) => x.id === S.sid && x.thread_of);
+  const show = !!(inChat() && S.sid && main && main !== S.sid && !isThread);
+  el.hidden = !show;
+  if (!show) { el.replaceChildren(); return; }
+  el.replaceChildren(h("span", { class: "note" }, t("notMain", { name: S.project })),
+    button({ class: "small", onclick: async () => {
+      try {
+        await api("/api/projects/main", { sid: S.sid });
+        S.st.project_mains = { ...(S.st.project_mains || {}), [S.project]: S.sid };
+        toast(t("madeMain", { name: S.project }), "ok"); chatBar();
+      } catch (e) { toast(e.message, "error"); }
+    } }, t("makeMain")));
 }
 /* ---- CON-150, CON-151: the parent's tasks as a checklist (like a to-do card), and its folded line above the box ---- */
 const TASK_ORDER = ["done", "running", "queued", "blocked", "stopped", "failed", "cancelled"];

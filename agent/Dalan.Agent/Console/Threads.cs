@@ -577,6 +577,44 @@ static partial class Threads
         return all.Length > 4000 ? all[^4000..] : all;
     }
 
+    /// <summary>CON-152: the one main session of a project: the one the console keeps for it, while its transcript is there
+    /// and it is not archived. A project that has none yet takes, once, its newest session that has threads, else its
+    /// newest session (older sessions stay as plain chats; nothing is deleted). Null for a chat outside a project.</summary>
+    public static string? MainOf(Cfg cfg, string? project)
+    {
+        if (string.IsNullOrEmpty(project)) return null;
+        var set = Store.Doc.O("project_mains").Str(project);
+        if (set.Length > 0 && Sessions.Transcript(set) != null && !Sessions.Archived().Contains(set)) return set;
+        var threads = BySid();
+        HashSet<string> parents;
+        lock (Gate) parents = Doc.Select(kv => kv.Value.Str("parent")).ToHashSet();
+        var carried = Store.Doc.O("session_parents").Select(kv => kv.Value.Text()).ToHashSet();
+        var arch = Sessions.Archived();
+        var pick = Store.Doc.O("session_projects").Where(kv => kv.Value.Text() == project).Select(kv => kv.Key)
+            .Where(sid => !threads.ContainsKey(sid) && !carried.Contains(sid) && !arch.Contains(sid))
+            .Select(sid => (sid, path: Sessions.Transcript(sid))).Where(x => x.path != null)
+            .OrderByDescending(x => parents.Contains(x.sid)).ThenByDescending(x => File.GetLastWriteTimeUtc(x.path!))
+            .Select(x => x.sid).FirstOrDefault();
+        if (pick != null) SetMain(project, pick, "first use");
+        return pick;
+    }
+
+    /// <summary>CON-152: may this chat hand tasks to threads? A chat outside a project, or the project's main session (a new
+    /// chat only while its project has none yet).</summary>
+    public static bool MayLead(Cfg cfg, string? project, string? sid) => MainOf(cfg, project) is not { } main || main == sid;
+
+    /// <summary>CON-152: a project's main session is this one (the owner's pick, or a new project's first chat).</summary>
+    public static void SetMain(string project, string sid, string by)
+    {
+        if (Store.Doc.O("project_mains").Str(project) == sid) return;
+        Store.Update(d => ((JsonObject)d["project_mains"]!)[project] = sid);
+        Audit.Write("project_main", ("project", project), ("sid", sid), ("by", by));
+    }
+
+    /// <summary>CON-152: {project: sid} of every project's main session (for the sessions list and the home).</summary>
+    public static Dictionary<string, string> Mains(Cfg cfg) =>
+        cfg.Projects().Select(p => (p.Name, Main: MainOf(cfg, p.Name))).Where(x => x.Main != null).ToDictionary(x => x.Name, x => x.Main!);
+
     /// <summary>CON-135: a main session carried to a new id (CON-101) keeps its threads.</summary>
     public static void Reparent(string old, string sid)
     {
@@ -587,6 +625,7 @@ static partial class Threads
             foreach (var id in ids) Save(id, t => t["parent"] = sid);
         }
         if (ids.Count > 0) Audit.Write("threads_moved", ("from", old), ("to", sid), ("count", ids.Count));
+        foreach (var kv in Store.Doc.O("project_mains").Where(kv => kv.Value.Text() == old).ToList()) SetMain(kv.Key, sid, "carried");  // CON-152
         foreach (var id in ids) Changed(id);
     }
 

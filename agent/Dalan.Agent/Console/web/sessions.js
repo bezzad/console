@@ -51,6 +51,7 @@ function sessCard(s, o = {}) {
   const rows = [
     h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
     h("div", { class: "sess-row sess-status" }, sessState(s),
+      s.main ? h("span", { class: "sess-main", title: t("mainOf", { name: s.project || "" }) }, icon("star", 14), h("span", {}, t("mainBadge"))) : null,  // CON-152
       h("span", { class: "sess-time", title: t("lastActivity") }, icon("clock", 14), h("span", {}, L.ago(s.last_activity)))),
     h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s))),
   ];

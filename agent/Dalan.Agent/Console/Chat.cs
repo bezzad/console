@@ -279,7 +279,7 @@ sealed partial class Chat : Hub
         lock (stderr) stderr.Clear();  // CON-87: a new process shows only its own errors
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
         memo = Memory.Prompt(Project);
-        orchestrator = ThreadId == null && Cfg.Load().Threads;  // CON-122
+        orchestrator = ThreadId == null && Cfg.Load().Threads && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-122, CON-152: one per project
         var argv = Proc.Resolve(Argv());  // CON-84
         var psi = new ProcessStartInfo(argv[0])
         {
@@ -465,7 +465,11 @@ sealed partial class Chat : Hub
                         text = EndMark().Replace(text, "\n").Trim();
                         (text, var proposed) = Memory.Take(text);
                         Threads.Orders orders = new([], []);
-                        if (orchestrator) (text, orders) = Threads.Take(text);  // CON-122, CON-145
+                        if (orchestrator && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-122, CON-145, CON-152
+                        {
+                            (text, orders) = Threads.Take(text);
+                            if (orders.Any && Project != null && Sid != null && Threads.MainOf(cfg, Project) == null) Threads.SetMain(Project, Sid, "first hand");
+                        }
                         else if (ThreadId != null)  // CON-125
                         {
                             (text, var q) = Threads.TakeAsk(text);
@@ -648,6 +652,7 @@ sealed partial class Chat : Hub
             Threads.Reparent(parent, sid);    // CON-135: and its threads go with it
         }
         if (ThreadId != null) Threads.Adopt(ThreadId, sid, this);  // CON-122
+        else if (orchestrator && parent == null && Project != null && Threads.MainOf(cfg, Project) == null) Threads.SetMain(Project, sid, "first chat");  // CON-152
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
@@ -868,6 +873,7 @@ sealed partial class Chat : Hub
         caughtUp[Engine] = turns.Count;
         if (Engine == "codex") return Taken(CodexTurn(prompt, pics));
         if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
+        if (Running && ThreadId == null && orchestrator != (Cfg.Load().Threads && Threads.MayLead(cfg, Project, Sid ?? parent))) Stop();  // CON-152: it became (or stopped being) the main session: it starts again with its rules
         if (!Running)
         {
             try { Start(); }

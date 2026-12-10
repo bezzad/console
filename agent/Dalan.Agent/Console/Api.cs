@@ -272,6 +272,16 @@ static partial class Api
                     r.Reply(200, list);
                     return;
                 }
+                case "/api/projects/main":  // CON-152: the owner makes a session its project's one main session
+                {
+                    var s = Sessions.Find(cfg, data.Str("sid"));
+                    if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
+                    if (s.Str("project").Length == 0) { r.Error(400, "the session is in no project"); return; }
+                    if (Threads.BySid().ContainsKey(s.Str("id"))) { r.Error(400, "a thread cannot be a main session"); return; }
+                    Threads.SetMain(s.Str("project"), s.Str("id"), r.User);
+                    r.Reply(200, new JsonObject { ["project"] = s.Str("project"), ["main"] = s.Str("id") });
+                    return;
+                }
                 case "/api/logout":  // CON-80: the cookie ends; behind Dalan the page then ends the passkey login too
                 {
                     Audit.Write("logout", ("user", r.User));
@@ -594,6 +604,7 @@ static partial class Api
         {
             ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["workspaces"] = J.Arr(cfg.Roots()),
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
+            ["project_mains"] = new JsonObject(Threads.Mains(cfg).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),  // CON-152
             ["default_account"] = Accounts.Default(cfg), ["codex_accounts"] = CodexAccounts.List(), ["default_codex_account"] = CodexAccounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,

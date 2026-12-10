@@ -170,6 +170,7 @@ static partial class Sessions
         var since = OriginSince();
         try { Sources.Scan(); } catch (Exception) { }  // CON-128: a claude running now names its app
         var threads = Threads.BySid();  // CON-125
+        var mains = Threads.Mains(cfg).Values.ToHashSet();  // CON-152
         var res = new List<JsonObject>();
         foreach (var (_, p) in found.OrderByDescending(x => x.Item1).Take(limit))
         {
@@ -198,6 +199,7 @@ static partial class Sessions
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
             i["source"] = Sources.Of(id, i.Str("entrypoint"));  // CON-128
             i["archived"] = arch.Contains(id);
+            i["main"] = mains.Contains(id);  // CON-152: its project's main session
             if (threads.TryGetValue(id, out var th)) (i["thread_of"], i["thread_title"]) = (th.Parent, th.Title);  // CON-125
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
