@@ -836,3 +836,21 @@ html.pane .top, html.pane nav.tabs { display: none; }
   .projects { grid-template-columns: 1fr 1fr; }  /* two columns, like the chat list */
   .projects > .project-new, .projects > .empty { grid-column: 1 / -1; }
 }
+
+/* CON-155: reply to a message: a pulled message moves with the finger and shows the reply glyph at its start side, the
+   glyph fills at the point that replies; the quote waits above the box and sits on top of the sent bubble */
+#messages > .msg.user, #messages > .msg.assistant { touch-action: pan-y; }
+.msg.pulling { position: relative; user-select: none; }
+.reply-glyph { position: absolute; inset-block-start: 50%; inset-inline-start: calc(-1 * var(--console-size-34)); display: grid; place-items: center;
+  inline-size: var(--console-size-26); block-size: var(--console-size-26); margin-block-start: calc(-1 * var(--console-size-26) / 2); border-radius: var(--console-radius-full);
+  background: var(--surface-2); color: var(--muted); opacity: .6; }
+.msg.armed .reply-glyph { background: var(--brand); color: var(--on-brand); opacity: 1; }
+[dir="rtl"] .reply-glyph svg, .msg[dir="rtl"] .reply-glyph svg { transform: scaleX(-1); }
+@media (prefers-reduced-motion: no-preference) { .msg { transition: translate .18s ease-out; } .msg.pulling { transition: none; } .reply-glyph { transition: background-color .12s, opacity .12s, scale .12s; } .msg.armed .reply-glyph { scale: 1.1; } }
+.reply-bar { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-m); border-block-start: var(--console-border) solid var(--line); background: var(--surface); color: var(--brand); }
+.reply-bar[hidden] { display: none; }
+.reply-bar .reply-quote { flex: 1 1 0; margin: 0; }
+.reply-quote { display: flex; flex-direction: column; min-inline-size: 0; margin: 0 0 var(--console-space-xs); padding-block: var(--console-size-2-5); padding-inline: var(--console-space-sm) 0;
+  border-inline-start: var(--console-size-3) solid var(--brand); color: var(--text); white-space: normal; }
+.reply-quote b { font-size: var(--console-text-12); color: var(--brand); }
+.reply-quote span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--console-text-13); color: var(--muted); }

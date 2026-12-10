@@ -956,6 +956,7 @@ async function openSession(s) {
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
+  S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
   show("chat");
   renderPicks();
   if (s.id) {
@@ -1045,10 +1046,78 @@ async function shrink(file) {
 /** A user bubble: the text, then its photos. */
 function addUser(text, images, from) {
   if (from === "console") return add(`<b>${esc(t("fromConsole"))}</b><div dir="ltr">${esc(text || "")}</div>`, "msg user console-note");  // CON-94
-  const el = add(esc(text || ""), "msg user");
+  const { quote, body } = splitQuote(text || "");
+  const el = add(esc(body), "msg user");
+  if (quote) el.prepend(quoteBlock(quote));  // CON-155: the message it answers, on top
   if (images?.length) el.append(h("div", { class: text ? "photos" : "photos alone" }, ...images.map((src) => photo(src))));
   return el;
 }
+/* ---- CON-155: reply to a message. A pull sideways (towards the end side) past a clear point, or a double click with a
+   mouse, puts the message's quote above the box; the sent text starts with it as one "> Name: words" line, so Claude
+   reads it and the bubble shows it again after a reload. ---- */
+const QUOTE = /^> ([^:\n]{1,40}): ([^\n]*)\n\n/;
+/** {quote: {who, text} or null, body}: a message that starts with a reply line. */
+function splitQuote(text) {
+  const m = QUOTE.exec(text);
+  return m ? { quote: { who: m[1], text: m[2] }, body: text.slice(m[0].length) } : { quote: null, body: text };
+}
+const quoteBlock = (q) => h("blockquote", { class: "reply-quote", dir: textDir(q.text) || "auto" }, h("b", {}, h("bdi", {}, q.who)), h("span", {}, q.text));
+/** The words of a message as one short line: its own text, without its quote, code or line breaks. */
+function excerpt(el) {
+  const copy = el.cloneNode(true);
+  copy.querySelectorAll(".reply-quote, .photos, .time, button, .copy").forEach((x) => x.remove());
+  const words = copy.textContent.replace(/\s+/g, " ").trim();
+  return words.length > 120 ? words.slice(0, 119) + "…" : words;
+}
+function replyTo(el) {
+  const text = excerpt(el); if (!text) return;
+  S.reply = { who: el.classList.contains("assistant") ? ENGINE_NAME[S.engine] || "Claude" : t("you"), text };
+  drawReply(); input.focus({ preventScroll: true });
+}
+function drawReply() {
+  const bar = $("#reply-bar"), r = S.reply;
+  bar.hidden = !r || !inChat();
+  bar.replaceChildren(...(r ? [icon("reply", 18), quoteBlock(r), iconButton("x", t("cancelReply"), () => { S.reply = null; drawReply(); })] : []));
+}
+/** The reply line in front of the text to send. */
+const withReply = (text) => S.reply ? `> ${S.reply.who}: ${S.reply.text}\n\n${text}` : text;
+(function swipeToReply() {
+  const box = $("#messages"); let drag = null;
+  const end = () => (document.documentElement.dir === "rtl" ? -1 : 1);  // towards the end side of the page
+  box.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest(".msg.user:not(.console-note), .msg.assistant");
+    if (!el || e.pointerType === "mouse" || e.target.closest("a, button, pre, code, input, textarea")) return;
+    const edge = end() > 0 ? e.clientX : innerWidth - e.clientX;
+    if (edge <= 24) return;  // the back edge is Back (CON-154), never a reply
+    drag = { el, x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0, on: false };
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = (e.clientX - drag.x) * end(), dy = Math.abs(e.clientY - drag.y);
+    if (!drag.on) {
+      if (dy > 10 && dy > Math.abs(dx)) { drag = null; return; }
+      if (dx < 10) return;
+      drag.on = true; drag.el.classList.add("pulling"); drag.el.append(h("span", { class: "reply-glyph", "aria-hidden": "true" }, icon("reply", 18)));
+    }
+    drag.dx = Math.max(0, Math.min(dx, 72));
+    drag.el.style.translate = `${drag.dx * end()}px 0`;
+    drag.el.classList.toggle("armed", drag.dx >= 56);
+  });
+  const release = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { el, dx, on } = drag; drag = null;
+    if (!on) return;
+    el.classList.remove("pulling", "armed"); el.style.translate = ""; el.querySelector(".reply-glyph")?.remove();
+    if (dx >= 56 && e.type === "pointerup") replyTo(el);
+  };
+  box.addEventListener("pointerup", release); box.addEventListener("pointercancel", release);
+  box.addEventListener("dblclick", (e) => {  // a mouse: a double click replies
+    const el = e.target.closest(".msg.user:not(.console-note), .msg.assistant");
+    if (!el || e.target.closest("a, button, pre, code")) return;
+    getSelection()?.removeAllRanges(); replyTo(el);
+  });
+})();
+
 async function upload(file) {
   const f = { name: file.name || "paste.png", busy: true, pct: 0 }; S.files.push(f); renderAttach();
   try {
@@ -1089,7 +1158,8 @@ $("#composer").onsubmit = async (e) => {
     note(t("reconnecting"));
     if (!S.ws) connectChat(chatQuery(), false);
   }
-  sendMessage(text, images);
+  sendMessage(withReply(text), images);
+  S.reply = null; drawReply();  // CON-155: the reply goes with this message only
 };
 
 /* ---- CON-113: a message stays in the box until the console has it ---- */
