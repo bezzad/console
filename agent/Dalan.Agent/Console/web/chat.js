@@ -182,23 +182,27 @@ function choiceButton(b, cls, name, label, prefix) {
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
-/* ---- CON-32, CON-119: the session's own account, in the header while the chat is on the page; a pick switches only
-   this session. Elsewhere the header shows the app's default (#btn-usage). ---- */
+/* ---- CON-32, CON-119: the session's own account, a small button on the chat header's grey line while the chat is on
+   the page (the approved design); a pick switches only this session. The app header always shows the app's default
+   (#btn-usage). ---- */
 function acctChip() {
   const b = $("#chat-acct"), cur = chatChoice();
   $("#acct-anchor").hidden = !inChat() || !(S.engine === "claude" || onCodex()) || !menuItems("chat", cur).length;
-  $("#usage-anchor").hidden = !$("#acct-anchor").hidden;
+  $("#usage-anchor").hidden = false;
   if ($("#acct-anchor").hidden) popAcct(false);
-  if ($("#usage-anchor").hidden) popUsage(false);
-  if (onCodex()) {
-    b.className = "button usage-btn";
-    b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, codexLabel(cur)));
-    b.title = `${t("codexAccount")}: ${codexLabel(cur)}`;
-    b.setAttribute("aria-label", b.title);
-  } else if (S.switching) {  // CON-95: the picked account, waiting for the console
-    choiceButton(b, "usage-btn", S.switching.name, "", t("sessionAccount"));
-    b.classList.add("waiting");
-  } else choiceButton(b, "usage-btn", cur, "", t("sessionAccount"));
+  const name = S.switching && !onCodex() ? S.switching.name : cur;
+  const local = !onCodex() && isLocal(name);
+  const label = onCodex() ? codexLabel(cur) : local ? localName(name) : acctLabel(name);
+  b.className = "button session-account" + (S.switching && !onCodex() ? " waiting" : "");
+  b.replaceChildren(icon(local ? "monitor" : onCodex() ? (cur === "pc" ? "monitor" : "user") : "bot", 13),
+    h("span", { class: "acct-label", dir: "auto" }, label), icon("down", 12));
+  if (onCodex()) b.title = `${t("codexAccount")}: ${label}`;
+  else if (local) b.title = `${t("sessionAccount")}: ${label} (${t("localModel")})`;
+  else {
+    const h5 = usedOf(name, "five_hour"), wk = usedOf(name, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
+    b.title = `${t("sessionAccount")}: ${label}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
+  }
+  b.setAttribute("aria-label", b.title.replace("\n", " — "));
   b.setAttribute("aria-busy", S.switching && !onCodex() ? "true" : "false");
 }
 /* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
@@ -815,7 +819,7 @@ function popMore(open) {
 }
 $("#btn-more").onclick = (e) => { e.stopPropagation(); popMore($("#more-pop").hidden); };
 $("#more-pop").onclick = () => popMore(false);
-$("#btn-gear").onclick = () => { S.setPage = "folders"; S.focusProject = S.project; show("settings"); };
+$("#btn-gear").onclick = () => openProjectSettings(S.project);  // CON-168: the project's own settings, as the approved design
 /** Show both account limit windows wherever the console presents usage: the header button is the app's default (CON-75). */
 function usageRing() {
   acctChip();
@@ -1144,6 +1148,8 @@ async function openSession(s) {
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
+  const own = !s.id && (S.st?.projects || []).find((p) => p.name === s.project)?.main_model;  // CON-168: the project's own model
+  if (own && (S.st?.models?.[S.engine] || []).includes(own)) S.model = own;
   $("#messages").innerHTML = "";
   S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
   show("chat");

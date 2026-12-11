@@ -281,7 +281,8 @@ static partial class Threads
             new Thread(() =>
             {
                 var c = Cfg.Load();
-                var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = c.ThreadModel, ["effort"] = c.ThreadEffort, ["mode"] = c.ThreadMode };
+                var own = c.Projects().FirstOrDefault(p => p.Name == t.Str("project"))?.ThreadModel;  // CON-168: the project's own thread model
+                var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = own is { Length: > 0 } ? own : c.ThreadModel, ["effort"] = c.ThreadEffort, ["mode"] = c.ThreadMode };
                 var (chat, why) = Chat.Open(c, null, t.Str("account", "pc"), t.Str("codex_account", "pc"), t.Str("cwd"), "console", setup, false,
                     t.Str("project") is { Length: > 0 } pr ? pr : null, id);
                 if (chat == null)
@@ -339,6 +340,27 @@ static partial class Threads
         }
         Changed(id);
         if (ended) Schedule(Cfg.Load());
+    }
+
+    /// <summary>CON-168: a thread a usage limit stopped goes on by itself once the limit has reset, when its project's
+    /// "Continue threads automatically" is on (the default). Called once a minute.</summary>
+    public static void ResumeLimited(Cfg cfg)
+    {
+        var now = DateTimeOffset.Now;
+        var go = new List<string>();
+        lock (Gate)
+            foreach (var (id, node) in Doc.ToList())
+            {
+                if (node is not JsonObject t || t.Str("state") != "limited" || !DateTimeOffset.TryParse(t.Str("until"), out var at) || at > now) continue;
+                if (cfg.Projects().FirstOrDefault(p => p.Name == t.Str("project")) is { AutoResume: false }) continue;
+                if (TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run) continue;
+                SaveTask(id, run.Str("id"), k => { k["state"] = "queued"; k["resume"] = true; k.Remove("ended"); });
+                Save(id, x => { x["state"] = "queued"; x.Remove("until"); });
+                go.Add(id);
+            }
+        if (go.Count == 0) return;
+        foreach (var id in go) { Audit.Write("thread_resumed", ("id", id), ("why", "limit_reset")); Changed(id); }
+        Schedule(cfg);
     }
 
     /// <summary>CON-140: a thread's chat closed: its card says it at once. A task that ran in it is stopped (CON-146) and

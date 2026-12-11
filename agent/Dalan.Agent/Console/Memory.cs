@@ -32,9 +32,19 @@ static partial class Memory
     public static string Prompt(string? project, bool propose = true)
     {
         var rules = For(project);
-        var head = propose ? Rules : "";
-        if (rules.Count == 0) return head;
+        var head = (propose ? Rules : "") + Brief(project);
+        if (rules.Count == 0) return head.TrimStart();
         return (head + "\n\nThe owner's memory (follow it in this session, on any account or engine):\n").TrimStart() + string.Join("\n", rules.Select(r => "- " + r));
+    }
+
+    /// <summary>CON-168: the project's goal and its instructions from its settings, for every session and thread of it.</summary>
+    static string Brief(string? project)
+    {
+        if (string.IsNullOrEmpty(project) || Cfg.Load().Projects().FirstOrDefault(p => p.Name == project) is not { } p) return "";
+        var s = "";
+        if (p.Goal.Trim().Length > 0) s += $"\n\nThe goal of the project {p.Name}:\n{p.Goal.Trim()}";
+        if (p.Instructions.Trim().Length > 0) s += $"\n\nThe owner's instructions for the project {p.Name} (follow them in every session and thread of it):\n{p.Instructions.Trim()}";
+        return s;
     }
 
     static int Used(JsonArray items, string? skip = null) =>

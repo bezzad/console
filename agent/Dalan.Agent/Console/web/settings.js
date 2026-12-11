@@ -830,12 +830,20 @@ function drawSetPage() {
   for (const k in SET_PAGES) $("#card-" + k).hidden = k !== p;
   $("#set-back").hidden = !p || wide;
   $("#set-title").textContent = t(p ? SET_PAGES[p] : "settings");
+  // the approved design's page heading: the page's icon in a tile, its title and one line on what it holds
+  $("#set-icon").hidden = $("#set-desc").hidden = !p;
+  $("#set-icon").replaceChildren(...(p ? [icon(SET_ICONS[p] || "cog", 24)] : []));
+  $("#set-desc").textContent = p ? t("setDesc_" + p) : "";
+  $(".set-bar").classList.toggle("set-bar-page", !!p);
   const menu = MENU_OF[p] || p;
   for (const r of $$("#set-home .set-row[data-page]")) if (r.dataset.page === menu) r.setAttribute("aria-current", "page"); else r.removeAttribute("aria-current");
   $("#view-settings").scrollTop = 0;
   if (p === "log") loadLog();
   focusProjectPart(p);
 }
+/* each page's icon in its heading: the one of its menu row */
+const SET_ICONS = { general: "cog", chat: "chat", models: "bot", accounts: "user", codex: "user", memory: "database", folders: "folder", saving: "bolt",
+  plugins: "box", devices: "phone", appearance: "sun", language: "globe", console: "power", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
 const MENU_OF = { chat: "general", folders: "general", saving: "general", codex: "accounts", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */

@@ -257,7 +257,7 @@ function renderProjects() {
         h("small", {}, n ? (n === 1 ? t("oneActiveThread") : t("activeThreads", { n: L.num(n) })) : t("projectIdle"))),
       h("span", { class: "project-chevron" }, icon("next", 16))),
       pin,
-      iconButton("cog", t("projectSettings") + ": " + p.name, () => { S.setPage = "folders"; S.focusProject = p.name; show("settings"); }, "project-gear"));
+      iconButton("cog", t("projectSettings") + ": " + p.name, (e) => { e.stopPropagation(); openProjectSettings(p.name); }, "project-gear"));  // CON-168
   };
   const all = (S.st?.projects || []).filter(PROJ_FILTERS[cur]).filter((p) => !q || p.name.toLowerCase().includes(q));
   const pinned = cur === "all" ? all.filter((p) => p.pinned) : [], rest = all.filter((p) => !pinned.includes(p));

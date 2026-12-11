@@ -4,19 +4,36 @@ namespace Dalan.WebConsole;
 
 /// <summary>A project of ⚙︎ Settings: a name and its folders (resolved). A session starts in the first folder and its
 /// file tools reach only these folders. Icon and Color (CON-72): "" = the page's default (folder, colour by name).
-/// Pinned and Archived (CON-165): only how the Projects list shows it; an archived project keeps its folders and chats.</summary>
-sealed record Project(string Name, List<string> Folders, string Icon = "", string Color = "", bool Pinned = false, bool Archived = false)
+/// Pinned and Archived (CON-165): only how the Projects list shows it; an archived project keeps its folders and chats.
+/// CON-168: Goal and Instructions go to every session and thread of the project with the memory (<see cref="Memory.Prompt"/>);
+/// MainModel is the model of its new main sessions, ThreadModel of its threads ("" = the app's default); AutoResume
+/// continues its threads that a usage limit stopped once the limit resets.</summary>
+sealed record Project(string Name, List<string> Folders, string Icon = "", string Color = "", bool Pinned = false, bool Archived = false,
+    string Goal = "", string Instructions = "", string MainModel = "", string ThreadModel = "", bool AutoResume = true)
 {
     /// <summary>The icons and colours a project may have; the page draws them (web/ui.js PROJECT_ICONS, PROJECT_COLORS).</summary>
     public static readonly string[] Icons = ["folder", "code", "terminal", "monitor", "globe", "bot", "database", "cloud", "box", "cart",
         "chart", "book", "cap", "rocket", "star", "heart", "bolt", "leaf", "phone", "game"];
     public static readonly string[] Colors = ["green", "blue", "violet", "amber", "red", "pink", "teal", "gray"];
+    public const int GoalMax = 8000, InstructionsMax = 16000, ModelMax = 120;
+
+    /// <summary>A project from its saved JSON, its folders already checked.</summary>
+    public static Project From(JsonObject p, string name, List<string> folders) => new(name, folders, p.Str("icon"), p.Str("color"),
+        p.Bool("pinned"), p.Bool("archived"), p.Str("goal"), p.Str("instructions"), Model(p.Str("main_model")), Model(p.Str("thread_model")),
+        p["auto_resume"] is not JsonValue v || !v.TryGetValue(out bool on) || on);
+
+    static string Model(string m) => m is "default" ? "" : m.Trim();
 
     public JsonObject Json()
     {
         var j = new JsonObject { ["name"] = Name, ["folders"] = J.Arr(Folders), ["icon"] = Icon, ["color"] = Color };
         if (Pinned) j["pinned"] = true;
         if (Archived) j["archived"] = true;
+        if (Goal.Length > 0) j["goal"] = Goal;
+        if (Instructions.Length > 0) j["instructions"] = Instructions;
+        if (MainModel.Length > 0) j["main_model"] = MainModel;
+        if (ThreadModel.Length > 0) j["thread_model"] = ThreadModel;
+        if (!AutoResume) j["auto_resume"] = false;
         return j;
     }
 }
@@ -196,7 +213,7 @@ sealed class Cfg(JsonObject raw)
         {
             var name = p.Str("name").Trim();
             var folders = p.Strings("folders").Select(Policy.Real).Distinct().ToList();
-            if (name.Length > 0 && folders.Count > 0) res.Add(new Project(name, folders, p.Str("icon"), p.Str("color"), p.Bool("pinned"), p.Bool("archived")));
+            if (name.Length > 0 && folders.Count > 0) res.Add(Project.From(p, name, folders));
         }
         return res;
     }
@@ -270,8 +287,41 @@ static class Policy
             var (icon, color) = (item.Str("icon"), item.Str("color"));
             if (icon.Length > 0 && !Project.Icons.Contains(icon)) return (null, $"no icon {icon} (one of: {string.Join(" ", Project.Icons)})");
             if (color.Length > 0 && !Project.Colors.Contains(color)) return (null, $"no colour {color} (one of: {string.Join(" ", Project.Colors)})");
-            res.Add((JsonNode)new Project(name, folders, icon, color, item.Bool("pinned"), item.Bool("archived")).Json());
+            if (item is not JsonObject o) return (null, "a project is an object");
+            if (o.Str("goal").Length > Project.GoalMax) return (null, $"the goal of {name} is longer than {Project.GoalMax} characters");
+            if (o.Str("instructions").Length > Project.InstructionsMax) return (null, $"the instructions of {name} are longer than {Project.InstructionsMax} characters");
+            if (o.Str("main_model").Length > Project.ModelMax || o.Str("thread_model").Length > Project.ModelMax) return (null, "a model name is too long");
+            res.Add((JsonNode)Project.From(o, name, folders).Json());
         }
         return (res, "");
     }
 }
+
+/// <summary>CON-168: a project's new name, everywhere the console keeps it: the settings, the memory rules, the sessions
+/// picked for it, its main session, its threads and its open chats. "" when done, else why not.</summary>
+static class ProjectRename
+{
+    public static string Run(Cfg cfg, string from, string to)
+    {
+        to = to.Trim();
+        if (to.Length == 0 || to.Length > 60) return "a project needs a name (at most 60 characters)";
+        if (from == to) return "";
+        var ps = cfg.Projects();
+        if (ps.All(p => p.Name != from)) return $"no project {from}";
+        if (ps.Any(p => p.Name == to)) return $"there is already a project named {to}";
+        Store.Update(d =>
+        {
+            foreach (var p in d.O("config").A("projects").OfType<JsonObject>().Where(p => p.Str("name").Trim() == from)) p["name"] = to;
+            foreach (var i in d.A("memory").OfType<JsonObject>().Where(i => i.Str("project") == from)) i["project"] = to;
+            var picked = d.O("session_projects");
+            foreach (var k in picked.Where(kv => kv.Value.Text() == from).Select(kv => kv.Key).ToList()) picked[k] = to;
+            var mains = d.O("project_mains");
+            if (mains[from] is { } main) { mains.Remove(from); mains[to] = main.DeepClone(); }
+            foreach (var (_, t) in d.O("threads")) if (t is JsonObject th && th.Str("project") == from) th["project"] = to;
+        });
+        Chat.Renamed(from, to);
+        Audit.Write("project_renamed", ("from", from), ("to", to));
+        return "";
+    }
+}
+

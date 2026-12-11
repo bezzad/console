@@ -100,7 +100,7 @@ sealed partial class Chat : Hub
     readonly Cfg cfg;
     public readonly string Cwd, Who;
     bool edited;  // CON-115: this turn used a tool able to change files
-    public readonly string? Project;
+    public string? Project;  // CON-168: a renamed project renames it in the open chats
     public string Account;
     public string CodexAccount;  // CON-64: the Codex account of this chat
     public string? Sid;
@@ -1372,6 +1372,12 @@ sealed partial class Chat : Hub
 
     public static List<Chat> Open() { lock (All) return All.Values.ToList(); }
 
+    /// <summary>CON-168: a project was renamed: its open chats carry the new name.</summary>
+    public static void Renamed(string from, string to)
+    {
+        lock (All) foreach (var c in All.Values.Where(c => c.Project == from)) c.Project = to;
+    }
+
     /// <summary>CON-140: the open chat of a session, or null.</summary>
     public static Chat? OpenOf(string sid)
     {
@@ -1389,6 +1395,7 @@ sealed partial class Chat : Hub
             lock (Live) live = Live.ToList();
             foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending, c.Seen, c.lastTurn, Sessions.Now, IdleClose))) c.Close("idle");
             Term.Reap();
+            try { Threads.ResumeLimited(Cfg.Load()); } catch (Exception e) when (e is IOException or InvalidOperationException) { }  // CON-168
         }
     }
 }

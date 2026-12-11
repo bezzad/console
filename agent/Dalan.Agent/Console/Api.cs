@@ -195,6 +195,10 @@ static partial class Api
             case "/api/plugins": r.Reply(200, Plugins.Json(cfg)); return;  // CON-102, CON-103
             case "/api/codex-accounts/login": r.Reply(200, CodexAccounts.LoginJson(r.Q1("name"))); return;  // CON-63: the sign-in's state
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
+            case "/api/projects/usage":  // CON-168: a project's sessions and threads with their tokens
+                if (cfg.Projects().All(p => p.Name != r.Q1("project"))) { r.Error(404, "no such project"); return; }
+                r.Reply(200, TokenHistory.OfProject(cfg, r.Q1("project")));
+                return;
             case "/api/usage/history":  // CON-73
             {
                 var days = r.Q1("days") is { Length: > 0 } qd ? (int.TryParse(qd, out var qn) ? qn : 0) : 30;
@@ -414,6 +418,9 @@ static partial class Api
                 }
                 case "/api/plugins/install":  // CON-102: the plugin's own installer
                     OkOr(r, Plugins.Install(cfg, data.Str("id"), r.User));
+                    return;
+                case "/api/projects/rename":  // CON-168: {from, to}
+                    OkOr(r, ProjectRename.Run(cfg, data.Str("from"), data.Str("to")));
                     return;
                 case "/api/projects/tool":  // CON-103: a project's tool on or off in its first folder
                     OkOr(r, Plugins.Project(cfg, data.Str("project"), data.Str("tool"), data["on"] is JsonValue ov && ov.TryGetValue(out bool want) ? want : null, r.User));

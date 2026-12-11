@@ -23,10 +23,6 @@
   <header class="top">
     <a class="brand" href="#chat" dir="ltr" lang="en" translate="no" aria-label="Dalan Console v{{VERSION}}"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect class="brand-tile" x="2" y="2" width="60" height="60" rx="19"/><path class="brand-c" d="M45 17H32a15 15 0 0 0 0 30h13"/></svg><strong>Dalan</strong><span class="brand-product">Console</span><small class="build" title="{{BUILD}}">v{{VERSION}}</small></a>
     <span id="top-setup" class="top-setup" dir="ltr"></span>
-    <div class="anchor" id="acct-anchor" hidden>
-      <button id="chat-acct" class="button usage-btn" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
-      <section id="acct-pop" class="popover app-panel" role="dialog" aria-modal="false" aria-labelledby="chat-account-title" hidden></section>
-    </div>
     <div class="anchor" id="usage-anchor">
       <button id="btn-usage" class="button usage-btn" type="button" aria-controls="usage-pop" aria-expanded="false" data-t-title="usage"></button>
       <section id="usage-pop" class="popover app-panel" role="dialog" aria-modal="false" aria-labelledby="app-account-title" hidden></section>
@@ -47,6 +43,10 @@
             <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
             <span id="chat-project" class="chat-project"></span>
             <span id="chat-prs" class="chat-prs"></span>
+            <span class="anchor" id="acct-anchor" hidden>
+              <button id="chat-acct" class="button session-account" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
+              <section id="acct-pop" class="popover app-panel" role="dialog" aria-modal="false" aria-labelledby="chat-account-title" hidden></section>
+            </span>
           </p>
         </div>
         <span id="chat-thread-state" class="thread-badge" role="status" hidden></span>
@@ -166,8 +166,11 @@
     <section id="view-settings" class="view scroll" hidden>
       <div class="page">
         <div class="set-bar">
-          <button id="set-back" class="button icon-btn" type="button" data-icon="back" data-t-title="back" hidden></button>
-          <h1 id="set-title" data-t="settings"></h1>
+          <button id="set-back" class="button set-back" type="button" data-icon="back" hidden><span data-t="settings"></span></button>
+          <header class="set-head">
+            <div class="set-head-title"><span id="set-icon" class="set-head-icon" aria-hidden="true" hidden></span><h1 id="set-title" data-t="settings"></h1></div>
+            <p id="set-desc" class="set-head-desc" hidden></p>
+          </header>
         </div>
         <div id="settings" class="cols"></div>
       </div>
@@ -192,6 +195,7 @@
 <script src="static/sessions.js?v={{V}}"></script>
 <script src="static/term.js?v={{V}}"></script>
 <script src="static/settings.js?v={{V}}"></script>
+<script src="static/project.js?v={{V}}"></script>
 <script src="static/history.js?v={{V}}"></script>
 <script src="static/gallery.js?v={{V}}"></script>
 <script src="static/app.js?v={{V}}"></script>

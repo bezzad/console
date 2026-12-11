@@ -159,6 +159,38 @@ static class TokenHistory
     static void Into(long[] to, long[] v) { for (var i = 0; i < 4; i++) to[i] += v[i]; }
 
     /// <summary>The page's numbers for the last `days` (1: by hour) and one engine or all.</summary>
+    /// <summary>CON-168: every session's tokens of the last 90 days (all kinds), by its id ("claude:…", "codex:…").</summary>
+    public static Dictionary<string, long> BySession()
+    {
+        var res = new Dictionary<string, long>();
+        lock (Gate)
+        {
+            Refresh();
+            foreach (var s in Files.Values.Where(x => x.Session != null))
+                res[s.Session!] = res.GetValueOrDefault(s.Session!) + s.Slots.Values.Sum(v => v.Sum());
+        }
+        return res;
+    }
+
+    /// <summary>CON-168: a project's sessions with their tokens, its threads marked, the most used first.</summary>
+    public static JsonObject OfProject(Cfg cfg, string project)
+    {
+        var tokens = BySession();
+        var threads = Threads.BySid();
+        var rows = new List<JsonObject>();
+        foreach (var x in Sessions.All(cfg, 1000).OfType<JsonObject>().Where(x => x.Str("project") == project))
+        {
+            var id = x.Str("id");
+            var n = tokens.GetValueOrDefault(id.Contains(':') ? id : "claude:" + id);
+            rows.Add(new JsonObject { ["sid"] = id, ["title"] = threads.TryGetValue(id, out var th) ? th.Title : x.Str("title"),
+                ["thread"] = threads.ContainsKey(id), ["tokens"] = n });
+        }
+        rows.Sort((a, b) => b.Long("tokens").CompareTo(a.Long("tokens")));
+        return new JsonObject { ["project"] = project, ["days"] = MaxDays, ["total"] = rows.Sum(r => r.Long("tokens")),
+            ["sessions"] = rows.Count(r => !r.Bool("thread")), ["threads"] = rows.Count(r => r.Bool("thread")),
+            ["rows"] = new JsonArray(rows.Select(r => (JsonNode?)r).ToArray()) };
+    }
+
     public static JsonObject Query(int days, string engine, string source = "all")
     {
         var now = DateTimeOffset.Now;
