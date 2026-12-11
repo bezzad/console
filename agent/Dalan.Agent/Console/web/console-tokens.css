@@ -82,7 +82,7 @@
 }
 
 /* CON-79: the small pictures of the Light and Dark themes (always the same, whatever the page's own theme) */
-:root { --theme-pic-light: #fff; --theme-pic-light-line: #9aa1a8; --theme-pic-dark: #1d2120; --theme-pic-dark-line: #6b7370; }
+:root { --theme-pic-light: #fff; --theme-pic-light-line: #aaa1ba; --theme-pic-dark: #16151f; --theme-pic-dark-line: #555167; }
 
 /* CON-73: one colour per AI engine in Token history */
 :root { --engine-claude: var(--amber); --engine-codex: var(--blue); }
@@ -113,3 +113,56 @@
 
 /* CON-150, CON-151: the task checklist (after the Claude app's to-do card) and its folded line above the message box */
 :root { --task-mark: 16px; --task-ring: 1.5px; --task-row-h: 36px; --task-act: 28px; --task-chip-h: 32px; }
+
+/* CON-160: the approved Console v2 look (owner, 2026-12-10): the prototype's canvas, surfaces, lines, text and violet
+   accent, in light and dark. Only the console's page reads this file; the site keeps ui/tokens.css as it is.
+   The accent follows Appearance (i18n.js applyAccent sets --accent-l, --accent-d and their ink). */
+:root {
+  --bg: light-dark(#f5f4f8, #0c0c14);
+  --surface: light-dark(#ffffff, #16151f);
+  --surface-2: light-dark(#eeedf4, #1d1b29);
+  --surface-3: light-dark(#e5e3ee, #292737);
+  --text: light-dark(#252233, #f0eef6);
+  --muted: light-dark(#615b72, #aaa7bb);
+  --faint: light-dark(#6d657b, #918ca5);
+  --line: light-dark(#d7d3e2, #32303f);
+  --control-line: light-dark(#8a809c, #6a6680);  /* the prototype's line-strong, darkened to 3:1 (WCAG 1.4.11) */
+  --brand: light-dark(var(--accent-l, #7040af), var(--accent-d, #b79af6));
+  --on-brand: light-dark(var(--on-accent-l, #ffffff), var(--on-accent-d, #15111f));
+  --brand-soft: color-mix(in srgb, var(--brand) 14%, var(--surface));
+  --brand-line: color-mix(in srgb, var(--brand) 53%, var(--surface-3));
+  --mine: var(--surface-2);
+  --danger: light-dark(#a82f42, #f1a2aa);
+  --on-danger: light-dark(#ffffff, #2b0603);
+  --light-on: light-dark(#17653e, #82d2a6);
+  --light-slow: light-dark(#795800, #e7c47b);
+  --light-off: light-dark(#a82f42, #f1a2aa);
+  --ok-soft: light-dark(#dfefe6, #1b312a);
+  --warn-soft: light-dark(#f4edcf, #352e21);
+  --bad-soft: light-dark(#f8e2e7, #39232b);
+  --blue: light-dark(#345f9b, #9ebcf2);
+  --violet: light-dark(#6e3ab1, #ba9bf6);
+  --amber: light-dark(#815300, #e8c17b);
+  --primary: var(--brand);
+  --on-primary: var(--on-brand);
+  --shadow: 0 2px 6px light-dark(rgb(33 21 55 / .05), rgb(0 0 0 / .15));
+  --shadow-popover: 0 12px 36px light-dark(rgb(33 21 55 / .14), rgb(0 0 0 / .4)), 0 0 0 1px var(--line);
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --radius-l: 14px;
+  --radius-xl: 18px;
+  --project-green: light-dark(#356929, #99d291);
+  --project-blue: light-dark(#225ead, #8fb8fa);
+  --project-violet: light-dark(#6e3ab1, #ba9bf6);
+  --project-amber: light-dark(#815300, #e8c17b);
+  --project-red: light-dark(#af3345, #f1a2aa);
+  --project-pink: light-dark(#9e357b, #eca0d0);
+  --project-teal: light-dark(#096c61, #77d3c4);
+  --project-gray: light-dark(#475a76, #adb7c9);
+  --console-topbar-h: 60px;
+  --console-dock-w: 84px;
+  --console-brand-mark: 36px;
+  --accent-tile-min: 96px;
+  --accent-tile-h: 84px;
+}
+::selection { background: color-mix(in srgb, var(--brand) 28%, transparent); }

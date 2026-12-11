@@ -82,6 +82,7 @@ const TEXTS = {
     rulesN: "{n} قانون",
     general: "عمومی", uiLanguage: "زبان", themeLight: "روشن", themeDark: "تیره", generalNote: "روی همین دستگاه نگه داشته می‌شود.", tabLabels: "نام زیر آیکون‌های منوی پایین", tabLabelsNote: "خاموش: منوی پایین فقط آیکون دارد (نام در راهنمای آیکون).",
     devices: "دستگاه‌ها", groupWorkspace: "فضای کار", groupNav: "ناوبری و تاریخچه", groupContext: "کانتکست و ادامه‌ی کار", updates: "به‌روزرسانی‌ها", projectSettings: "تنظیمات پروژه", devicesNote: "دستگاه‌هایی که می‌توانند این کنسول را باز کنند.", devPhone: "گوشی یا کامپیوتری با دوربین", devPhoneNote: "«افزودن دستگاه» یک QR نشان می‌دهد که یک بار و تا ۵ دقیقه کار می‌کند. با دستگاه جدید اسکنش کن و passkey را همان‌جا بساز.", devComputer: "کامپیوتر دیگر", devComputerNote: "این را روی کامپیوتر جدید اجرا کن. یک کد شش‌رقمی چاپ می‌کند؛ آن را در «افزودن دستگاه» بنویس.", devHere: "روی کامپیوتر همین کنسول", devHereNote: "یک لینک یک‌بارمصرف و QR آن را چاپ می‌کند. وقتی passkey داری، رمز sudo را می‌پرسد.", appearanceNote: "پوسته‌ی این دستگاه.", languageNote: "زبان منوها و دکمه‌ها؛ متن گفت‌وگوها و کدها همان‌طور که هست می‌ماند.",
+    accent: "رنگ اصلی", accentCustom: "رنگ دلخواه", accent_purple: "بنفش", "accent_persian-blue": "آبی ایرانی", accent_blue: "آبی", "accent_persian-green": "سبز ایرانی", accent_green: "سبز", accent_saffron: "زعفرانی", accent_orange: "نارنجی", accent_red: "قرمز", accent_rose: "گلی", accent_copper: "مسی", accent_slate: "خاکستری",
     showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
     // Terminal tab
     shell: "شل", newTerminal: "ترمینال جدید", closeTerminal: "بستن این ترمینال", terminalTabs: "ترمینال‌ها", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
@@ -227,6 +228,7 @@ const TEXTS = {
     rulesN: "{n} rules",
     general: "General", uiLanguage: "Language", themeLight: "Light", themeDark: "Dark", generalNote: "Kept on this device.", tabLabels: "Names under the bottom menu icons", tabLabelsNote: "Off: the bottom menu shows icons only (the name is in the tooltip).",
     devices: "Devices", groupWorkspace: "Workspace", groupNav: "Navigation & history", groupContext: "Context & continuity", updates: "Updates", projectSettings: "Project settings", devicesNote: "The devices that can open this console.", devPhone: "A phone or computer with a camera", devPhoneNote: "Add a device shows a QR that works once, for 5 minutes. Scan it with the new device and make its passkey there.", devComputer: "Another computer", devComputerNote: "Run this on the new computer. It prints a six-digit code: type it in Add a device.", devHere: "On this console's computer", devHereNote: "Prints a one-time link and its QR. Once you have a passkey it asks for the sudo password.", appearanceNote: "The theme of this device.", languageNote: "The language of menus and buttons; chats and code keep their own words.",
+    accent: "Accent", accentCustom: "Custom colour", accent_purple: "Purple", "accent_persian-blue": "Persian Blue", accent_blue: "Blue", "accent_persian-green": "Persian Green", accent_green: "Green", accent_saffron: "Saffron", accent_orange: "Orange", accent_red: "Red", accent_rose: "Rose", accent_copper: "Copper", accent_slate: "Slate",
     showOutsideNote: "Shown faded in the session list, in their own section below the others.",
     shell: "Shell", newTerminal: "New terminal", closeTerminal: "Close this terminal", terminalTabs: "Terminals", paste: "Paste", photo: "Photo or file (its path is typed)",
     shellOff: "The shell is off: turn it on in ⚙︎ Settings › App.",
@@ -306,6 +308,26 @@ const L = {
     root.lang = L.lang; root.dir = L.lang === "fa" ? "rtl" : "ltr";
     let theme = null; try { theme = localStorage.getItem("dalan.theme"); } catch {}
     if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+    L.applyAccent();
+  },
+  /* CON-160: the accent colours of the approved design; Purple is the start value, or any colour of the owner's own */
+  ACCENTS: [["purple", "#7947C7"], ["persian-blue", "#2838B8"], ["blue", "#147DC2"], ["persian-green", "#009B8B"], ["green", "#56812B"],
+    ["saffron", "#D09A19"], ["orange", "#D06826"], ["red", "#CF414B"], ["rose", "#BA3E80"], ["copper", "#98704C"], ["slate", "#64748B"]],
+  /** The kept accent: an id of ACCENTS, or "#rrggbb" for a custom one. */
+  accent() { let v = null; try { v = localStorage.getItem("dalan.accent"); } catch {} return /^#[0-9a-f]{6}$/i.test(v || "") || L.ACCENTS.some(([id]) => id === v) ? v : "purple"; },
+  setAccent(v) { try { if (v === "purple") localStorage.removeItem("dalan.accent"); else localStorage.setItem("dalan.accent", v); } catch {} L.applyAccent(); },
+  /** The accent's light and dark shades: the base mixed toward black or white until it reads (5:1) on the raised surface. */
+  applyAccent() {
+    const v = L.accent(), base = v.startsWith("#") ? v : L.ACCENTS.find(([id]) => id === v)[1];
+    const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const lum = (hex) => { const c = rgb(hex).map((x) => { x /= 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+    const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+    const blend = (a, b, k) => "#" + rgb(a).map((x, i) => Math.round(x * k + rgb(b)[i] * (1 - k)).toString(16).padStart(2, "0")).join("");
+    const shade = (dark) => { for (let s = 0; s <= 100; s++) { const c = blend(base, dark ? "#ffffff" : "#000000", 1 - s / 100); if (contrast(c, dark ? "#292737" : "#e5e3ee") >= 5) return c; } return dark ? "#ffffff" : "#000000"; };
+    const ink = (c) => contrast("#15111f", c) >= 4.5 ? "#15111f" : contrast("#ffffff", c) >= 4.5 ? "#ffffff" : "#000000";
+    const st = document.documentElement.style, d = shade(true), l = shade(false);
+    st.setProperty("--accent-d", d); st.setProperty("--accent-l", l); st.setProperty("--on-accent-d", ink(d)); st.setProperty("--on-accent-l", ink(l));
+    document.documentElement.dataset.accent = v.startsWith("#") ? "custom" : v;
   },
   setLang(lang) { L.lang = lang === "en" ? "en" : "fa"; try { localStorage.setItem("dalan.lang", L.lang); } catch {} L.apply(); },
   /** "light" or "dark": the one kept, else the system's. */

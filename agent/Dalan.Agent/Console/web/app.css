@@ -11,7 +11,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-html, body { overflow: hidden; margin: 0; height: 100%; background: var(--bg); color: var(--text); font: var(--console-text-15)/1.7 var(--font); }
+html, body { overflow: hidden; margin: 0; height: 100%; background: var(--bg); color: var(--text); font: var(--console-text-15)/1.55 var(--font); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: var(--console-text-20); font-weight: 700; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -145,14 +145,17 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 @keyframes rise { from { opacity: 0; transform: translateY(var(--field-gap)); } }
 
 /* ---- header ---- */
-.top { display: flex; align-items: center; gap: var(--space-s); padding: calc(env(safe-area-inset-top) + var(--console-size-10)) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
+.top { display: flex; align-items: center; gap: var(--space-s); min-block-size: calc(env(safe-area-inset-top) + var(--console-topbar-h)); padding: calc(env(safe-area-inset-top) + var(--console-size-10)) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
 @media (display-mode: standalone) { .top { padding-top: calc(env(safe-area-inset-top) + var(--console-size-22)); } }  /* iPhone app: iOS blurs a strip under the status bar; the header starts below it */
-.brand { display: flex; align-items: center; gap: var(--space-s); flex: 1; min-width: 0; color: inherit; font-weight: 700; text-decoration: none; }
-.brand img { width: var(--console-size-28); height: var(--console-size-28); flex: none; }
-.brand .build { padding: var(--console-border) var(--console-size-7); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); font: 500 var(--console-text-11)/1.5 var(--mono); color: var(--muted); white-space: nowrap; }
+/* CON-160: the brand "Dalan Console v2" of the approved design: the C mark in the accent, then the name, always left to right */
+.brand { display: flex; align-items: center; gap: var(--console-size-7); flex: 1; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
+.brand-mark { inline-size: var(--console-size-34); block-size: var(--console-size-34); flex: none; }
+.brand-tile { fill: var(--brand-soft); stroke: var(--brand-line); stroke-width: 2; }
+.brand-c { fill: none; stroke: var(--brand); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
+.brand-product, .brand .build { color: var(--muted); font-size: var(--console-text-13); font-weight: 400; letter-spacing: 0; }
+.brand .build { font-family: var(--font); overflow: hidden; text-overflow: ellipsis; }
 .top-setup { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); color: var(--muted); }
-.brand > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 22.5em) { .brand { gap: var(--console-space-xs); } .brand > span { flex-shrink: 0; } .usage-btn { gap: var(--console-space-xs); } .usage-num { font-size: var(--console-text-11); } }  /* CON-159: at 320 px the name and the version stay whole */
+@media (max-width: 22.5em) { .brand { gap: var(--console-space-xs); } .brand-mark { inline-size: var(--console-size-28); block-size: var(--console-size-28); } .usage-btn { gap: var(--console-space-xs); } .usage-num { font-size: var(--console-text-11); } }  /* CON-159: at 320 px the name and the version stay whole */
 @media (max-width: 40em) { .top-setup { display: none; } }
 .banner { padding: var(--space-s) var(--space-m); border-bottom: var(--console-border) solid var(--line); background: color-mix(in srgb, var(--warn) 18%, var(--surface)); font-size: var(--console-text-13); }
 .banner.error { background: color-mix(in srgb, var(--bad) 20%, var(--surface)); }
@@ -728,6 +731,17 @@ input[type="checkbox"].switch:focus-visible { outline: var(--console-focus) soli
 .theme-opt:has(input:checked) { color: var(--brand); }
 .theme-opt:has(input:checked) .theme-pic { border-color: var(--brand); }
 .theme-opt:has(input:focus-visible) .theme-pic { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+/* CON-160: the accent as tiles of the approved design: a round swatch over its name; the picked one on --brand-soft with a brand border */
+.accent-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--accent-tile-min), 1fr)); gap: var(--space-s); padding: var(--space-m); }
+.accent-opt { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-s); min-block-size: var(--accent-tile-h); padding: var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); color: var(--text); font-size: var(--console-text-13); text-align: center; cursor: pointer; }
+.accent-opt input[type="radio"] { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.accent-dot { inline-size: var(--console-size-28); block-size: var(--console-size-28); border-radius: var(--console-radius-full); background: var(--dot); }
+.accent-opt:has(input:checked), .accent-opt.custom.on { border-color: var(--brand); background: var(--brand-soft); }
+.accent-opt:has(input:focus-visible), .accent-opt:has(.accent-custom:focus-visible) { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
+input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; inline-size: var(--console-size-28); min-inline-size: var(--console-size-28); block-size: var(--console-size-28); min-block-size: var(--console-size-28); padding: 0; border: var(--console-border) dashed var(--control-line); border-radius: var(--console-radius-full); background: transparent; cursor: pointer; }
+.accent-custom::-webkit-color-swatch-wrapper { padding: var(--console-size-3); }
+.accent-custom::-webkit-color-swatch { border: 0; border-radius: var(--console-radius-full); }
+.accent-custom::-moz-color-swatch { border: 0; border-radius: var(--console-radius-full); }
 .set-card > .page-tools { justify-content: flex-end; }
 /* CON-102, CON-103: plugins and a project's tools */
 .status-pill.ok { color: var(--brand); border-color: var(--brand); }
