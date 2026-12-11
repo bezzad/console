@@ -45,6 +45,7 @@ const ICONS = {
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   send: '<path class="fill" d="M3.4 20.4 21.3 12.8a.9.9 0 0 0 0-1.6L3.4 3.6a.9.9 0 0 0-1.25 1.04L4.1 11 14 12 4.1 13l-1.95 6.36a.9.9 0 0 0 1.25 1.04z"/>',
+  "arrow-up": '<path d="M12 20V4m-6 6 6-6 6 6"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
   image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-5-5L5 19"/>',
   paste: '<path d="M9 3h6v3H9zM9 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3"/>',
@@ -263,11 +264,17 @@ async function copyText(text) {
 function codeCopy(root) {
   const wrap = () => $$("pre", root).forEach((pre) => {
     if (pre.parentElement?.classList.contains("codebox")) return;
-    const btn = iconButton("copy", t("copy"), async () => {
+    const copy = async () => {
       if (await copyText(pre.textContent)) { toast(t("copied")); btn.classList.add("done"); setTimeout(() => btn.classList.remove("done"), 1200); }
       else toast(t("copyFailed"), "error");
-    }, "copy-btn");
-    const box = h("div", { class: "codebox" }); pre.replaceWith(box); box.append(pre, btn);
+    };
+    // CON-163: a code block of a message is the approved prototype's: a head with its language and Copy, then the code on a surface
+    const framed = !!pre.closest(".msg") && !pre.closest(".tool, .perm");
+    const btn = framed ? button({ class: "copy-btn code-copy", title: t("copy"), onclick: copy }, icon("copy", 14), t("copy"))
+      : iconButton("copy", t("copy"), copy, "copy-btn");
+    const box = h("div", { class: "codebox" + (framed ? " framed" : ""), dir: "ltr" }); pre.replaceWith(box);
+    if (framed) box.append(h("div", { class: "code-head" }, h("span", { class: "code-lang" }, pre.dataset.lang || "text"), btn), pre);
+    else box.append(pre, btn);
   });
   new MutationObserver(wrap).observe(root, { childList: true, subtree: true });
 }

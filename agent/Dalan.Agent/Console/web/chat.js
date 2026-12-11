@@ -41,7 +41,7 @@ function codexLabel(name) {
   return (S.st?.codex_accounts || []).find((x) => x.name === name)?.label || name;
 }
 
-function closeSessionPanels() { popAcct(false); popUsage(false); popModel(false); popThreads(false); }
+function closeSessionPanels() { popAcct(false); popUsage(false); popModel(false); popThreads(false); popCtx(false); popMore(false); }
 /** CON-119: a chat (or thread) is on the page: the header's account is its own, else the app's default. */
 const inChat = () => S.view === "chat" && !!S.cwd;
 /* ---- the bar on top of the Claude tab ---- */
@@ -52,20 +52,29 @@ function textDir(text) {
   return !m ? "" : /[A-Za-z]/.test(m[0]) ? "ltr" : "rtl";
 }
 function chatBar() {
-  const home = !S.cwd;
-  $(".chat-head").hidden = home;
-  $(".chat-head").dir = textDir(S.title);  // the dot starts the title in the title's own direction
+  const home = !S.cwd, thread = !home && !!S.mainSid;
+  // CON-163: one row as the approved prototype: Back, the project's tile, the title over one grey line, then Threads,
+  // the project's gear and ⋯ (New session, Archive, End)
+  for (const el of [$(".chat-head"), $(".chat-actions")]) el.hidden = home;
   const lim = home ? null : limitNote(S.limited ? S.limitedUntil : false);  // CON-98
   $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""),
     lim && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
   $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
+  $("#chat-mark").hidden = home || thread;
+  $("#chat-mark").replaceChildren(...(home || thread ? [] : [S.project ? projectIcon(S.project, 20) : h("span", { class: "proj-icon chat-mark-plain" }, icon("chat", 19))]));
   $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
-  $("#chat-project").replaceChildren(...(home || !S.project ? [] : [h("span", { class: "badge", dir: "auto", title: S.cwd || "" }, projectLabel(S.project, 14))]));  // the project is a badge (CON-33)
+  const isMain = !home && !thread && !!S.project && S.st?.project_mains?.[S.project] === S.sid;
+  const place = S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+  $("#chat-project").replaceChildren(...(home ? [] : [h("span", { class: "proj-name", dir: "auto", title: S.cwd || "" }, place),
+    isMain ? h("span", { class: "chat-role" }, " · " + t("mainSession")) : null].filter(Boolean)));
+  $("#btn-gear").hidden = home || !S.project || !!PANE;
+  $("#more-anchor").hidden = home;
   $("#btn-home").hidden = home || !!PANE;
   $("#btn-end").hidden = home;
   $("#btn-archive").hidden = home || !S.sid;
-  const st = $("#chat-state"), me = !home && S.mainSid ? (S.threads || []).find((x) => x.sid === S.sid) : null;
-  st.hidden = home || !!S.mainSid;  // CON-149: inside a thread its one state is the badge
+  if ($("#more-anchor").hidden) popMore(false);
+  const st = $("#chat-state"), me = thread ? (S.threads || []).find((x) => x.sid === S.sid) : null;
+  st.hidden = home || thread;  // CON-149: inside a thread its one state is the badge
   $("#chat-thread-state").hidden = !me;
   $("#chat-thread-state").className = "thread-badge" + (me ? " " + me.state : "");
   $("#chat-thread-state").replaceChildren(...(me ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));
@@ -74,11 +83,11 @@ function chatBar() {
   $("#chat-state-text").textContent = state;
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
-  $("#btn-main").hidden = home || !S.mainSid;  // CON-123: back to the main session
-  $("#btn-list").hidden = home || !!S.mainSid || !!PANE || desk();  // CON-154: back to the list the chat was opened from; CON-162: a desktop has it beside
+  $("#btn-main").hidden = !thread;  // CON-123: back to the main session
+  $("#btn-list").hidden = home || thread || !!PANE || desk();  // CON-154: back to the list the chat was opened from; CON-162: a desktop has it beside
   $("#btn-list-on").hidden = !desk() || !document.body.classList.contains("list-off");  // CON-162: the hidden list column comes back
-  acctChip(); modelChip(); taskStrip(); mainNote();  // CON-151, CON-152
-  $(".chat-bar").hidden = home && $("#model-anchor").hidden;
+  acctChip(); modelChip(); ctxChip(); taskStrip(); mainNote();  // CON-151, CON-152
+  $(".chat-bar").hidden = home && $("#btn-list-on").hidden;
 }
 /** CON-98: "Limited · resets 14:30" while the account's limit is full; null when not limited (or its time passed).
     until: an ISO time, null (not known) or false (not limited). */
@@ -202,7 +211,7 @@ function modelChip() {
   // CON-133: "default" is Claude's own pick; once Claude says which model it runs, the chip shows that one
   const real = S.model === "default" && S.cwd && S.realModel ? S.realModel : null;
   const name = real ? shortModel(real) : shortModel(S.model);
-  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "ltr" }, name));
+  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "ltr" }, name), icon("down", 13));
   b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${real ? `${t("defaultModel")} · ${name}` : name}`;
   b.setAttribute("aria-label", b.title);
 }
@@ -211,7 +220,7 @@ function popModel(open) {
   if (!pop || !b) return;
   setPopover(b, pop, open);
   if (!open) return;
-  popAcct(false); popUsage(false); popThreads(false);
+  popAcct(false); popUsage(false); popThreads(false); popCtx(false); popMore(false);
   const row = (m) => {
     const on = m === S.model;
     return button({ class: "selection-row", "data-model": m, "aria-pressed": String(on), onclick: (e) => { e.stopPropagation(); pickModel(m); } },
@@ -493,14 +502,25 @@ function popThreads(open) {
   const pop = $("#threads-pop"), b = $("#btn-threads");
   if (!pop || !b) return;
   if (open && WIDE.matches && !PANE) return;  // CON-162: a wide screen has the column instead
+  const was = !pop.hidden;
   setPopover(b, pop, open);
+  document.body.classList.toggle("threads-page", open && !WS.matches);
   if (!open) return;
-  popAcct(false); popUsage(false); popModel(false);
-  const list = S.threads || [];
-  pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "threads-title", class: "card-title" }, t("threads")),
+  popAcct(false); popUsage(false); popModel(false); popCtx(false); popMore(false);
+  const list = S.threads || [], page = !WS.matches;
+  if (page) {  // CON-163: on a phone the threads are a page of their own (the approved prototype), between the header and the tabs
+    const top = $(".top").getBoundingClientRect().bottom, tabs = $(".tabs").getBoundingClientRect();
+    pop.style.setProperty("--threads-top", Math.round(top) + "px");
+    pop.style.setProperty("--threads-bottom", Math.round(tabs.height && tabs.top < innerHeight ? innerHeight - tabs.top : 0) + "px");
+  }
+  pop.replaceChildren(h("div", { class: "pop-head" },
+      page ? iconButton("back", t("back"), (e) => { e.stopPropagation(); popThreads(false); b.focus({ preventScroll: true }); }, "threads-back") : null,
+      h("h2", { id: "threads-title", class: "card-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
-    ...threadsList(list));
+    h("div", { class: "threads-body" }, ...threadsList(list)),
+    ...(page ? [h("footer", { class: "thread-panel-footer" }, icon("threads", 13), h("span", {}, t("resultsReturn")))] : []));
   fillMeters(pop);
+  if (page && !was) pop.querySelector(".threads-back")?.focus({ preventScroll: true });
 }
 /* ---- CON-152: one main session per project: a chat of the project that is not it says so, with one button ---- */
 function mainNote() {
@@ -579,7 +599,7 @@ function popAcct(open) {
   const pop = $("#acct-pop");
   setPopover($("#chat-acct"), pop, open);
   if (!open) return;
-  popUsage(false); popModel(false); popThreads(false);
+  popUsage(false); popModel(false); popThreads(false); popCtx(false); popMore(false);
   pop.replaceChildren(...accountMenu("chat"));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
@@ -687,7 +707,7 @@ document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const open = !$("#acct-pop").hidden ? "#chat-acct" : !$("#usage-pop").hidden ? "#btn-usage" : !$("#model-pop").hidden ? "#chat-model"
-    : !$("#threads-pop").hidden ? "#btn-threads" : null;
+    : !$("#threads-pop").hidden ? "#btn-threads" : !$("#ctx-pop").hidden ? "#btn-ctx" : !$("#more-pop").hidden ? "#btn-more" : null;
   if (!open) return;
   closeSessionPanels();
   $(open).focus({ preventScroll: true });
@@ -735,6 +755,52 @@ function ctxOf() {
   const c = S.ctx;
   return c?.used ? { used: Math.round(c.used * 100 / c.max), note: t("ctxTokens", { n: tokens(c.used), m: tokens(c.max) }) } : null;
 }
+/* ---- CON-163: the context ring in the message box (the approved prototype): how full the chat's context is; a tap opens
+   its numbers. Only real numbers: before Claude's first answer it says so. ---- */
+function ctxChip() {
+  const a = $("#ctx-anchor"), b = $("#btn-ctx"), c = S.cwd && usesAccount() ? S.ctx : null;
+  a.hidden = !S.cwd || !usesAccount();
+  if (a.hidden) { popCtx(false); return; }
+  const pct = c?.used && c.max ? Math.min(100, Math.round(c.used * 100 / c.max)) : 0;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 32 32"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "ctx-ring");
+  svg.innerHTML = `<circle class="track" cx="16" cy="16" r="11" pathLength="100"/>` + (pct ? `<circle class="fill" cx="16" cy="16" r="11" pathLength="100" stroke-dasharray="${pct} 100"/>` : "");
+  b.className = "button ctx-btn " + level(pct);
+  b.replaceChildren(svg);
+  b.title = `${t("ctxWindow")}: ${c?.used ? t("ctxUsedPct", { n: L.num(pct) }) : t("ctxUnknown")}`;
+  b.setAttribute("aria-label", b.title);
+  if (!$("#ctx-pop").hidden) fillCtx();
+}
+function fillCtx() {
+  const c = S.ctx, pct = c?.used && c.max ? Math.min(100, Math.round(c.used * 100 / c.max)) : null;
+  const stat = (k, v) => h("div", { class: "ctx-stat" }, h("span", {}, t(k)), h("b", { dir: "ltr" }, v));
+  $("#ctx-pop").replaceChildren(h("h2", { id: "ctx-title", class: "card-title" }, t("ctxWindow")), h("p", { class: "note" }, t("ctxCaption")),
+    ...(pct == null ? [h("p", { class: "ctx-none" }, t("ctxUnknown"))] : [
+      h("div", { class: "ctx-big" }, L.num(pct) + "%", h("span", {}, t("ctxUsed"))),
+      stepMeter(pct),
+      stat("ctxCurrent", tokens(c.used)), stat("ctxCapacity", tokens(c.max)), stat("ctxLeft", tokens(Math.max(0, c.max - c.used)))]));
+  fillMeters($("#ctx-pop"));
+}
+function popCtx(open) {
+  const pop = $("#ctx-pop");
+  setPopover($("#btn-ctx"), pop, open);
+  if (!open) return;
+  popAcct(false); popUsage(false); popModel(false); popThreads(false); popMore(false);
+  fillCtx();
+}
+$("#btn-ctx").onclick = (e) => { e.stopPropagation(); popCtx($("#ctx-pop").hidden); };
+$("#ctx-pop").onclick = (e) => e.stopPropagation();
+/* ---- CON-163: the header's ⋯ menu: New session, Archive, End (the approved prototype's conversation options) ---- */
+function popMore(open) {
+  const pop = $("#more-pop"); if (!pop) return;
+  setPopover($("#btn-more"), pop, open);
+  if (!open) return;
+  popAcct(false); popUsage(false); popModel(false); popThreads(false); popCtx(false);
+  pop.querySelector(".menu-row:not([hidden])")?.focus({ preventScroll: true });
+}
+$("#btn-more").onclick = (e) => { e.stopPropagation(); popMore($("#more-pop").hidden); };
+$("#more-pop").onclick = () => popMore(false);
+$("#btn-gear").onclick = () => { S.setPage = "folders"; S.focusProject = S.project; show("settings"); };
 /** Show both account limit windows wherever the console presents usage: the header button is the app's default (CON-75). */
 function usageRing() {
   acctChip();

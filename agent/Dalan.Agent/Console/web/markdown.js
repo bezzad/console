@@ -39,7 +39,7 @@ function md(src) {
     if (fence) {
       const buf = []; i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buf.push(lines[i++]);
-      i++; out.push(`<pre dir="ltr"><code>${esc(buf.join("\n"))}</code></pre>`); continue;
+      i++; out.push(`<pre dir="ltr"${fence[1] ? ` data-lang="${esc(fence[1])}"` : ""}><code>${esc(buf.join("\n"))}</code></pre>`); continue;
     }
     if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
       const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());

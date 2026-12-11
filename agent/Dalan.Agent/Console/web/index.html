@@ -23,10 +23,6 @@
   <header class="top">
     <a class="brand" href="#chat" dir="ltr" lang="en" translate="no" aria-label="Dalan Console v{{VERSION}}"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect class="brand-tile" x="2" y="2" width="60" height="60" rx="19"/><path class="brand-c" d="M45 17H32a15 15 0 0 0 0 30h13"/></svg><strong>Dalan</strong><span class="brand-product">Console</span><small class="build" title="{{BUILD}}">v{{VERSION}}</small></a>
     <span id="top-setup" class="top-setup" dir="ltr"></span>
-    <div class="anchor" id="threads-anchor" hidden>
-      <button id="btn-threads" class="button icon-btn threads-btn" type="button" data-icon="threads" aria-controls="threads-pop" aria-expanded="false" data-t-title="threads"><b id="threads-n" class="threads-n" aria-hidden="true"></b></button>
-      <section id="threads-pop" class="popover app-panel" aria-labelledby="threads-title" hidden></section>
-    </div>
     <div class="anchor" id="acct-anchor" hidden>
       <button id="chat-acct" class="button usage-btn" type="button" aria-controls="acct-pop" aria-expanded="false"></button>
       <section id="acct-pop" class="popover app-panel" role="dialog" aria-modal="false" aria-labelledby="chat-account-title" hidden></section>
@@ -40,31 +36,36 @@
 
   <main>
     <section id="view-chat" class="view">
-      <div class="chat-bar">
+      <header class="chat-bar">
+        <button id="btn-list" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="back" hidden></button>
+        <button id="btn-main" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
+        <button id="btn-list-on" class="button icon-btn" type="button" data-icon="panel-left" data-t-title="showList" hidden></button>
+        <span id="chat-mark" class="chat-mark" aria-hidden="true" hidden></span>
         <div class="chat-head">
-          <button id="btn-list" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="back" hidden></button>
-          <button id="btn-main" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
-          <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
           <h1 id="chat-title" class="chat-title"></h1>
-          <span id="chat-thread-state" class="thread-badge" role="status" hidden></span>
-          <span id="chat-prs" class="chat-prs"></span>
-        </div>
-        <div class="chat-tools">
-          <div class="chat-info">
-            <button id="btn-list-on" class="button icon-btn" type="button" data-icon="panel-left" data-t-title="showList" hidden></button>
-            <div class="anchor" id="model-anchor">
-              <button id="chat-model" class="button acct-chip model-chip" type="button" aria-controls="model-pop" aria-expanded="false"></button>
-            </div>
+          <p class="chat-sub">
+            <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
             <span id="chat-project" class="chat-project"></span>
+            <span id="chat-prs" class="chat-prs"></span>
+          </p>
+        </div>
+        <span id="chat-thread-state" class="thread-badge" role="status" hidden></span>
+        <div class="chat-actions">
+          <div class="anchor" id="threads-anchor" hidden>
+            <button id="btn-threads" class="button icon-btn threads-btn" type="button" data-icon="threads" aria-controls="threads-pop" aria-expanded="false" data-t-title="threads"><b id="threads-n" class="threads-n" aria-hidden="true"></b></button>
+            <section id="threads-pop" class="popover app-panel" aria-labelledby="threads-title" hidden></section>
           </div>
-          <div class="chat-actions">
-            <button id="btn-home" class="button icon-btn" type="button" data-icon="plus" data-t-title="newSession" hidden></button>
-            <button id="btn-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveSession" hidden></button>
-            <button id="btn-end" class="button icon-btn" type="button" data-icon="exit" data-t-title="endSession" hidden></button>
+          <button id="btn-gear" class="button icon-btn" type="button" data-icon="cog" data-t-title="projectSettings" hidden></button>
+          <div class="anchor" id="more-anchor" hidden>
+            <button id="btn-more" class="button icon-btn" type="button" data-icon="more" data-t-title="chatOptions" aria-controls="more-pop" aria-expanded="false" aria-haspopup="menu"></button>
+            <div id="more-pop" class="popover more-menu" role="menu" hidden>
+              <button id="btn-home" class="button menu-row" type="button" role="menuitem" data-icon="plus"><span data-t="newSession"></span></button>
+              <button id="btn-archive" class="button menu-row" type="button" role="menuitem" data-icon="archive"><span data-t="archiveSession"></span></button>
+              <button id="btn-end" class="button menu-row danger-text" type="button" role="menuitem" data-icon="exit"><span data-t="endSession"></span></button>
+            </div>
           </div>
         </div>
-      </div>
-      <section id="model-pop" class="popover session-panel" aria-labelledby="model-title" hidden></section>
+      </header>
       <div id="home" class="home scroll">
         <div>
           <h1 data-t="newSession"></h1>
@@ -76,20 +77,36 @@
       <div id="main-note" class="main-note" role="note" hidden></div>
       <div id="thread-steps" class="thread-steps" hidden></div>
       <div id="messages" class="messages scroll" hidden></div>
-      <div id="reply-bar" class="reply-bar" hidden></div>
-      <div id="attach" class="attach" hidden></div>
       <div id="task-strip" class="task-strip" hidden></div>
-      <form id="composer" class="composer">
-        <input type="file" id="file" multiple hidden>
-        <button type="button" id="btn-attach" class="button round" data-icon="clip" data-t-title="attach"></button>
-        <div class="anchor" id="mic-anchor" hidden>
-          <button type="button" id="btn-mic" class="button round mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"><b id="mic-lang" class="mic-lang" aria-hidden="true"></b></button>
-          <div id="mic-menu" class="popover mic-menu" role="menu" hidden></div>
-        </div>
-        <textarea id="input" dir="auto" rows="1" enterkeyhint="send"></textarea>
-        <button type="button" id="btn-stop" class="button round stop" data-icon="stop" data-t-title="stop" hidden></button>
-        <button type="submit" id="btn-send" class="button round send" data-icon="send" data-t-title="send"></button>
-      </form>
+      <div class="composer-zone">
+        <div id="reply-bar" class="reply-bar" hidden></div>
+        <form id="composer" class="composer">
+          <div id="attach" class="attach" hidden></div>
+          <textarea id="input" dir="auto" rows="1" enterkeyhint="send"></textarea>
+          <div class="composer-tools">
+            <div class="composer-start">
+              <input type="file" id="file" multiple hidden>
+              <button type="button" id="btn-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
+              <div class="anchor" id="mic-anchor" hidden>
+                <button type="button" id="btn-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"><b id="mic-lang" class="mic-lang" aria-hidden="true"></b></button>
+                <div id="mic-menu" class="popover mic-menu" role="menu" hidden></div>
+              </div>
+            </div>
+            <div class="composer-end">
+              <div class="anchor" id="ctx-anchor" hidden>
+                <button type="button" id="btn-ctx" class="button ctx-btn" aria-controls="ctx-pop" aria-expanded="false"></button>
+                <section id="ctx-pop" class="popover ctx-pop" role="dialog" aria-modal="false" aria-labelledby="ctx-title" hidden></section>
+              </div>
+              <div class="anchor" id="model-anchor">
+                <button id="chat-model" class="button model-chip" type="button" aria-controls="model-pop" aria-expanded="false"></button>
+                <section id="model-pop" class="popover model-pop" aria-labelledby="model-title" hidden></section>
+              </div>
+              <button type="button" id="btn-stop" class="button send-btn stop" data-icon="stop" data-t-title="stop" hidden></button>
+              <button type="submit" id="btn-send" class="button send-btn send" data-icon="arrow-up" data-t-title="send"></button>
+            </div>
+          </div>
+        </form>
+      </div>
     </section>
 
     <aside id="thread-pane" class="thread-pane" hidden></aside>

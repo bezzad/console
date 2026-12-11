@@ -178,3 +178,29 @@
 }
 @media (max-width: 77.5em) { :root { --ws-list-w: 235px; --ws-threads-w: 290px; --ws-head-pad: 18px 16px 13px; } }
 @media (min-width: 112.5em) { :root { --ws-list-w: 300px; --ws-threads-w: 370px; } }
+
+/* CON-163: the chat header and the message box as the approved prototype (sizes from its stylesheet) */
+:root {
+  --console-size-2: 2px; --console-size-480: 480px;
+  --head-h: 78px; --head-pad: 16px 25px; --head-gap: 12px; --head-row-gap: 2px; --head-mark: 37px; --head-mark-radius: 10px;
+  --head-btn: 36px; --head-btn-radius: 9px; --head-actions-gap: 2px; --head-toggle-pad: 9px; --head-title: 1rem; --head-sub: .75rem;
+  --pop-radius: 13px; --more-pop-w: 220px; --menu-row-h: 38px;
+  --composer-max: 920px; --composer-zone-pad: 10px clamp(16px, 3vw, 32px) 20px; --composer-radius: 15px;
+  --composer-shadow: 0 5px 24px rgb(0 0 0 / .04); --composer-text-pad: 14px 16px 2px; --composer-text-min: 61px; --composer-text-max: 186px;
+  --composer-text: .9375rem; --composer-tools-h: 51px; --composer-tools-pad: 4px 10px 10px; --composer-tool: 36px;
+  --composer-start-gap: 3px; --composer-end-gap: 8px; --composer-send: 35px; --composer-send-radius: 10px;
+  --model-btn-h: 34px; --model-btn-pad: 9px 4px; --model-btn-radius: 7px; --model-max: 190px; --model-pop-w: 280px;
+  --ctx-btn: 29px; --ctx-ring: 27px; --ctx-pop-w: 278px; --ctx-big: 1.65rem;
+  --code-radius: 11px; --code-head-h: 38px; --code-head-pad: 6px 10px; --code-pad: 14px 15px; --code-text: .82rem;
+  --code-copy-pad: 5px 9px; --code-copy-radius: 7px;
+}
+@media (max-width: 56.25em) {
+  :root {
+    --head-h: 74px; --head-pad: 12px 17px; --head-gap: 10px; --head-mark: 36px; --head-actions-gap: 0px; --head-toggle-pad: 6px;
+    --composer-zone-pad: 8px 13px 10px; --composer-radius: 14px; --composer-text-pad: 13px 13px 2px; --composer-text-min: 58px;
+    --composer-text-max: min(175px, 25dvh); --composer-text: 1rem; --composer-tools-h: 46px; --composer-tools-pad: 4px 9px 9px;
+    --composer-tool: 34px; --composer-start-gap: 1px; --composer-end-gap: 5px; --composer-send: 34px; --model-btn-pad: 5px 2px;
+    --model-max: clamp(110px, 40vw, 190px); --ctx-pop-w: 260px; --code-pad: 12px; --code-text: .78rem;
+  }
+}
+@media (max-width: 23.125em) { :root { --head-pad: 12px 13px; --head-gap: 7px; --head-btn: 30px; --composer-end-gap: 4px; --model-max: 103px; } }
