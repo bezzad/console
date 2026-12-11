@@ -535,12 +535,12 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 @media (min-width: 50em) { .sessions { grid-template-columns: 1fr 1fr; } .sessions > .list-title, .sessions > .empty { grid-column: 1 / -1; } }
 @media (min-width: 87.5em) { .sessions { grid-template-columns: repeat(3, 1fr); } }
 /* ---- CON-107..CON-111: the session card (A3.1a): title; state and time; AI badges; pull requests; the project signs the last row ---- */
-.sess { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; align-items: center; row-gap: var(--space-s); column-gap: 0;
+.sess { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; align-items: center; row-gap: var(--space-s); column-gap: 0;
   padding: var(--console-space-sm) var(--console-size-14); cursor: pointer; -webkit-touch-callout: none; }
 .sess > .sess-pick { grid-column: 1; grid-row: 1 / span 2; align-self: start; margin-inline-end: var(--space-s); }
 .sess > .sess-title, .sess > .sess-row { grid-column: 2; min-width: 0; }
 .sess > .sess-row.last { grid-column: 2 / -1; }
-.sess > .sess-act { grid-column: 3; grid-row: 1 / span 2; align-self: start; display: flex; align-items: center; gap: var(--space-s); margin-inline-start: var(--space-s); }  /* CON-126: Threads, then Archive, one line */
+.sess > .sess-act { position: absolute; inset-inline-end: var(--space-s); inset-block-end: var(--console-space-xs); display: flex; align-items: center; gap: var(--console-space-xs); }  /* CON-126, CON-175: Pin, Threads, Archive on the card's last line, at its end */
 .sess:not(.ext):hover, .sess.on { border-color: var(--brand); }
 .sess.ext { border-color: var(--text); }                                        /* CON-110: made outside Dalan */
 .sess.ext.on { box-shadow: 0 0 0 var(--console-focus) var(--surface), 0 0 0 calc(var(--console-focus) * 2) var(--brand); }  /* and open: a green ring outside */
@@ -558,16 +558,23 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .sess-state.wait { color: var(--text); } .sess-state.wait .icon { color: var(--warn); }
 .sess-state.work { color: var(--text); } .sess-state.work .icon { color: var(--ok); }
 .sess-state.limited { color: var(--bad); }                                       /* CON-98 */
-.sess-time { padding-inline: var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); font-weight: 500; }
+.sess-time { min-height: var(--console-size-32); font-weight: 400; color: var(--faint, var(--muted)); }  /* CON-175: account · time, plain on the last line */
+.sess-time { flex: 0 1 auto; min-width: 0; white-space: pre; }
+.sess-time bdi { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess > .sess-preview { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-block-start: calc(var(--space-s) / -2); color: var(--muted); font-size: var(--console-text-12); unicode-bidi: plaintext; }
+.sess-status:empty, .sess-ai:empty { display: none; }
+.sess > .sess-meta { padding-inline-end: calc(var(--console-size-32) * 2 + var(--console-space-sm)); }  /* the actions sit at its end */
 .sess-group { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); min-width: 0; }
 .sess-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 0; max-width: 100%; height: var(--console-size-24); padding-inline: var(--space-s);
   overflow: hidden; border: var(--console-border) solid var(--line); border-radius: var(--radius-s); color: var(--muted); font-weight: 500; }
 .sess-badge bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess-badge.strong { background: var(--surface-2); color: var(--text); font-weight: 600; }
-.sess-sig { display: inline-flex; flex: 0 1 auto; align-items: center; align-self: flex-end; gap: var(--console-space-xs); max-width: 45%; min-width: 0; height: var(--console-size-24);
-  margin-inline-start: auto; padding-inline-start: var(--space-s); color: var(--text); font-weight: 600; }
+.sess-sig { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--console-space-xs); max-width: 100%; min-width: 0; height: var(--console-size-24);
+  padding-inline: var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-s); color: var(--text); font-weight: 500; }  /* CON-175: a chip like the model's */
 .sess-sig .proj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sess-act .icon-btn { width: var(--control); height: var(--control); min-height: var(--control); border-radius: var(--radius-m); }
+.sess-act .icon-btn { width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); border-color: transparent; background: transparent; border-radius: var(--radius-s); color: var(--muted); }  /* CON-175: small and quiet, as the prototype's */
+.sess-act .icon-btn:hover, .sess-act .icon-btn:focus-visible { color: var(--text); background: var(--surface-2); border-color: transparent; }
+@media (max-width: 47.5em) { .sess-act .icon-btn { width: var(--header-btn); height: var(--header-btn); min-height: var(--header-btn); } .sess > .sess-meta { padding-inline-end: calc(var(--header-btn) * 2 + var(--console-space-sm)); } }
 .sess-act .icon-btn.danger { color: var(--danger); }
 .sess :is(.pr-badge, .button.pr-badge) { height: var(--console-size-24); min-height: var(--console-size-24); }  /* CON-108: the card's compact size */
 .sess .button.pr-badge::before { content: ""; position: absolute; inset: calc((var(--control) - var(--console-size-24)) / -2) calc(var(--console-space-xs) / -2); }  /* a 40 px tall target */

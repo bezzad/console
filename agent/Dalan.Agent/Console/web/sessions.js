@@ -20,10 +20,13 @@ function aiBadges(s) {
   const out = [];
   if (PROVIDERS[s.provider]) out.push(badge(PROVIDERS[s.provider], t("aiProvider") + ": " + PROVIDERS[s.provider], "strong"));
   if (s.ai_model) out.push(badge(modelName(s.ai_model), t("aiModel") + ": " + s.ai_model, "strong"));
-  if (s.provider === "ollama") out.push(badge(t("localAcct"), t("aiAccount") + ": " + t("localAcct")));
-  else if (s.ai_account) out.push(badge(s.ai_account === "pc" ? t("thisPc") : s.ai_account,
-    t("aiAccount") + ": " + (s.provider === "claude" ? acctLabel(s.ai_account) : s.ai_account)));
   return out;
+}
+/** CON-175: the card's last line: the session's own account, then when it was last used. */
+function accountLine(s) {
+  const acct = s.provider === "ollama" ? t("localAcct") : s.ai_account ? (s.ai_account === "pc" ? t("thisPc") : s.ai_account) : "";
+  const title = s.provider === "ollama" ? t("aiAccount") + ": " + t("localAcct") : s.ai_account ? t("aiAccount") + ": " + (s.provider === "claude" ? acctLabel(s.ai_account) : s.ai_account) : t("lastActivity");
+  return h("span", { class: "sess-time", title }, acct ? h("bdi", { dir: "auto" }, acct) : null, acct ? " · " : null, h("span", {}, L.ago(s.last_activity)));
 }
 /** CON-107: one state, the most urgent: waiting for you, usage limit, locked, working, archived; idle has none. */
 function sessState(s) {
@@ -36,10 +39,10 @@ function sessState(s) {
     : s.active === "pc" ? st("work", "pulse", t("active_pc"))
     : s.archived ? st("arch", "archive", t("archived")) : null;
 }
-/** CON-109: the project as a small signature: its name, then its icon outermost at the row's end. */
+/** CON-175: the project as a chip in the chips row: its icon, then its name. */
 function projectSig(name) {
   return h("span", { class: "sess-sig", title: t("projectOf") + ": " + name },
-    h("span", { class: "proj-name", dir: "auto" }, name), projectIcon(name, 14));
+    projectIcon(name, 14), h("span", { class: "proj-name", dir: "auto" }, name));
 }
 /** A session's card. o.compact: the home's list (no actions). o.demo: the gallery's example (CON-66): the same card with
  * no request and no navigation; o.current, o.picking and o.picked stand in for the page's state. */
@@ -51,15 +54,13 @@ function sessCard(s, o = {}) {
   const noop = (e) => e.stopPropagation();
   const rows = [
     h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
+    s.last ? h("div", { class: "sess-preview", dir: "auto" }, s.last) : null,  // CON-175: what the chat last asked
     h("div", { class: "sess-row sess-status" }, sessState(s),
-      s.main ? h("span", { class: "sess-main", title: t("mainOf", { name: s.project || "" }) }, icon("star", 14), h("span", {}, t("mainBadge"))) : null,  // CON-152
-      h("span", { class: "sess-time", title: t("lastActivity") }, icon("clock", 14), h("span", {}, L.ago(s.last_activity)))),
-    h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s))),
+      s.main ? h("span", { class: "sess-main", title: t("mainOf", { name: s.project || "" }) }, icon("star", 14), h("span", {}, t("mainBadge"))) : null),  // CON-152
+    h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s), s.project ? projectSig(s.project) : null)),
   ];
   if (s.prs?.length) rows.push(h("div", { class: "sess-row sess-prs" }, h("span", { class: "sess-group" }, ...s.prs.map((p) => prPill(p, live ? "tip" : "badge")))));  // CON-93
-  const last = rows[rows.length - 1];
-  last.classList.add("last");
-  if (s.project) last.append(projectSig(s.project));
+  rows.push(h("div", { class: "sess-row sess-meta last" }, accountLine(s)));
   // CON-126: the session's threads: one button just before Archive (on the home too), never a card of their own
   const ths = o.threads ?? threadsOf(s);
   const thBtn = !ths.length || !live || picking ? null : threadsButton(s, ths, demo);
