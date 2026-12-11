@@ -64,6 +64,7 @@ const ICONS = {
   threads: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 9c0 3 3 3 6 3h4"/>',
   // CON-107, CON-108: a session card's states and its pull requests, line icons
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  play: '<path d="m8 4 12 8-12 8z"/>',
   pulse: '<path d="M22 12h-4l-3 8-6-16-3 8H2"/>',
   "chat-wait": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/>',
   gauge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5M12 16h.01"/>',

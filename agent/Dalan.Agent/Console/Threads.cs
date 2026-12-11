@@ -258,6 +258,7 @@ static partial class Threads
                 if (free <= 0) break;
                 free--;
                 SaveTask(id, k.Str("id"), x => { x["state"] = "running"; x["started"] = Sessions.Now; });
+                if (!k.Bool("resume")) Save(id, x => x.Remove("steps"));  // CON-161: a new task starts a new checklist
                 start.Add((id, k));
             }
         }
@@ -381,6 +382,13 @@ static partial class Threads
             Audit.Write("thread_limited", ("id", id), ("until", until));
             return;
         }
+        var (open, total) = StepsLeft(id);
+        var unfinished = false;
+        if (!error && !asked && open > 0)  // CON-161: not done while its checklist has open steps
+        {
+            if (Nudge(cfg, id, open, total)) return;
+            (asked, unfinished) = (true, true);  // told twice: it waits for the owner or the main session, like a question
+        }
         Note(id, error ? "failed" : asked ? "question" : "done", reply);
         bool quiet;
         lock (Gate)
@@ -397,7 +405,62 @@ static partial class Threads
         var said = reply.Length > 2000 ? reply[..2000] + "…" : reply;
         Chat.Tell(cfg, t.Str("parent"), (error
             ? $"{Tag} The thread \"{t.Str("title")}\" ended its turn on an error, after this reply:\n{said}"
+            : unfinished ? $"{Tag} The thread \"{t.Str("title")}\" ended its turn with {open} of {total} steps of its checklist not done. Its last reply:\n{said}"
             : $"{Tag} The thread \"{t.Str("title")}\" {(asked ? "has a question" : "is done")}. Its last reply:\n{said}") + QueueText(cfg, t.Str("parent")));
+    }
+
+    /// <summary>CON-161: the thread's checklist, read from its own to-do list: Claude's TodoWrite (todos: content, status)
+    /// or Codex's todo_list (items: text, completed). Each step is done, running or pending; at most 50, each cut.</summary>
+    public static void Steps(string id, JsonArray? items, bool codex)
+    {
+        if (items == null) return;
+        var steps = new JsonArray();
+        var running = false;
+        foreach (var i in items.OfType<JsonObject>().Take(50))
+        {
+            var text = (codex ? i.Str("text") : i.Str("content")).Trim();
+            if (text.Length == 0) continue;
+            var state = codex ? i.Bool("completed") ? "done" : running ? "pending" : "running"
+                : i.Str("status") switch { "completed" => "done", "in_progress" => "running", _ => "pending" };
+            running |= state == "running";
+            steps.Add((JsonNode)new JsonObject { ["text"] = Cut(text, 200), ["state"] = state });
+        }
+        lock (Gate)
+        {
+            if (Get(id) == null) return;
+            Save(id, t => t["steps"] = steps);
+        }
+        Changed(id);
+    }
+
+    /// <summary>CON-161: the steps of a thread's checklist not done yet, and all of them.</summary>
+    static (int Open, int Total) StepsLeft(string id)
+    {
+        lock (Gate)
+        {
+            var steps = Get(id).A("steps").OfType<JsonObject>().ToList();
+            return (steps.Count(x => x.Str("state") != "done"), steps.Count);
+        }
+    }
+
+    /// <summary>CON-161: a turn ended with open steps: the thread is told to go on, at most twice per task. False when it
+    /// was told twice already (or cannot be told).</summary>
+    static bool Nudge(Cfg cfg, string id, int open, int total)
+    {
+        string sid;
+        lock (Gate)
+        {
+            if (Get(id) is not { } t || t.Bool("quiet") || TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run || run.Long("nudges") >= 2) return false;
+            SaveTask(id, run.Str("id"), k => k["nudges"] = k.Long("nudges") + 1);
+            sid = t.Str("sid");
+        }
+        var text = $"{Tag} Your checklist still has {open} of {total} steps not done. Go on until every step is done and mark each " +
+                   "one completed. A step that is no longer needed: take it off the list and say why. If you need the owner, ask and put " +
+                   $"{Ask} on its own last line.";
+        var chat = Live(id, sid);
+        var ok = chat != null ? chat.Post(text) : sid.Length > 0 && Chat.Tell(cfg, sid, text, Sessions.ModelOf(sid));
+        if (ok) Audit.Write("thread_nudged", ("id", id), ("open", open), ("total", total));
+        return ok;
     }
 
     /// <summary>CON-145: the main session (or the owner) controls a thread: stop, continue, cancel, close, priority. Returns
@@ -549,7 +612,17 @@ static partial class Threads
             }).ToArray()),
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
             ["account"] = sid.Length > 0 ? Sessions.AccountOf(sid) : null, ["engine"] = sid.Length > 0 ? Sessions.EngineOf(sid) : null,
+            ["model"] = ModelOf(id, sid), ["updated"] = t.Num("updated"),
+            ["steps"] = t.A("steps").DeepClone(),  // CON-161: its own checklist
         };
+    }
+
+    /// <summary>The model a thread runs: the one its Claude says, else the one it was opened with; null for the default.</summary>
+    static string? ModelOf(string id, string sid)
+    {
+        static string? Known(string? m) => m is { Length: > 0 } and not "default" and not "<synthetic>" ? m : null;
+        var live = sid.Length > 0 ? Live(id, sid) : null;
+        return Known(live?.RealModel) ?? Known(live?.Model) ?? Known(sid.Length > 0 ? Sessions.ModelOf(sid) : null);
     }
 
     /// <summary>CON-134: does a thread work now (starting, working, or waiting for a permission)?</summary>

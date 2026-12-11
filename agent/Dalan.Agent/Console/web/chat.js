@@ -257,6 +257,7 @@ function drawThreads() {
   $("#btn-threads").title = t("threads") + (busy ? ` · ${t("threadsWorking", { n: L.num(busy) })}` : "");
   $("#btn-threads").setAttribute("aria-label", $("#btn-threads").title);
   fillRefs();  // CON-148: the cards under the messages that name the threads
+  threadSteps();  // CON-161
   chatBar();
   if (!$("#threads-pop").hidden) popThreads(true);
   drawThreadsCol();
@@ -272,15 +273,100 @@ function drawThreadsCol() {
   col.replaceChildren(wsHandle("threads"),
     h("div", { class: "panel-head" }, h("h2", { id: "threads-col-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       iconButton("panel-right", t("hideThreads"), () => { store.set("ws.threadsOff", true); drawThreads(); }, "threads-off")),
-    body);
+    body, h("footer", { class: "thread-panel-footer" }, icon("threads", 13), h("span", {}, t("resultsReturn"))));
+  fillMeters(col);
   body.scrollTop = keep;
 }
-/** The parent's threads: the task checklist, then one row for each thread from before the queue. */
+/* ---- CON-161: the threads column as the approved prototype: one group per state (a dot, the name, the count, a fold),
+   a card per thread (its state's icon, the title, the model, done steps in percent and the time, a meter, a note), and
+   under it the thread's own checklist, read from its to-do list ---- */
+const GROUPS = [["running", ["starting", "working"]], ["waiting", ["waiting", "question", "limited"]], ["queued", ["queued"]],
+  ["blocked", ["blocked"]], ["stopped", ["stopped", "failed"]], ["resolved", ["done"]], ["cancelled", ["cancelled"]]];
+const GROUP_ICON = { running: "play", waiting: "chat-wait", queued: "clock", blocked: "lock", stopped: "stop", resolved: "check", cancelled: "x" };
+const groupOf = (th) => (GROUPS.find(([, states]) => states.includes(th.state)) || GROUPS[0])[0];
+/** A thread's steps: how many are done, of all, and the percent. */
+function stepCount(th) {
+  const steps = th.steps || [], done = steps.filter((x) => x.state === "done").length;
+  return { done, total: steps.length, pct: steps.length ? Math.round((done * 100) / steps.length) : 0 };
+}
+/** The thread's current task (running, else waiting, else the last), as a row for its controls (CON-145). */
+function currentTask(th) {
+  const tasks = th.tasks || [], k = tasks.find((x) => x.state === "running") || tasks.find((x) => x.state === "queued" || x.state === "blocked") || tasks.at(-1);
+  return k ? { th, k, current: true, state: k.state } : null;
+}
+/** A thin bar of the done steps. */
+const stepMeter = (pct) => h("div", { class: "step-meter", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+  h("span", { "data-pct": String(pct) }));
+const fillMeters = (root) => root.querySelectorAll(".step-meter > span[data-pct]").forEach((x) => { x.style.inlineSize = x.dataset.pct + "%"; });  // never a style attribute (CSP)
+/** CON-161: the steps of a thread like Claude's to-do card: done struck through with a tick, running with a turning ring,
+ * pending dotted; `limit` rows, then Show more / Show less. */
+function stepList(th, where, limit) {
+  const steps = th.steps || [], key = where + ":" + th.id;
+  S.stepsOpen ||= new Set();
+  const open = S.stepsOpen.has(key), shown = open || steps.length <= limit ? steps : steps.slice(0, limit);
+  return h("div", { class: "step-box" },
+    h("ol", { class: "step-list", "aria-label": t("stepsOf", { done: L.num(stepCount(th).done), total: L.num(steps.length) }) },
+      ...shown.map((x) => h("li", { class: "step-row " + x.state, "data-state": x.state },
+        taskMark(x.state === "pending" ? "queued" : x.state), h("span", { class: "step-text", dir: "auto" }, x.text)))),
+    steps.length > limit ? button({ class: "small step-more", "aria-expanded": String(open), onclick: (e) => {
+      e.stopPropagation(); if (open) S.stepsOpen.delete(key); else S.stepsOpen.add(key); drawThreads(); } },
+    open ? t("showLess") : t("showMore", { n: L.num(steps.length - limit) })) : null);
+}
+/** One thread's card in the column (or the popover). */
+function threadCard(th) {
+  const g = groupOf(th), { total, pct } = stepCount(th), r = currentTask(th);
+  const on = !!th.sid && (th.sid === S.sid || th.sid === S.paneSid);
+  const note = g === "waiting" ? h("span", { class: "dependency-note" }, t("answerResumes"))
+    : g === "blocked" && r?.k.waits_for ? h("span", { class: "dependency-note" }, icon("threads", 12), h("span", {}, t("blockedBy"), " ", h("bdi", {}, r.k.waits_for)))
+    : null;
+  const acts = r ? taskControls(r) : [];
+  const el = h("article", { class: "thread-card" + (on ? " selected" : "") + (acts.length ? " has-acts" : ""), "data-thread": th.id, "data-group": g, "data-state": th.state },
+    button({ class: "thread-card-open", "aria-label": `${th.title}, ${t("grp_" + g)}`, "aria-current": on ? "true" : null, onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
+      h("span", { class: "thread-card-title" }, h("span", { class: "status-" + g }, icon(GROUP_ICON[g], 17)), h("span", { class: "thread-card-name", dir: "auto" }, th.title)),
+      h("span", { class: "thread-card-meta" }, h("bdi", {}, th.model ? shortModel(th.model) : t("defaultModel")),
+        h("span", { class: "thread-card-when" }, ...[total ? t("pct", { n: L.num(pct) }) : "", th.updated ? L.ago(th.updated) : ""].filter(Boolean)
+          .flatMap((x, i) => i ? [" · ", h("bdi", {}, x)] : [h("bdi", {}, x)]))),
+      total && g !== "resolved" && g !== "cancelled" ? stepMeter(pct) : null, note),
+    acts.length ? h("span", { class: "thread-card-acts" }, ...acts) : null,
+    total ? stepList(th, "card", 4) : null);
+  if (acts.length) el.style.setProperty("--acts", String(acts.length));  // the title keeps clear of them (no style attribute: CSP)
+  return el;
+}
+/** The parent's threads: a group per state, each folded on a press (kept in this browser). */
 function threadsList(list) {
-  return [taskChecklist(list),
-    h("div", { class: "acct-menu" }, ...list.filter((th) => !(th.tasks || []).length).map((th) => /* a thread from before the queue */ button({ class: "selection-row thread-row" + (th.sid === S.sid || th.sid === S.paneSid ? " on" : ""), "data-thread": th.id,
-      onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
-      h("span", { class: "acct-label", dir: "auto" }, th.title), threadState(th))))];
+  if (!list.length) return [];
+  return GROUPS.map(([g, states]) => {
+    const group = list.filter((th) => states.includes(th.state)).sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0));
+    if (!group.length) return null;
+    const open = !store.get("thgrp." + g, false);
+    return h("section", { class: "thread-group", "data-group": g },
+      button({ class: "thread-group-toggle", "aria-expanded": String(open), onclick: (e) => { e.stopPropagation(); store.set("thgrp." + g, open); drawThreads(); } },
+        h("span", { class: "status-dot status-" + g }), h("span", { class: "group-title" }, t("grp_" + g)), h("span", { class: "group-number" }, L.num(group.length)), icon("down", 13)),
+      ...(open ? group.map(threadCard) : []));
+  });
+}
+/** CON-161: at the top of a thread's own chat: its checklist, where it starts and ends, done of all and the percent. */
+function threadSteps() {
+  const el = $("#thread-steps"), me = inChat() && S.mainSid ? (S.threads || []).find((x) => x.sid === S.sid) : null;
+  const { done, total, pct } = me ? stepCount(me) : { total: 0 };
+  el.hidden = !total;
+  if (!total) { el.replaceChildren(); return; }
+  S.stepsFolded ||= new Set();
+  const open = !S.stepsFolded.has(me.id);
+  el.replaceChildren(h("section", { class: "steps-card", "aria-label": t("steps") },
+    button({ class: "steps-head", "aria-expanded": String(open), onclick: () => { if (open) S.stepsFolded.add(me.id); else S.stepsFolded.delete(me.id); threadSteps(); } },
+      icon("check", 15), h("span", { class: "steps-title" }, t("steps")),
+      h("span", { class: "steps-count" }, t("stepsOf", { done: L.num(done), total: L.num(total) }) + " · " + t("pct", { n: L.num(pct) })), icon("down", 14)),
+    stepMeter(pct), open ? stepList(me, "chat", 5) : null));
+  fillMeters(el);
+}
+/** CON-161: a live TodoWrite of this thread's own chat updates its checklist at once (the server keeps the same). */
+function todoEvent(ev) {
+  const me = S.mainSid ? (S.threads || []).find((x) => x.sid === S.sid) : null;
+  if (!me || ev.name !== "TodoWrite" || !Array.isArray(ev.input?.todos)) return;
+  me.steps = ev.input.todos.filter((x) => String(x?.content || "").trim()).slice(0, 50)
+    .map((x) => ({ text: String(x.content).trim(), state: x.status === "completed" ? "done" : x.status === "in_progress" ? "running" : "pending" }));
+  threadSteps();
 }
 /** A thread's state in words, with its icon. */
 const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14),
@@ -414,6 +500,7 @@ function popThreads(open) {
   pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "threads-title", class: "card-title" }, t("threads")),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
     ...threadsList(list));
+  fillMeters(pop);
 }
 /* ---- CON-152: one main session per project: a chat of the project that is not it says so, with one button ---- */
 function mainNote() {
@@ -467,24 +554,6 @@ function taskControls(r) {
   if (r.state === "queued" || r.state === "blocked") out.push(iconButton("bolt", t("taskPriority", { p: t("prio_" + next) }), go("priority", { priority: next }), "task-act"));
   if (["running", "queued", "blocked", "stopped", "failed"].includes(r.state)) out.push(iconButton("x", t("taskCancel"), go("cancel"), "task-act"));
   return out;
-}
-/** The checklist card: five rows, then Show more; done rows struck through. */
-function taskChecklist(list, opts = {}) {
-  const rows = taskRows(list);
-  if (!rows.length) return null;
-  const open = S.tasksOpen || opts.all, shown = open ? rows : rows.slice(0, 5);
-  const row = (r) => h("li", { class: "task-row " + r.state, "data-thread": r.th.id, "data-state": r.state },
-    taskMark(r.state),
-    button({ class: "task-text", onclick: (e) => { e.stopPropagation(); openThread(r.th.id); }, title: r.k.task || r.th.title },
-      h("span", { class: "task-title", dir: "auto" }, r.th.title + (r.n ? ` · ${L.num(r.n + 1)}` : "")),
-      h("small", { class: "task-note", dir: "auto" }, r.state === "blocked" && r.k.waits_for ? t("waitsFor", { name: r.k.waits_for })
-        : t("thread_" + (r.state === "running" ? "working" : r.state)))),
-    r.k.priority && r.k.priority !== "normal" ? h("span", { class: "task-prio " + r.k.priority }, t("prio_" + r.k.priority)) : null,
-    ...taskControls(r));
-  return h("section", { class: "task-card", "aria-label": t("tasks") },
-    h("ol", { class: "task-list" }, ...shown.map(row)),
-    rows.length > 5 ? button({ class: "small task-more", "aria-expanded": String(!!open), onclick: (e) => { e.stopPropagation(); S.tasksOpen = !open; if (threadsCol()) drawThreadsCol(); else popThreads(true); } },
-      open ? t("showLess") : t("showMore", { n: L.num(rows.length - 5) })) : null);
 }
 /** CON-151: above the main session's box while work is not done: the running task, "+N", and an "N threads" chip. */
 function taskStrip() {
@@ -884,7 +953,7 @@ function onEvent(ev) {
     case "ended": S.closing = true;
       toast(t(ev.by === "Claude" ? (ev.archived ? "archivedByClaude" : "endedByClaude") : ev.archived ? "archivedDone" : "sessionEnded"));
       goHome("sessions"); break;
-    case "tool": S.thinking = false; if (S.stream) { S.stream.innerHTML = md(unmark(S.stream.dataset.raw || "")); S.stream = null; } addTool(ev); break;
+    case "tool": S.thinking = false; if (S.stream) { S.stream.innerHTML = md(unmark(S.stream.dataset.raw || "")); S.stream = null; } addTool(ev); todoEvent(ev); break;
     case "result": addResult(ev); break;
     case "ctx": S.ctx = { used: ev.used, max: ev.max }; chatBar(); break;
     case "compact": compactLine(ev); break;  // CON-99

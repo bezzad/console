@@ -113,6 +113,9 @@
 
 /* CON-150, CON-151: the task checklist (after the Claude app's to-do card) and its folded line above the message box */
 :root { --task-mark: 16px; --task-ring: 1.5px; --task-row-h: 36px; --task-act: 28px; --task-chip-h: 32px; }
+/* CON-161: the threads column's grouped cards and each thread's checklist, as the approved prototype */
+:root { --thread-card-pad: 12px; --thread-card-gap: 8px; --thread-card-radius: 10px; --thread-group-gap: 20px; --thread-group-pad: 0 3px 10px;
+  --status-dot: 6px; --meter-h: 3px; --meter-top: 10px; --step-row-h: 28px; --thread-footer-pad: 12px 18px; --steps-card-max: 40dvh; }
 
 /* CON-160: the approved Console v2 look (owner, 2026-12-10): the prototype's canvas, surfaces, lines, text and violet
    accent, in light and dark. Only the console's page reads this file; the site keeps ui/tokens.css as it is.

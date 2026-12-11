@@ -112,6 +112,7 @@ sealed partial class Chat : Hub
     bool threadTurn, asked;   // CON-123, CON-125: a thread's turn runs; its reply asked the owner
     string lastReply = "";
     string? realModel;        // CON-133: the model Claude says it runs (its init), e.g. for "default"
+    public string? RealModel => realModel;
     readonly Dictionary<string, JsonObject> pending = new();
     Process? proc, codex;
     string? settings;
@@ -490,6 +491,7 @@ sealed partial class Chat : Hub
                         Emit(new JsonObject { ["t"] = "tool", ["id"] = b.Str("id"), ["name"] = b.Str("name"), ["summary"] = summary, ["input"] = Audit.Scrub(b["input"] ?? new JsonObject()) });
                         Audit.Write("tool_call", ("sid", Sid), ("account", Account), ("tool", b.Str("name")), ("input", summary));
                         if (b.Str("name") is "Edit" or "Write" or "MultiEdit" or "NotebookEdit" or "Bash") edited = true;  // CON-115
+                        if (ThreadId != null && b.Str("name") == "TodoWrite") Threads.Steps(ThreadId, b["input"].A("todos"), false);  // CON-161
                     }
                 }
                 break;
@@ -1195,6 +1197,10 @@ sealed partial class Chat : Hub
                 PrWatch.Scan(cfg, Sid, reply);  // CON-92
                 if (reply.Length > 0) Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply });
                 foreach (var rule in proposed) Propose(rule, "codex");
+            }
+            else if (t is "item.started" or "item.updated" or "item.completed" && kind == "todo_list")
+            {
+                if (ThreadId != null) Threads.Steps(ThreadId, item.A("items"), true);  // CON-161: Codex's plan
             }
             else if (t is "item.started" or "item.updated" && kind == "reasoning")
                 Emit(new JsonObject { ["t"] = "activity", ["what"] = "thinking" });

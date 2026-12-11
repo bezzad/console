@@ -830,6 +830,63 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .task-card .button.task-more { justify-self: start; }
 @media (max-width: 21.875em) { .task-note { display: none; } }
 /* CON-151: the folded line above the main session's box, and the "N threads" chip */
+/* CON-161: the threads column as the approved prototype: groups by state, a card per thread with its meter and its own
+   checklist (Claude's to-do card: done struck through, running turning, pending dotted); the checklist on top of a thread */
+.thread-group { display: grid; gap: var(--thread-card-gap); margin-block-end: var(--thread-group-gap); }
+.thread-group:last-child { margin-block-end: 0; }
+.thread-group > .button.thread-group-toggle { justify-content: flex-start; gap: var(--console-space-xs); inline-size: 100%; min-block-size: 0; padding: var(--thread-group-pad); border: 0; background: transparent; color: var(--muted); font-size: var(--console-text-12); font-weight: 550; text-align: start; }
+.thread-group-toggle .group-title { flex: 1; }
+.thread-group-toggle .group-number { opacity: .7; }
+.thread-group-toggle .icon { inline-size: var(--console-size-14); block-size: var(--console-size-14); transition: transform .15s ease; }
+.thread-group-toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+:dir(rtl) .thread-group-toggle[aria-expanded="false"] .icon { transform: rotate(90deg); }
+.status-dot { flex: none; inline-size: var(--status-dot); block-size: var(--status-dot); border-radius: var(--console-radius-full); background: currentColor; }
+.status-running { color: var(--brand); }
+.status-waiting { color: var(--warn); }
+.status-resolved { color: var(--ok); }
+.status-blocked, .status-stopped { color: var(--bad); }
+.status-queued, .status-cancelled { color: var(--muted); }
+.thread-card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
+  padding: var(--thread-card-pad); border: var(--console-border) solid var(--line); border-radius: var(--thread-card-radius); background: var(--surface-2); color: var(--text); }
+.thread-card:hover { border-color: color-mix(in srgb, var(--text) 20%, var(--line)); background: var(--surface-3); }
+.thread-card.selected { border-color: var(--brand); background: var(--brand-soft); }
+.thread-card > .button.thread-card-open { display: block; inline-size: 100%; min-block-size: 0; padding: 0; border: 0; background: transparent; color: inherit; font-weight: normal; text-align: start; }
+.thread-card-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }  /* the whole card opens its thread */
+.thread-card-title { display: flex; align-items: flex-start; gap: var(--space-s); font-size: var(--console-text-14); font-weight: 500; line-height: 1.6; }
+.thread-card-title > span:first-child { display: inline-flex; margin-block-start: var(--console-size-2-5); }
+.thread-card-title .icon { inline-size: var(--console-size-15); block-size: var(--console-size-15); }
+.thread-card-name { min-inline-size: 0; overflow-wrap: anywhere; }
+.thread-card-meta { display: flex; justify-content: space-between; gap: var(--space-s); margin-block-start: var(--space-s); color: var(--muted); font-size: var(--console-text-12); }
+.step-meter { block-size: var(--meter-h); margin-block-start: var(--meter-top); border-radius: var(--console-radius-full); background: var(--surface-3); overflow: hidden; }
+.step-meter > span { display: block; block-size: 100%; inline-size: 0; border-radius: inherit; background: var(--brand); transition: inline-size .5s ease; }
+.dependency-note { display: flex; gap: var(--console-space-xs); margin-block-start: var(--space-s); color: var(--muted); font-size: var(--console-text-12); line-height: 1.5; }
+.dependency-note .icon { flex: none; inline-size: var(--console-size-14); block-size: var(--console-size-14); margin-block-start: var(--console-size-2-5); }
+.thread-card-acts { position: absolute; z-index: 1; inset-block-start: calc(var(--thread-card-pad) - var(--console-size-2-5)); inset-inline-end: calc(var(--thread-card-pad) - var(--console-size-2-5)); display: flex; gap: var(--console-size-2-5); }
+.thread-card.has-acts .thread-card-title { padding-inline-end: calc(var(--acts, 1) * (var(--task-act) + var(--console-size-2-5))); }
+.thread-card-acts .button.icon-btn.task-act { inline-size: var(--task-act); block-size: var(--task-act); min-block-size: var(--task-act); padding: 0; }
+.thread-card-acts .task-act .icon { inline-size: var(--console-size-15); block-size: var(--console-size-15); }
+.thread-card > .step-box { position: relative; z-index: 1; margin-block-start: var(--space-s); padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
+.step-box { display: grid; justify-items: start; gap: var(--console-space-xs); }
+.step-list { list-style: none; margin: 0; padding: 0; display: grid; inline-size: 100%; }
+.step-row { display: flex; align-items: flex-start; gap: var(--space-s); min-block-size: var(--step-row-h); padding-block: var(--console-space-xs); font-size: var(--console-text-13); line-height: 1.45; }
+.step-row .task-mark { margin-block-start: var(--console-size-2-5); }
+.step-text { min-inline-size: 0; overflow-wrap: anywhere; }
+.step-row.done .step-text { color: var(--muted); text-decoration: line-through; }
+.step-row.running .step-text { font-weight: 550; }
+.thread-panel-footer { display: flex; align-items: center; gap: var(--console-space-xs); padding: var(--thread-footer-pad); border-block-start: var(--console-border) solid var(--line); color: var(--muted); font-size: var(--console-text-12); }
+.thread-panel-footer .icon { inline-size: var(--console-size-14); block-size: var(--console-size-14); }
+#threads-pop .thread-group { margin-block-end: var(--space-m); }
+.thread-steps { padding: var(--space-s) var(--space-m) 0; }
+.thread-steps[hidden] { display: none; }
+.steps-card { display: grid; gap: var(--console-space-xs); max-inline-size: var(--console-size-960); margin-inline: auto; padding: var(--space-s) var(--thread-card-pad); border: var(--console-border) solid var(--line); border-radius: var(--thread-card-radius); background: var(--surface-2); max-block-size: var(--steps-card-max); overflow: auto; }
+.steps-card > .button.steps-head { justify-content: flex-start; gap: var(--space-s); min-block-size: 0; padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--console-text-14); font-weight: 600; text-align: start; }
+.steps-head > .icon:first-child { color: var(--brand); inline-size: var(--console-size-15); block-size: var(--console-size-15); }
+.steps-head .steps-title { flex: 1; }
+.steps-head .steps-count { color: var(--muted); font-size: var(--console-text-12); font-weight: 400; }
+.steps-head > .icon:last-child { inline-size: var(--console-size-14); block-size: var(--console-size-14); color: var(--muted); }
+.steps-head[aria-expanded="false"] > .icon:last-child { transform: rotate(-90deg); }
+:dir(rtl) .steps-head[aria-expanded="false"] > .icon:last-child { transform: rotate(90deg); }
+.steps-card .step-meter { margin-block-start: 0; }
 .task-strip { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-m) 0; min-inline-size: 0; }
 .task-strip[hidden] { display: none; }
 .task-strip .button.task-line { flex: 1; min-inline-size: 0; overflow: hidden; justify-content: flex-start; gap: var(--space-s); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--thread-ref-bg); font-weight: normal; }
@@ -941,7 +998,7 @@ html.pane .top, html.pane nav.tabs { display: none; }
   .threads-col { order: 2; position: relative; display: flex; flex-direction: column; flex: 0 0 var(--ws-threads-w); inline-size: var(--ws-threads-w); min-block-size: 0;
     background: var(--surface); border-inline-start: var(--console-border) solid var(--line); }
   .threads-body { flex: 1; min-block-size: 0; padding: var(--ws-body-pad); outline: none; }
-  .threads-body .task-card { margin: 0; }
+  .threads-body { padding-block-start: var(--space-s); }
   .threads-btn[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
   body.split .list-col { display: none; }  /* CON-153: a thread beside its parent takes the list's room */
   .ws-handle { position: absolute; inset-block: 0; inset-inline-end: var(--ws-handle-out); z-index: var(--console-layer-popover); inline-size: var(--ws-handle); cursor: col-resize; touch-action: none; }
