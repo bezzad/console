@@ -89,6 +89,31 @@ async function saveModels(body, focusKey) {
   } catch (e) { toast(e.message, "error"); renderModelsCard(); }
   if (focusKey) $(`#card-models [data-key="${CSS.escape(focusKey)}"]`)?.focus();
 }
+/** CON-173: the default model of new sessions as one radio list per engine (the approved prototype's "Parent defaults").
+    A pick saves the same defaults the Chat page saves (engine and that engine's model); an open session keeps its own. */
+function defaultModelList(m) {
+  const on = enginesOn(m), isLocal = (x) => x.startsWith("ollama:");
+  const de = on.includes(prefs.get("engine", "claude")) ? prefs.get("engine", "claude") : on[0] || "claude";
+  const groups = [
+    { id: "claude", name: "Claude", icon: "bot", list: (m.claude || ["default"]).filter((x) => !isLocal(x)) },
+    { id: "claude", name: t("localModels"), icon: "monitor", list: (m.claude || []).filter(isLocal), local: true },
+    { id: "codex", name: "Codex", icon: "code", list: m.codex || ["default"] },
+  ].filter((g) => on.includes(g.id) && g.list.length);
+  const pick = (g, x) => { prefs.set("engine", g.id); prefs.set("model." + g.id, x); renderPicks(); renderModelsCard(); toast(t("saved")); };
+  return h("section", { class: "model-section" },
+    h("h3", { class: "set-group-title" }, t("defaultModel")), h("p", { class: "note" }, t("defaultModelNote")),
+    h("div", { class: "model-defaults", role: "radiogroup", "aria-label": t("defaultModel") }, ...groups.map((g) => {
+      const cur = prefs.get("model." + g.id, "default");
+      return h("div", { class: "model-group", role: "group", "aria-label": g.name },
+        h("h4", { class: "model-group-title" }, icon(g.icon, 18), h("span", {}, g.name), h("small", { class: "note" }, t("engine"))),
+        ...g.list.map((x) => {
+          const sel = de === g.id && cur === x;
+          return button({ type: "button", class: "model-option", role: "radio", "aria-checked": String(sel), "data-model": x, onclick: () => pick(g, x) },
+            h("span", { class: "model-name" }, h("bdi", {}, modelLabel(x)), x !== modelLabel(x) && h("small", { class: "mono", dir: "ltr" }, x)),
+            h("span", { class: "model-check" }, icon("check", 14)));
+        }));
+    })));
+}
 function renderModelsCard() {
   const el = $("#card-models"); if (!el) return;
   const m = S.st.models, all = m.all || { claude: m.claude, codex: m.codex }, custom = m.custom || { claude: [], codex: [] };
@@ -107,13 +132,13 @@ function renderModelsCard() {
     const engineOn = !enginesOff.includes(p.id), offs = offOf(p);
     const choosable = p.list.filter((x) => x !== "default");
     const onCount = p.list.filter((x) => x === "default" || !offs.includes(x)).length;
-    const engineBox = h("input", { type: "checkbox", "data-key": "engine:" + p.id, "aria-label": t("engineOn", { engine: p.name }), onchange: () =>
+    const engineBox = h("input", { type: "checkbox", class: "switch", "data-key": "engine:" + p.id, "aria-label": t("engineOn", { engine: p.name }), onchange: () =>
       saveModels({ engines_off: engineBox.checked ? enginesOff.filter((x) => x !== p.id) : [...enginesOff, p.id] }, "engine:" + p.id) });
     engineBox.checked = engineOn;
     const allOff = choosable.length > 0 && choosable.every((x) => offs.includes(x));
     const row = (x) => {
       const key = `model:${p.id}:${x}`;
-      const box = h("input", { type: "checkbox", "data-key": key, "aria-label": modelLabel(x), disabled: x === "default" || !engineOn, onchange: () =>
+      const box = h("input", { type: "checkbox", class: "switch", "data-key": key, "aria-label": modelLabel(x), disabled: x === "default" || !engineOn, onchange: () =>
         saveModels(setOff(p, box.checked ? offs.filter((y) => y !== x) : [...offs, x]), key) });
       box.checked = x === "default" || !offs.includes(x);
       return h("div", { class: "model-row", "data-model": x, hidden: !matches(x) },
@@ -133,7 +158,7 @@ function renderModelsCard() {
         h("small", { class: "note" }, t("modelsOn", { n: L.num(onCount), m: L.num(p.list.length) })),
         choosable.length > 0 && button({ class: "small", disabled: !engineOn, onclick: () => saveModels(setOff(p, allOff ? [] : choosable)) },
           t(allOff ? "allModelsOn" : "allModelsOff")),
-        h("label", { class: "check" }, engineBox, h("span", {}, t("engineSwitch")))),
+        h("label", { class: "check" }, h("span", {}, t("engineSwitch")), engineBox)),
       h("div", { class: "model-list" }, ...p.list.map(row)),
       form);
   };
@@ -141,7 +166,8 @@ function renderModelsCard() {
     modelFilter = filter.value;
     $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
   } });
-  el.replaceChildren(pageHead(t("models")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part));
+  el.replaceChildren(pageHead(t("models")), defaultModelList(m),
+    h("section", { class: "model-section" }, h("h3", { class: "set-group-title" }, t("availableModels")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part)));
   drawIcons(el);
 }
 
