@@ -500,28 +500,25 @@ function projectTools(name) {
   d.addEventListener("toggle", () => d.open ? toolsOpen.add(name) : toolsOpen.delete(name));
   return d;
 }
-/* ---- CON-100, CON-101: Token saving: the automatic compact and how an account switch carries the chat ---- */
-function renderSaving() {
-  const el = $("#card-saving"); if (!el) return;
+/* ---- CON-100, CON-101, CON-178: the automatic compact and how an account switch carries the chat: rows of General ---- */
+function savingRows() {
   const c = S.st.compact || {};
   const save = async (body) => {
     try { S.st = { ...S.st, ...await api("/api/settings", body) }; toast(t("saved")); }
     catch (e) { toast(e.message, "error"); }
-    renderSaving();
+    renderGeneral();
   };
-  const num = (name, value, min, max, to) => {
-    const inp = h("input", { type: "number", name, min, max, step: 1, dir: "ltr", value: String(value) });
-    inp.onchange = () => { const v = Math.round(Number(inp.value)); if (v >= min && v <= max) save({ [name]: to(v) }); else { toast(t("badNumber", { min: L.num(min), max: L.num(max) }), "error"); renderSaving(); } };
-    return inp;
+  const num = (name, label, note, value, min, max, unit, to, iconName) => {
+    const inp = h("input", { type: "number", name, min, max, step: 1, dir: "ltr", "aria-label": t(label), value: String(value) });
+    inp.onchange = () => { const v = Math.round(Number(inp.value)); if (v >= min && v <= max) save({ [name]: to(v) }); else { toast(t("badNumber", { min: L.num(min), max: L.num(max) }), "error"); renderGeneral(); } };
+    return setField(iconName, t(label), t(note), h("span", { class: "set-unit" }, inp, h("span", {}, t(unit))));
   };
-  el.replaceChildren(pageHead(t("saving")), h("p", { class: "note" }, t("savingNote")),
-    h("div", { class: "set-list" },
-      setSwitch("bolt", "compact_auto", "compactAuto", "compactAutoNote", c.auto !== false, (box) => save({ compact_auto: box.checked })),
-      setSwitch("refresh", "compact_before_switch", "compactBefore", "compactBeforeNote", c.before_switch !== false, (box) => save({ compact_before_switch: box.checked }))),
-    h("div", { class: "grid" },
-      field(t("compactMin"), num("compact_min_tokens", Math.round((c.min_tokens || 40000) / 1000), 1, 2000, (v) => v * 1000)),
-      field(t("compactIdle"), num("compact_idle", Math.round((c.idle || 1500) / 60), 1, 1440, (v) => v * 60)),
-      field(t("switchCarry"), choice(["auto", "resume", "text"].map((v) => [v, t("carry_" + v)]), c.switch_carry || "auto", (v) => save({ switch_carry: v })), t("switchCarryNote"))));
+  return [
+    setSwitch("bolt", "compact_auto", "compactAuto", "compactAutoNote", c.auto !== false, (box) => save({ compact_auto: box.checked })),
+    setSwitch("refresh", "compact_before_switch", "compactBefore", "compactBeforeNote", c.before_switch !== false, (box) => save({ compact_before_switch: box.checked })),
+    num("compact_min_tokens", "compactMin", "compactMinNote", c.min_tokens || 40000, 1000, 2000000, "tokensUnit", (v) => v, "chart"),
+    num("compact_idle", "compactIdle", "compactIdleNote", Math.round((c.idle || 1500) / 60), 1, 1440, "minUnit", (v) => v * 60, "clock"),
+    setField("chat", t("switchCarry"), t("switchCarryNote"), choice(["auto", "resume", "text"].map((v) => [v, t("carry_" + v)]), c.switch_carry || "auto", (v) => save({ switch_carry: v }), { name: "switch_carry", "aria-label": t("switchCarry") }))];
 }
 
 /** CON-72: the picker of a project's icon and colour, like Claude's: {icon, color}, or null when cancelled. */
@@ -842,7 +839,7 @@ function pageHead(title, id, ...extra) {
 
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
-const SET_PAGES = { general: "general", chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", saving: "saving", plugins: "plugins",
+const SET_PAGES = { general: "general", chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", plugins: "plugins",
   tokens: "tokenHistory", devices: "devices", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
 /* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
    one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
@@ -884,10 +881,10 @@ function drawSetPage() {
   focusProjectPart(p);
 }
 /* each page's icon in its heading: the one of its menu row */
-const SET_ICONS = { general: "cog", chat: "chat", models: "bot", accounts: "user", codex: "user", memory: "database", folders: "folder", saving: "bolt",
+const SET_ICONS = { general: "cog", chat: "chat", models: "bot", accounts: "user", codex: "user", memory: "database", folders: "folder",
   plugins: "box", tokens: "chart", devices: "phone", appearance: "sun", language: "globe", console: "power", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
-const MENU_OF = { chat: "general", folders: "general", saving: "general", codex: "accounts", log: "console" };
+const MENU_OF = { chat: "general", folders: "general", codex: "accounts", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
 function focusProjectPart(p, scroll = true) {
   if (p !== "folders" || !S.focusProject) return;
@@ -901,10 +898,13 @@ function focusProjectPart(p, scroll = true) {
 /* the parts of the list */
 const usedPct = (n) => L.num(n) + (L.lang === "fa" ? "٪" : "%");
 /** A row that opens a page (or does something): its icon, its name, a short value, then ›. */
-function setRow(iconName, label, value, onclick, { valueId, ...props } = {}) {
+function setRow(iconName, label, value, onclick, { valueId, note, ...props } = {}) {
   return button({ class: "set-row", onclick, ...props }, icon(iconName),
-    h("span", { class: "set-label" }, label), h("span", { class: "set-value", dir: "auto", id: valueId }, value || ""), icon("next", 18));
+    h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("span", { class: "set-value", dir: "auto", id: valueId }, value || ""), icon("next", 18));
 }
+/** A row with a control of its own at the end (a number with its unit, a choice): its icon, its name, one grey line. */
+const setField = (iconName, label, note, control) => h("div", { class: "set-row set-control" }, icon(iconName),
+  h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), control);
 /** An on/off row: its icon, its name with one short line under it, the switch at the end. */
 function setSwitch(iconName, name, label, note, on, onchange) {
   const box = h("input", { type: "checkbox", role: "switch", class: "switch", name, onchange: () => onchange(box) });
@@ -966,16 +966,15 @@ function renderSetHome() {
 const setPage = (id, title, note, ...parts) => $("#card-" + id)?.replaceChildren(pageHead(t(title)), note && h("p", { class: "note" }, t(note)), ...parts.filter(Boolean));
 function renderGeneral() {
   const st = S.st, ps = st.projects || [];
-  setPage("general", "general", "generalNote",
-    setGroup(t("groupWorkspace"),
-      setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders" }),
-      setRow("chat", t("chat"), $("#top-setup")?.textContent.trim(), () => openSetPage("chat"), { "data-page": "chat" }),
+  setPage("general", "general", "",
+    devSection(t("groupWorkspace"),
+      setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders", note: t("foldersRowNote") }),
+      setRow("chat", t("chat"), $("#top-setup")?.textContent.trim(), () => openSetPage("chat"), { "data-page": "chat", note: t("chatRowNote") }),
       shellSwitch()),
-    setGroup(t("groupNav"),
+    devSection(t("groupNav"),
       setLocal("archive", "showOutside", "showOutside", "showOutsideNote"),
       setLocal("phone", "tabLabels", "tabLabels", "tabLabelsNote", tabLabels)),
-    setGroup(t("groupContext"),
-      setRow("bolt", t("saving"), st.compact?.auto === false ? "" : t("how_auto"), () => openSetPage("saving"), { "data-page": "saving" })));
+    devSection(t("groupContext"), ...savingRows()));
 }
 /* ---- CON-167: Devices as the approved design: Add a device asks the kind, then its own flow inside the console. A phone
    gets the QR of Dalan's one-time link (POST /.dalan/passkey/device, SITE-61) with the time left, Copy link and New code;
@@ -1134,7 +1133,7 @@ function renderSettings() {
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
-  renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderSaving(); renderPlugins(); renderConsoleCard(); renderLog();
+  renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
   renderGeneral(); renderDevices(); renderLook(); renderLanguage(); renderHistory();
   renderSetHome(); drawSetPage(); loadPlugins();
 }

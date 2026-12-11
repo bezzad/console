@@ -851,6 +851,8 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-box > .set-row .set-label { gap: .3rem; font-size: .9rem; font-weight: 500; }
 .set-box > .set-row .set-label > .note { font-size: .8rem; font-weight: 400; line-height: 1.6; }
 .set-box > .set-row select { min-block-size: 2.5rem; }
+.set-box > .set-row.set-control .set-unit > input[type="number"] { inline-size: 8rem; min-inline-size: 8rem; min-block-size: 2.5rem; }
+.set-unit { flex: none; display: inline-flex; align-items: center; gap: var(--space-s); color: var(--muted); font-size: var(--console-text-14); }
 .set-box .set-way .set-label { font-weight: 500; }
 .set-foot-note { display: flex; align-items: flex-start; gap: .625rem; color: var(--muted); padding: 0 .1rem; }
 .set-foot-note > .icon { flex: none; margin-block-start: .16rem; }
