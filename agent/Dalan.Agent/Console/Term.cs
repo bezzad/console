@@ -18,6 +18,8 @@ sealed class Term : Hub
     string? settings;
     readonly double opened = Sessions.Now;
     byte[] screen = [];
+    bool secret;  // CON-172: the shell waits for a password; the page masks its command box
+    volatile bool ended;
 
     Term(Cfg cfg, string key, string kind, string cwd, string account, string? sid, JsonObject setup) =>
         (this.cfg, this.key, this.kind, this.cwd, this.account, this.sid, this.setup) = (cfg, key, kind, cwd, account, sid, setup);
@@ -62,12 +64,29 @@ sealed class Term : Hub
         try { pty = IPty.Start(argv, cwd, env, cols, rows); }
         catch { Accounts.Delete(settings); throw; }
         var p = pty;
+        if (kind == "shell")
+            new Thread(() => { while (!ended) { Thread.Sleep(250); if (!ended) CheckSecret(p); } }) { IsBackground = true, Name = "pty-secret" }.Start();
         new Thread(() => ReadLoop(p)) { IsBackground = true, Name = "pty" }.Start();
     }
 
     public void Resize(int cols, int rows) => pty?.Resize(cols, rows);
     public void Write(string data) => pty?.Write(Encoding.UTF8.GetBytes(data));
     public void Kill() => pty?.Kill();
+
+    /// <summary>CON-172: tell the pages when the shell starts or stops waiting for a secret. Checked before each output
+    /// (the prompt "Password:" comes after echo went off) and every 250 ms. Only the state goes out, never input.</summary>
+    void CheckSecret(IPty p)
+    {
+        var now = p.Secret;
+        List<Sse> subs;
+        lock (Gate)
+        {
+            if (now == secret) return;
+            secret = now;
+            subs = Subs.ToList();
+        }
+        foreach (var s in subs) s.Send(new JsonObject { ["t"] = "secret", ["on"] = now });
+    }
 
     void EmitBytes(byte[] data)
     {
@@ -87,11 +106,14 @@ sealed class Term : Hub
     public override void Join(Sse s)
     {
         byte[] back;
+        bool hidden;
         lock (Gate)
         {
             Subs.Add(s);
             back = screen;
+            hidden = secret;
         }
+        if (hidden) s.Send(new JsonObject { ["t"] = "secret", ["on"] = true });
         if (back.Length > 0) s.Send(back);
     }
 
@@ -99,7 +121,11 @@ sealed class Term : Hub
     {
         var buf = new byte[65536];
         int n;
-        while ((n = p.Read(buf)) > 0) EmitBytes(buf[..n]);
+        while ((n = p.Read(buf)) > 0)
+        {
+            if (kind == "shell") CheckSecret(p);
+            EmitBytes(buf[..n]);
+        }
         var code = p.Wait();
         Emit(new JsonObject { ["t"] = "exit", ["code"] = code });
         Finish(p, "exited");
@@ -110,6 +136,7 @@ sealed class Term : Hub
         lock (All) if (All.GetValueOrDefault(key) == this) All.Remove(key);
         if (sid != null && kind == "claude") Sessions.Release(sid);  // a codex terminal never took the Claude session's lock
         Accounts.Delete(settings);
+        ended = true;
         p.Close();
         Audit.Write($"{kind}_terminal_closed", ("key", key), ("sid", sid), ("why", why), ("seconds", (long)(Sessions.Now - opened)));
     }

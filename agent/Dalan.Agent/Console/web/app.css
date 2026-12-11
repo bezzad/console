@@ -495,22 +495,19 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .term-search input { flex: 1; min-width: 0; height: var(--console-size-32); border-color: var(--line); border-radius: var(--radius-s); }
 .term-note { padding: var(--field-gap) var(--space-s); background: var(--surface); }  /* only "Log in again" (CON-42), under the terminal */
 .term-note:empty { display: none; }
-.term-chips { display: flex; gap: var(--field-gap); padding: var(--field-gap) var(--space-s) 0; overflow-x: auto; scrollbar-width: none; background: var(--term-bg); }
-.term-chip { flex: none; min-height: var(--console-size-28); padding: 0 var(--console-size-10); border-color: var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--muted); font-family: var(--mono); font-size: var(--console-text-12); }
-.term-chip:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
 .term-cmd { display: flex; align-items: flex-start; gap: var(--console-space-sm); margin: var(--field-gap) var(--space-s) var(--space-s); padding: var(--field-gap) var(--field-gap) var(--field-gap) var(--console-space-sm); border: var(--console-border) solid var(--control-line); border-radius: var(--radius-m); background: var(--surface); }
 .term-cmd:focus-within { border-color: var(--brand); }
 .term-prompt { color: var(--brand); font-family: var(--mono); font-size: var(--console-text-16); line-height: var(--console-size-32); }
-.term-cmd textarea { flex: 1; min-width: 0; min-height: var(--console-size-32); max-height: 6lh; padding: var(--console-size-3) 0; resize: none; border: 0; background: transparent; color: var(--text); font-family: var(--mono); font-size: var(--console-text-16); line-height: 1.5; outline: none; box-shadow: none; }
+.term-cmd input { flex: 1; min-width: 0; min-height: var(--console-size-32); padding: var(--console-size-3) 0; border: 0; background: transparent; color: var(--text); font-family: var(--mono); font-size: var(--console-text-16); line-height: 1.5; outline: none; box-shadow: none; }
+/* CON-172: while the shell waits for a password the box shows dots only (a text box: no password manager offers to keep it) */
+.term-cmd input.secret { -webkit-text-security: disc; }
+@supports not (-webkit-text-security: disc) { .term-cmd input.secret { color: transparent; caret-color: var(--text); } }
 .term-cmd .term-run { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); border: 0; background: var(--brand-soft); color: var(--brand); }
 .term-status { display: flex; justify-content: space-between; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-s); border-top: var(--console-border) solid var(--line); background: var(--surface); color: var(--muted); font-size: var(--console-text-12); }
 .term-conn { display: inline-flex; align-items: center; gap: var(--field-gap); }
 .term-conn svg { width: var(--console-size-14); height: var(--console-size-14); }
 .term-conn.off { color: var(--warn); }
-.term-hist { display: grid; gap: var(--field-gap); max-height: 50dvh; overflow: auto; }
-.term-hist-row { justify-content: flex-start; gap: var(--space-s); text-align: start; }
-.term-hist-row code { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--console-text-13); }
-@media (max-height: 34em) { .term-chips, .term-status { display: none; } }
+@media (max-height: 34em) { .term-status { display: none; } }
 .term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--space-s) var(--space-s) var(--console-space-xs); background: var(--term-bg); color: var(--term-fg); touch-action: none; }  /* app.js scrolls it by the finger */
 .term .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--console-terminal-scroll) transparent; }
 .keys { display: grid; gap: var(--field-gap); padding: var(--field-gap) var(--space-s);  /* no safe-area band: the tabs are under it */ border-top: var(--console-border) solid var(--line); background: var(--surface); }

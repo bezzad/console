@@ -134,7 +134,7 @@ function openTerm() {
   if (S.tws) return;
   const tnote = $("#term-note");
   tnote.replaceChildren();
-  conn(false);
+  conn(false); secret(false);
   if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); return; }
   api("/api/state").then((st) => {  // shells opened on another device get their tabs too
     const add = shellNames(st.terms).filter((n) => !S.tabs.includes(n) && !S.gone.has(n));
@@ -152,6 +152,7 @@ function openTerm() {
       closing = true; term.reset(); term.write(`\x1b[33m${t("shellReauth")}\x1b[0m\r\n`);
       tnote.replaceChildren(h("a", { class: "button small primary", href: "reauth?to=shell" }, "🔑 " + t("logInAgain")));
     } else if (m.t === "error") { closing = true; term.write(`\r\n\x1b[31m${m.text}\x1b[0m\r\n`); }
+    else if (m.t === "secret") secret(m.on);
     else if (m.t === "exit") { closing = true; closeTerm(); dropTab(name); }  // `exit` in a shell closes its tab
   };
   w.onclose = () => {
@@ -161,26 +162,14 @@ function openTerm() {
 }
 $("#btn-term-new").onclick = () => addTab();
 
-/* CON-169: the card around the screen (as the approved prototype): tools, a command box, quick commands, a status line */
+/* CON-169: the card around the screen (as the approved prototype): tools, a command box, a status line */
 function conn(on) { const c = $("#term-conn"); c.classList.toggle("off", !on); c.replaceChildren(icon("monitor"), h("span", {}, on ? t("termLocal") : t("termOffline"))); }
-const histKey = "term.hist", CHIPS = ["git status", "ls", "pwd", "git log --oneline"];
-function chips() {
-  const hist = store.get(histKey, []).slice(-3).reverse();
-  const list = [...new Set([...hist, ...CHIPS])].slice(0, 4);
-  $("#term-chips").replaceChildren(...list.map((c) => button({ class: "term-chip", onclick: () => runCommand(c) }, c)));
-}
-function runCommand(cmd) {
-  cmd = (cmd || "").replace(/\s+$/, ""); if (!cmd) return;
-  termType(cmd + "\r");
-  const hist = store.get(histKey, []).filter((x) => x !== cmd); hist.push(cmd); store.set(histKey, hist.slice(-30)); chips();
-  S.term?.focus();
-}
-function growInput() { const i = $("#term-input"); i.style.height = "auto"; i.style.height = i.scrollHeight + "px"; }
-$("#term-form").onsubmit = (e) => { e.preventDefault(); const i = $("#term-input"); runCommand(i.value); i.value = ""; growInput(); };
-$("#term-input").addEventListener("input", growInput);
-$("#term-input").addEventListener("keydown", (e) => {  // Enter runs it; Shift+Enter and a phone's own Enter key... a new line is Shift+Enter only
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#term-form").requestSubmit(); }
-});
+/* CON-172: the command box types its text into the shown shell, exactly as written, and Enter after it: the same as
+   typing in the screen. Nothing typed is kept or shown anywhere else (no history, no chips). While the shell waits for
+   a password (canonical input with echo off, told by the console) the box shows dots. */
+try { localStorage.removeItem("ac.term.hist"); } catch {}  // m215 kept typed lines here (a sudo password too): gone
+function secret(on) { $("#term-input").classList.toggle("secret", !!on); }
+$("#term-form").onsubmit = (e) => { e.preventDefault(); const i = $("#term-input"); termType(i.value + "\r"); i.value = ""; };
 $("#term-input").addEventListener("paste", (e) => {
   const files = [...(e.clipboardData?.files || [])];
   if (files.length) { e.preventDefault(); termFiles(files.map(pasteName)); }
@@ -193,13 +182,6 @@ $("#term-rename").onclick = async () => {
   const names = store.get("term.names", {}), name = input.value.trim();
   if (name) names[S.tab] = name; else delete names[S.tab];
   store.set("term.names", names); drawTabs(); toast(t("termRenamed"));
-};
-$("#term-history").onclick = async () => {
-  const hist = store.get(histKey, []).slice().reverse();
-  const rows = hist.length ? hist.map((c) => button({ type: "submit", value: "h:" + c, class: "term-hist-row", dir: "ltr" }, icon("history"), h("code", {}, c)))
-    : [h("p", { class: "note" }, t("termNoHistory"))];
-  const v = await dialog([h("h3", {}, t("termHistory")), h("div", { class: "term-hist" }, ...rows)], [{ value: "", label: t("close") }]);
-  if (v.startsWith("h:")) { const i = $("#term-input"); i.value = v.slice(2); growInput(); i.focus(); }
 };
 function bufferLines() {
   const b = S.term.buffer.active, out = [];
@@ -228,7 +210,7 @@ $("#term-find").onclick = () => openFind($("#term-search").hidden);
 $("#term-search-close").onclick = () => openFind(false);
 $("#term-search-input").addEventListener("input", () => { at = 0; findNow(0); });
 $("#term-search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findNow(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") openFind(false); });
-chips(); conn(false);
+conn(false);
 
 /* the key bar: sticky Shift / Ctrl and the keys a phone keyboard lacks */
 const KEYS = { esc: "\x1b", tab: "\t", enter: "\r", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", cc: "\x03" };

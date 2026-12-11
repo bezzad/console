@@ -16,6 +16,9 @@ interface IPty
     /// <summary>Wait for the end; the exit code (negative: the signal that ended it).</summary>
     int Wait();
     void Close();
+    /// <summary>CON-172: the program waits for a secret (a password prompt): canonical input with echo off. Readline,
+    /// vim and the TUIs also turn echo off, but they read raw keys (no ICANON), so they are not secrets.</summary>
+    bool Secret => false;
 
     static IPty Start(IReadOnlyList<string> argv, string cwd, IDictionary<string, string?> env, int cols, int rows) =>
         OperatingSystem.IsWindows() ? WindowsPty.Spawn(Proc.Resolve(argv), cwd, env, cols, rows)
@@ -131,6 +134,20 @@ sealed unsafe class UnixPty : IPty
     }
 
     public void Kill() => Libc.Kill(Pid, Libc.SIGHUP);
+
+    public bool Secret
+    {
+        get
+        {
+            var fd = master;
+            if (fd < 0) return false;
+            var t = stackalloc byte[256];  // struct termios: 60 bytes on Linux, 72 on macOS
+            if (Libc.TcGetAttr(fd, t) != 0) return false;  // on Linux the master answers for the slave's line settings
+            var lflag = Libc.Mac ? *(ulong*)(t + 24) : *(uint*)(t + 12);
+            ulong echo = 0x8, icanon = Libc.Mac ? 0x100UL : 0x2UL;
+            return (lflag & icanon) != 0 && (lflag & echo) == 0;
+        }
+    }
 
     public int Wait()
     {

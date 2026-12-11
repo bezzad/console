@@ -123,7 +123,6 @@
           <span class="term-where"><span data-icon="folder"></span><span id="term-where"></span></span>
           <div class="term-tools">
             <button id="term-rename" class="button icon-btn" type="button" data-icon="edit" data-t-title="termRename" data-t-label="termRename"></button>
-            <button id="term-history" class="button icon-btn" type="button" data-icon="history" data-t-title="termHistory" data-t-label="termHistory"></button>
             <button id="term-find" class="button icon-btn" type="button" data-icon="search" data-t-title="termSearch" data-t-label="termSearch"></button>
             <button id="term-copy" class="button icon-btn" type="button" data-icon="copy" data-t-title="termCopy" data-t-label="termCopy"></button>
             <button id="term-clear" class="button icon-btn" type="button" data-icon="trash" data-t-title="termClear" data-t-label="termClear"></button>
@@ -136,10 +135,9 @@
         </div>
         <div id="term" class="term" dir="ltr"></div>
         <div id="term-note" class="term-note"></div>
-        <div id="term-chips" class="term-chips" dir="ltr"></div>
         <form id="term-form" class="term-cmd" dir="ltr">
           <span class="term-prompt" aria-hidden="true">$</span>
-          <textarea id="term-input" rows="1" data-t-ph="termType" data-t-label="termType" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send"></textarea>
+          <input id="term-input" type="text" data-t-ph="termType" data-t-label="termType" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" data-1p-ignore data-lpignore="true">
           <button class="button icon-btn term-run" type="submit" data-icon="tab-term" data-t-title="termRun" data-t-label="termRun"></button>
         </form>
         <div class="keys" dir="ltr">

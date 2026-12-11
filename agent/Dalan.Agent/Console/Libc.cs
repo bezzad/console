@@ -41,6 +41,9 @@ static partial class Libc
     [LibraryImport(L, EntryPoint = "geteuid")]
     public static partial uint GetEUid();
 
+    [LibraryImport(L, EntryPoint = "tcgetattr", SetLastError = true)]
+    public static unsafe partial int TcGetAttr(int fd, byte* termios);
+
     [LibraryImport(L, EntryPoint = "ioctl", SetLastError = true)]
     public static unsafe partial int Ioctl(int fd, ulong request, void* arg);
 
