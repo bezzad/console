@@ -657,10 +657,6 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .tabs button.on .t-bubble { animation: t-pop .3s ease-out; transform-origin: var(--console-size-3) var(--console-size-21); }
 .tabs button.on .t-prompt { animation: t-slide .3s ease-out; }
 .tabs button.on .t-cursor { animation: t-blink .9s steps(1) 3; }
-.t-flap { fill: var(--surface); transform-origin: var(--console-size-10) var(--console-size-21); }
-.tabs button.on .t-flap { transform: skewX(-24deg) scaleY(.85); }
-.t-stack { transform-origin: var(--console-space-sm) var(--console-space-sm); }
-.tabs button.on .t-stack { transform: translate(var(--console-border), -var(--console-border)); }
 @keyframes t-hop { 40% { transform: translateY(-var(--console-size-2-5)); } }
 @keyframes t-pop { 50% { transform: scale(1.08); } }
 @keyframes t-slide { from { transform: translateX(-var(--console-space-xs)); opacity: 0; } }

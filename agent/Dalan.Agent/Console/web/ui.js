@@ -90,7 +90,7 @@ const ICONS = {
   // bottom tabs: parts that move when the tab is picked (app.css "tab icons")
   "tab-chat": '<path class="t-bubble" d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><g class="t-dots"><circle cx="8" cy="10" r=".6"/><circle cx="12" cy="10" r=".6"/><circle cx="16" cy="10" r=".6"/></g>',
   "tab-term": '<path class="t-prompt" d="m4 17 6-6-6-6"/><path class="t-cursor" d="M12 19h8"/>',
-  "tab-sessions": '<path class="t-stack" d="M6 7V5.5A1.5 1.5 0 0 1 7.5 4H11l2 2h6.5A1.5 1.5 0 0 1 21 7.5V16a1.5 1.5 0 0 1-1.5 1.5H19"/><path d="M2 9a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/><path class="t-flap" d="M2 12h17v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>',
+  "tab-sessions": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   // project icons (CON-72); folder, terminal, monitor and globe are above
   code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
