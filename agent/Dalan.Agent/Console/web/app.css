@@ -1324,6 +1324,13 @@ html.pane .top, html.pane nav.tabs { display: none; }
   .projects .project-item:hover .project-act.pin, .projects .project-item:focus-within .project-act.pin { opacity: 1; }
 }
 .projects .project-item.arch .proj-icon { filter: grayscale(1); opacity: .7; }
+/* CON-176: a project row like the approved design: taller, its gear (the project's settings) shows on hover or focus where there is a mouse, so the name and the threads line keep the whole row */
+.projects .button.project-row { min-block-size: calc(var(--console-size-56) + var(--space-s)); }
+.projects .project-copy small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) and (pointer: fine) {
+  .projects .project-item > .button.icon-btn.project-gear { inline-size: 0; min-inline-size: 0; overflow: hidden; opacity: 0; }
+  .projects .project-item:hover > .button.icon-btn.project-gear, .projects .project-item:focus-within > .button.icon-btn.project-gear { inline-size: var(--console-size-28); min-inline-size: var(--console-size-28); opacity: 1; }
+}
 @media (max-width: 56.25em) {
   .segments { margin-inline: var(--space-m); }
   .segments > .button.segment { min-block-size: var(--console-size-34); font-size: var(--console-text-14); }
