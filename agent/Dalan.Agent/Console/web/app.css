@@ -447,8 +447,8 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .sess.arch { background: var(--surface-2); }
 .sess.off { opacity: .55; cursor: default; }
 .sess:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
-.sess-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-15); font-weight: 600; unicode-bidi: plaintext; text-align: left; }  /* CON-89: starts at the page side, whatever the title's language */
-:root[dir="rtl"] .sess-title { text-align: right; }
+.sess-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-15); font-weight: 600; unicode-bidi: isolate; text-align: left; direction: ltr; }  /* CON-89: starts at the page side, whatever the title's language */
+:root[dir="rtl"] .sess-title { text-align: right; direction: rtl; }  /* CON-162: a long title in the narrow list column is cut at the end side, so it still starts at the page side */
 .sess-row { display: flex; align-items: center; gap: var(--console-space-xs) var(--space-s); font-size: var(--console-text-12); color: var(--muted); }
 .sess-status { gap: var(--console-size-14); }
 .sess-state, .sess-time { display: inline-flex; flex: none; align-items: center; gap: var(--console-space-xs); min-height: var(--console-size-24); font-weight: 600; }
@@ -906,4 +906,54 @@ html.pane .top, html.pane nav.tabs { display: none; }
   .list-head:has(> .source-filter:not([hidden])) { flex-wrap: wrap; }
   .list-head:has(> .source-filter:not([hidden])) #search { flex-basis: 100%; }
   .list-head > .source-filter { flex: 1 1 0; max-inline-size: none; }
+}
+
+/* CON-162: on a desktop (over 900 px) the console is the prototype's workspace: the dock, the list (Projects or Chat) as a
+   column beside the conversation, and from 1100 px the parent's threads as a column at the end side. Each column scrolls
+   on its own, hides (its panel button) and takes a width dragged at its inner edge. A phone keeps one view at a time. */
+.threads-col[hidden] { display: none; }
+/* the list's head: its title (and on a desktop the button that hides the column); a phone shows the title over Search */
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); padding: var(--console-space-sm) var(--space-m) 0; }
+.panel-head h2 { display: flex; align-items: baseline; gap: var(--space-s); margin: 0; min-inline-size: 0; font-size: var(--console-text-20); font-weight: 650; letter-spacing: -.02em; }
+.panel-count { color: var(--muted); font-size: var(--console-text-13); font-weight: 400; }
+.panel-head .icon-btn { flex: none; color: var(--muted); }
+.panel-head .icon-btn:hover { color: var(--text); }
+.panel-head .list-off { display: none; }
+/* the projects as the prototype's rows: no frame until hover; the open project (and its gear) on the accent's soft tint */
+.projects { gap: var(--console-space-xs); }
+.projects .project-item { border: var(--console-border) solid transparent; border-radius: var(--radius-m); padding-inline-end: var(--console-space-xs); }
+.projects .project-item:hover { background: var(--surface-2); }
+.projects .project-item:has(> .project-row[aria-current="true"]) { border-color: color-mix(in srgb, var(--brand) 44%, transparent); background: var(--brand-soft); }
+.projects .button.project-row, .projects .button.project-row:hover { border-color: transparent; background: transparent; }
+.projects .project-gear { border-color: transparent; background: transparent; color: var(--muted); }
+.projects .project-chevron { display: none; }
+@media (min-width: 56.3125em) {
+  body.ws #view-chat { order: 0; min-inline-size: var(--ws-main-min); }
+  body.ws .list-col { order: -1; position: relative; flex: 0 0 var(--ws-list-w); inline-size: var(--ws-list-w); background: var(--surface); border-inline-end: var(--console-border) solid var(--line); }
+  body.ws.list-off .list-col { display: none; }
+  body.ws .list-col .sessions, body.ws .list-col .projects { grid-template-columns: minmax(0, 1fr); }
+  body.ws .list-col .sessions > .list-title, body.ws .list-col .sessions > .empty, body.ws .list-col .projects > .project-new, body.ws .list-col .projects > .empty { grid-column: auto; }
+  .panel-head { min-block-size: var(--ws-head-h); padding: var(--ws-head-pad); }
+  .panel-head h2 { font-size: var(--ws-head-title); }
+  .panel-head .list-off { display: inline-flex; }
+  body.ws .list-col .list-head { padding-block-start: 0; }
+  #thread-pane { order: 1; }
+  .threads-col { order: 2; position: relative; display: flex; flex-direction: column; flex: 0 0 var(--ws-threads-w); inline-size: var(--ws-threads-w); min-block-size: 0;
+    background: var(--surface); border-inline-start: var(--console-border) solid var(--line); }
+  .threads-body { flex: 1; min-block-size: 0; padding: var(--ws-body-pad); outline: none; }
+  .threads-body .task-card { margin: 0; }
+  .threads-btn[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
+  body.split .list-col { display: none; }  /* CON-153: a thread beside its parent takes the list's room */
+  .ws-handle { position: absolute; inset-block: 0; inset-inline-end: var(--ws-handle-out); z-index: var(--console-layer-popover); inline-size: var(--ws-handle); cursor: col-resize; touch-action: none; }
+  .threads-col > .ws-handle { inset-inline-end: auto; inset-inline-start: var(--ws-handle-out); }
+  .ws-handle::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: var(--ws-handle-in); inline-size: var(--ws-handle-line); background: transparent; }
+  .ws-handle:hover::after, .ws-handle:focus-visible::after, body.resizing .ws-handle::after { background: var(--brand); }
+  body.resizing { cursor: col-resize; user-select: none; }
+}
+@media (max-width: 56.25em) { .ws-handle { display: none; } }
+@media (max-width: 79.9375em) { body.split .threads-col { display: none; } }  /* two chats and the threads do not fit */
+@media (min-width: 56.3125em) {  /* CON-162: the column's quiet controls, as the prototype */
+  .panel-head .button.icon-btn { border-color: transparent; background: transparent; }
+  .panel-head .button.icon-btn:hover, .projects .project-gear:hover { background: var(--surface-3); }
+  body.ws .list-col .list-head input[type="search"], body.ws .list-col .list-head select { background: var(--surface-2); border-color: var(--line); }
 }

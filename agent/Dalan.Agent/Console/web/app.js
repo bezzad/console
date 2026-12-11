@@ -21,22 +21,30 @@ async function loadState() {
 }
 
 /* ---- views ---- */
+const LISTS = ["projects", "sessions"];
 function show(view, how) {
   closeSessionPanels();
+  const asked = view;
+  if (LISTS.includes(view)) S.list = view;
+  S.list ||= "projects";
+  if (desk() && LISTS.includes(view)) view = "chat";  // CON-162: on a desktop the list is a column beside the conversation
   S.view = view;
-  for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
+  const side = desk() && view === "chat" ? S.list : null;
+  for (const v of VIEWS) $("#view-" + v).hidden = v !== view && v !== side;
+  document.body.classList.toggle("ws", !!side);
   $("#thread-pane").hidden = view !== "chat" || !S.paneSid;  // CON-153: the thread's pane only beside the chat
-  $$(".tabs button").forEach((b) => { const on = b.dataset.view === TAB_OF[view]; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  const tab = TAB_OF[side || view];
+  $$(".tabs button").forEach((b) => { const on = b.dataset.view === tab; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   document.body.classList.toggle("term-open", view === "term");
-  if (view === "sessions") loadSessions();
-  if (view === "projects") { renderProjects(); loadSessions(); }
+  if (view === "sessions" || side === "sessions") loadSessions();
+  if (view === "projects" || side === "projects") { renderProjects(); loadSessions(); }
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
   if (view === "tokens") loadHistory();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
   usageRing(); drawThreads();  // CON-119: the header's account and threads follow the page
-  const hash = view === "settings" && S.setPage ? "settings/" + S.setPage : view;
+  const hash = view === "settings" && S.setPage ? "settings/" + S.setPage : side && LISTS.includes(asked) ? asked : view;
   if (how === "tab") history.replaceState(null, "", "#" + hash);  // CON-154: a tab is never a step Back returns to
   else location.hash = hash;
 }
@@ -45,6 +53,9 @@ function show(view, how) {
 const chatOpen = () => !!(S.sid || S.cwd);
 $$(".tabs button").forEach((b) => b.onclick = () => {
   let view = b.dataset.view;
+  if (desk() && (view === "projects" || view === "chat")) {  // CON-162: the tab picks the list column (and shows it again)
+    listOff(false); show(view === "chat" ? "sessions" : "projects", "tab"); return;
+  }
   if (view === "chat") view = S.view !== "chat" && chatOpen() ? "chat" : "sessions";
   if (view === "settings") S.setPage = "";
   show(view, "tab");
@@ -76,16 +87,67 @@ $("#set-back").onclick = () => setBack();
 addEventListener("hashchange", () => {
   const view = location.hash.slice(1).split("/")[0], page = setPageOf();
   if (!VIEWS.includes(view)) return;
-  if (view !== S.view) { S.setPage = page; show(view); }
+  if (view !== S.view && !(view === S.list && S.view === "chat" && desk())) { S.setPage = page; show(view); }
   else if (view === "settings" && page !== (S.setPage || "")) { S.setPage = page; if (!page) setFromList = false; drawSetPage(); }
 });
+
+/* ---- CON-162: the desktop workspace: the list column and the threads column hide and come back, and take a width
+   dragged at their inner edge (or set with the arrow keys); both are kept in this browser ---- */
+const WS_LIMITS = { list: ["ws.listW", "--ws-list-w", 210, 360], threads: ["ws.threadsW", "--ws-threads-w", 270, 460] };
+function listOff(off) {
+  document.body.classList.toggle("list-off", off); store.set("ws.listOff", off);
+  chatBar();
+}
+function wsWidth(kind, px) {
+  const [key, prop, min, max] = WS_LIMITS[kind], w = Math.round(Math.max(min, Math.min(max, px)));
+  $("#app").style.setProperty(prop, w + "px"); store.set(key, w);
+  $$(`.ws-handle[data-resize="${kind}"]`).forEach((el) => el.setAttribute("aria-valuenow", w));
+  return w;
+}
+/** The edge that sets a column's width: drag it, or focus it and press the arrow keys. */
+function wsHandle(kind) {
+  return wireHandle(h("div", { class: "ws-handle", "data-resize": kind, role: "separator", "aria-orientation": "vertical", tabindex: "0",
+    "aria-label": t(kind === "list" ? "resizeList" : "resizeThreads") }));
+}
+function wireHandle(el) {
+  const kind = el.dataset.resize, [key, , min, max] = WS_LIMITS[kind];
+  // the list sits at the start side and grows toward the end; the threads column the other way round
+  const grow = (dx) => dx * (kind === "list" ? 1 : -1) * (rtl() ? -1 : 1);
+  const now = () => el.parentElement.getBoundingClientRect().width;
+  el.setAttribute("aria-valuemin", min); el.setAttribute("aria-valuemax", max); el.setAttribute("aria-valuenow", store.get(key, kind === "list" ? 270 : 326));
+  el.onpointerdown = (e) => {
+    e.preventDefault(); el.setPointerCapture?.(e.pointerId);
+    const x0 = e.clientX, w0 = now(); document.body.classList.add("resizing");
+    el.onpointermove = (m) => wsWidth(kind, w0 + grow(m.clientX - x0));
+    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; document.body.classList.remove("resizing"); };
+  };
+  el.onkeydown = (e) => {
+    const dx = { ArrowRight: 16, ArrowLeft: -16 }[e.key];
+    if (!dx) return;
+    e.preventDefault(); wsWidth(kind, now() + grow(dx));
+  };
+  return el;
+}
+$$(".ws-handle").forEach(wireHandle);
+$$(".list-off").forEach((b) => b.onclick = () => listOff(true));
+$("#btn-list-on").onclick = () => listOff(false);
+for (const [key, prop] of Object.values(WS_LIMITS)) { const w = store.get(key, 0); if (w) $("#app").style.setProperty(prop, w + "px"); }
+document.body.classList.toggle("list-off", !!store.get("ws.listOff", false));
+WS.addEventListener("change", () => {  // across 900 px: a desktop puts the list beside the chat, a phone shows one of them
+  if (PANE) return;
+  if (!WS.matches && S.view === "chat" && !chatOpen()) show(S.list || "projects", "tab");
+  else if (VIEWS.includes(S.view)) show(S.view, "tab");
+  chatBar();
+});
+WIDE.addEventListener("change", () => drawThreads());
 
 /* ---- language (CON-47: set in Settings → General, kept on this device): every drawn part is drawn again ---- */
 function setLanguage(lang) {
   L.setLang(lang); L.paint();
   renderPicks(); renderAttach();
   if (S.view === "settings") renderSettings();
-  if (S.view === "sessions") renderSessions();
+  if (listOn("sessions")) renderSessions();
+  if (listOn("projects")) renderProjects();
   if (S.view === "chat") renderHome();
   if (S.view === "gallery") renderGallery();
   if (S.view === "tokens") renderHistory();

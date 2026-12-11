@@ -53,6 +53,9 @@ const ICONS = {
   down: '<path d="m6 9 6 6 6-6"/>',
   // CON-78: back to the settings list and › of a row; both turn in right-to-left (app.css)
   back: '<path d="m15 18-6-6 6-6"/>',
+  // CON-162: hide or show a column of the desktop workspace (the prototype's panel icons)
+  "panel-left": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  "panel-right": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
   next: '<path d="m9 18 6-6-6-6"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>',

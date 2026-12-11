@@ -5,6 +5,13 @@ const MODE_ICON = { default: "🔐", auto: "🤖", acceptEdits: "✏️", plan: 
 const TOOL_ICON = { Bash: "⌘", Read: "📄", Edit: "✏️", Write: "📝", MultiEdit: "✏️", Grep: "🔎", Glob: "🗂", WebFetch: "🌐", WebSearch: "🌐", Task: "🤖", TodoWrite: "☑️" };
 /** CON-153: this page is the pane of a thread (?pane=<sid>), and a screen wide enough for two panes. */
 const PANE = new URLSearchParams(location.search).get("pane"), WIDE = matchMedia("(min-width: 68.75em)");
+/** CON-162: the desktop workspace (wider than 900 px): the list (Projects or Chat) is a column beside the conversation,
+    and from WIDE on the parent's threads are a column at the end side. */
+const WS = matchMedia("(min-width: 56.3125em)"), desk = () => WS.matches && !PANE;
+/** The list is on the screen: its own view, or the column beside the chat on a desktop. */
+const listOn = (v) => S.view === v || (S.view === "chat" && desk() && S.list === v);
+/** The threads column: a wide screen, the chat of a project whose parent has threads, not hidden by the owner. */
+const threadsCol = () => WIDE.matches && !PANE && inChat() && !!(S.threads || []).length && !store.get("ws.threadsOff", false);
 const chatQuery = (extra) => ({ sid: S.sid || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
 
 function modelLabel(m) {
@@ -68,7 +75,8 @@ function chatBar() {
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
   $("#btn-main").hidden = home || !S.mainSid;  // CON-123: back to the main session
-  $("#btn-list").hidden = home || !!S.mainSid || !!PANE;  // CON-154: back to the list the chat was opened from
+  $("#btn-list").hidden = home || !!S.mainSid || !!PANE || desk();  // CON-154: back to the list the chat was opened from; CON-162: a desktop has it beside
+  $("#btn-list-on").hidden = !desk() || !document.body.classList.contains("list-off");  // CON-162: the hidden list column comes back
   acctChip(); modelChip(); taskStrip(); mainNote();  // CON-151, CON-152
   $(".chat-bar").hidden = home && $("#model-anchor").hidden;
 }
@@ -251,6 +259,28 @@ function drawThreads() {
   fillRefs();  // CON-148: the cards under the messages that name the threads
   chatBar();
   if (!$("#threads-pop").hidden) popThreads(true);
+  drawThreadsCol();
+}
+/** CON-162: the threads column: its head (Threads, the count, Hide) and the same checklist and rows as the popover. */
+function drawThreadsCol() {
+  const col = $("#threads-col"), on = threadsCol();
+  col.hidden = !on; document.body.classList.toggle("ws-threads", on);
+  if (WIDE.matches && !PANE) $("#btn-threads").setAttribute("aria-expanded", String(on));
+  if (!on) { col.replaceChildren(); return; }
+  const list = S.threads || [], keep = col.querySelector(".threads-body")?.scrollTop || 0;
+  const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, ...threadsList(list));
+  col.replaceChildren(wsHandle("threads"),
+    h("div", { class: "panel-head" }, h("h2", { id: "threads-col-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
+      iconButton("panel-right", t("hideThreads"), () => { store.set("ws.threadsOff", true); drawThreads(); }, "threads-off")),
+    body);
+  body.scrollTop = keep;
+}
+/** The parent's threads: the task checklist, then one row for each thread from before the queue. */
+function threadsList(list) {
+  return [taskChecklist(list),
+    h("div", { class: "acct-menu" }, ...list.filter((th) => !(th.tasks || []).length).map((th) => /* a thread from before the queue */ button({ class: "selection-row thread-row" + (th.sid === S.sid || th.sid === S.paneSid ? " on" : ""), "data-thread": th.id,
+      onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
+      h("span", { class: "acct-label", dir: "auto" }, th.title), threadState(th))))];
 }
 /** A thread's state in words, with its icon. */
 const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14),
@@ -376,16 +406,14 @@ function backToMain() {
 function popThreads(open) {
   const pop = $("#threads-pop"), b = $("#btn-threads");
   if (!pop || !b) return;
+  if (open && WIDE.matches && !PANE) return;  // CON-162: a wide screen has the column instead
   setPopover(b, pop, open);
   if (!open) return;
   popAcct(false); popUsage(false); popModel(false);
   const list = S.threads || [];
   pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "threads-title", class: "card-title" }, t("threads")),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
-    taskChecklist(list),
-    h("div", { class: "acct-menu" }, ...list.filter((th) => !(th.tasks || []).length).map((th) => /* a thread from before the queue */ button({ class: "selection-row thread-row" + (th.sid === S.sid ? " on" : ""), "data-thread": th.id,
-      onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
-      h("span", { class: "acct-label", dir: "auto" }, th.title), threadState(th)))));
+    ...threadsList(list));
 }
 /* ---- CON-152: one main session per project: a chat of the project that is not it says so, with one button ---- */
 function mainNote() {
@@ -455,7 +483,7 @@ function taskChecklist(list, opts = {}) {
     ...taskControls(r));
   return h("section", { class: "task-card", "aria-label": t("tasks") },
     h("ol", { class: "task-list" }, ...shown.map(row)),
-    rows.length > 5 ? button({ class: "small task-more", "aria-expanded": String(!!open), onclick: (e) => { e.stopPropagation(); S.tasksOpen = !open; popThreads(true); } },
+    rows.length > 5 ? button({ class: "small task-more", "aria-expanded": String(!!open), onclick: (e) => { e.stopPropagation(); S.tasksOpen = !open; if (threadsCol()) drawThreadsCol(); else popThreads(true); } },
       open ? t("showLess") : t("showMore", { n: L.num(rows.length - 5) })) : null);
 }
 /** CON-151: above the main session's box while work is not done: the running task, "+N", and an "N threads" chip. */
@@ -464,13 +492,17 @@ function taskStrip() {
   const open = taskRows(list).filter((r) => r.state !== "done" && r.state !== "cancelled");
   el.hidden = !open.length;
   if (!open.length) { el.replaceChildren(); return; }
-  const first = open[0], rest = open.length - 1, pop = (e) => { e.stopPropagation(); popThreads(true); };
+  const first = open[0], rest = open.length - 1, pop = (e) => { e.stopPropagation(); if (threadsCol()) $("#threads-col .threads-body")?.focus(); else popThreads(true); };
   el.replaceChildren(
     button({ class: "task-line", onclick: pop, "aria-label": t("threads") }, taskMark(first.state),
       h("span", { class: "task-title", dir: "auto" }, first.th.title), rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null),
     button({ class: "task-chip", onclick: pop }, icon("threads", 14), h("span", {}, t("threadsChip", { n: L.num(list.length) }))));
 }
-$("#btn-threads").onclick = (e) => { e.stopPropagation(); popThreads($("#threads-pop").hidden); };
+$("#btn-threads").onclick = (e) => {
+  e.stopPropagation();
+  if (WIDE.matches && !PANE) { store.set("ws.threadsOff", threadsCol()); popThreads(false); drawThreads(); return; }  // CON-162: shows or hides the column
+  popThreads($("#threads-pop").hidden);
+};
 $("#threads-pop").onclick = (e) => e.stopPropagation();
 $("#btn-main").onclick = () => backToMain();
 

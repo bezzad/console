@@ -51,6 +51,7 @@
         </div>
         <div class="chat-tools">
           <div class="chat-info">
+            <button id="btn-list-on" class="button icon-btn" type="button" data-icon="panel-left" data-t-title="showList" hidden></button>
             <div class="anchor" id="model-anchor">
               <button id="chat-model" class="button acct-chip model-chip" type="button" aria-controls="model-pop" aria-expanded="false"></button>
             </div>
@@ -92,6 +93,8 @@
 
     <aside id="thread-pane" class="thread-pane" hidden></aside>
 
+    <aside id="threads-col" class="threads-col" aria-labelledby="threads-col-title" hidden></aside>
+
     <section id="view-term" class="view" hidden>
       <div class="term-head">
         <div id="term-tabs" class="term-tabs" role="tablist" data-t-label="terminalTabs"></div>
@@ -108,14 +111,17 @@
       </div>
     </section>
 
-    <section id="view-projects" class="view" hidden>
+    <section id="view-projects" class="view list-col" hidden>
+      <div class="panel-head"><h2 data-t="projects"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
       <div class="list-head">
         <input id="project-search" type="search" dir="auto" data-t-ph="searchProjects" data-t-label="searchProjects">
       </div>
       <div id="projects" class="projects scroll"></div>
+      <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
     </section>
 
-    <section id="view-sessions" class="view" hidden>
+    <section id="view-sessions" class="view list-col" hidden>
+      <div class="panel-head"><h2 data-t="chat"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
       <div class="list-head">
         <input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions">
         <select id="source-filter" class="source-filter" data-t-label="sourceFilter"></select>
@@ -126,6 +132,7 @@
       <div id="new-box" class="new-box" hidden></div>
       <div id="sel-bar" class="sel-bar" hidden></div>
       <div id="sessions" class="sessions scroll"></div>
+      <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
     </section>
 
     <section id="view-gallery" class="view gallery scroll" hidden><div class="page"></div></section>

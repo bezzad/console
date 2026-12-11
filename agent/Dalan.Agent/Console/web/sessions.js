@@ -5,7 +5,7 @@
 async function loadSessions() {
   try { S.sessions = await api("/api/sessions"); } catch (e) { toast(e.message, "error"); return; }
   renderSessions();
-  if (S.view === "projects") renderProjects();
+  if (listOn("projects")) renderProjects();
 }
 /* ---- CON-107..CON-111: the session card (A3.1a) ---- */
 const PROVIDERS = { claude: "Claude", codex: "Codex", ollama: "Ollama" };
@@ -202,7 +202,7 @@ async function bulk(action) {
   } catch (e) { toast(e.message, "error"); }
   loadSessions();
 }
-setInterval(() => { if (S.view === "sessions" && !document.hidden) loadSessions(); }, 15000);  // active state changes
+setInterval(() => { if (listOn("sessions") && !document.hidden) loadSessions(); }, 15000);  // active state changes
 $("#search").oninput = renderSessions;
 /* the archive button: archived sessions shown too while it is on */
 $("#btn-archived").onclick = () => {
@@ -227,7 +227,8 @@ function renderProjects() {
   const rows = (S.st?.projects || []).filter((p) => !q || p.name.toLowerCase().includes(q)).map((p) => {
     const n = ss.filter((s) => s.thread_of && s.project === p.name && !s.archived && (s.active || s.waiting || s.busy)).length;
     // CON-158: the project's own settings open from its gear, never from the app's Settings tab
-    return h("div", { class: "project-item" }, button({ type: "button", class: "project-row", "data-project": p.name,
+    const open = desk() && S.view === "chat" && !!(S.sid || S.cwd) && S.project === p.name;  // CON-162: the project open beside
+    return h("div", { class: "project-item" }, button({ type: "button", class: "project-row", "data-project": p.name, ...(open ? { "aria-current": "true" } : {}),
       onclick: () => { store.set("home.project", p.name); S.from = "projects"; openSession(projectStart(p.name)); } },
       projectIcon(p.name, 20),
       h("span", { class: "project-copy" }, h("strong", {}, h("bdi", {}, p.name)),  // beside its icon in both languages
