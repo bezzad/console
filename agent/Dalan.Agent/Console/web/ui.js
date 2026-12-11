@@ -167,6 +167,12 @@ function setPopover(trigger, panel, open) {
 function iconButton(name, label, onclick, cls = "") {
   return button({ class: "icon-btn " + cls, title: label, "aria-label": label, onclick }, icon(name));
 }
+/** CON-165: a list's filters as the prototype's segments: one pressed button of a row; pick(id) draws the list again.
+ * items: [id, label, html id?]. */
+function segments(el, items, cur, pick) {
+  el.replaceChildren(...items.map(([id, label, key]) => button({ class: "segment", "data-filter": id, "aria-pressed": String(id === cur),
+    ...(key ? { id: key } : {}), onclick: () => { if (id !== cur) pick(id); } }, label)));
+}
 /** CON-129: a section head that folds its list: a button (chevron, title, count) with aria-expanded; the choice is kept
  * in this browser under "sec.<id>". Returns the head and, while open, the items. redraw() draws the list again. */
 function foldSection(id, title, items, redraw, extra = {}) {

@@ -1156,3 +1156,40 @@ html.pane .top, html.pane nav.tabs { display: none; }
 .top { direction: ltr; }
 :root[dir="rtl"] .top .popover { direction: rtl; }
 :root[dir="rtl"] .top :is(#acct-pop, #usage-pop) { inset-inline-end: auto; inset-inline-start: var(--space-m); }  /* its own direction: still under the usage at the right */
+
+/* CON-165: the lists' filters, as the approved prototype. The chat and project lists: one framed row of segments under
+   Search, the picked one raised; the threads: quiet buttons, the picked one on the accent's soft tint, over a line */
+.segments { display: flex; gap: var(--console-size-3); margin: 0 var(--space-m) var(--console-space-sm); padding: var(--console-space-xs);
+  border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--bg); }
+.segments > .button.segment { flex: 1 1 0; min-inline-size: 0; min-block-size: var(--console-size-30); block-size: auto; padding: 0 var(--console-size-5);
+  border: 0; border-radius: var(--radius-s); background: transparent; color: var(--muted); font-size: var(--console-text-13); font-weight: 500; white-space: nowrap; box-shadow: none; }
+.segments:has(> .segment:nth-child(4)) > .button.segment { font-size: var(--console-text-12); padding-inline: var(--console-size-3); }
+.segments > .button.segment:hover { color: var(--text); background: transparent; }
+.segments > .button.segment[aria-pressed="true"] { background: var(--surface-3); color: var(--text); box-shadow: var(--shadow); }
+.segment .button-label { overflow: hidden; text-overflow: ellipsis; }
+.thread-filter { display: flex; flex-wrap: wrap; gap: var(--console-space-xs); margin: 0 var(--space-m); padding-block-end: var(--console-space-sm); border-block-end: var(--console-border) solid var(--line); }
+.thread-filter > .button.segment { min-block-size: var(--console-size-30); block-size: auto; padding: var(--console-size-5) var(--console-size-10);
+  border: 0; border-radius: var(--radius-s); background: transparent; color: var(--muted); font-size: var(--console-text-12); font-weight: 500; box-shadow: none; }
+.thread-filter > .button.segment:hover { color: var(--text); background: var(--surface-3); }
+.thread-filter > .button.segment[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); }
+#threads-pop .thread-filter { margin-block-start: var(--space-s); }
+.threads-col .thread-filter { margin-block-start: var(--console-space-xs); }
+/* the projects' labels (Pinned, All projects, Archived projects) and the row's Pin: shown on hover, always when pinned */
+.projects > .list-label { padding: var(--console-size-10) var(--console-size-10) var(--console-size-5); color: var(--muted); font-size: var(--console-text-12);
+  font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
+.projects .project-act { border-color: transparent; background: transparent; color: var(--muted); }
+.projects .project-act.pin.on { color: var(--brand); }
+@media (hover: hover) and (pointer: fine) {
+  .projects .project-item .project-act.pin:not(.on) { opacity: 0; }
+  .projects .project-item:hover .project-act.pin, .projects .project-item:focus-within .project-act.pin { opacity: 1; }
+}
+.projects .project-item.arch .proj-icon { filter: grayscale(1); opacity: .7; }
+@media (max-width: 56.25em) {
+  .segments { margin-inline: var(--space-m); }
+  .segments > .button.segment { min-block-size: var(--console-size-34); font-size: var(--console-text-14); }
+  .segments:has(> .segment:nth-child(4)) > .button.segment { font-size: var(--console-text-13); }
+}
+/* the row's two quiet actions (Pin, gear) stay small, so the name keeps its room in a narrow column */
+.projects .project-item { gap: var(--console-size-2); }
+.projects .project-item > .button.icon-btn { flex: none; inline-size: var(--console-size-28); min-inline-size: var(--console-size-28); block-size: var(--console-size-30); min-block-size: var(--console-size-30); padding: 0; }
+.projects .project-item > .button.icon-btn:hover { background: var(--surface-3); }

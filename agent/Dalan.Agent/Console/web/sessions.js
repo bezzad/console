@@ -143,13 +143,23 @@ function setSelMode(on) {
 }
 $("#btn-select").onclick = () => setSelMode(!S.selMode);
 async function act(e, fn) { e.stopPropagation(); try { await fn(); } catch (err) { toast(err.message, "error"); } }
+/** CON-93, CON-126: a chat that works now, waits, or has an open PR. */
+const sessLive = (s) => liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state));
+/** CON-165: the chat list's filters, as the prototype: All (not archived), Active, Pinned, Archived; kept in this browser. */
+const SESS_FILTERS = { all: (s) => !s.archived, active: (s) => !s.archived && sessLive(s), pinned: (s) => !s.archived && s.pinned, archived: (s) => s.archived };
+function sessFilter() {
+  const cur = SESS_FILTERS[store.get("sessFilter", "all")] ? store.get("sessFilter", "all") : "all";
+  segments($("#sess-filters"), [["all", t("fAll")], ["active", t("fActive")], ["pinned", t("fPinned")], ["archived", t("fArchived"), "btn-archived"]], cur,
+    (id) => { store.set("sessFilter", id); S.sel = new Set(); renderSessions(); });
+  return SESS_FILTERS[cur];
+}
 function renderSessions() {
-  const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), arch = S.showArchived;
+  const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), keep = sessFilter();
   const src = sourceFilter();  // CON-156: the app picked beside Search
-  const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && (!s.archived || arch) && (!src || (s.source || "other") === src) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
+  const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && keep(s) && (!src || (s.source || "other") === src) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
   const ok = list.filter((s) => s.allowed), out = [];
   const pinned = ok.filter((s) => s.pinned && !s.archived);  // CON-156: first, in a section of their own
-  const live = ok.filter((s) => !s.pinned && !s.archived && (liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state))));  // CON-93, CON-126
+  const live = ok.filter((s) => !s.pinned && !s.archived && sessLive(s));  // CON-93, CON-126
   // CON-129: the console's own sessions keep their sections; every other one is in its app's section, Others last
   const rest = ok.filter((s) => !live.includes(s) && !pinned.includes(s)), mine = rest.filter((s) => (s.source || "other") === "console");
   const apps = new Map();
@@ -160,7 +170,8 @@ function renderSessions() {
     if (!items.length) continue;
     out.push(...foldSection(id, title, items.map((s) => sessCard(s)), renderSessions));
   }
-  $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t("noSessions"))]));
+  const none = S.sessions.some(notThread) ? "noSessionsHere" : "noSessions";
+  $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]));
   S.shown = $$("#sessions > .sess").map((el) => el.dataset.sid).filter((id) => ok.some((s) => s.id === id)); selBar();  // folded ones are not picked by Select all
 }
 /** CON-156: the source filter beside Search: All apps, then each app that made a session; kept in this browser. */
@@ -204,12 +215,6 @@ async function bulk(action) {
 }
 setInterval(() => { if (listOn("sessions") && !document.hidden) loadSessions(); }, 15000);  // active state changes
 $("#search").oninput = renderSessions;
-/* the archive button: archived sessions shown too while it is on */
-$("#btn-archived").onclick = () => {
-  S.showArchived = !S.showArchived;
-  $("#btn-archived").classList.toggle("on", S.showArchived); $("#btn-archived").setAttribute("aria-pressed", S.showArchived);
-  renderSessions();
-};
 $("#btn-new").onclick = () => {
   const box = $("#new-box"), btn = $("#btn-new"); box.hidden = !box.hidden;
   btn.classList.toggle("on", !box.hidden); btn.setAttribute("aria-pressed", !box.hidden);
@@ -222,21 +227,45 @@ $("#btn-new").onclick = () => {
 
 /* ---- CON-154: the Projects tab: each project as one row (its icon, its name, its active threads); a tap opens the
    project's main session (CON-152), or a new one in it; New project opens Settings › Projects ---- */
+const PROJ_FILTERS = { all: (p) => !p.archived, pinned: (p) => !p.archived && p.pinned, archived: (p) => p.archived };
+/** CON-165: pin, archive or restore a project: only how this list shows it; its folders and chats stay. */
+async function setProject(name, change, done) {
+  const list = (S.st?.projects || []).map((p) => (p.name === name ? { ...p, ...change } : p));
+  try { S.st = { ...S.st, ...await api("/api/settings", { projects: list }) }; toast(t(done)); }
+  catch (e) { toast(e.message, "error"); }
+  renderProjects();
+  if (typeof renderFolders === "function" && $("#card-folders")?.childElementCount) renderFolders();
+}
 function renderProjects() {
   const q = $("#project-search").value.trim().toLowerCase(), ss = S.sessions || [];
-  const rows = (S.st?.projects || []).filter((p) => !q || p.name.toLowerCase().includes(q)).map((p) => {
+  const cur = PROJ_FILTERS[store.get("projFilter", "all")] ? store.get("projFilter", "all") : "all";
+  segments($("#project-filters"), [["all", t("fAll")], ["pinned", t("fPinned")], ["archived", t("fArchived")]], cur,
+    (id) => { store.set("projFilter", id); renderProjects(); });
+  const row = (p) => {
     const n = ss.filter((s) => s.thread_of && s.project === p.name && !s.archived && (s.active || s.waiting || s.busy)).length;
     // CON-158: the project's own settings open from its gear, never from the app's Settings tab
     const open = desk() && S.view === "chat" && !!(S.sid || S.cwd) && S.project === p.name;  // CON-162: the project open beside
-    return h("div", { class: "project-item" }, button({ type: "button", class: "project-row", "data-project": p.name, ...(open ? { "aria-current": "true" } : {}),
+    // CON-165: Pin inside the row (the accent while pinned); an archived project has Restore in its place
+    const pin = p.archived
+      ? iconButton("unarchive", t("restoreProject") + ": " + p.name, () => setProject(p.name, { archived: false }, "projectRestored"), "project-act")
+      : iconButton("pin", t(p.pinned ? "unpinProject" : "pinProject") + ": " + p.name, () => setProject(p.name, { pinned: !p.pinned }, p.pinned ? "projectUnpinned" : "projectPinned"), "project-act pin" + (p.pinned ? " on" : ""));
+    if (!p.archived) pin.setAttribute("aria-pressed", String(!!p.pinned));
+    return h("div", { class: "project-item" + (p.archived ? " arch" : "") }, button({ type: "button", class: "project-row", "data-project": p.name, ...(open ? { "aria-current": "true" } : {}),
       onclick: () => { store.set("home.project", p.name); S.from = "projects"; openSession(projectStart(p.name)); } },
       projectIcon(p.name, 20),
       h("span", { class: "project-copy" }, h("strong", {}, h("bdi", {}, p.name)),  // beside its icon in both languages
         h("small", {}, n ? (n === 1 ? t("oneActiveThread") : t("activeThreads", { n: L.num(n) })) : t("projectIdle"))),
       h("span", { class: "project-chevron" }, icon("next", 16))),
+      pin,
       iconButton("cog", t("projectSettings") + ": " + p.name, () => { S.setPage = "folders"; S.focusProject = p.name; show("settings"); }, "project-gear"));
-  });
-  $("#projects").replaceChildren(...(rows.length ? rows : [h("div", { class: "empty" }, t("noProjects"))]),
+  };
+  const all = (S.st?.projects || []).filter(PROJ_FILTERS[cur]).filter((p) => !q || p.name.toLowerCase().includes(q));
+  const pinned = cur === "all" ? all.filter((p) => p.pinned) : [], rest = all.filter((p) => !pinned.includes(p));
+  const label = (text) => h("div", { class: "list-label" }, text);
+  const out = [...(pinned.length ? [label(t("fPinned")), ...pinned.map(row)] : []),
+    ...(rest.length ? [label(cur === "archived" ? t("archivedProjects") : cur === "pinned" ? t("fPinned") : pinned.length ? t("allProjects") : t("projects")), ...rest.map(row)] : [])];
+  const none = (S.st?.projects || []).length ? "noProjectsHere" : "noProjects";
+  $("#projects").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]),
     button({ type: "button", class: "project-new", onclick: () => { S.setPage = "folders"; S.focusProject = true; show("settings"); } }, icon("plus", 16), h("span", {}, t("newProject"))));
 }
 $("#project-search").oninput = renderProjects;

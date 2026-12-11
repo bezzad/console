@@ -278,11 +278,11 @@ function drawThreadsCol() {
   if (WIDE.matches && !PANE) $("#btn-threads").setAttribute("aria-expanded", String(on));
   if (!on) { col.replaceChildren(); return; }
   const list = S.threads || [], keep = col.querySelector(".threads-body")?.scrollTop || 0;
-  const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, ...threadsList(list));
+  const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, ...filteredThreads(list));
   col.replaceChildren(wsHandle("threads"),
     h("div", { class: "panel-head" }, h("h2", { id: "threads-col-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       iconButton("panel-right", t("hideThreads"), () => { store.set("ws.threadsOff", true); drawThreads(); }, "threads-off")),
-    body, h("footer", { class: "thread-panel-footer" }, icon("threads", 13), h("span", {}, t("resultsReturn"))));
+    threadFilter(list), body, h("footer", { class: "thread-panel-footer" }, icon("threads", 13), h("span", {}, t("resultsReturn"))));
   fillMeters(col);
   body.scrollTop = keep;
 }
@@ -342,6 +342,21 @@ function threadCard(th) {
   return el;
 }
 /** The parent's threads: a group per state, each folded on a press (kept in this browser). */
+/** CON-165: the threads' filters, as the prototype: All, Active (with its count: not done or cancelled), Waiting (on you). */
+const THREAD_FILTERS = { all: () => true, active: (th) => !["done", "cancelled"].includes(th.state), waiting: (th) => groupOf(th) === "waiting" };
+function threadFilter(list) {
+  const cur = THREAD_FILTERS[S.threadFilter] ? S.threadFilter : "all", el = h("div", { class: "thread-filter", role: "group", "aria-label": t("threadFilters") });
+  const active = list.filter(THREAD_FILTERS.active).length;
+  segments(el, [["all", t("fAll")], ["active", t("fActive") + (active ? " " + L.num(active) : "")], ["waiting", t("fWaiting")]], cur,
+    (id) => { S.threadFilter = id; drawThreads(); });
+  el.querySelectorAll(".button").forEach((b) => b.addEventListener("click", (e) => e.stopPropagation()));
+  return el;
+}
+/** The threads the filter keeps, in their groups; a filter that keeps none says so. */
+function filteredThreads(list) {
+  const keep = list.filter(THREAD_FILTERS[S.threadFilter] || THREAD_FILTERS.all);
+  return list.length && !keep.length ? [h("div", { class: "empty" }, t("noThreadsHere"))] : threadsList(keep);
+}
 function threadsList(list) {
   if (!list.length) return [];
   return GROUPS.map(([g, states]) => {
@@ -517,7 +532,7 @@ function popThreads(open) {
       page ? iconButton("back", t("back"), (e) => { e.stopPropagation(); popThreads(false); b.focus({ preventScroll: true }); }, "threads-back") : null,
       h("h2", { id: "threads-title", class: "card-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
-    h("div", { class: "threads-body" }, ...threadsList(list)),
+    threadFilter(list), h("div", { class: "threads-body" }, ...filteredThreads(list)),
     ...(page ? [h("footer", { class: "thread-panel-footer" }, icon("threads", 13), h("span", {}, t("resultsReturn")))] : []));
   fillMeters(pop);
   if (page && !was) pop.querySelector(".threads-back")?.focus({ preventScroll: true });

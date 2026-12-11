@@ -3,15 +3,22 @@ using System.Text.Json.Nodes;
 namespace Dalan.WebConsole;
 
 /// <summary>A project of ⚙︎ Settings: a name and its folders (resolved). A session starts in the first folder and its
-/// file tools reach only these folders. Icon and Color (CON-72): "" = the page's default (folder, colour by name).</summary>
-sealed record Project(string Name, List<string> Folders, string Icon = "", string Color = "")
+/// file tools reach only these folders. Icon and Color (CON-72): "" = the page's default (folder, colour by name).
+/// Pinned and Archived (CON-165): only how the Projects list shows it; an archived project keeps its folders and chats.</summary>
+sealed record Project(string Name, List<string> Folders, string Icon = "", string Color = "", bool Pinned = false, bool Archived = false)
 {
     /// <summary>The icons and colours a project may have; the page draws them (web/ui.js PROJECT_ICONS, PROJECT_COLORS).</summary>
     public static readonly string[] Icons = ["folder", "code", "terminal", "monitor", "globe", "bot", "database", "cloud", "box", "cart",
         "chart", "book", "cap", "rocket", "star", "heart", "bolt", "leaf", "phone", "game"];
     public static readonly string[] Colors = ["green", "blue", "violet", "amber", "red", "pink", "teal", "gray"];
 
-    public JsonObject Json() => new() { ["name"] = Name, ["folders"] = J.Arr(Folders), ["icon"] = Icon, ["color"] = Color };
+    public JsonObject Json()
+    {
+        var j = new JsonObject { ["name"] = Name, ["folders"] = J.Arr(Folders), ["icon"] = Icon, ["color"] = Color };
+        if (Pinned) j["pinned"] = true;
+        if (Archived) j["archived"] = true;
+        return j;
+    }
 }
 
 /// <summary>The settings (the "config" part of the store, over the defaults) and the folder policy.</summary>
@@ -189,7 +196,7 @@ sealed class Cfg(JsonObject raw)
         {
             var name = p.Str("name").Trim();
             var folders = p.Strings("folders").Select(Policy.Real).Distinct().ToList();
-            if (name.Length > 0 && folders.Count > 0) res.Add(new Project(name, folders, p.Str("icon"), p.Str("color")));
+            if (name.Length > 0 && folders.Count > 0) res.Add(new Project(name, folders, p.Str("icon"), p.Str("color"), p.Bool("pinned"), p.Bool("archived")));
         }
         return res;
     }
@@ -263,7 +270,7 @@ static class Policy
             var (icon, color) = (item.Str("icon"), item.Str("color"));
             if (icon.Length > 0 && !Project.Icons.Contains(icon)) return (null, $"no icon {icon} (one of: {string.Join(" ", Project.Icons)})");
             if (color.Length > 0 && !Project.Colors.Contains(color)) return (null, $"no colour {color} (one of: {string.Join(" ", Project.Colors)})");
-            res.Add((JsonNode)new Project(name, folders, icon, color).Json());
+            res.Add((JsonNode)new Project(name, folders, icon, color, item.Bool("pinned"), item.Bool("archived")).Json());
         }
         return (res, "");
     }

@@ -369,6 +369,9 @@ function renderFolders() {
         button({ class: "icon-btn proj-pick", title: t("projectIcon"), "aria-label": t("projectIcon"), onclick: async () => {
           const look = await pickProjectLook(p.name); if (look) save(swap(i, { ...p, ...look }), t("saved"));
         } }, projectIcon(p.name, 20)), p.name),
+        // CON-165: archive hides the project from the Projects list (its filter Archived shows it); nothing is removed
+        iconButton(p.archived ? "unarchive" : "archive", t(p.archived ? "restoreProject" : "archiveProject"),
+          () => save(swap(i, { ...p, archived: !p.archived }), t(p.archived ? "projectRestored" : "projectArchived")), "project-archive"),
         iconButton("trash", t("remove"), async () => {
           if (await ask(t("removeProjectAsk", { name: p.name }), t("remove"), true)) save(swap(i, null), t("removed"));
         }, "danger")),
