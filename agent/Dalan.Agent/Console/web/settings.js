@@ -716,20 +716,26 @@ async function renderMemory() {
 
 /* ---- CON-35: the console itself: its version, its data folder, and Restart (reads everything again from the store) ---- */
 function renderConsoleCard() {
+  // CON-177: the approved design: a hero card (icon, name, Ready), then Installation and Maintenance as boxes of rows
+  const fact = (ic, label, note, value, mono) => h("div", { class: "set-row set-way" }, icon(ic),
+    h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("code", { class: "set-code" + (mono ? " mono" : ""), dir: "ltr" }, value));
+  const act = (ic, label, note, ...ctl) => h("div", { class: "set-row set-way" }, icon(ic),
+    h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("span", { class: "set-ctl" }, ...ctl));
   $("#card-console").replaceChildren(...[pageHead(t("consoleCard")),
-    h("dl", { class: "facts" },
-      h("dt", {}, t("version")), h("dd", { dir: "ltr" }, "v" + (S.st.server_version || "")),
-      h("dt", {}, t("dataFolder")), h("dd", { dir: "ltr", class: "mono" }, S.st.home || "")),
-    h("p", { class: "note" }, t("dataFolderNote")),
-    h("div", { class: "actions start" }, button({ type: "button", "data-icon": "refresh", onclick: restartConsole }, t("restart")),
-      button({ type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh")),
-      S.st.can_update && updateButton()),
-    h("p", { class: "note" }, t("hardRefreshNote")),
-    h("p", { class: "note" }, t(S.st.inside_agent ? "restartNote" : "restartReloadNote")),
-    S.st.can_update && h("p", { class: "note" }, t("updateNote")),
-    // CON-158: Updates live inside Console, with the log
-    S.st.can_update && setGroup(t("updates"), autoUpdateSwitch()),
-    h("div", { class: "set-list" }, setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" }))].filter(Boolean));
+    h("div", { class: "con-hero" }, h("span", { class: "con-hero-icon" }, icon("terminal", 32)),
+      h("div", { class: "con-hero-text" }, h("span", { class: "note" }, t("conHero")), h("h3", {}, "Dalan Console"), h("p", { class: "note" }, t("conTagline"))),
+      h("span", { class: "status-pill ok" }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, t("conReady")))),
+    devSection(t("conInstall"),
+      fact("box", t("version"), t("conVersionNote"), "v" + (S.st.server_version || "")),
+      fact("folder", t("dataFolder"), t("dataFolderNote"), S.st.home || "", true)),
+    devSection(t("conMaint"),
+      act("refresh", t("restart"), t(S.st.inside_agent ? "restartNote" : "restartReloadNote"),
+        button({ type: "button", onclick: restartConsole }, t("restart"))),
+      act("globe", t("hardRefresh"), t("hardRefreshNote"), button({ type: "button", id: "btn-hard", onclick: hardRefresh }, t("hardRefresh"))),
+      S.st.can_update && act("download", t("conUpdateRow"), t("updateNote"), updateButton()),
+      // CON-158: Updates live inside Console, with the log
+      S.st.can_update && autoUpdateSwitch(),
+      setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" }))].filter(Boolean));
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
   else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});

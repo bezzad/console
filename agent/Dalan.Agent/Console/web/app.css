@@ -839,7 +839,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
 .set-way { cursor: default; align-items: flex-start; }
 /* the menu's own pages are groups of rows, not a card around them */
-:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts, #card-models, #card-plugins) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts, #card-models, #card-plugins, #card-console) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
 :is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
 .set-way .codebox { margin-block-start: var(--space-s); }
 .set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }
@@ -1751,3 +1751,15 @@ dialog.modal.ps-dialog form { flex-direction: row; }
   #view-settings.set-wide .set-card { padding-block-end: 3rem; }
 }
 .chat-sub #acct-pop { inset-inline-start: auto; inset-inline-end: var(--space-m); }
+
+/* CON-177: the Console page as the approved design: a hero card, then Installation and Maintenance */
+.con-hero { display: flex; align-items: center; gap: var(--space-m); padding: var(--space-m); border: var(--console-border) solid var(--brand); border-radius: var(--radius-l); background: linear-gradient(135deg, var(--brand-soft), var(--surface)); }
+.con-hero-icon { flex: none; display: inline-flex; color: var(--brand); }
+.con-hero-text { flex: 1; min-inline-size: 0; }
+.con-hero-text h3 { margin: 0; font-size: 1.2rem; font-weight: 600; }
+.con-hero-text .note { margin: 0; }
+.set-code { flex: none; max-inline-size: 55%; overflow-wrap: anywhere; padding: .35rem .5rem; border-radius: var(--radius-s); background: var(--surface-2); color: var(--muted); font-size: var(--console-text-12); }
+.set-ctl { flex: none; display: inline-flex; align-items: center; gap: var(--space-s); max-inline-size: 55%; }
+@media (max-width: 47.5rem) { .con-hero { flex-wrap: wrap; } .set-box > .set-row.set-way { flex-wrap: wrap; } .set-code, .set-ctl { max-inline-size: 100%; } }
+.set-row.set-way:has(> .set-ctl) { align-items: center; }
+#card-console .set-box > * + * { border-block-start: var(--console-border) solid var(--line); }
