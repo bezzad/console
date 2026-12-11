@@ -190,34 +190,39 @@ function renderAccounts() {
     edit.dataset.name = a.name; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
     edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; edit.elements.label.focus();
   };
+  /* CON-171: one card per account (the approved prototype): its pick, note, the two limit bars, then Edit and Remove */
   const row = (a) => {
-    const usage = usageParts(a.name);
+    const usage = usageParts(a.name), bars = usage.length > 1;
     const detail = a.name === "pc" ? t("thisPcNote") : [a.label && a.label !== a.name ? a.name : "", a.note, a.added].filter(Boolean).join(" · ");
-    return h("div", { class: "acct-row" + (a.name === def ? " on" : "") },
+    const full = (usedOf(a.name, "five_hour") ?? 0) >= 100 || (usedOf(a.name, "seven_day") ?? 0) >= 100;
+    return h("article", { class: "acct-card" + (a.name === def ? " on" : ""), "data-account": a.name },
       h("label", { class: "acct-pick" },
-        h("input", { type: "radio", name: "default-account", value: a.name, checked: a.name === def, onchange: () => setDefault(a.name) }),
-        icon(a.name === "pc" ? "monitor" : "user", 18),
-        h("span", { class: "acct-name" }, h("b", { dir: "auto" }, acctLabel(a.name)), h("small", { class: "note", dir: "auto" }, detail))),
-      ...(usage.length > 1 ? usage : [h("div", { class: "acct-usage" }, ...usage)]),
-      a.name === "pc" ? h("span", { class: "acct-end" }) : h("span", { class: "acct-end" },
-        iconButton("edit", t("edit"), () => openEdit(a), "edit-account"),
-        iconButton("trash", t("remove"), async () => {
-          if (!await ask(t("removeAccountAsk", { name: acctLabel(a.name) }), t("remove"), true)) return;
-          try { S.st = { ...S.st, ...await api("/api/accounts/remove", { name: a.name }) }; toast(t("removed")); renderAccounts(); }
-          catch (e) { toast(e.message, "error"); }
-        }, "danger")));
+        h("span", { class: "acct-mark" }, icon(a.name === "pc" ? "monitor" : "user", 20)),
+        h("span", { class: "acct-name" }, h("b", { dir: "auto" }, acctLabel(a.name)), h("small", { class: "note", dir: "auto" }, detail)),
+        h("input", { type: "radio", name: "default-account", value: a.name, checked: a.name === def, onchange: () => setDefault(a.name) })),
+      bars ? h("div", { class: "acct-meters" }, ...usage) : h("div", { class: "acct-usage" }, ...usage),
+      full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
+      h("div", { class: "acct-tools" },
+        a.name === def ? h("span", { class: "badge" }, t("default")) : null,
+        a.name === "pc" ? h("span", { class: "note" }, t("systemAccount")) : [
+          button({ class: "small edit-account", onclick: () => openEdit(a) }, icon("edit", 14), t("edit")),
+          button({ class: "small", onclick: async () => {
+            if (!await ask(t("removeAccountAsk", { name: acctLabel(a.name) }), t("remove"), true)) return;
+            try { S.st = { ...S.st, ...await api("/api/accounts/remove", { name: a.name }) }; toast(t("removed")); renderAccounts(); }
+            catch (e) { toast(e.message, "error"); }
+          } }, icon("trash", 14), t("remove"))]));
   };
   el.replaceChildren(...[  // replaceChildren writes a null as the text "null": leave the empty parts out
-    pageHead(t("accounts"), "accounts-title",
-      iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); })),
+    pageHead(t("accounts"), "accounts-title"),
+    h("div", { class: "acct-toolbar" }, h("span", { class: "badge" }, t("accountsDefaultsTag")),
+      h("span", { class: "acct-toolbar-end" },
+        iconButton("refresh", t("refresh"), (e) => { e?.preventDefault(); toast(t("refreshing"), "info"); loadUsage(true); }),
+        button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount")))),
     h("p", { class: "note" }, t("accountsNote")),
     accts.length > 1 ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
-    h("div", { class: "acct-list", role: "radiogroup", "aria-labelledby": "accounts-title" },
-      h("div", { class: "acct-row head", "aria-hidden": "true" }, h("span", {}, t("defaultAccount")), h("span", {}, t("fiveHour")), h("span", {}, t("weekly")), h("span", {})),
-      ...accts.map(row)),
-    edit,
-    h("div", { class: "actions start" }, button({ type: "button", "data-icon": "plus", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) add.elements.name.focus(); } }, t("addAccount"))),
     add,
+    edit,
+    h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map(row)),
     // CON-158: the Codex accounts sit under AI accounts too
     codexThere() ? h("div", { class: "set-list" }, setRow("bot", t("codexAccounts"), "", () => openSetPage("codex"), { "data-page": "codex" })) : null].filter(Boolean));
   drawIcons(el);

@@ -120,7 +120,7 @@ const TEXTS = {
     mode_default: "هر بار بپرسد", mode_auto: "خودکار", mode_acceptEdits: "ویرایش فایل بدون پرسیدن",
     mode_plan: "فقط برنامه", mode_bypassPermissions: "دسترسی کامل",
     bypassAsk: "با دسترسی کامل، Claude هر دستوری را بدون پرسیدن اجرا می‌کند (فقط قانون‌های deny می‌مانند). ادامه می‌دهید؟",
-    accounts: "اکانت‌های AI", defaultAccount: "اکانت پیش‌فرض",
+    accountsDefaultsTag: "پیش‌فرض برای گفت‌وگوهای جدید", limitReachedNote: "سقف مصرف پر شده است · حساب دیگری انتخاب کنید یا تا بازنشانی صبر کنید.", systemAccount: "حساب سیستم", accounts: "اکانت‌های AI", defaultAccount: "اکانت پیش‌فرض",
     accountsNote: "سشن‌های جدید با اکانت پیش‌فرض شروع می‌شوند؛ سشن‌های باز اکانت خودشان را نگه می‌دارند. برای عوض کردن یک سشن، کنار وضعیتش (آماده) انتخاب کنید.",
     // CON-119..CON-125: the chat's model, threads
     defaultModel: "مدل پیش‌فرض", chatModel: "مدل این سشن", newModel: "مدل سشن جدید", modelPopNote: "فقط همین سشن؛ از پیام بعدی اعمال می‌شود.",
@@ -293,7 +293,7 @@ const TEXTS = {
     mode_default: "Ask every time", mode_auto: "Auto", mode_acceptEdits: "Edit files without asking",
     mode_plan: "Plan only", mode_bypassPermissions: "Full access",
     bypassAsk: "With full access Claude runs every command without asking (only deny rules stay). Continue?",
-    accounts: "AI accounts", defaultAccount: "Default account",
+    accountsDefaultsTag: "Defaults for new conversations", limitReachedNote: "Limit reached · choose another account or wait for the reset.", systemAccount: "System account", accounts: "AI accounts", defaultAccount: "Default account",
     accountsNote: "New sessions start on the default account; open sessions keep their own. To change one session, use the button beside its state (Ready).",
     // CON-119..CON-125: the chat's model, threads
     defaultModel: "Default model", chatModel: "This session's model", newModel: "The new session's model", modelPopNote: "This session only; from its next message.",

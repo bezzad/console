@@ -606,6 +606,25 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
   .acct-pick { grid-column: 1 / 3; grid-row: 1; }
   .acct-end { grid-column: 3; grid-row: 1; }
 }
+/* CON-171: AI accounts as cards (the approved prototype): pick, note, two limit bars, Edit and Remove */
+.acct-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-s); }
+.acct-toolbar .badge { margin-inline-start: 0; }
+.acct-toolbar-end { display: flex; align-items: center; gap: var(--space-s); }
+.acct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-m); }
+.acct-card { display: flex; flex-direction: column; gap: var(--space-s); min-inline-size: 0; padding: var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
+.acct-card.on { border-color: var(--brand); background: var(--brand-soft); }
+.acct-card .acct-pick { gap: var(--space-s); }
+.acct-card .acct-mark { display: grid; place-items: center; flex: none; inline-size: var(--control); block-size: var(--control); border-radius: var(--radius-m); background: var(--surface-2); color: var(--muted); }
+.acct-card.on .acct-mark { color: var(--brand); background: var(--surface); }
+.acct-card .acct-name { flex: 1; }
+.acct-card .acct-name small { white-space: normal; overflow-wrap: anywhere; }
+.acct-card input[type="radio"] { flex: none; margin: 0; accent-color: var(--brand); inline-size: var(--console-size-20); block-size: var(--console-size-20); }
+.acct-meters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-m); }
+.acct-meters .meter-head { white-space: normal; flex-wrap: wrap; }
+.acct-limit { display: flex; align-items: flex-start; gap: var(--console-space-xs); margin: 0; color: var(--danger); font-size: var(--text-small); }
+.acct-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
+.acct-tools .badge { margin-inline-start: 0; margin-inline-end: auto; }
+@media (max-width: 40em) { .acct-grid, .acct-meters { grid-template-columns: minmax(0, 1fr); } }
 /* CON-63: the Codex sign-in: the steps, the one-time code big enough to read, then its buttons */
 .codex-list .acct-row { grid-template-columns: minmax(0, 1fr) calc(var(--header-btn) * 2 + var(--console-space-xs)); }
 .codex-list .acct-pick { grid-column: 1; grid-row: 1; }
@@ -798,7 +817,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
 .set-way { cursor: default; align-items: flex-start; }
 /* the menu's own pages are groups of rows, not a card around them */
-:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
 :is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
 .set-way .codebox { margin-block-start: var(--space-s); }
 .set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }
