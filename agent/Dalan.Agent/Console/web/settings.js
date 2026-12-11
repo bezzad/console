@@ -430,6 +430,7 @@ const PLUGIN_NAME = { "codebase-memory": "codebase-memory", rtk: "RTK", caveman:
   playwright: "Playwright", "code-review": "Code review", "pr-review-toolkit": "PR review", "feature-dev": "Feature dev", "security-guidance": "Security",
   "code-simplifier": "Simplifier", context7: "Context7" };
 const toolsOpen = new Set();  // CON-117: the projects whose plugins row is open, kept across a redraw
+const PLUGIN_ICON = { "codebase-memory": "database", rtk: "terminal", caveman: "bolt" };  // CON-174: the card's icon; any other plugin shows the box
 const pluginName = (id) => PLUGIN_NAME[id] || id;
 /** "2 missing", or "" when every plugin is there. */
 const pluginsMissing = () => S.plugins?.missing ? t("pluginsMissing", { n: L.num(S.plugins.missing) }) : "";
@@ -464,13 +465,16 @@ function renderPlugins() {
   const el = $("#card-plugins"); if (!el) return;
   const list = S.plugins?.plugins;
   el.replaceChildren(pageHead(t("plugins")), h("p", { class: "note" }, t("pluginsNote")),
-    !list ? h("p", { class: "note" }, t("reading")) : h("ul", { class: "rows plugin-list" }, ...list.map((p) => {
+    !list ? h("p", { class: "note" }, t("reading")) : h("div", { class: "plugin-grid" }, ...list.map((p) => {
       const busy = p.job?.state === "running";
-      return h("li", { class: "plugin", "data-plugin": p.id },
-        h("div", { class: "row-main" }, h("b", { dir: "ltr" }, pluginName(p.id)),
-          h("span", { class: "status-pill " + (p.installed ? "ok" : "warn") }, t(p.installed ? "installed" : "notInstalled")),
-          h("small", { class: "note" }, t("plugin_" + p.id.replace(/-/g, "_"))), jobOut(p.job)),
-        h("span", { class: "row-actions" },
+      return h("article", { class: "plugin-card", "data-plugin": p.id },
+        h("div", { class: "plugin-top" },
+          h("span", { class: "plugin-mark" }, icon(PLUGIN_ICON[p.id] || "box", 20)),
+          h("span", { class: "plugin-name" }, h("b", { dir: "ltr" }, pluginName(p.id)),
+            h("small", { class: "note" }, t("pluginKind"))),
+          h("span", { class: "status-pill " + (p.installed ? "ok" : "warn") }, t(p.installed ? "installed" : "notInstalled"))),
+        h("p", { class: "note plugin-text" }, t("plugin_" + p.id.replace(/-/g, "_"))), jobOut(p.job),
+        h("div", { class: "plugin-tools" },
           h("a", { class: "button small", href: p.url, target: "_blank", rel: "noopener noreferrer" }, t("github")),
           p.installed ? null : p.can_install
             ? button({ class: "small primary install" + (busy ? " busy" : ""), disabled: busy, onclick: () => startJob("/api/plugins/install", { id: p.id }) }, t(busy ? "installing" : "install"))

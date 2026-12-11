@@ -832,7 +832,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
 .set-way { cursor: default; align-items: flex-start; }
 /* the menu's own pages are groups of rows, not a card around them */
-:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts, #card-models) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts, #card-models, #card-plugins) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
 :is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
 .set-way .codebox { margin-block-start: var(--space-s); }
 .set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }
@@ -987,9 +987,15 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .set-card > .page-tools { justify-content: flex-end; }
 /* CON-102, CON-103: plugins and a project's tools */
 .status-pill.ok { color: var(--brand); border-color: var(--brand); }
-.plugin-list li { align-items: flex-start; flex-wrap: wrap; padding-block: var(--space-s); }
-.plugin .row-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); white-space: normal; font-family: inherit; font-size: var(--console-text-14); }
-.plugin .row-main .note { flex-basis: 100%; }
+/* CON-174: a plugin is a card in a grid (the approved prototype): icon, name and state, one line, GitHub and Install */
+.plugin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-m); }
+.plugin-card { display: flex; flex-direction: column; gap: var(--space-s); min-inline-size: 0; padding: var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
+.plugin-top { display: flex; align-items: center; gap: var(--space-s); }
+.plugin-mark { display: grid; place-items: center; flex: none; inline-size: var(--control); block-size: var(--control); border-radius: var(--radius-m); background: var(--surface-2); color: var(--brand); }
+.plugin-name { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; }
+.plugin-text { margin: 0; overflow-wrap: anywhere; }
+.plugin-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
+@media (max-width: 40em) { .plugin-grid { grid-template-columns: minmax(0, 1fr); } }
 .row-actions { display: flex; flex: none; align-items: center; gap: var(--space-s); }
 .job-why { flex-basis: 100%; margin: 0; font-size: var(--console-text-12); }
 /* CON-117: a project's plugins: one folded row, open to toggle chips in two columns */
