@@ -927,20 +927,120 @@ function renderGeneral() {
     setGroup(t("groupContext"),
       setRow("bolt", t("saving"), st.compact?.auto === false ? "" : t("how_auto"), () => openSetPage("saving"), { "data-page": "saving" })));
 }
-/** CON-96, CON-158: the real ways to add a device: Dalan's QR page, the code from setup on a new computer, or the link here. */
+/* ---- CON-167: Devices as the approved design: Add a device asks the kind, then its own flow inside the console. A phone
+   gets the QR of Dalan's one-time link (POST /.dalan/passkey/device, SITE-61) with the time left, Copy link and New code;
+   a computer gets the setup command and the six-digit code it prints (POST /.dalan/passkey/approve, SITE-62). Both
+   calls are Dalan's own, on this console's address, only with the passkey login. Nothing here is a sample. ---- */
+let devPair = null, devTimer = 0;  // {kind, url, svg, end, busy, error, code, done}
+const devCall = async (path, body) => {
+  let r, j = {};
+  try { r = await fetch("/.dalan/passkey/" + path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+  catch { throw { error: "no_dalan" }; }
+  if (!(r.headers.get("content-type") || "").includes("json")) throw { error: "no_dalan" };
+  j = await r.json().catch(() => ({}));
+  if (!r.ok) throw { error: j.error || (r.status === 404 ? "no_dalan" : "failed") };
+  return j;
+};
+const devWhy = (e) => t({ no_dalan: "devNoDalan", too_many_attempts: "devTooMany", code_not_found: "devCodeNotFound" }[e?.error] || "devFailed");
+/** The console's own name on Dalan (mypc in mypc.dalans.ir), for the setup command; "mypc" elsewhere. */
+function devSite() {
+  const parts = location.hostname.split(".");
+  return parts.length > 2 && !/^\d+$/.test(parts.at(-1)) ? parts[0] : "mypc";
+}
+function devLeft() {
+  const el = $("#dev-left"); if (!devPair || devPair.kind !== "phone") { clearInterval(devTimer); return; }
+  const ms = devPair.end - Date.now();
+  if (ms <= 0) { clearInterval(devTimer); devPair.expired = true; renderDevices(); return; }
+  const s = Math.ceil(ms / 1000);
+  if (el) el.textContent = t("devLeft", { time: L.num(Math.floor(s / 60)) + ":" + (s % 60 < 10 ? L.num(0) : "") + L.num(s % 60) });
+}
+async function devQr(byHand) {
+  if (!devPair || devPair.busy) return;
+  Object.assign(devPair, { busy: true, error: "" }); renderDevices();
+  try {
+    const made = await devCall("device", {});
+    if (!devPair) return;
+    Object.assign(devPair, { url: made.url, svg: made.svg, end: Date.parse(made.expires_at), expired: false });
+    clearInterval(devTimer); devTimer = setInterval(devLeft, 1000);
+    if (byHand) toast(t("devNewReady"));
+  } catch (e) {
+    if (e?.error === "passkey_required") { location.assign("/.dalan/passkey?r=" + encodeURIComponent("/")); return; }
+    if (devPair) devPair.error = devWhy(e);
+    toast(devWhy(e), "error");
+  } finally { if (devPair) { devPair.busy = false; renderDevices(); devLeft(); } }
+}
+async function devApprove() {
+  const typed = (devPair.code || "").trim();
+  if (!/^[0-9]{6}$/.test(typed)) { devPair.error = t("devSixDigits"); renderDevices(); $("#dev-code")?.focus(); toast(devPair.error, "error"); return; }
+  Object.assign(devPair, { busy: true, error: "", done: "" }); renderDevices();
+  try {
+    const ok = await devCall("approve", { code: typed });
+    Object.assign(devPair, { code: "", done: t("devApproved", { site: ok.site }) });
+    toast(devPair.done);
+  } catch (e) { devPair.error = devWhy(e); toast(devPair.error, "error"); }
+  finally { devPair.busy = false; renderDevices(); }
+}
+function devStart(kind) { devPair = { kind, code: "" }; renderDevices(); if (kind === "phone") devQr(false); $("#dev-flow")?.scrollIntoView({ block: "nearest" }); }
+function devCancel() { clearInterval(devTimer); devPair = null; renderDevices(); toast(t("devCancelled"), "info"); }
+/** The server's own SVG (PasskeyLinks.Svg), parsed as SVG, so nothing in it runs. */
+function devSvg(text) {
+  try {
+    const pic = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+    return pic.nodeName.toLowerCase() === "svg" ? document.importNode(pic, true) : null;
+  } catch { return null; }
+}
+const devSection = (title, ...body) => h("section", { class: "set-sec" }, h("div", { class: "set-sec-head" }, h("h3", {}, title)), h("div", { class: "set-box" }, ...body));
+const devCopy = async (text, done) => { const ok = await copyText(text); toast(t(ok ? done : "copyFailed"), ok ? "ok" : "error"); };
+function devFlow() {
+  const p = devPair, phone = p.kind === "phone";
+  const head = h("div", { class: "dev-head" }, icon(phone ? "phone" : "monitor", 20),
+    h("div", {}, h("h4", {}, t(phone ? "devPairPhone" : "devPairComputer")), h("p", { class: "note" }, t(phone ? "devPhoneIntro" : "devComputerIntro"))));
+  const error = h("p", { class: "dev-error", role: "alert", "aria-live": "polite" }, p.error || "");
+  if (phone) {
+    const pic = p.svg && !p.expired ? devSvg(p.svg) : null;
+    return h("div", { class: "dev-flow", id: "dev-flow" }, head,
+      h("div", { class: "dev-qr" },
+        h("div", { class: "dev-qr-frame" + (pic ? "" : " empty"), role: "img", "aria-label": t("devQr"), "aria-busy": String(!!p.busy) }, pic || (p.busy ? h("span", { class: "dev-spin", "aria-hidden": "true" }) : icon("phone", 32))),
+        h("div", { class: "dev-qr-notes" }, h("strong", {}, t("devOneTime")),
+          h("p", { class: "note", id: "dev-left", "aria-live": "polite" }, p.expired ? t("devExpired") : p.busy && !p.svg ? t("devMaking") : ""),
+          ...["devStep1", "devStep2", "devStep3"].map((k, i) => h("span", { class: "dev-step" }, L.num(i + 1) + ". " + t(k))))),
+      error,
+      h("div", { class: "dev-actions" },
+        p.url && !p.expired ? button({ "data-icon": "copy", onclick: () => devCopy(p.url, "devLinkCopied") }, t("devCopyLink")) : null,
+        button({ class: "primary", "data-icon": "refresh", disabled: !!p.busy, id: "dev-new", onclick: () => devQr(true) }, t("devNewCode")),
+        button({ onclick: devCancel }, t("cancel"))));
+  }
+  const cmd = `dalan console setup --name ${devSite()}`;
+  const input = h("input", { id: "dev-code", class: "field", name: "code", dir: "ltr", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6,
+    placeholder: "123456", required: true, value: p.code || "", "aria-describedby": "dev-code-hint", oninput: (e) => { p.code = e.target.value.replace(/\D/g, ""); if (e.target.value !== p.code) e.target.value = p.code; } });
+  return h("div", { class: "dev-flow", id: "dev-flow" }, head,
+    h("div", { class: "dev-steps" },
+      h("span", { class: "dev-step" }, L.num(1) + ". " + t("devCStep1")),
+      h("div", { class: "dev-cmd" }, h("code", { dir: "ltr", translate: "no" }, cmd), button({ "data-icon": "copy", onclick: () => devCopy(cmd, "copied") }, t("devCopyCmd"))),
+      h("span", { class: "dev-step" }, L.num(2) + ". " + t("devCStep2")),
+      h("form", { class: "dev-code", onsubmit: (e) => { e.preventDefault(); devApprove(); } },
+        h("label", { class: "mem-field", for: "dev-code" }, h("span", {}, t("devCode")), input),
+        h("p", { class: "note", id: "dev-code-hint" }, t("devCodeHint")),
+        error,
+        p.done ? h("p", { class: "mem-status", role: "status" }, icon("check", 16), p.done) : null,
+        h("div", { class: "dev-actions" },
+          button({ type: "submit", class: "primary", "data-icon": "check", disabled: !!p.busy }, t("devApprove")),
+          button({ onclick: devCancel }, t("cancel"))))));
+}
 function renderDevices() {
-  const cmd = (text) => h("div", { class: "codebox", dir: "ltr" }, h("pre", {}, text),
-    iconButton("copy", t("copy"), async () => { const ok = await copyText(text); toast(t(ok ? "copied" : "copyFailed"), ok ? "ok" : "error"); }, "copy-btn"));
-  const way = (ic, title, note, ...rest) => h("div", { class: "set-row set-way" }, icon(ic),
-    h("span", { class: "set-label" }, t(title), h("small", { class: "note" }, t(note)), ...rest));
+  const way = (ic, title, note, text) => h("div", { class: "set-row set-way" }, icon(ic),
+    h("span", { class: "set-label" }, t(title), h("small", { class: "note" }, t(note)),
+      h("span", { class: "dev-cmd small" }, h("code", { dir: "ltr", translate: "no" }, text), iconButton("copy", t("copy"), () => devCopy(text, "copied"), "small"))));
+  let kind = "computer";
+  const chooser = h("div", { class: "dev-start" }, h("p", { class: "note" }, t("devChoose")),
+    h("form", { class: "dev-form", onsubmit: (e) => { e.preventDefault(); devStart(kind); } },
+      h("label", { class: "mem-field" }, h("span", {}, t("devKind")),
+        choice([["computer", t("devKindComputer")], ["phone", t("devKindPhone")]], kind, (v) => (kind = v), { id: "dev-kind", class: "field" })),
+      button({ type: "submit", "data-icon": "plus", id: "btn-add-device" }, t("devContinue"))));
   setPage("devices", "devices", "devicesNote",
-    h("div", { class: "set-list" },
-      // CON-96: Dalan's device page (SITE-61): a QR for another phone or computer, only for this passkey session.
-      button({ class: "set-row", id: "btn-add-device", onclick: () => location.assign("/.dalan/passkey/device?r=%2F") }, icon("phone"),
-        h("span", { class: "set-label" }, t("addDevice"), h("small", { class: "note" }, t("addDeviceNote"))), icon("next", 18))),
-    h("div", { class: "set-list" }, way("phone", "devPhone", "devPhoneNote"),
-      way("monitor", "devComputer", "devComputerNote", cmd("dalan console setup --name mypc")),
-      way("terminal", "devHere", "devHereNote", cmd("dalan passkey link"))));
+    devSection(t("addDevice"), devPair ? devFlow() : chooser),
+    devSection(t("devOther"), way("terminal", "devHere", "devHereNote", "dalan passkey link")));
+  drawIcons($("#card-devices"));
 }
 function renderLook() { setPage("appearance", "groupLook", "appearanceNote", themePicker(), accentPicker()); }
 /** CON-160: the accent: round swatches of the approved colours, then a custom colour; a pick applies at once. */
@@ -956,10 +1056,27 @@ function accentPicker() {
     h("div", { class: "accent-opts", role: "radiogroup", "aria-label": t("accent") }, ...L.ACCENTS.map(swatch),
       h("label", { class: "accent-opt custom" + (cur.startsWith("#") ? " on" : ""), title: t("accentCustom") }, own, h("span", {}, t("accentCustom")))));
 }
+/* ---- CON-166: Language as the approved design: the interface language as two choices, the dictation language on its
+   own (voice.js reads it), and a preview of a mixed Persian and English chat ---- */
 function renderLanguage() {
-  setPage("language", "uiLanguage", "languageNote", h("div", { class: "set-list" },
-    h("label", { class: "set-row" }, icon("globe"), h("span", { class: "set-label" }, t("uiLanguage")),
-      choice([["fa", "فارسی"], ["en", "English"]], L.lang, (v) => setLanguage(v), { id: "set-lang" }))));
+  const opt = ([id, name, note]) => button({ class: "lang-opt", role: "radio", "aria-checked": String(L.lang === id), "data-lang": id,
+    onclick: () => { if (L.lang === id) return; setLanguage(id); toast(t("languageSaved")); } },
+    h("span", { class: "lang-mark", "aria-hidden": "true", lang: id }, id === "en" ? "Aa" : "فا"),
+    h("span", { class: "set-label" }, h("strong", { dir: "auto", lang: id }, name), h("small", { class: "note", dir: "auto" }, note)),
+    h("span", { class: "lang-check", "aria-hidden": "true" }, icon("check", 14)));
+  const dict = choice(DICT_LANGS.map(([v, name]) => [v, name || t("dictFollow")]), dictPick(),
+    (v) => { store.set("dict", v); document.dispatchEvent(new Event("dalan:dict")); toast(t("saved")); }, { id: "set-dict", class: "field", "aria-label": t("dictRecog") });
+  setPage("language", "uiLanguage", "languageNote",
+    devSection(t("uiLangTitle"), h("div", { class: "lang-opts", role: "radiogroup", "aria-label": t("uiLangTitle") },
+      ...[["en", "English", L.lang === "fa" ? "چپ به راست" : "Left to right"], ["fa", "فارسی", "راست به چپ"]].map(opt))),
+    devSection(t("dictation"), h("div", { class: "set-row set-toggle" }, icon("mic"),
+      h("span", { class: "set-label" }, t("dictRecog"), h("small", { class: "note" }, t("dictLangNote"))), dict)),
+    devSection(t("mixedTitle"), h("div", { class: "lang-sample" },
+      h("span", { class: "mem-eyebrow" }, t("chatPreview")),
+      h("p", { dir: "rtl", lang: "fa" }, "تغییرات پروژهٔ ", h("bdi", { dir: "ltr" }, "Dalan"), " آماده است. پیام‌ها و کدها جهت خواندن مستقل دارند."),
+      h("pre", { dir: "ltr" }, h("code", {}, 'const project = "Dalan";')),
+      h("p", { class: "note" }, t("mixedNote")))),
+    h("div", { class: "set-foot-note" }, icon("monitor", 16), h("p", {}, t("languageFoot"))));
 }
 
 function renderSettings() {

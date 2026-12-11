@@ -5,11 +5,11 @@
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) return;
   const mic = $("#btn-mic"), badge = $("#mic-lang"), menu = $("#mic-menu"), box = $("#input");
-  const code = () => (store.get("dict", "") || L.lang) === "en" ? "en-US" : "fa-IR";
+  const code = dictCode;  // CON-166: Settings > Language, or the page's language
   let rec = null;
   const paint = (on) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false");
-    const language = code() === "en-US" ? "EN" : "FA";
+    const language = code().slice(0, 2).toUpperCase();
     badge.textContent = language;
     mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
     mic.setAttribute("aria-label", mic.title);
@@ -19,7 +19,7 @@
   async function failed(error, lang) {
     const detail = h("small", { class: "note", dir: "ltr" }, `${error} · ${lang}`);
     if (error === "not-allowed") return help(detail);
-    const en = lang === "en-US", other = en ? "fa" : "en";
+    const en = lang.startsWith("en"), other = en ? "fa-IR" : "en-US";
     const v = await dialog([h("p", { dir: "auto" }, t("micNoService", { lang: L.lang === "fa" ? (en ? "انگلیسی" : "فارسی") : (en ? "English" : "Persian") })), detail],
       [{ value: "", label: t("ok") }, { value: "switch", label: t(en ? "micSpeakFa" : "micSpeakEn"), cls: "primary" }]);
     if (v === "switch") { store.set("dict", other); start(); }
@@ -84,10 +84,10 @@
     try { r.start(); paint(true); } catch (e) { rec = null; paint(false); toast(t("micError", { e: e.message }), "error"); }
   }
   /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-43) */
-  const choose = (v) => { store.set("dict", v); closeMenu(); if (listening()) { stop(); start(); } else paint(false); };
+  const choose = (v) => { store.set("dict", v === "en" ? "en-US" : "fa-IR"); closeMenu(); if (listening()) { stop(); start(); } else paint(false); };
   function openMenu() {
     menu.replaceChildren(...[["fa", "فارسی · FA"], ["en", "English · EN"]].map(([v, text]) =>
-      button({ type: "button", role: "menuitemradio", "aria-checked": String((code() === "en-US") === (v === "en")), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
+      button({ type: "button", role: "menuitemradio", "aria-checked": String(code().slice(0, 2) === v), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
     menu.setAttribute("aria-label", t("dictLang")); menu.hidden = false; $("button", menu).focus();
   }
   const closeMenu = () => { menu.hidden = true; };
@@ -102,6 +102,8 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { closeMenu(); mic.focus(); } });
   $("#mic-anchor").hidden = false;
   $("#composer").addEventListener("submit", () => listening() && stop());
-  new MutationObserver(() => { store.set("dict", ""); paint(listening()); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  // CON-166: a chosen dictation language stays when the page's language changes; "follow" follows it
+  new MutationObserver(() => paint(listening())).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  document.addEventListener("dalan:dict", () => { if (listening()) { stop(); start(); } else paint(false); });
   paint(false);
 })();

@@ -130,6 +130,7 @@
   --muted: light-dark(#615b72, #aaa7bb);
   --faint: light-dark(#6d657b, #918ca5);
   --line: light-dark(#d7d3e2, #32303f);
+  --qr-paper: #ffffff; --qr-ink: #111111;  /* CON-167: a QR is dark on white in both themes, so every camera reads it */
   --control-line: light-dark(#8a809c, #6a6680);  /* the prototype's line-strong, darkened to 3:1 (WCAG 1.4.11) */
   --brand: light-dark(var(--accent-l, #7040af), var(--accent-d, #b79af6));
   --on-brand: light-dark(var(--on-accent-l, #ffffff), var(--on-accent-d, #15111f));

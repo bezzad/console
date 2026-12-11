@@ -9,6 +9,16 @@ const store = {
   set(k, v) { try { localStorage.setItem("ac." + k, JSON.stringify(v)); } catch {} },
 };
 
+/* CON-166: the dictation language: "" follows the page, else one of these (BCP 47); old "fa" and "en" still read */
+const DICT_LANGS = [["", null], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["fa-IR", "فارسی (ایران)"], ["ar-SA", "العربية"],
+  ["de-DE", "Deutsch"], ["fr-FR", "Français"], ["es-ES", "Español"]];
+function dictPick() {
+  const v = store.get("dict", "");
+  return v === "en" ? "en-US" : v === "fa" ? "fa-IR" : DICT_LANGS.some(([c]) => c === v) ? v : "";
+}
+/** The language dictation uses now. */
+function dictCode() { return dictPick() || (L.lang === "en" ? "en-US" : "fa-IR"); }
+
 /** An element: props are attributes, "on…" functions are listeners, true is an empty attribute, false/null none. */
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
