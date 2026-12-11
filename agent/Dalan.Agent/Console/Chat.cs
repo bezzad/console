@@ -607,21 +607,62 @@ sealed partial class Chat : Hub
         }
     }
 
-    void Remember(string id, string scope)
+    /// <summary>CON-164: every rule an engine proposed in an open chat and the owner has not answered yet, for ⚙︎ Memory's
+    /// "Waiting for your approval": its id, text, the chat's project and session, and whether a thread proposed it.</summary>
+    public static JsonArray Proposals()
     {
-        if (!remembers.Remove(id, out var text)) return;
+        List<Chat> l;
+        lock (Live) l = Live.ToList();
+        var a = new JsonArray();
+        foreach (var c in l.Where(c => !c.Closed))
+            lock (c.Gate)
+                foreach (var kv in c.remembers)
+                    a.Add((JsonNode)new JsonObject
+                    {
+                        ["id"] = kv.Key, ["text"] = kv.Value, ["project"] = c.Project ?? "", ["sid"] = c.Sid,
+                        ["thread"] = c.ThreadId != null ? Threads.TitleOf(c.Sid) ?? "" : null,
+                    });
+        return a;
+    }
+
+    /// <summary>CON-164: the owner's answer from ⚙︎ Memory: save for all projects ("all"), for a project ("project" and its
+    /// name, any project of the console) or not (""). False when no open chat holds the proposal (it was answered or closed).</summary>
+    public static bool AnswerProposal(string id, string scope, string? project)
+    {
+        List<Chat> l;
+        lock (Live) l = Live.ToList();
+        foreach (var c in l.Where(c => !c.Closed))
+        {
+            bool has;
+            lock (c.Gate) has = c.remembers.ContainsKey(id);
+            if (!has) continue;
+            c.Remember(id, scope, project, "page");
+            return true;
+        }
+        return false;
+    }
+
+    void Remember(string id, string scope, string? project = null, string via = "chat")
+    {
+        string? text;
+        lock (Gate) if (!remembers.Remove(id, out text)) return;
         var saved = false;
         if (scope is "project" or "all")
         {
+            var into = scope == "project" ? (string.IsNullOrEmpty(project) ? Project : project) : null;
             try
             {
-                var rid = Memory.Add(Cfg.Load(), text, scope == "project" ? Project : null);
-                Audit.Write("memory_added", ("id", rid), ("project", scope == "project" ? Project : null), ("text", text), ("via", "chat"), ("sid", Sid));
+                var rid = Memory.Add(Cfg.Load(), text, into);
+                Audit.Write("memory_added", ("id", rid), ("project", into), ("text", text), ("via", via), ("sid", Sid));
                 saved = true;
             }
-            catch (ArgumentException e) { Emit(new JsonObject { ["t"] = "error", ["text"] = e.Message }); }
+            catch (ArgumentException e)
+            {
+                if (via == "page") { lock (Gate) remembers[id] = text; throw; }  // the page says why; the proposal still waits
+                Emit(new JsonObject { ["t"] = "error", ["text"] = e.Message });
+            }
         }
-        else Audit.Write("memory_declined", ("sid", Sid), ("text", text));
+        else Audit.Write("memory_declined", ("sid", Sid), ("text", text), ("via", via));
         Emit(new JsonObject { ["t"] = "remember_done", ["id"] = id, ["saved"] = saved, ["scope"] = saved ? scope : null });
     }
 

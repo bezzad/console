@@ -191,7 +191,7 @@ static partial class Api
                 r.Reply(200, all);
                 return;
             }
-            case "/api/memory": r.Reply(200, Memory.Json(cfg)); return;
+            case "/api/memory": r.Reply(200, MemoryJson(cfg)); return;
             case "/api/plugins": r.Reply(200, Plugins.Json(cfg)); return;  // CON-102, CON-103
             case "/api/codex-accounts/login": r.Reply(200, CodexAccounts.LoginJson(r.Q1("name"))); return;  // CON-63: the sign-in's state
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
@@ -389,19 +389,27 @@ static partial class Api
                 {
                     var id = Memory.Add(cfg, data.Str("text"), data.Str("project"));
                     Audit.Write("memory_added", ("user", r.User), ("id", id), ("project", data.Str("project")), ("text", data.Str("text")), ("via", "page"));
-                    r.Reply(200, Memory.Json(cfg));
+                    r.Reply(200, MemoryJson(cfg));
                     return;
                 }
                 case "/api/memory/edit":
                     Memory.Edit(cfg, data.Str("id"), data.Str("text"), data.Str("project"));
                     Audit.Write("memory_edited", ("user", r.User), ("id", data.Str("id")), ("project", data.Str("project")), ("text", data.Str("text")));
-                    r.Reply(200, Memory.Json(cfg));
+                    r.Reply(200, MemoryJson(cfg));
                     return;
+                case "/api/memory/answer":  // CON-164: a proposal answered on ⚙︎ Memory, as the chat's own card would
+                {
+                    var scope = data.Str("scope");
+                    if (scope is not ("all" or "project" or "")) { r.Error(400, "scope is all, project or empty"); return; }
+                    if (!Chat.AnswerProposal(data.Str("id"), scope, data.Str("project"))) { r.Error(404, "this proposal was already answered or its chat closed"); return; }
+                    r.Reply(200, MemoryJson(cfg));
+                    return;
+                }
                 case "/api/memory/remove":
                 {
                     var gone = Memory.Remove(data.Str("id"));
                     Audit.Write("memory_removed", ("user", r.User), ("id", data.Str("id")), ("ok", gone));
-                    r.Reply(200, Memory.Json(cfg));
+                    r.Reply(200, MemoryJson(cfg));
                     return;
                 }
                 case "/api/plugins/install":  // CON-102: the plugin's own installer
@@ -419,6 +427,14 @@ static partial class Api
         }
         catch (ArgumentException e) { r.Error(400, e.Message); return; }
         r.Error(404, "not found");
+    }
+
+    /// <summary>CON-164: ⚙︎ Memory's view: the rules, the limit, what is used, and the proposals that wait in open chats.</summary>
+    static JsonObject MemoryJson(Cfg cfg)
+    {
+        var j = Memory.Json(cfg);
+        j["pending"] = Chat.Proposals();
+        return j;
     }
 
     static void OkOr(Request r, string why)

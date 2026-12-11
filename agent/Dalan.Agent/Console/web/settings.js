@@ -551,9 +551,12 @@ async function loadLog() {
 function tabLabels() { document.body.classList.toggle("icon-tabs", !store.get("tabLabels", true)); }
 
 /* ---- CON-33: the memory: rules every Claude and Codex gets, on any account; for all projects or one.
-   CON-105: a folder for all projects, then one per project; each rule folds to its title. CON-106: export as Markdown ---- */
-const memOpen = new Set();  // the folders and rules open now: a save draws the page again and keeps them open
-function memTitle(text) { const line = text.split("\n")[0]; return line.length > 80 ? line.slice(0, 79) + "…" : line; }
+   CON-164 (the approved design): a toolbar (saved rules, Export all), the proposals that wait for the owner, a folder per
+   scope with its rules in full (Edit, Remove with an inline question), the budget, the New rule form, the code index.
+   CON-106: export as Markdown ---- */
+const memOpen = new Set([""]);  // the folders open now: a save draws the page again and keeps them open
+let memEdit = null;             // CON-164: the rule in the form ({id, text, project}); null: a new rule
+let memAsk = "";                // CON-164: the rule whose Remove asks now
 function memMarkdown(groups) {
   const day = new Date().toISOString().slice(0, 10);
   return `# ${t("memory")} (${day})\n` + groups.map(([name, items]) => `\n## ${name || t("allProjects")}\n\n` +
@@ -566,55 +569,110 @@ function memExport(groups, slug) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast(t("memoryExported"));
 }
+const memBadge = (text, cls = "") => h("span", { class: "mem-badge" + (cls ? " " + cls : ""), dir: "auto" }, text);
 async function renderMemory() {
   const el = $("#card-memory"); if (!el) return;
   const projects = (S.st.projects || []).map((p) => p.name);
-  const scopeOpts = [["", t("allProjects")], ...projects.map((p) => [p, "📁 " + p])];
+  const scopeOpts = [["", t("allProjects")], ...projects.map((p) => [p, p])];
   const save = async (path, body, done) => {
-    try { S.memory = await api(path, body); toast(done); renderMemory(); } catch (e) { toast(e.message, "error"); }
+    try { S.memory = await api(path, body); toast(done); return true; } catch (e) { toast(e.message, "error"); return false; } finally { renderMemory(); }
   };
-  if (!S.memory) { try { S.memory = await api("/api/memory"); } catch (e) { S.memory = { items: [], max: 0, used: 0 }; toast(e.message, "error"); } }
-  const m = S.memory;
+  if (!S.memory) { try { S.memory = await api("/api/memory"); } catch (e) { S.memory = { items: [], max: 0, used: 0, pending: [] }; toast(e.message, "error"); } }
+  const m = { items: [], max: 0, used: 0, ...S.memory }, pending = m.pending || [];
+  if (S.project && !memOpen.has("p:" + S.project)) { memOpen.add("p:" + S.project); memOpen.add(S.project); }  // the project open now starts open
   const n = $("#set-mem-n"); if (n) n.textContent = m.items.length ? t("rulesN", { n: L.num(m.items.length) }) : "";
-  const fold = (key, cls, head, ...body) => {
-    const d = h("details", { class: cls, open: memOpen.has(key) || null }, h("summary", {}, ...head), ...body);
-    d.addEventListener("toggle", () => d.open ? memOpen.add(key) : memOpen.delete(key));
-    return d;
+  const scopeName = (p) => p || t("allProjects");
+  const scopeIcon = (p, size) => p ? projectIcon(p, size) : icon("globe", size);
+
+  // the proposals an engine made in an open chat; only the owner's answer saves one (CON-34)
+  const proposal = (pr) => {
+    let into = pr.project || "";
+    const eyebrow = h("span", { class: "mem-eyebrow", dir: "auto" }, scopeName(into));
+    const answer = (scope) => save("/api/memory/answer", { id: pr.id, scope, project: scope === "project" ? into : "" },
+      t(scope ? "memorySaved" : "proposalDismissed")).then((ok) => { if (ok && scope) memOpen.add(into); });
+    return h("article", { class: "mem-proposal", "data-proposal": pr.id },
+      h("div", { class: "mem-split" }, eyebrow, memBadge(t("notSaved"))),
+      h("p", { dir: "auto" }, pr.text),
+      h("small", { class: "note", dir: "auto" }, t("suggestedBy", { s: [pr.project, pr.thread != null ? (pr.thread || t("threadOne")) : t("mainSession")].filter(Boolean).join(" · ") })),
+      h("label", { class: "mem-field mem-proposal-scope" }, h("span", {}, t("saveFor")),
+        choice(scopeOpts, into, (v) => { into = v; eyebrow.textContent = scopeName(v); }, { "aria-label": t("saveFor") })),
+      h("div", { class: "mem-actions" },
+        button({ class: "primary", "data-icon": "check", onclick: () => answer(into ? "project" : "all") }, t("approveSave")),
+        button({ onclick: () => answer("") }, t("dismiss"))));
   };
-  const rule = (i) => fold("r:" + i.id, "mem-rule",
-    [h("span", { class: "mem-title", dir: "auto" }, memTitle(i.text)), icon("down", 16)],
-    h("div", { class: "mem-text", dir: "auto" }, i.text),
-    h("div", { class: "mem-tools" },
-      i.added ? h("small", { class: "note", dir: "ltr" }, i.added) : null,
-      iconButton("edit", t("edit"), async () => {
-        const text = await askText(t("editRule"), i.text); if (!text.trim() || text === i.text) return;
-        save("/api/memory/edit", { id: i.id, text, project: i.project }, t("saved"));
-      }),
-      iconButton("trash", t("remove"), async () => {
-        if (!await ask(t("removeRuleAsk"), t("remove"), true)) return;
-        save("/api/memory/remove", { id: i.id }, t("removed"));
-      }, "danger")));
-  // the folder for all projects first, then each project that has a rule, in the order of ⚙︎ Folders
+  const waiting = pending.length
+    ? h("section", { class: "mem-section", id: "mem-pending" },
+      h("div", { class: "mem-split mem-section-head" }, h("h3", {}, t("waitingApproval")), memBadge(t("pendingN", { n: L.num(pending.length) }), "accent")),
+      h("div", { class: "mem-proposals" }, ...pending.map(proposal)))
+    : h("div", { class: "mem-status", id: "mem-pending" }, icon("check", 17), h("span", {}, t("noProposals")));
+
+  // a folder for all projects first, then each project that has a rule, in the order of ⚙︎ Folders (CON-105)
   const names = ["", ...projects, ...m.items.map((i) => i.project).filter((p) => p && !projects.includes(p))];
   const groups = [...new Set(names)].map((p) => [p, m.items.filter((i) => (i.project || "") === p)]).filter(([p, items]) => p === "" || items.length);
-  const folder = ([p, items]) => fold("f:" + p, "mem-folder" + (p ? "" : " all"),
-    [p ? projectLabel(p, 16) : h("span", { class: "proj-label" }, icon("globe", 16), h("span", { class: "proj-name" }, t("allProjects"))),
-      h("span", { class: "chip small", dir: "auto" }, L.num(items.length)),
-      items.length ? iconButton("download", t("exportMemoryOf", { p: p || t("allProjects") }), (e) => { e.preventDefault(); e.stopPropagation(); memExport([[p, items]], p || "all-projects"); }) : null,
-      icon("down", 16)],
-    h("div", { class: "mem-list" }, ...(items.length ? items.map(rule) : [h("p", { class: "note" }, t("memoryEmpty"))])));
-  const area = h("textarea", { name: "text", rows: 2, dir: "auto", required: true, placeholder: t("rulePlaceholder") });
-  let scope = "";
-  const form = h("form", { class: "add-form", onsubmit: (e) => { e.preventDefault(); save("/api/memory/add", { text: area.value, project: scope }, t("memorySaved")); } },
-    field(t("newRule"), area),
-    field(t("ruleFor"), choice(scopeOpts, "", (v) => (scope = v))),
-    h("div", { class: "actions start" }, button({ type: "submit", class: "primary", "data-icon": "plus" }, t("add"))));
-  el.replaceChildren(...[
-    pageHead(t("memory"), "memory-title", ...(m.items.length ? [button({ id: "mem-export-all", "data-icon": "download", onclick: () => memExport(groups.filter(([, items]) => items.length), "all") }, t("exportAll"))] : [])),
-    h("p", { class: "note" }, t("memoryNote")),
+  const rule = (i) => h("article", { class: "mem-rule", "data-rule": i.id },
+    h("p", { dir: "auto" }, i.text),
+    h("div", { class: "mem-actions" },
+      button({ class: "small", "data-icon": "edit", onclick: () => { memEdit = { ...i }; memAsk = ""; renderMemory().then(() => { const a = $("#mem-form textarea"); a?.focus({ preventScroll: true }); a?.scrollIntoView({ block: "center" }); }); } }, t("edit")),
+      button({ class: "small", "data-icon": "trash", onclick: () => { memAsk = i.id; renderMemory(); } }, t("remove"))),
+    memAsk === i.id ? h("div", { class: "mem-confirm", role: "alert" },
+      h("div", {}, h("strong", {}, t("removeRuleQ")), h("p", {}, t("removeRuleNote"))),
+      h("div", { class: "mem-actions" },
+        button({ class: "danger", onclick: async () => { memAsk = ""; if (memEdit?.id === i.id) memEdit = null; await save("/api/memory/remove", { id: i.id }, t("ruleRemoved")); } }, t("removeRule")),
+        button({ onclick: () => { memAsk = ""; renderMemory(); } }, t("keepRule")))) : null);
+  const folder = ([p, items]) => {
+    const d = h("details", { class: "mem-folder" + (p ? "" : " all"), "data-folder": p, open: memOpen.has(p) || null },
+      h("summary", {},
+        h("span", { class: "mem-folder-name" }, scopeIcon(p, 20), h("strong", { dir: "auto" }, scopeName(p))),
+        memBadge(L.num(items.length)),
+        items.length ? iconButton("download", t("exportMemoryOf", { p: scopeName(p) }), (e) => { e.preventDefault(); e.stopPropagation(); memExport([[p, items]], p || "all-projects"); }, "small") : null,
+        h("span", { class: "mem-chevron" }, icon("down", 15))),
+      h("div", { class: "mem-rules" }, ...(items.length ? items.map(rule) : [h("p", { class: "note" }, t("memoryEmpty"))])));
+    d.addEventListener("toggle", () => d.open ? memOpen.add(p) : memOpen.delete(p));
+    return d;
+  };
+  const budget = h("div", { class: "mem-budget" },
+    h("span", { class: "note", dir: "auto" }, t("memoryUsed", { n: L.num(m.used), m: L.num(m.max) })),
+    h("div", { class: "mem-track", role: "meter", "aria-valuemin": 0, "aria-valuemax": m.max || 0, "aria-valuenow": m.used, "aria-label": t("memory") }, h("i")));
+  budget.querySelector("i").style.inlineSize = Math.min(100, m.max ? m.used * 100 / m.max : 0) + "%";
+
+  // the form: a new rule, or the rule being edited (its Save rule and Cancel)
+  const ed = memEdit;
+  const area = h("textarea", { name: "text", rows: 3, dir: "auto", required: true, maxlength: m.max || 8000, placeholder: t("rulePlaceholder") });
+  area.value = ed?.text || "";
+  let scope = ed ? ed.project || "" : (S.project && projects.includes(S.project) ? S.project : "");
+  const count = h("div", { class: "note mem-count", "aria-live": "polite", dir: "auto" });
+  const recount = () => {
+    area.dir = area.value ? "auto" : L.lang === "fa" ? "rtl" : "ltr";  // an empty box: the placeholder in the page's direction
+    const len = area.value.trim().length;
+    count.textContent = area.value.length ? t("charsAfter", { n: L.num(area.value.length), m: L.num(m.used - (ed?.text.length || 0) + len), max: L.num(m.max) }) : t("charsN", { n: L.num(0) });
+  };
+  area.addEventListener("input", recount); recount();
+  const form = h("form", { class: "mem-form", id: "mem-form", onsubmit: async (e) => {
+    e.preventDefault();
+    if (ed) { if (await save("/api/memory/edit", { id: ed.id, text: area.value, project: scope }, t("saved"))) { memEdit = null; memOpen.add(scope); renderMemory(); } }
+    else if (await save("/api/memory/add", { text: area.value, project: scope }, t("memorySaved"))) { memOpen.add(scope); renderMemory(); }
+  } },
+    h("label", { class: "mem-field" }, h("span", {}, t("rule")), area),
+    h("label", { class: "mem-field" }, h("span", {}, t("ruleFor")), choice(scopeOpts, scope, (v) => (scope = v))),
+    count,
+    h("div", { class: "mem-actions" },
+      button({ type: "submit", class: "primary", "data-icon": ed ? "check" : "plus" }, t(ed ? "saveRule" : "addRule")),
+      ed ? button({ onclick: () => { memEdit = null; renderMemory(); } }, t("cancel")) : null));
+  const section = (title, id, ...body) => h("section", { class: "mem-section", id }, h("div", { class: "mem-section-head" }, h("h3", {}, title)), h("div", { class: "mem-card" }, ...body));
+
+  el.replaceChildren(
+    pageHead(t("memory"), "memory-title"),
+    h("div", { class: "mem-toolbar" }, memBadge(t("savedRulesN", { n: L.num(m.items.length) })),
+      m.items.length ? button({ id: "mem-export-all", "data-icon": "download", onclick: () => memExport(groups.filter(([, items]) => items.length), "all") }, t("exportAll")) : null),
+    h("p", { class: "note mem-intro" }, t("memoryNote")),
+    waiting,
     h("div", { class: "mem-folders" }, ...groups.map(folder)),
-    h("small", { class: "note", dir: "auto" }, t("memoryUsed", { n: L.num(m.used), m: L.num(m.max) })),
-    form].filter(Boolean));
+    budget,
+    section(t(ed ? "editRule" : "newRule"), "mem-new", form),
+    section(t("codebaseIndex"), "mem-index",
+      h("div", { class: "set-row mem-index-row" }, icon("database"),
+        h("span", { class: "set-label" }, t("codebaseSearch"), h("small", { class: "note" }, t("codebaseNote"))),
+        button({ class: "small", onclick: () => openSetPage("plugins") }, t("openPlugins")))));
   drawIcons(el);
 }
 
@@ -843,7 +901,7 @@ function renderSetHome() {
       page("accounts", "user", "accounts", acctLabel(st.default_account || "pc")),
       page("models", "bot", "models", enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · ")),
       setRow("chart", t("tokenHistory"), "", () => openHistory(), { id: "btn-token-history" }),
-      page("memory", "book", "memory", "", { valueId: "set-mem-n" }),
+      page("memory", "database", "memory", "", { valueId: "set-mem-n" }),
       page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
       page("devices", "phone", "devices", ""),
       page("appearance", "sun", "groupLook", look ? t(look) : ""),

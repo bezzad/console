@@ -622,21 +622,64 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* CON-33: the Memory card; CON-34: the remember card in the chat */
-.mem-folders { display: flex; flex-direction: column; gap: var(--space-s); }
-/* CON-105: a folder per project, a rule folds to its title; the chevron turns when open */
-.mem-folder, .mem-rule { border: var(--console-border) solid var(--line); border-radius: var(--radius-m); }
-.mem-folder > summary, .mem-rule > summary { display: flex; align-items: center; gap: var(--space-s); cursor: pointer; list-style: none; }
-.mem-folder > summary::-webkit-details-marker, .mem-rule > summary::-webkit-details-marker { display: none; }
-.mem-folder > summary { min-height: var(--control-s); padding: var(--console-space-xs) var(--console-space-sm); font-size: var(--console-text-14); font-weight: 600; }
-.mem-folder > summary .proj-label { flex: 1; min-width: 0; }
-.mem-folder > summary > svg, .mem-rule > summary > svg { flex: 0 0 auto; color: var(--muted); transition: transform .15s; }
-.mem-folder[open] > summary > svg, .mem-rule[open] > summary > svg { transform: rotate(180deg); }
-.mem-list { display: flex; flex-direction: column; gap: var(--space-s); padding: 0 var(--console-space-sm) var(--console-space-sm); }
-.mem-rule > summary { padding: var(--space-s) var(--console-space-sm); }
-.mem-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-14); }
-.mem-text { padding: 0 var(--console-space-sm); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--console-text-14); }
-.mem-tools { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-s); padding: var(--space-s) var(--console-space-sm); }
-.mem-tools small { margin-inline-end: auto; }
+/* CON-164: Memory as the approved design: a toolbar, the proposals, a folder per scope with its rules in full, the budget,
+   the New rule form and the code index; on the page itself, no card around it */
+.mem-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.mem-intro { margin: 0 0 .35rem; font-size: .9375rem; line-height: 1.85; }
+.mem-badge { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; padding: .25rem .65rem; border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--surface-2); color: var(--muted); font-size: .75rem; line-height: 1.3; }
+.mem-badge.accent { border-color: var(--brand-line); background: var(--brand-soft); color: var(--brand); }
+.mem-split { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.mem-section-head { margin-block-end: .75rem; }
+.mem-section-head h3 { margin: 0; font-size: .95rem; line-height: 1.5; font-weight: 600; }
+.mem-proposals { display: grid; gap: .8rem; }
+.mem-proposal { padding: 1.15rem; border: var(--console-border) solid var(--brand-line); border-radius: var(--radius-l); background: var(--brand-soft); }
+.mem-proposal > p { margin-block: .5rem .75rem; font-size: 1rem; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem-proposal > small { display: block; font-size: .8125rem; }
+.mem-eyebrow { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .75rem; font-weight: 500; }
+.mem-proposal-scope { margin-block-start: 1rem; max-inline-size: 20rem; }
+.mem-proposal > .mem-actions { margin-block-start: 1.1rem; }
+.mem-field { display: flex; flex-direction: column; gap: .5rem; min-inline-size: 0; font-size: .875rem; color: var(--muted); }
+.mem-field :is(select, textarea) { inline-size: 100%; }
+.mem-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.mem-status { display: flex; align-items: center; gap: .6rem; padding-block: .25rem .5rem; color: var(--ok); font-size: .875rem; }
+.mem-folders { display: grid; gap: .75rem; }
+.mem-folder { border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); overflow: hidden; }
+.mem-folder > summary { display: flex; align-items: center; gap: .65rem; padding: .75rem 1.15rem; min-block-size: 3.6rem; list-style: none; cursor: pointer; }
+.mem-folder > summary::-webkit-details-marker { display: none; }
+.mem-folder-name { display: flex; align-items: center; gap: .7rem; flex: 1; min-inline-size: 0; }
+.mem-folder-name strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 600; }
+.mem-folder.all .mem-folder-name > .icon { color: var(--brand); flex: none; }
+.mem-folder > summary .icon-btn.small { inline-size: var(--console-size-40); min-inline-size: var(--console-size-40); block-size: var(--console-size-32); min-block-size: var(--console-size-32); padding: 0; }
+.mem-chevron { display: flex; color: var(--muted); transition: transform .15s; }
+.mem-folder[open] > summary { background: var(--surface-2); border-block-end: var(--console-border) solid var(--line); }
+.mem-folder[open] .mem-chevron { transform: rotate(180deg); }
+.mem-rules { padding: 0 1.15rem; }
+.mem-rules > .note { margin: 0; padding-block: 1rem; font-size: .875rem; line-height: 1.75; }
+.mem-rule { padding-block: 1rem; }
+.mem-rule + .mem-rule { border-block-start: var(--console-border) solid var(--line); }
+.mem-rule > p { margin: 0 0 .75rem; font-size: .9375rem; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem-confirm { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; margin-block-start: .75rem; padding: 1rem; border: var(--console-border) solid var(--brand-line); border-radius: var(--radius-l); background: var(--brand-soft); font-size: .875rem; }
+.mem-confirm strong { font-size: .875rem; }
+.mem-confirm p { margin: .25rem 0 0; font-size: .8125rem; line-height: 1.65; color: var(--muted); }
+.mem-budget { display: flex; flex-direction: column; gap: .65rem; padding-block: .25rem .75rem; font-size: .875rem; }
+.mem-track { max-inline-size: 16rem; block-size: .3rem; border-radius: var(--console-radius-full); background: var(--surface-3); overflow: hidden; }
+.mem-track > i { display: block; block-size: 100%; background: var(--brand); }
+.mem-card { border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); overflow: hidden; }
+.mem-form { display: grid; gap: 1rem; padding: 1.25rem; }
+.mem-count { font-size: .8125rem; }
+.mem-rule .button.small { min-block-size: 2rem; padding-inline: .65rem; background: var(--surface-2); font-size: .8rem; font-weight: 600; }
+.mem-rule .button.small .icon { inline-size: .875rem; block-size: .875rem; }
+.mem-index-row { cursor: default; min-block-size: 5rem; padding: 1.25rem; }
+@media (max-width: 40em) {
+  .mem-folder > summary { padding: .75rem .9rem; gap: .45rem; }
+  .mem-folder-name strong { font-size: .9375rem; }
+  .mem-rules { padding-inline: 1rem; }
+  .mem-form { padding: 1rem; }
+  .mem-rule .button.small { min-block-size: 2.5rem; }
+  .mem-index-row { padding: 1rem; flex-wrap: wrap; }
+  .mem-index-row .set-label { flex-basis: calc(100% - 3rem); }
+  .mem-index-row > .button { margin-inline-start: auto; }
+}
 /* CON-74: ⚙︎ Models: a part per engine, a row per model with its switch at the end */
 .model-part { display: flex; flex-direction: column; gap: var(--space-s); padding-block-start: var(--console-space-sm); border-top: var(--console-border) solid var(--line); }
 .model-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
@@ -724,7 +767,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
 .set-way { cursor: default; align-items: flex-start; }
 /* the menu's own pages are groups of rows, not a card around them */
-:is(#card-general, #card-devices, #card-appearance, #card-language) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
 :is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
 .set-way .codebox { margin-block-start: var(--space-s); }
 .set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }
@@ -997,10 +1040,16 @@ html.pane .top, html.pane nav.tabs { display: none; }
    CON-159: a phone on its side (740×360) takes the dock too, so the chat keeps its height */
 @media (min-width: 50em), (orientation: landscape) and (max-height: 30em) and (min-width: 40em) {
   #app { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
-  #app > .top, #app > .banner { grid-column: 1 / -1; }
+  #app > .top { grid-column: 2; grid-row: 1; }
+  #app > .banner { grid-column: 2; grid-row: 2; }
   #app > main { grid-column: 2; grid-row: 3; }
-  #app > nav.tabs { grid-column: 1; grid-row: 3; flex-direction: column; justify-content: flex-start; gap: var(--console-space-xs); inline-size: var(--console-size-76);
-    padding: var(--console-space-sm) var(--console-space-xs); border-top: 0; border-inline-end: var(--console-border) solid var(--line); }
+  #app > nav.tabs { grid-column: 1; grid-row: 1 / -1; flex-direction: column; justify-content: flex-start; gap: var(--console-space-xs); inline-size: var(--console-size-76);
+    padding: calc(env(safe-area-inset-top) + var(--console-topbar-h) + var(--console-space-xs)) var(--console-space-xs) var(--console-space-sm); border-top: 0; border-inline-end: var(--console-border) solid var(--line); }
+  /* CON-163: the C mark heads the dock (the approved design); the header's words start after it. The header reads left to
+     to right, so its mark sits outside its left edge, or its right edge when the dock is on the right (Persian) */
+  #app > .top .brand-mark { position: absolute; inset-block-start: calc(50% + env(safe-area-inset-top) / 2); translate: 0 -50%;
+    left: calc((var(--console-size-34) + var(--console-size-76)) / -2); }
+  :root[dir="rtl"] #app > .top .brand-mark { left: calc(100% + (var(--console-size-76) - var(--console-size-34)) / 2); }
   #app > nav.tabs button { flex: none; border-radius: var(--radius-m); }
   #app > nav.tabs button.on { background: var(--brand-soft); }
   #app > nav.tabs button[data-view="settings"] { margin-block-start: auto; }
