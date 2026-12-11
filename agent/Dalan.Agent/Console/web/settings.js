@@ -802,7 +802,7 @@ function pageHead(title, id, ...extra) {
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
 const SET_PAGES = { general: "general", chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", saving: "saving", plugins: "plugins",
-  devices: "devices", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
+  tokens: "tokenHistory", devices: "devices", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
 /* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
    one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
 const SET_WIDE = matchMedia("(min-width: 50em)");
@@ -839,11 +839,12 @@ function drawSetPage() {
   for (const r of $$("#set-home .set-row[data-page]")) if (r.dataset.page === menu) r.setAttribute("aria-current", "page"); else r.removeAttribute("aria-current");
   $("#view-settings").scrollTop = 0;
   if (p === "log") loadLog();
+  if (p === "tokens") loadHistory();
   focusProjectPart(p);
 }
 /* each page's icon in its heading: the one of its menu row */
 const SET_ICONS = { general: "cog", chat: "chat", models: "bot", accounts: "user", codex: "user", memory: "database", folders: "folder", saving: "bolt",
-  plugins: "box", devices: "phone", appearance: "sun", language: "globe", console: "power", log: "clock" };
+  plugins: "box", tokens: "chart", devices: "phone", appearance: "sun", language: "globe", console: "power", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
 const MENU_OF = { chat: "general", folders: "general", saving: "general", codex: "accounts", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
@@ -911,7 +912,7 @@ function renderSetHome() {
       page("general", "cog", "general", ""),
       page("accounts", "user", "accounts", acctLabel(st.default_account || "pc")),
       page("models", "bot", "models", enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · ")),
-      setRow("chart", t("tokenHistory"), "", () => openHistory(), { id: "btn-token-history" }),
+      page("tokens", "chart", "tokenHistory", "", { id: "btn-token-history" }),
       page("memory", "database", "memory", "", { valueId: "set-mem-n" }),
       page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
       page("devices", "phone", "devices", ""),
@@ -1093,6 +1094,6 @@ function renderSettings() {
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderSaving(); renderPlugins(); renderConsoleCard(); renderLog();
-  renderGeneral(); renderDevices(); renderLook(); renderLanguage();
+  renderGeneral(); renderDevices(); renderLook(); renderLanguage(); renderHistory();
   renderSetHome(); drawSetPage(); loadPlugins();
 }

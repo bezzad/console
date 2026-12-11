@@ -747,15 +747,15 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .hist-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
 .hist-tools .icon-btn { margin-inline-start: auto; }
 .hist-seg .chip { min-width: var(--console-size-56); }
-.hist-hero { display: grid; grid-template-columns: minmax(var(--console-size-220), 1fr) 2fr; gap: var(--space-l); }
-@media (max-width: 44em) { .hist-hero { grid-template-columns: 1fr; } }
-.hist-sum { display: flex; flex-direction: column; gap: var(--console-space-xs); min-width: 0; }
-.hist-big { font-size: var(--console-size-40); line-height: 1.1; font-variant-numeric: tabular-nums; }
-.hist-sum .list { margin-top: var(--space-s); }
-.hist-engine { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: var(--space-s); }
+.hist-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--console-size-140), 1fr)); gap: var(--space-s); }
+.hist-stat { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; padding: 1.1rem; border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); min-width: 0; }
+.hist-big { font-size: 1.5rem; line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hist-pad { padding: 1.2rem; display: flex; flex-direction: column; gap: var(--space-m); }
+.hist-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); flex-wrap: wrap; }
+.hist-engines { display: flex; flex-wrap: wrap; gap: var(--space-s) var(--space-m); }
+.hist-engine { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-s); }
 .hist-engine .dot { width: var(--console-size-10); height: var(--console-size-10); border-radius: var(--console-radius-full); }
 .hist-engine.claude .dot { background: var(--engine-claude); } .hist-engine.codex .dot { background: var(--engine-codex); }
-.hist-share { grid-column: 2 / 4; font-size: var(--console-text-12); }
 .hist-chart-box { display: flex; flex-direction: column; gap: var(--space-s); min-width: 0; }
 .hist-chart-wrap { position: relative; display: flex; flex-direction: column; gap: var(--console-space-xs); }
 .hist-chart { width: 100%; height: var(--console-size-180); overflow: visible; }
@@ -798,7 +798,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
 .set-way { cursor: default; align-items: flex-start; }
 /* the menu's own pages are groups of rows, not a card around them */
-:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
 :is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
 .set-way .codebox { margin-block-start: var(--space-s); }
 .set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }

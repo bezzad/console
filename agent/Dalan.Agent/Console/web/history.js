@@ -1,5 +1,5 @@
 /* CON-73: Token history: the tokens of every Claude and Codex session on this PC, by engine, model, day and app (CON-131).
-   Opened from ⚙︎ Settings and the usage popover. The numbers come from /api/usage/history; nothing is stored. */
+   A page of ⚙︎ Settings (#settings/tokens, CON-170), also opened from the usage popover. The numbers come from /api/usage/history; nothing is stored. */
 "use strict";
 const HIST_RANGES = [[1, "range24h"], [7, "range7d"], [30, "range30d"], [90, "range90d"]];
 const HIST_KINDS = [["input", "kindInput"], ["cache_read", "kindCacheRead"], ["cache_write", "kindCacheWrite"], ["output", "kindOutput"]];
@@ -21,10 +21,10 @@ function segment(label, options, value, onpick) {
     ...options.map(([v, text]) => button({ class: "chip", role: "radio", "aria-checked": String(v === value), onclick: () => onpick(v) }, text)));
 }
 
-function openHistory() { popUsage(false); show("tokens"); }
+function openHistory() { popUsage(false); S.setPage = "tokens"; setFromList = false; show("settings"); }
 
 async function loadHistory() {
-  const box = $("#hist");
+  const box = $("#card-tokens");
   if (!hist.data) box.replaceChildren(h("p", { class: "note" }, t("reading")));
   try { hist.data = await api(`/api/usage/history?days=${hist.days}&engine=${hist.engine}` + (hist.source === "all" ? "" : `&source=${encodeURIComponent(hist.source)}`)); }
   catch (e) {
@@ -34,8 +34,14 @@ async function loadHistory() {
   renderHistory();
 }
 
+/** A Settings section of the page: its title (and a tool beside it), then one bordered box. */
+const histSec = (title, body, tool, cls) => h("section", { class: "set-sec " + (cls || "") },
+  h("div", { class: "set-sec-head hist-sec-head" }, h("h3", {}, title), tool), h("div", { class: "set-box" }, body));
+const histStat = (label, value, note) => h("div", { class: "hist-stat" }, h("span", { class: "note" }, label), h("b", { class: "hist-big", dir: "ltr" }, value), h("small", { class: "note" }, note));
+
 function renderHistory() {
-  const d = hist.data; if (!d || S.view !== "tokens") return;
+  const d = hist.data, card = $("#card-tokens"); if (!d || !card) return;
+  const head = [pageHead(t("tokenHistory"))];
   const pick = (k, v) => { hist[k] = v; store.set("hist." + k, v); loadHistory(); };
   const tools = h("div", { class: "hist-tools" },
     segment(t("histRange"), HIST_RANGES.map(([v, k]) => [v, t(k)]), hist.days, (v) => pick("days", v)),
@@ -47,44 +53,39 @@ function renderHistory() {
     tools.append(segment(t("histSource"), [["all", t("allSources")], ...srcs.map((x) => [x.source, sourceName(x.source)])], hist.source, (v) => pick("source", v)));
   const tot = d.total;
   if (!tot.processed) {
-    $("#hist").replaceChildren(tools, h("section", { class: "card" }, h("p", { class: "note" }, t("histEmpty"))));
-    drawIcons($("#hist")); return;
+    card.replaceChildren(...head, tools, h("div", { class: "set-box" }, h("p", { class: "note hist-pad" }, t("histEmpty"))));
+    drawIcons(card); return;
   }
-  const hero = h("section", { class: "card hist-hero" },
-    h("div", { class: "hist-sum" },
-      h("b", { class: "hist-big", dir: "ltr" }, short(tot.processed)),
-      h("span", { class: "note" }, t("histSessions", { n: L.num(tot.sessions) })),
-      h("div", { class: "list" }, ...d.engines.map((e) => h("div", { class: "hist-engine " + e.engine },
-        h("span", { class: "dot", "aria-hidden": "true" }),
-        h("span", { class: "hist-name" }, h("b", {}, ENGINE_NAME[e.engine]), " ", h("small", { class: "note" }, t("histSessions", { n: L.num(e.sessions) }))),
-        h("b", { dir: "ltr" }, short(e.processed)),
-        h("small", { class: "note hist-share" }, t("histShare", { p: pct(e.processed, tot.processed) })))))),
-    h("div", { class: "hist-chart-box" }, h("h2", { class: "card-title" }, t(d.days === 1 ? "histHourly" : "histDaily")), chart(d)));
-  const totals = h("section", { class: "card" }, h("h2", { class: "card-title" }, t("histTotals")),
-    h("div", { class: "hist-totals" }, ...[["processed", "kindProcessed"], ["cache_read", "kindCacheRead"], ["input", "kindInput"],
-      ["cache_write", "kindCacheWrite"], ["output", "kindOutput"]].map(([k, l]) =>
-      h("div", {}, h("span", { class: "note" }, t(l)), h("b", { dir: "ltr" }, short(tot[k]))))));
-  const types = h("section", { class: "card" }, h("h2", { class: "card-title" }, t("histByType")),
+  // the approved design: three stat cards (no cost: the console shows none), then the chart with each engine's key
+  const stats = h("div", { class: "hist-stats" },
+    histStat(t("histProcessed"), short(tot.processed), t("histSessions", { n: L.num(tot.sessions) })),
+    histStat(t("kindOutput"), short(tot.output), t("histShare", { p: pct(tot.output, tot.processed) })),
+    histStat(t("histSessionsTitle"), L.num(tot.sessions), d.engines.map((e) => ENGINE_NAME[e.engine]).join(" · ")));
+  const chartSec = histSec(t(d.days === 1 ? "histHourly" : "histDaily"), h("div", { class: "hist-pad" },
+    h("div", { class: "hist-engines" }, ...d.engines.map((e) => h("span", { class: "hist-engine " + e.engine },
+      h("span", { class: "dot", "aria-hidden": "true" }), h("b", {}, ENGINE_NAME[e.engine]), " ", h("b", { dir: "ltr" }, short(e.processed)),
+      h("small", { class: "note" }, t("histSessions", { n: L.num(e.sessions) }), " · ", t("histShare", { p: pct(e.processed, tot.processed) }))))),
+    chart(d)), null, "hist-chart-sec");
+  // CON-131: each app's tokens and share, to compare what each one burns
+  const all = srcs.reduce((n, x) => n + x.processed, 0), top = srcs[0]?.processed || 1;
+  const apps = histSec(t("histByApp"), h("div", { class: "hist-pad" }, h("table", { class: "hist-table" },
+    h("thead", {}, h("tr", {}, h("th", {}, t("histSource")), h("th", {}, t("histShareCol")), h("th", {}, t("histTokens")))),
+    h("tbody", {}, ...srcs.map((x) => h("tr", { "data-source": x.source, class: x.source === hist.source ? "on" : null },
+      h("td", {}, h("span", { class: "hist-model" }, h("b", { dir: "auto" }, sourceName(x.source)), h("small", { class: "note" }, t("histSessions", { n: L.num(x.sessions) }))),
+        h("span", { class: "hist-line src", style: `inline-size:${Math.max(2, x.processed * 100 / top)}%` })),
+      h("td", {}, pct(x.processed, all)),
+      h("td", { dir: "ltr", title: L.num(x.processed) }, short(x.processed))))))), null, "hist-apps");
+  const types = histSec(t("histByType"), h("div", { class: "hist-pad" },
     h("div", { class: "hist-bar", role: "img", "aria-label": HIST_KINDS.map(([k, l]) => `${t(l)} ${short(tot[k])}`).join(", ") },
       ...HIST_KINDS.map(([k]) => h("i", { class: "k-" + k, style: `flex-grow:${tot[k]}` }))),
     h("div", { class: "hist-legend" }, ...HIST_KINDS.map(([k, l]) =>
-      h("span", {}, h("i", { class: "k-" + k, "aria-hidden": "true" }), t(l), " ", h("b", { dir: "ltr" }, short(tot[k]))))));
-  const table = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", { class: "card-title" }, t("histBreakdown")),
-      segment(t("histBreakdown"), [["model", t("model")], ["day", t("histDay")]], hist.by, (v) => { hist.by = v; store.set("hist.by", v); renderHistory(); })),
-    hist.by === "day" ? dayTable(d) : modelTable(d));
-  // CON-131: each app's tokens and share, to compare what each one burns
-  const all = srcs.reduce((n, x) => n + x.processed, 0), top = srcs[0]?.processed || 1;
-  const apps = h("section", { class: "card hist-apps" }, h("h2", { class: "card-title" }, t("histByApp")),
-    h("table", { class: "hist-table" },
-      h("thead", {}, h("tr", {}, h("th", {}, t("histSource")), h("th", {}, t("histShareCol")), h("th", {}, t("histTokens")))),
-      h("tbody", {}, ...srcs.map((x) => h("tr", { "data-source": x.source, class: x.source === hist.source ? "on" : null },
-        h("td", {}, h("span", { class: "hist-model" }, h("b", { dir: "auto" }, sourceName(x.source)), h("small", { class: "note" }, t("histSessions", { n: L.num(x.sessions) }))),
-          h("span", { class: "hist-line src", style: `inline-size:${Math.max(2, x.processed * 100 / top)}%` })),
-        h("td", {}, pct(x.processed, all)),
-        h("td", { dir: "ltr", title: L.num(x.processed) }, short(x.processed)))))));
-  $("#hist").replaceChildren(tools, hero, srcs.length ? apps : null, totals, types, table);
-  drawIcons($("#hist"));
+      h("span", {}, h("i", { class: "k-" + k, "aria-hidden": "true" }), t(l), " ", h("b", { dir: "ltr" }, short(tot[k])))))));
+  const table = histSec(t("histBreakdown"), h("div", { class: "hist-pad" }, hist.by === "day" ? dayTable(d) : modelTable(d)),
+    segment(t("histBreakdown"), [["model", t("model")], ["day", t("histDay")]], hist.by, (v) => { hist.by = v; store.set("hist.by", v); renderHistory(); }));
+  const totals = histSec(t("histTotals"), h("div", { class: "hist-totals hist-pad" }, ...[["processed", "kindProcessed"], ["cache_read", "kindCacheRead"], ["input", "kindInput"],
+    ["cache_write", "kindCacheWrite"], ["output", "kindOutput"]].map(([k, l]) => h("div", {}, h("span", { class: "note" }, t(l)), h("b", { dir: "ltr" }, short(tot[k]))))));
+  card.replaceChildren(...head, tools, stats, chartSec, srcs.length ? apps : null, types, table, totals);
+  drawIcons(card);
 }
 
 function modelTable(d) {

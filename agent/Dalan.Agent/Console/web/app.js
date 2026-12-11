@@ -1,7 +1,7 @@
 /* Console: chat + terminal for AI chat and a terminal on this PC. No framework, nothing from another host.
    i18n.js has the words (Persian and English), ui.js the components; this file the header, the views and the start. */
 "use strict";
-const VIEWS = ["projects", "chat", "term", "sessions", "settings", "gallery", "tokens"];
+const VIEWS = ["projects", "chat", "term", "sessions", "settings", "gallery"];
 /** CON-154: the navigation's tab of each view: the chat list and a chat are both Chat. */
 const TAB_OF = { projects: "projects", chat: "chat", sessions: "chat", term: "term", settings: "settings" };
 
@@ -40,7 +40,6 @@ function show(view, how) {
   if (view === "projects" || side === "projects") { renderProjects(); loadSessions(); }
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
-  if (view === "tokens") loadHistory();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
   usageRing(); drawThreads();  // CON-119: the header's account and threads follow the page
@@ -150,7 +149,7 @@ function setLanguage(lang) {
   if (listOn("projects")) renderProjects();
   if (S.view === "chat") renderHome();
   if (S.view === "gallery") renderGallery();
-  if (S.view === "tokens") renderHistory();
+  if (S.view === "settings") renderHistory();
   if (S.tabs) drawTabs();
 }
 
@@ -192,7 +191,8 @@ codeCopy($("#messages"));
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
   updateResult();
-  const view = location.hash.slice(1).split("/")[0];
+  let view = location.hash.slice(1).split("/")[0];
+  if (view === "tokens") { location.replace("#settings/tokens"); view = "settings"; }  // CON-170: the old address
   S.setPage = setPageOf();
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);
