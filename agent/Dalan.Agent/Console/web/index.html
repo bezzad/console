@@ -114,18 +114,42 @@
     <aside id="threads-col" class="threads-col" aria-labelledby="threads-col-title" hidden></aside>
 
     <section id="view-term" class="view" hidden>
-      <div class="term-head">
-        <div id="term-tabs" class="term-tabs" role="tablist" data-t-label="terminalTabs"></div>
-        <button id="btn-term-new" class="button icon-btn square brand" type="button" data-icon="plus" data-t-title="newTerminal"></button>
-      </div>
-      <div id="term" class="term" dir="ltr"></div>
-      <div id="term-note" class="term-note"></div>
-      <div class="keys" dir="ltr">
-        <div class="kgrid"><button class="button" data-k="esc">Esc</button><button class="button" data-k="tab">Tab</button><button data-k="shift" class="button sticky">Shift</button><button data-k="ctrl" class="button sticky">Ctrl</button>
-          <button data-k="up" class="button arrow">↑</button>
-          <button class="button" data-k="enter">Enter</button><button class="button" data-k="cc">^C</button><button class="button" data-k="paste" data-icon="paste" data-t-title="paste"></button><button class="button" data-k="photo" data-icon="image" data-t-title="photo"></button>
-          <button data-k="left" class="button arrow">←</button><button data-k="down" class="button arrow">↓</button><button data-k="right" class="button arrow">→</button></div>
-        <input type="file" id="term-file" multiple hidden>
+      <div class="term-card">
+        <div class="term-head">
+          <div id="term-tabs" class="term-tabs" role="tablist" data-t-label="terminalTabs"></div>
+          <button id="btn-term-new" class="button icon-btn square brand" type="button" data-icon="plus" data-t-title="newTerminal"></button>
+        </div>
+        <div class="term-sub">
+          <span class="term-where"><span data-icon="folder"></span><span id="term-where"></span></span>
+          <div class="term-tools">
+            <button id="term-rename" class="button icon-btn" type="button" data-icon="edit" data-t-title="termRename" data-t-label="termRename"></button>
+            <button id="term-history" class="button icon-btn" type="button" data-icon="history" data-t-title="termHistory" data-t-label="termHistory"></button>
+            <button id="term-find" class="button icon-btn" type="button" data-icon="search" data-t-title="termSearch" data-t-label="termSearch"></button>
+            <button id="term-copy" class="button icon-btn" type="button" data-icon="copy" data-t-title="termCopy" data-t-label="termCopy"></button>
+            <button id="term-clear" class="button icon-btn" type="button" data-icon="trash" data-t-title="termClear" data-t-label="termClear"></button>
+          </div>
+        </div>
+        <div id="term-search" class="term-search" hidden>
+          <input id="term-search-input" type="search" dir="auto" data-t-ph="termFind" data-t-label="termSearch">
+          <span id="term-search-count" class="note"></span>
+          <button id="term-search-close" class="button icon-btn" type="button" data-icon="x" data-t-title="close" data-t-label="close"></button>
+        </div>
+        <div id="term" class="term" dir="ltr"></div>
+        <div id="term-note" class="term-note"></div>
+        <div id="term-chips" class="term-chips" dir="ltr"></div>
+        <form id="term-form" class="term-cmd" dir="ltr">
+          <span class="term-prompt" aria-hidden="true">$</span>
+          <textarea id="term-input" rows="1" data-t-ph="termType" data-t-label="termType" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send"></textarea>
+          <button class="button icon-btn term-run" type="submit" data-icon="tab-term" data-t-title="termRun" data-t-label="termRun"></button>
+        </form>
+        <div class="keys" dir="ltr">
+          <div class="kgrid"><button class="button" data-k="esc">Esc</button><button class="button" data-k="tab">Tab</button><button data-k="shift" class="button sticky">Shift</button><button data-k="ctrl" class="button sticky">Ctrl</button>
+            <button data-k="up" class="button arrow">↑</button>
+            <button class="button" data-k="enter">Enter</button><button class="button" data-k="cc">^C</button><button class="button" data-k="paste" data-icon="paste" data-t-title="paste"></button><button class="button" data-k="photo" data-icon="image" data-t-title="photo"></button>
+            <button data-k="left" class="button arrow">←</button><button data-k="down" class="button arrow">↓</button><button data-k="right" class="button arrow">→</button></div>
+          <input type="file" id="term-file" multiple hidden>
+        </div>
+        <footer class="term-status"><span id="term-conn" class="term-conn"></span><span id="term-count"></span></footer>
       </div>
     </section>
 

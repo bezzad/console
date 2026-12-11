@@ -3,10 +3,19 @@
 // The bundled JetBrains Mono first: a proportional fallback (Vazirmatn's Latin) makes xterm space every letter out.
 // Vazirmatn last, only for Persian text.
 const TERM_FONT = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace, "Vazirmatn"';
+/* CON-169: the screen takes the card's colours: light in the light theme, dark in the dark (--term-bg, --term-fg) */
+function termTheme() {  // light-dark() stays text in getPropertyValue: a probe element gives the real colour
+  const probe = $("#term"), own = getComputedStyle(probe);
+  const rgb = (v) => { probe.style.color = `var(${v})`; const c = getComputedStyle(probe).color; probe.style.color = ""; return c; };
+  return { background: own.backgroundColor, foreground: rgb("--term-fg"), cursor: rgb("--brand"), selectionBackground: rgb("--term-select") };
+}
+function paintTerm() { if (S.term) S.term.options.theme = termTheme(); }
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTerm);
+new MutationObserver(paintTerm).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
 function ensureXterm() {
   if (S.term) return S.term;
   const term = new Terminal({ fontFamily: TERM_FONT, fontSize: innerWidth < 600 ? 12 : 14,
-    cursorBlink: true, scrollback: 5000, allowProposedApi: true, theme: { background: "#0e1110" } });
+    cursorBlink: true, scrollback: 5000, allowProposedApi: true, theme: termTheme() });
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($("#term")); S.fit = fit; S.term = term;
   term.onData((d) => {
     if ((S.ctrl || S.shift) && d.length === 1) {
@@ -83,7 +92,7 @@ function shellNames(terms) { return (terms || []).filter((k) => k.startsWith("sh
 function tabNumber(name) { return name === "main" ? 1 : Number(name) || 0; }
 function sortTabs() { S.tabs.sort((a, b) => (tabNumber(a) || 1e9) - (tabNumber(b) || 1e9) || a.localeCompare(b)); }
 function nextTab() { let n = 1; while (S.tabs.includes(n === 1 ? "main" : String(n))) n++; return n === 1 ? "main" : String(n); }
-function tabLabel(name) { const n = tabNumber(name); return `${t("shell")} ${n ? L.num(n) : name}`; }
+function tabLabel(name) { const own = store.get("term.names", {})[name]; if (own) return own; const n = tabNumber(name); return `${t("shell")} ${n ? L.num(n) : name}`; }
 function drawTabs() {
   $("#term-tabs").replaceChildren(...S.tabs.map((name) => {
     const on = name === S.tab;
@@ -92,6 +101,8 @@ function drawTabs() {
       iconButton("x", t("closeTerminal"), () => closeTab(name)));
   }));
   $("#term-tabs .term-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  $("#term-where").textContent = tabLabel(S.tab);
+  $("#term-count").textContent = t("termReady", { n: L.num(S.tabs.length) });
 }
 function ensureTabs() {
   if (!S.tabs) { S.gone = new Set(); S.tabs = shellNames(S.st?.terms); if (!S.tabs.length) S.tabs = ["main"]; sortTabs(); S.tab = S.tabs[0]; }
@@ -123,6 +134,7 @@ function openTerm() {
   if (S.tws) return;
   const tnote = $("#term-note");
   tnote.replaceChildren();
+  conn(false);
   if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); return; }
   api("/api/state").then((st) => {  // shells opened on another device get their tabs too
     const add = shellNames(st.terms).filter((n) => !S.tabs.includes(n) && !S.gone.has(n));
@@ -130,7 +142,7 @@ function openTerm() {
   }).catch(() => {});
   const name = S.tab;
   const w = socket("/ws/term", { kind: "shell", name, cols: term.cols, rows: term.rows }); w.binaryType = "arraybuffer"; S.tws = w;
-  w.onopen = () => { refit(); sendSize(); };  // a resize while it was connecting was dropped
+  w.onopen = () => { refit(); sendSize(); conn(true); };  // a resize while it was connecting was dropped
   let first = true, closing = false;  // closing: it ended on purpose, so no reconnect
   w.onmessage = (e) => {
     if (S.tws !== w) return;
@@ -143,11 +155,80 @@ function openTerm() {
     else if (m.t === "exit") { closing = true; closeTerm(); dropTab(name); }  // `exit` in a shell closes its tab
   };
   w.onclose = () => {
-    if (S.tws !== w) return; S.tws = null;
+    if (S.tws !== w) return; S.tws = null; conn(false);
     if (!closing && S.view === "term") setTimeout(() => { if (!S.tws && S.view === "term") openTerm(); }, 1500);
   };
 }
 $("#btn-term-new").onclick = () => addTab();
+
+/* CON-169: the card around the screen (as the approved prototype): tools, a command box, quick commands, a status line */
+function conn(on) { const c = $("#term-conn"); c.classList.toggle("off", !on); c.replaceChildren(icon("monitor"), h("span", {}, on ? t("termLocal") : t("termOffline"))); }
+const histKey = "term.hist", CHIPS = ["git status", "ls", "pwd", "git log --oneline"];
+function chips() {
+  const hist = store.get(histKey, []).slice(-3).reverse();
+  const list = [...new Set([...hist, ...CHIPS])].slice(0, 4);
+  $("#term-chips").replaceChildren(...list.map((c) => button({ class: "term-chip", onclick: () => runCommand(c) }, c)));
+}
+function runCommand(cmd) {
+  cmd = (cmd || "").replace(/\s+$/, ""); if (!cmd) return;
+  termType(cmd + "\r");
+  const hist = store.get(histKey, []).filter((x) => x !== cmd); hist.push(cmd); store.set(histKey, hist.slice(-30)); chips();
+  S.term?.focus();
+}
+function growInput() { const i = $("#term-input"); i.style.height = "auto"; i.style.height = i.scrollHeight + "px"; }
+$("#term-form").onsubmit = (e) => { e.preventDefault(); const i = $("#term-input"); runCommand(i.value); i.value = ""; growInput(); };
+$("#term-input").addEventListener("input", growInput);
+$("#term-input").addEventListener("keydown", (e) => {  // Enter runs it; Shift+Enter and a phone's own Enter key... a new line is Shift+Enter only
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#term-form").requestSubmit(); }
+});
+$("#term-input").addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); termFiles(files.map(pasteName)); }
+});
+$("#term-rename").onclick = async () => {
+  const input = h("input", { type: "text", maxlength: 32, dir: "auto", value: tabLabel(S.tab) });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); input.closest("dialog").querySelector('button[value="ok"]').click(); } });
+  const v = await dialog([field(t("termShellName"), input)], [{ value: "", label: t("cancel") }, { value: "ok", label: t("ok"), cls: "primary" }]);
+  if (v !== "ok") return;
+  const names = store.get("term.names", {}), name = input.value.trim();
+  if (name) names[S.tab] = name; else delete names[S.tab];
+  store.set("term.names", names); drawTabs(); toast(t("termRenamed"));
+};
+$("#term-history").onclick = async () => {
+  const hist = store.get(histKey, []).slice().reverse();
+  const rows = hist.length ? hist.map((c) => button({ type: "submit", value: "h:" + c, class: "term-hist-row", dir: "ltr" }, icon("history"), h("code", {}, c)))
+    : [h("p", { class: "note" }, t("termNoHistory"))];
+  const v = await dialog([h("h3", {}, t("termHistory")), h("div", { class: "term-hist" }, ...rows)], [{ value: "", label: t("close") }]);
+  if (v.startsWith("h:")) { const i = $("#term-input"); i.value = v.slice(2); growInput(); i.focus(); }
+};
+function bufferLines() {
+  const b = S.term.buffer.active, out = [];
+  for (let i = 0; i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? "");
+  while (out.length && !out[out.length - 1]) out.pop();
+  return out;
+}
+$("#term-copy").onclick = async () => {
+  const text = S.term.hasSelection() ? S.term.getSelection() : bufferLines().join("\n");
+  try { await navigator.clipboard.writeText(text); toast(t("termCopied")); } catch { await askText(t("termCopy"), text); }
+};
+$("#term-clear").onclick = () => { S.term.clear(); S.term.focus(); };
+let found = [], at = 0;
+function findNow(step) {
+  const q = $("#term-search-input").value.toLowerCase();
+  found = q ? bufferLines().flatMap((l, i) => (l.toLowerCase().includes(q) ? [i] : [])) : [];
+  at = found.length ? (at + step + found.length) % found.length : 0;
+  $("#term-search-count").textContent = q ? t("termLines", { n: L.num(found.length) }) : "";
+  if (found.length) { S.term.scrollToLine(Math.max(0, found[at] - 2)); }
+}
+function openFind(on) {
+  $("#term-search").hidden = !on; $("#term-find").classList.toggle("on", on);
+  if (on) $("#term-search-input").focus(); else { $("#term-search-input").value = ""; $("#term-search-count").textContent = ""; S.term?.focus(); }
+}
+$("#term-find").onclick = () => openFind($("#term-search").hidden);
+$("#term-search-close").onclick = () => openFind(false);
+$("#term-search-input").addEventListener("input", () => { at = 0; findNow(0); });
+$("#term-search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findNow(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") openFind(false); });
+chips(); conn(false);
 
 /* the key bar: sticky Shift / Ctrl and the keys a phone keyboard lacks */
 const KEYS = { esc: "\x1b", tab: "\t", enter: "\r", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", cc: "\x03" };

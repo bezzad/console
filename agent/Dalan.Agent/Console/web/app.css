@@ -469,6 +469,10 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 
 /* ---- Terminal tab (dark in both themes, like Dalan's code blocks) ---- */
 /* CON-71: the tabs above the terminal, like a Linux terminal; + at the end, as in the Sessions list */
+/* CON-169: the terminal is one card (as the approved prototype): tabs, a tool row, the screen, quick commands, a command box, keys, a status line */
+#view-term { padding: var(--space-m); min-height: 0; }
+.term-card { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--term-bg); box-shadow: var(--shadow); }
+@media (max-width: 40em) { #view-term { padding: 0; } .term-card { border: 0; border-radius: 0; box-shadow: none; } }
 .term-head { display: flex; align-items: center; gap: var(--field-gap); padding: var(--field-gap) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
 .term-tabs { flex: 1; min-width: 0; display: flex; gap: var(--field-gap); overflow-x: auto; scrollbar-width: none; }
 .term-tab { flex: none; display: flex; align-items: center; border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); color: var(--muted); }
@@ -478,9 +482,36 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .term-tab .icon-btn { width: var(--console-size-32); height: var(--header-btn); min-height: var(--header-btn); border: 0; border-radius: var(--radius-m); color: inherit; }
 .term-tab .icon-btn svg { width: var(--console-size-14); height: var(--console-size-14); }
 .term-head #btn-term-new { flex: none; width: var(--header-btn); height: var(--header-btn); min-height: var(--header-btn); border-radius: var(--radius-m); color: var(--brand); }
+.term-sub { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface-2); }
+.term-where { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--field-gap); color: var(--muted); font-size: var(--console-text-13); }
+.term-where > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-where svg { flex: none; width: var(--console-size-15); height: var(--console-size-15); }
+.term-tools { flex: none; display: flex; align-items: center; gap: var(--console-size-2-5); }
+.term-tools .icon-btn, .term-search .icon-btn { width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); border: 0; background: transparent; color: var(--muted); }
+.term-tools .icon-btn:hover, .term-tools .icon-btn.on, .term-search .icon-btn:hover { background: var(--brand-soft); color: var(--brand); }
+.term-tools .icon-btn svg, .term-search .icon-btn svg { width: var(--console-size-18); height: var(--console-size-18); }
+.term-search { display: flex; align-items: center; gap: var(--field-gap); padding: var(--console-space-xs) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
+.term-search[hidden] { display: none; }
+.term-search input { flex: 1; min-width: 0; height: var(--console-size-32); border-color: var(--line); border-radius: var(--radius-s); }
 .term-note { padding: var(--field-gap) var(--space-s); background: var(--surface); }  /* only "Log in again" (CON-42), under the terminal */
 .term-note:empty { display: none; }
-.term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--console-space-xs); background: var(--code-bg); touch-action: none; }  /* app.js scrolls it by the finger */
+.term-chips { display: flex; gap: var(--field-gap); padding: var(--field-gap) var(--space-s) 0; overflow-x: auto; scrollbar-width: none; background: var(--term-bg); }
+.term-chip { flex: none; min-height: var(--console-size-28); padding: 0 var(--console-size-10); border-color: var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--muted); font-family: var(--mono); font-size: var(--console-text-12); }
+.term-chip:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.term-cmd { display: flex; align-items: flex-start; gap: var(--console-space-sm); margin: var(--field-gap) var(--space-s) var(--space-s); padding: var(--field-gap) var(--field-gap) var(--field-gap) var(--console-space-sm); border: var(--console-border) solid var(--control-line); border-radius: var(--radius-m); background: var(--surface); }
+.term-cmd:focus-within { border-color: var(--brand); }
+.term-prompt { color: var(--brand); font-family: var(--mono); font-size: var(--console-text-16); line-height: var(--console-size-32); }
+.term-cmd textarea { flex: 1; min-width: 0; min-height: var(--console-size-32); max-height: 6lh; padding: var(--console-size-3) 0; resize: none; border: 0; background: transparent; color: var(--text); font-family: var(--mono); font-size: var(--console-text-16); line-height: 1.5; outline: none; box-shadow: none; }
+.term-cmd .term-run { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); border: 0; background: var(--brand-soft); color: var(--brand); }
+.term-status { display: flex; justify-content: space-between; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-s); border-top: var(--console-border) solid var(--line); background: var(--surface); color: var(--muted); font-size: var(--console-text-12); }
+.term-conn { display: inline-flex; align-items: center; gap: var(--field-gap); }
+.term-conn svg { width: var(--console-size-14); height: var(--console-size-14); }
+.term-conn.off { color: var(--warn); }
+.term-hist { display: grid; gap: var(--field-gap); max-height: 50dvh; overflow: auto; }
+.term-hist-row { justify-content: flex-start; gap: var(--space-s); text-align: start; }
+.term-hist-row code { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--console-text-13); }
+@media (max-height: 34em) { .term-chips, .term-status { display: none; } }
+.term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--space-s) var(--space-s) var(--console-space-xs); background: var(--term-bg); color: var(--term-fg); touch-action: none; }  /* app.js scrolls it by the finger */
 .term .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--console-terminal-scroll) transparent; }
 .keys { display: grid; gap: var(--field-gap); padding: var(--field-gap) var(--space-s);  /* no safe-area band: the tabs are under it */ border-top: var(--console-border) solid var(--line); background: var(--surface); }
 .keys .kgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 0 repeat(3, var(--console-size-40)); gap: var(--field-gap); }

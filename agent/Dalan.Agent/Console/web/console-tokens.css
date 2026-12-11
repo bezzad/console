@@ -27,6 +27,10 @@
   --console-on-photo: #fff;
   --console-scrim: rgb(0 0 0 / .45);
   --console-terminal-scroll: #3a4150;
+  /* CON-169: the terminal screen: light in the light theme, dark in the dark */
+  --term-bg: light-dark(#ffffff, #0e1110);
+  --term-fg: light-dark(#1f2933, #d7dcdf);
+  --term-select: light-dark(#cfe7df, #2b3a35);
   --console-layer-behind: -1;
   --console-layer-popover: 20;
   --console-layer-toast: 50;

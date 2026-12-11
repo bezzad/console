@@ -109,6 +109,8 @@ const TEXTS = {
     showOutsideNote: "در فهرست سشن‌ها، کم‌رنگ و در بخشی جدا زیر بقیه.",
     // Terminal tab
     shell: "شل", newTerminal: "ترمینال جدید", closeTerminal: "بستن این ترمینال", terminalTabs: "ترمینال‌ها", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
+    termRename: "تغییر نام شل", termHistory: "تاریخچهٔ دستورها", termSearch: "جست‌وجو در خروجی", termFind: "یافتن در این شل…", termCopy: "کپی خروجی", termClear: "پاک‌کردن نمایش", termType: "دستوری بنویسید…", termRun: "اجرای دستور",
+    termRenamed: "نام شل عوض شد.", termCopied: "خروجی کپی شد.", termNoHistory: "هنوز دستوری در این شل نوشته نشده.", termLines: "{n} خط", termReady: "آماده · {n} شل", termLocal: "همین کامپیوتر", termOffline: "قطع", termShellName: "نام شل",
     shellOff: "شل خاموش است: در ⚙︎ تنظیمات › برنامه روشنش کنید.",
     shellSwitch: "شل", shellSwitchNote: "زبانهٔ 🐚 شل یک ترمینال واقعی روی این کامپیوتر است. باز کردن شل ورود تازه می‌خواهد و هرگز با کاربر root اجرا نمی‌شود.",
     shellReauth: "باز کردن شل ورود دوباره می‌خواهد.", logInAgain: "ورود دوباره",
@@ -281,6 +283,8 @@ const TEXTS = {
     accent: "Accent", accentCustom: "Custom colour", accent_purple: "Purple", "accent_persian-blue": "Persian Blue", accent_blue: "Blue", "accent_persian-green": "Persian Green", accent_green: "Green", accent_saffron: "Saffron", accent_orange: "Orange", accent_red: "Red", accent_rose: "Rose", accent_copper: "Copper", accent_slate: "Slate",
     showOutsideNote: "Shown faded in the session list, in their own section below the others.",
     shell: "Shell", newTerminal: "New terminal", closeTerminal: "Close this terminal", terminalTabs: "Terminals", paste: "Paste", photo: "Photo or file (its path is typed)",
+    termRename: "Rename shell", termHistory: "Command history", termSearch: "Search terminal output", termFind: "Find in this shell…", termCopy: "Copy terminal output", termClear: "Clear terminal display", termType: "Type a command…", termRun: "Run command",
+    termRenamed: "Shell renamed.", termCopied: "Terminal output copied.", termNoHistory: "No commands have been typed in this shell.", termLines: "{n} lines", termReady: "Ready · {n} shells", termLocal: "This computer", termOffline: "Disconnected", termShellName: "Shell name",
     shellOff: "The shell is off: turn it on in ⚙︎ Settings › App.",
     shellSwitch: "Shell", shellSwitchNote: "The 🐚 Shell tab is a real terminal on this computer. Opening it needs a fresh login, and it never runs as root.",
     shellReauth: "Opening the shell needs a fresh login.", logInAgain: "Log in again",
