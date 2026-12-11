@@ -866,6 +866,7 @@ function drawSetPage() {
   $("#view-settings").classList.toggle("set-wide", wide);
   $("#set-home").hidden = !!p && !wide;
   for (const k in SET_PAGES) $("#card-" + k).hidden = k !== p;
+  if (p === "devices" && !devList?.busy) devLoad();  // CON-179: the list is read again each time the page opens
   $("#set-back").hidden = !p || wide;
   $("#set-title").textContent = t(p ? SET_PAGES[p] : "settings");
   // the approved design's page heading: the page's icon in a tile, its title and one line on what it holds
@@ -983,14 +984,44 @@ function renderGeneral() {
 let devPair = null, devTimer = 0;  // {kind, url, svg, end, busy, error, code, done}
 const devCall = async (path, body) => {
   let r, j = {};
-  try { r = await fetch("/.dalan/passkey/" + path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+  try { r = await fetch("/.dalan/passkey/" + path, body === undefined ? { credentials: "same-origin", cache: "no-store" } : { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
   catch { throw { error: "no_dalan" }; }
   if (!(r.headers.get("content-type") || "").includes("json")) throw { error: "no_dalan" };
   j = await r.json().catch(() => ({}));
   if (!r.ok) throw { error: j.error || (r.status === 404 ? "no_dalan" : "failed") };
   return j;
 };
-const devWhy = (e) => t({ no_dalan: "devNoDalan", too_many_attempts: "devTooMany", code_not_found: "devCodeNotFound" }[e?.error] || "devFailed");
+const devWhy = (e) => t({ no_dalan: "devNoDalan", too_many_attempts: "devTooMany", code_not_found: "devCodeNotFound", this_device: "devThisOne" }[e?.error] || "devFailed");
+/* ---- CON-179: Connected devices: the owner's passkeys from Dalan (GET /.dalan/passkey/devices, SITE-63), this browser's
+   marked, every other one with Revoke (asks first; POST /.dalan/passkey/revoke). Names and times only, never a key. ---- */
+let devList = null;  // null: not asked yet; {busy} | {devices} | {error}
+async function devLoad() {
+  devList = { busy: true }; renderDevices();
+  try { devList = { devices: (await devCall("devices")).devices || [] }; }
+  catch (e) { devList = { error: e?.error === "passkey_required" ? t("devLoginFirst") : devWhy(e) }; }
+  renderDevices();
+}
+async function devRevoke(d) {
+  if (!await ask(t("devRevokeAsk", { name: d.name }), t("devRevoke"), true)) return;
+  try {
+    await devCall("revoke", { id: d.id });
+    devList.devices = devList.devices.filter((x) => x.id !== d.id); renderDevices();
+    toast(t("devRevoked", { name: d.name }));
+  } catch (e) { toast(devWhy(e), "error"); }
+}
+const devWhen = (iso) => { const at = Date.parse(iso); return at ? L.ago(at / 1000) : "—"; };
+function devConnected() {
+  const l = devList || {};
+  if (l.busy) return h("p", { class: "note dev-list-note", role: "status" }, t("devLoading"));
+  if (l.error) return h("p", { class: "dev-error dev-list-note", role: "alert" }, l.error);
+  if (!l.devices?.length) return h("p", { class: "note dev-list-note" }, t("devNone"));
+  return l.devices.map((d) => h("div", { class: "set-row set-control dev-row" },
+    icon(/phone|android|ipad|tablet|mobile/i.test(d.name) ? "phone" : "monitor"),
+    h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", {}, d.name)),
+      h("small", { class: "note" }, t("devAdded", { when: devWhen(d.created_at) }) + (d.last_used_at ? " · " + t("devUsed", { when: devWhen(d.last_used_at) }) : ""))),
+    d.current ? h("span", { class: "badge" }, t("devThis"))
+      : button({ class: "small", "data-icon": "trash", "aria-label": t("devRevoke") + " " + d.name, onclick: () => devRevoke(d) }, t("devRevoke"))));
+}
 /** The console's own name on Dalan (mypc in mypc.dalans.ir), for the setup command; "mypc" elsewhere. */
 function devSite() {
   const parts = location.hostname.split(".");
@@ -1087,6 +1118,7 @@ function renderDevices() {
         choice([["computer", t("devKindComputer")], ["phone", t("devKindPhone")]], kind, (v) => (kind = v), { id: "dev-kind", class: "field" })),
       button({ type: "submit", "data-icon": "plus", id: "btn-add-device" }, t("devContinue"))));
   setPage("devices", "devices", "devicesNote",
+    devSection(t("devConnected"), ...[devConnected()].flat()),
     devSection(t("addDevice"), devPair ? devFlow() : chooser),
     devSection(t("devOther"), way("terminal", "devHere", "devHereNote", "dalan passkey link")));
   drawIcons($("#card-devices"));

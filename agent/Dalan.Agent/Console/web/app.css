@@ -898,6 +898,13 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .dev-code .note, .dev-code .mem-status { margin: 0; }
 .dev-error { margin: 0; color: var(--bad); font-size: .875rem; line-height: 1.65; }
 .dev-error:empty { display: none; }
+.dev-list-note { margin: 0; padding: 1.25rem; font-size: .875rem; line-height: 1.65; }
+.dev-row { cursor: default; }
+.dev-row + .dev-row { border-block-start: var(--console-border) solid var(--line); }
+.set-box > .dev-row .dev-name { font-weight: 600; overflow-wrap: anywhere; }
+.dev-row > .badge { margin-inline-start: 0; }
+.dev-row > .button.small { min-block-size: 2rem; padding-inline: .75rem; font-size: .8rem; font-weight: 600; }
+.dev-row > .button.small .icon { inline-size: .875rem; block-size: .875rem; }
 .dev-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 .dev-spin { inline-size: 2rem; block-size: 2rem; border: var(--console-size-3) solid var(--line); border-block-start-color: var(--brand); border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) { .dev-spin { animation: task-turn .8s linear infinite; } }

@@ -85,7 +85,7 @@ const TEXTS = {
     addDevice: "افزودن دستگاه", addDeviceNote: "یک QR برای گوشی یا کامپیوتر دیگرتان",
     // CON-166, CON-167: Language and Devices
     devChoose: "دستگاهی را که می‌خواهید وصل کنید انتخاب کنید. کامپیوتر با دستور ترمینال و کد شش‌رقمی وصل می‌شود و گوشی با کد QR.", devKind: "نوع دستگاه",
-    devKindComputer: "کامپیوتر · کد شش‌رقمی", devKindPhone: "گوشی یا تبلت · کد QR", devContinue: "ادامه", devOther: "راه‌های دیگر",
+    devKindComputer: "کامپیوتر · کد شش‌رقمی", devKindPhone: "گوشی یا تبلت · کد QR", devContinue: "ادامه", devOther: "راه‌های دیگر", devConnected: "دستگاه‌های متصل", devThis: "همین دستگاه", devRevoke: "لغو دسترسی", devRevokeAsk: "دسترسی «{name}» به این کنسول لغو شود؟ برای باز کردن دوباره باید passkey جدید بسازد.", devRevoked: "دسترسی «{name}» لغو شد.", devAdded: "افزوده {when}", devUsed: "آخرین استفاده {when}", devNone: "هنوز دستگاهی با passkey نیست.", devLoading: "در حال خواندن دستگاه‌ها…", devLoginFirst: "برای دیدن دستگاه‌ها اول با passkey وارد شو.", devThisOne: "passkey همین دستگاه را این‌جا نمی‌شود لغو کرد.",
     devPairPhone: "وصل کردن گوشی یا تبلت", devPairComputer: "وصل کردن کامپیوتر",
     devPhoneIntro: "این QR را با دوربین گوشی یا تبلت تازه بخوانید، یا پیوند را روی آن باز کنید.",
     devComputerIntro: "روی کامپیوتری که می‌خواهید وصل کنید، دستور راه‌اندازی دالان را اجرا کنید و کد شش‌رقمی آن را اینجا بزنید.",
@@ -260,7 +260,7 @@ const TEXTS = {
     addDevice: "Add a device", addDeviceNote: "A QR for your other phone or computer",
     // CON-166, CON-167: Language and Devices
     devChoose: "Choose the device you want to connect. A computer uses a terminal command and a six-digit code; a phone uses a QR code.", devKind: "Device type",
-    devKindComputer: "Computer · six-digit code", devKindPhone: "Phone or tablet · QR code", devContinue: "Continue", devOther: "Other ways",
+    devKindComputer: "Computer · six-digit code", devKindPhone: "Phone or tablet · QR code", devContinue: "Continue", devOther: "Other ways", devConnected: "Connected devices", devThis: "This device", devRevoke: "Revoke", devRevokeAsk: "Revoke the access of \u201c{name}\u201d to this console? It needs a new passkey to open it again.", devRevoked: "Access of \u201c{name}\u201d revoked.", devAdded: "Added {when}", devUsed: "last used {when}", devNone: "No device has a passkey yet.", devLoading: "Reading your devices…", devLoginFirst: "Log in with your passkey to see your devices.", devThisOne: "The passkey of this device cannot be revoked here.",
     devPairPhone: "Pair a phone or tablet", devPairComputer: "Pair a computer",
     devPhoneIntro: "Scan this QR with the camera of the new phone or tablet, or open the link there.",
     devComputerIntro: "On the computer you want to connect, run Dalan's setup command, then type the six-digit code it shows here.",
