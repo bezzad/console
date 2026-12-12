@@ -328,8 +328,26 @@ dialog.threads-sheet:not([open]) { display: none; }
 .messages > * { min-width: 0; max-width: 100%; }
 .msg { max-width: 100%; min-width: 0; unicode-bidi: plaintext; text-align: start; overflow-wrap: anywhere; }
 .msg img, .msg video, .msg svg { max-width: 100%; height: auto; }
-.time-sep { align-self: center; font-size: var(--text-small); color: var(--muted); padding-block: var(--console-space-xs); unicode-bidi: plaintext; }  /* CON-114 */
+.time-sep { display: flex; align-items: center; gap: var(--space-m); font-size: var(--text-small); color: var(--muted); padding-block: var(--console-space-xs); }  /* CON-114, CON-186: a day line */
+.time-sep::before, .time-sep::after { content: ""; flex: 1; block-size: var(--console-border); background: var(--line); }
+.time-sep > span { unicode-bidi: plaintext; }
 .msg.user { align-self: flex-start; max-width: 88%; padding: var(--space-s) var(--console-space-sm); border-radius: var(--radius-l); background: var(--mine); white-space: pre-wrap; }
+/* CON-186: the approved design's conversation: one centred column, a heading per turn, the user's words framed, answers indented */
+.messages { --conv: max(0rem, (100% - 54rem) / 2); --msg-indent: 2.125rem; }
+.messages > * { margin-inline: var(--conv); }
+.messages > .msg.user:not(.console-note), .messages > .msg.assistant, .messages > .msg-acts { margin-inline-start: calc(var(--conv) + var(--msg-indent)); }
+.messages > .msg.user:not(.console-note) { align-self: stretch; max-width: none; padding: var(--space-s) var(--space-m); border: var(--console-border) solid var(--line);
+  border-radius: var(--radius-l); border-start-start-radius: var(--console-border); background: var(--surface-2); }
+.msg-head { display: flex; align-items: center; gap: var(--space-s); font-size: var(--console-text-13); margin-block-start: var(--space-s); }
+.msg-head b { font-weight: 600; }
+.msg-head time { color: var(--muted); font-size: var(--console-text-12); }
+.msg-mark { display: grid; place-items: center; flex: none; inline-size: 1.5625rem; block-size: 1.5625rem; border-radius: 50%; background: var(--surface-2); color: var(--muted); }
+.msg-head.assistant .msg-mark { border-radius: var(--radius-m); border: var(--console-border) solid color-mix(in srgb, var(--brand) 35%, transparent); background: var(--brand-soft); color: var(--brand); font-weight: 700; font-size: var(--console-text-12); }
+.messages > .msg-head + .msg { margin-block-start: calc(-1 * var(--console-space-xs)); }
+.msg-acts { display: flex; gap: var(--console-space-xs); margin-block-start: calc(-1 * var(--console-space-xs)); }
+.msg-acts .icon-btn { inline-size: var(--console-size-28); block-size: var(--console-size-28); opacity: .55; }
+.msg-acts .icon-btn:hover, .msg-acts .icon-btn:focus-visible { opacity: 1; }
+@media (max-width: 47.5em) { .messages { --msg-indent: 0rem; } }
 .msg.assistant p { margin: 0 0 .6em; }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 .6em; padding-inline-start: 1.4em; }
 .msg.assistant h1, .msg.assistant h2, .msg.assistant h3 { font-size: 1.05em; margin: .6em 0 .3em; }
