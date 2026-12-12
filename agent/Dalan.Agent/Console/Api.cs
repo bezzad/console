@@ -37,6 +37,9 @@ static partial class Api
         .SelectMany(kv => kv.Value).ToArray()))[..7];
     static readonly string BuildDate = File.GetLastWriteTime(Environment.ProcessPath ?? "").ToString("yyyy-MM-dd HH:mm");
     public static readonly string Version = typeof(Api).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
+    /// <summary>CON-187: the commit the console was built from (after the version's `+`), for its Source row; "" when unknown.</summary>
+    public static readonly string Commit = CommitOf(typeof(Api).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+    static string CommitOf(string? v) => v is { } s && s.IndexOf('+') is var i and >= 0 ? s[(i + 1)..] : "";
 
     static string Mime(string name) => Path.GetExtension(name) switch
     {
@@ -645,7 +648,7 @@ static partial class Api
             ["project_mains"] = new JsonObject(Threads.Mains(cfg).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),  // CON-152
             ["default_account"] = Accounts.Default(cfg), ["codex_accounts"] = CodexAccounts.List(), ["default_codex_account"] = CodexAccounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
-            ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["inside_agent"] = ConsoleCommand.InsideAgent,
+            ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["server_commit"] = Commit, ["inside_agent"] = ConsoleCommand.InsideAgent,
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
             ["working"] = Idle.Work(),  // CON-134: what keeps an automatic update from restarting now ("" when nothing)
             ["switch_wait"] = cfg.SwitchWait,

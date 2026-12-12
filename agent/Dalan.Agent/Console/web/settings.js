@@ -684,6 +684,21 @@ function projectStart(name) {
 function renderLog() {
   $("#card-log").replaceChildren(pageHead(t("log")), h("pre", { class: "audit", dir: "ltr" }));
 }
+const logText = (a) => (Array.isArray(a) ? a : []).map((e) => { const { t: at, event, ...r } = e; return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(r)}`; }).join("\n");
+/** CON-187: the last lines of the log on the Console page, newest last. */
+async function logLines() {
+  const el = $("#card-console .con-log-lines"); if (!el) return;
+  try { const a = await api("/api/audit?n=5"); el.textContent = logText(Array.isArray(a) ? a.reverse() : []) || t("logEmpty"); } catch (e) { el.textContent = e.message; }
+}
+/** CON-187: Export: the newest 500 lines as a text file. */
+async function exportLog() {
+  let a; try { a = await api("/api/audit?n=500"); } catch (e) { toast(e.message, "error"); return; }
+  const url = URL.createObjectURL(new Blob([logText(Array.isArray(a) ? a.reverse() : []) + "\n"], { type: "text/plain" }));
+  const link = h("a", { class: "button", href: url, download: `dalan-console-log-${new Date().toISOString().slice(0, 10)}.txt`, hidden: true });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(t("logExported"));
+}
 async function loadLog() {
   const body = $("#card-log .audit"); if (!body) return;
   body.textContent = t("reading");
@@ -834,7 +849,7 @@ function renderConsoleCard() {
       h("div", { class: "con-hero-text" }, h("span", { class: "note" }, t("conHero")), h("h3", {}, "Dalan Console"), h("p", { class: "note" }, t("conTagline"))),
       h("span", { class: "status-pill ok" }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, t("conReady")))),
     devSection(t("conInstall"),
-      fact("box", t("version"), t("conVersionNote"), "v" + (S.st.server_version || "")),
+      fact("box", t("version"), t("conVersionNote"), "v" + (S.st.server_version || S.st.version?.installed || "")),
       fact("folder", t("dataFolder"), t("dataFolderNote"), S.st.home || "", true)),
     devSection(t("conMaint"),
       act("refresh", t("restart"), t(S.st.inside_agent ? "restartNote" : "restartReloadNote"),
@@ -843,7 +858,14 @@ function renderConsoleCard() {
       S.st.can_update && act("download", t("conUpdateRow"), t("updateNote"), updateButton()),
       // CON-158: Updates live inside Console, with the log
       S.st.can_update && autoUpdateSwitch(),
-      setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" }))].filter(Boolean));
+      setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" })),
+    // CON-187: the approved design's Application log (its last lines, Export) and Source (the code this console was built from)
+    h("section", { class: "set-sec con-log" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("appLog")),
+      button({ type: "button", class: "small", "data-icon": "download", id: "btn-log-export", onclick: exportLog }, t("export"))),
+      h("pre", { class: "con-log-lines", dir: "ltr", "aria-live": "polite" }, t("reading"))),
+    devSection(t("source"), act("code", t("sourceName"), h("bdi", { dir: "ltr" }, "bezzad / Dalan" + (S.st.server_commit ? " · " + t("revision") + " " + S.st.server_commit.slice(0, 7) : "")),
+      h("a", { class: "button small out", href: "https://github.com/bezzad/Dalan" + (S.st.server_commit ? "/tree/" + S.st.server_commit : ""), target: "_blank", rel: "noopener noreferrer" }, t("viewSource"))))].filter(Boolean));
+  logLines();
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
   else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});
@@ -1034,13 +1056,23 @@ const setGroup = (title, ...rows) => h("section", { class: "set-group" },
 
 /** CON-79: the theme as three small pictures of the page. */
 function themePicker() {
-  const opt = (v, label) => h("label", { class: "theme-opt" },
-    h("input", { type: "radio", name: "theme", value: v, checked: L.themePick() === v, onchange: () => { L.setTheme(v); toast(t("saved")); } }),
-    h("span", { class: "theme-pic theme-" + v, "aria-hidden": "true" }, h("i"), h("i"), h("b")),
-    h("span", {}, label));
-  return h("div", { class: "theme-opts", role: "radiogroup", "aria-label": t("theme") },
-    opt("light", t("themeLight")), opt("dark", t("themeDark")), opt("system", t("themeSystem")));
+  // CON-187: the approved design's cards: a small picture of the console in that theme, then its icon, name and a round mark
+  const opt = (v, label, ic) => h("label", { class: "theme-opt" },
+    h("input", { type: "radio", name: "theme", value: v, checked: L.themePick() === v, onchange: () => { L.setTheme(v); renderLook(); toast(t("saved")); } }),
+    h("span", { class: "theme-pic theme-" + v, "aria-hidden": "true" }, h("span", { class: "tp-top" }), h("span", { class: "tp-rail" }), h("span", { class: "tp-list" }),
+      h("span", { class: "tp-main" }, h("i"), h("i"), h("b"))),
+    h("span", { class: "theme-name" }, icon(ic, 16), h("span", {}, label), h("span", { class: "theme-check", "aria-hidden": "true" }, icon("check", 12))));
+  return h("section", { class: "look-sec" }, h("h3", { class: "set-group-title" }, t("theme")), h("p", { class: "note" }, t("themeNote")),
+    h("div", { class: "theme-opts", role: "radiogroup", "aria-label": t("theme") },
+      opt("light", t("themeLight"), "sun"), opt("dark", t("themeDark"), "moon"), opt("system", t("themeSystem"), "monitor")));
 }
+/** CON-187: Reduce motion, kept on this device: no transitions or moving progress (the device's own setting works too). */
+function motionPart() {
+  return h("section", { class: "look-sec" }, h("h3", { class: "set-group-title" }, t("motion")),
+    h("div", { class: "set-box" }, setSwitch("leaf", "reduceMotion", "reduceMotion", "reduceMotionNote", store.get("reduceMotion", false) === true,
+      (box) => { store.set("reduceMotion", box.checked); applyMotion(); toast(t("saved")); })));
+}
+function applyMotion() { document.body.classList.toggle("reduce-motion", store.get("reduceMotion", false) === true); }
 
 /** CON-80: Sign out: the cookie ends on the console, this device forgets the page, then Dalan ends the passkey login. */
 async function signOut() {
@@ -1238,19 +1270,38 @@ function renderDevices() {
     devSection(t("devOther"), way("terminal", "devHere", "devHereNote", "dalan passkey link")));
   drawIcons($("#card-devices"));
 }
-function renderLook() { setPage("appearance", "groupLook", "appearanceNote", themePicker(), accentPicker()); }
+function renderLook() {
+  setPage("appearance", "groupLook", "", themePicker(), accentPicker(), motionPart(),
+    h("p", { class: "note look-foot" }, icon("monitor", 14), h("span", {}, t("lookFoot"))));
+  drawIcons($("#card-appearance"));
+}
 /** CON-160: the accent: round swatches of the approved colours, then a custom colour; a pick applies at once. */
 function accentPicker() {
-  const cur = L.accent(), custom = cur.startsWith("#") ? cur : "#2874a6";
+  const cur = L.accent(), own = cur.startsWith("#") ? cur : "#2874a6";
   const pick = (v) => { L.setAccent(v); renderLook(); toast(t("saved")); };
-  const dot = (hex) => { const d = h("span", { class: "accent-dot", "aria-hidden": "true" }); d.style.setProperty("--dot", hex); return d; };
+  const dot = (hex) => { const d = h("span", { class: "accent-dot", "aria-hidden": "true" }, icon("check", 14)); d.style.setProperty("--dot", hex); return d; };
   const swatch = ([id, hex]) => h("label", { class: "accent-opt", title: t("accent_" + id) },
     h("input", { type: "radio", name: "accent", value: id, checked: cur === id, onchange: () => pick(id), "aria-label": t("accent_" + id) }),
     dot(hex), h("span", {}, t("accent_" + id)));
-  const own = h("input", { type: "color", class: "accent-custom", value: custom, "aria-label": t("accentCustom"), onchange: (e) => pick(e.target.value.toLowerCase()) });
-  return setGroup(t("accent"),
-    h("div", { class: "accent-opts", role: "radiogroup", "aria-label": t("accent") }, ...L.ACCENTS.map(swatch),
-      h("label", { class: "accent-opt custom" + (cur.startsWith("#") ? " on" : ""), title: t("accentCustom") }, own, h("span", {}, t("accentCustom")))));
+  const curName = cur.startsWith("#") ? t("accentCustom") : t("accent_" + cur);
+  // CON-187: the custom colour as the design: a picker and its hex, one line, and a preview of a button and a chip in it
+  const color = h("input", { type: "color", class: "accent-custom", id: "accent-color", value: own, "aria-label": t("accentPickColor"), onchange: (e) => pick(e.target.value.toLowerCase()) });
+  const hex = h("input", { type: "text", id: "accent-hex", dir: "ltr", maxlength: 7, value: own.toUpperCase(), spellcheck: "false", autocomplete: "off", "aria-label": t("accentHex"),
+    onchange: (e) => { const v = e.target.value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) pick((v.startsWith("#") ? v : "#" + v).toLowerCase()); else { toast(t("accentBadHex"), "error"); renderLook(); } } });
+  const preview = h("div", { class: "accent-preview" + (cur.startsWith("#") ? "" : " off") }, h("span", { class: "note" }, t("preview")),
+    h("span", { class: "status-pill" }, t("accentCustom")), button({ type: "button", class: "small primary", tabindex: "-1", "aria-hidden": "true" }, t("save")));
+  if (cur.startsWith("#")) preview.style.setProperty("--brand", own);
+  return h("div", {},
+    h("section", { class: "look-sec" }, h("div", { class: "look-head" }, h("h3", { class: "set-group-title" }, t("accent")), h("span", { class: "look-cur" }, curName)),
+      h("p", { class: "note" }, t("accentNote")),
+      h("div", { class: "accent-opts", role: "radiogroup", "aria-label": t("accent") }, ...L.ACCENTS.map(swatch),
+        h("label", { class: "accent-opt", title: t("accentCustom") },
+          h("input", { type: "radio", name: "accent", value: "custom", checked: cur.startsWith("#"), onchange: () => pick(own), "aria-label": t("accentCustom") }),
+          dot(own), h("span", {}, t("accentCustom"))))),
+    h("section", { class: "look-sec" }, h("h3", { class: "set-group-title" }, t("accentCustomTitle")),
+      h("div", { class: "card accent-own" + (cur.startsWith("#") ? " on" : "") },
+        h("div", { class: "accent-own-row" }, field(t("accentPickColor"), color), field(t("accentHex"), hex)),
+        h("p", { class: "note" }, t("accentOwnNote")), preview)));
 }
 /* ---- CON-166: Language as the approved design: the interface language as two choices, the dictation language on its
    own (voice.js reads it), and a preview of a mixed Persian and English chat ---- */
