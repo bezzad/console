@@ -98,6 +98,8 @@ sealed class Cfg(JsonObject raw)
         ["reindex"] = true,                // CON-115: codebase-memory indexes a project again after a turn that changed files
         ["reindex_delay"] = 30,            // CON-115: seconds after the last such turn
         ["reindex_off"] = new JsonArray(), // CON-115: projects that turned it off
+        ["custom_plugins"] = new JsonArray(), // CON-185: the owner's own plugins (remote MCP, local MCP, Claude plugin)
+        ["custom_on"] = new JsonObject(),     // CON-185: project → the custom plugins on in its first folder
         ["threads"] = true,                // CON-122: the main session hands real tasks to threads
         ["thread_max"] = 3,                // CON-143: threads that may work at once; a queued task waits for a place
         ["thread_engine"] = "claude",      // CON-121: the setup of a new thread
@@ -327,6 +329,7 @@ static class ProjectRename
             var mains = d.O("project_mains");
             if (mains[from] is { } main) { mains.Remove(from); mains[to] = main.DeepClone(); }
             foreach (var (_, t) in d.O("threads")) if (t is JsonObject th && th.Str("project") == from) th["project"] = to;
+            if (d.O("config")["custom_on"] is JsonObject con && con[from] is { } list) { con.Remove(from); con[to] = list.DeepClone(); }  // CON-185
         });
         Chat.Renamed(from, to);
         Audit.Write("project_renamed", ("from", from), ("to", to));

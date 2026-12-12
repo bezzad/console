@@ -462,6 +462,79 @@ async function startJob(path, body) {
   try { await api(path, body); } catch (e) { toast(e.message, "error"); return; }
   loadPlugins();
 }
+/* ---- CON-185: the owner's own plugins (the approved design's "Add custom plugin"): a remote MCP server, a local MCP
+   server or a Claude Code plugin; saved on the PC, turned on per project with Claude's own CLI. Names of variables only. ---- */
+let pluginForm = null;  // null, or the form's values: {id?, kind, name, ...}
+const CUSTOM_ICON = { remote: "globe", local: "terminal", claude: "box" };
+function customForm(pr) {
+  const d = pluginForm, edit = !!d.id;
+  const inp = (name, label, props = {}, help) => {
+    const el = h(props.rows ? "textarea" : "input", { name, id: "cp-" + name, dir: props.dir || "ltr", maxlength: props.max || 500, required: props.required || null,
+      placeholder: props.placeholder || "", autocomplete: "off", spellcheck: "false", rows: props.rows || null });
+    el.value = Array.isArray(d[name]) ? d[name].join("\n") : d[name] || "";
+    el.oninput = () => { d[name] = el.value; };
+    return field(t(label), el, help && t(help));
+  };
+  const kind = choice(["remote", "local", "claude"].map((k) => [k, t("ck_" + k)]), d.kind, (v) => { d.kind = v; renderPlugins(); },
+    { name: "kind", id: "cp-kind", disabled: edit || null, "aria-label": t("cpType") });
+  const parts = d.kind === "remote" ? [
+    inp("url", "cpUrl", { required: true, placeholder: "https://mcp.example.com/mcp" }, "cpUrlHelp"),
+    field(t("cpAuth"), choice(["none", "oauth", "bearer"].map((a) => [a, t("cpAuth_" + a)]), d.auth || "none", (v) => { d.auth = v; renderPlugins(); }, { name: "auth", id: "cp-auth" }),
+      d.auth === "oauth" ? t("cpOauthHelp") : null),
+    d.auth === "bearer" && inp("token_var", "cpTokenVar", { required: true, placeholder: "SERVICE_TOKEN", max: 64 }, "cpTokenVarHelp"),
+  ] : d.kind === "local" ? [
+    inp("command", "cpCommand", { required: true, placeholder: "npx" }, "cpCommandHelp"),
+    inp("args", "cpArgs", { rows: 3, placeholder: "-y\n@your-org/mcp-server", max: 4000 }, "cpArgsHelp"),
+    inp("env", "cpEnv", { rows: 2, placeholder: "SERVICE_TOKEN\nWORKSPACE_ID", max: 2000 }, "cpEnvHelp"),
+  ] : [
+    inp("source", "cpSource", { required: true, placeholder: "owner/repository" }, "cpSourceHelp"),
+    inp("plugin", "cpPlugin", { required: true, placeholder: "my-plugin", max: 100 }, "cpPluginHelp"),
+  ];
+  const enable = h("input", { type: "checkbox", name: "enable" }); enable.checked = d.enable !== false; enable.onchange = () => { d.enable = enable.checked; };
+  const why = h("p", { class: "bad cp-why", role: "alert" });
+  const words = (v) => (Array.isArray(v) ? v : String(v || "").split(/[\n,]+/)).map((x) => x.trim()).filter(Boolean);
+  const form = h("form", { class: "card cp-form", "aria-label": t(edit ? "cpEdit" : "cpAdd"), onsubmit: async (e) => {
+    e.preventDefault();
+    const body = { id: d.id || undefined, name: (d.name || "").trim(), kind: d.kind, note: (d.note || "").trim(), url: d.url, auth: d.auth || "none", token_var: d.token_var,
+      command: d.command, args: d.kind === "local" ? String(Array.isArray(d.args) ? d.args.join("\n") : d.args || "").split("\n").map((x) => x.trim()).filter(Boolean) : undefined,
+      env: d.kind === "local" ? words(d.env) : undefined, source: d.source, plugin: d.plugin, project: pr?.name, enable: !edit && !!pr && d.enable !== false };
+    try { await api("/api/plugins/custom", body); }
+    catch (err) { why.textContent = err.message; return; }
+    toast(t(edit ? "cpSaved" : "cpAdded")); pluginForm = null; loadPlugins();
+  } },
+    h("h3", { class: "set-group-title" }, t(edit ? "cpEdit" : "cpAdd")),
+    h("div", { class: "cp-grid" }, inp("name", "cpName", { required: true, dir: "auto", max: 80, placeholder: t("cpNamePh") }), field(t("cpType"), kind),
+      ...parts.filter(Boolean), inp("note", "cpNote", { rows: 2, dir: "auto", max: 300 })),
+    !edit && pr && h("label", { class: "check cp-enable" }, enable, h("span", {}, t("cpEnableHere"))),
+    why,
+    h("div", { class: "pop-actions" }, button({ type: "submit", class: "primary", "data-icon": "check" }, t(edit ? "cpSave" : "cpAddBtn")),
+      button({ type: "button", onclick: () => { pluginForm = null; renderPlugins(); } }, t("cancel"))));
+  return form;
+}
+function customCard(p, pr) {
+  const st = pr?.custom?.find((x) => x.id === p.id), on = !!st?.on, busy = st?.job?.state === "running";
+  const sw = pr && h("input", { type: "checkbox", role: "switch", class: "switch", "data-key": "plugin:" + p.id, disabled: busy,
+    "aria-label": t("enableFor", { name: p.name, project: pr.name }), onchange: () => startJob("/api/projects/tool", { project: pr.name, tool: p.id, on: sw.checked }) });
+  if (sw) sw.checked = on;
+  const source = p.kind === "remote" ? p.url : p.kind === "local" ? [p.command, ...(p.args || [])].join(" ") : `${p.plugin} · ${p.source}`;
+  return h("article", { class: "plugin-card custom-plugin", "data-custom-plugin": p.id },
+    h("div", { class: "plugin-top" },
+      h("span", { class: "plugin-mark" }, icon(CUSTOM_ICON[p.kind] || "box", 20)),
+      h("span", { class: "plugin-name" }, h("b", { dir: "auto" }, p.name), h("small", { class: "note" }, t("ck_" + p.kind))),
+      sw && h("label", { class: "check" }, sw)),
+    p.note && h("p", { class: "note plugin-text", dir: "auto" }, p.note),
+    h("p", { class: "plugin-source mono", dir: "ltr" }, source),
+    h("p", { class: "note" }, t(p.kind === "claude" ? "cpClaudeOnly" : "cpMcp")), jobOut(st?.job),
+    h("div", { class: "plugin-tools" },
+      h("span", { class: "plugin-status" + (on ? " ok" : " note") }, t(on ? "enabledHere" : "notEnabledHere")),
+      h("span", { class: "plugin-acts" },
+        button({ class: "small", "data-icon": "edit", onclick: () => { pluginForm = { ...p, enable: false }; renderPlugins(); $("#cp-name")?.focus(); } }, t("edit")),
+        button({ class: "small danger", "data-icon": "trash", onclick: async () => {
+          if (!await ask(t("cpRemoveAsk", { name: p.name }), t("cpRemove"), true)) return;
+          try { await api("/api/plugins/custom/remove", { id: p.id }); toast(t("cpRemoved")); } catch (e) { toast(e.message, "error"); }
+          loadPlugins();
+        } }, t("remove")))));
+}
 let pluginProject = "";  // CON-184: the project the Plugins page shows
 /** CON-184: the Plugins page as the approved design: a project picker and its count, then one card per built-in plugin with
     the project's switch (the same toggle as the project's own row, CON-103) and, for a tool that installs on this PC, Install. */
@@ -474,7 +547,8 @@ function renderPlugins() {
   const pc = Object.fromEntries((data?.plugins || []).map((p) => [p.id, p]));
   const tools = Object.fromEntries((pr?.tools || []).map((x) => [x.id, x]));
   const ids = [...new Set([...PLUGIN_ORDER, ...Object.keys(tools), ...Object.keys(pc)])].filter((id) => tools[id] || pc[id]);
-  const enabled = ids.filter((id) => tools[id]?.on).length;
+  const custom = data?.custom || [];
+  const enabled = ids.filter((id) => tools[id]?.on).length + (pr?.custom || []).filter((x) => x.on).length;
   const pick = names.length > 1 ? choice(names.map((n) => [n, n]), pluginProject, (v) => { pluginProject = v; renderPlugins(); }, { id: "plugin-project", "aria-label": t("project") })
     : pr ? projectLabel(pr.name) : null;
   const card = (id) => {
@@ -504,10 +578,16 @@ function renderPlugins() {
   };
   el.replaceChildren(pageHead(t("plugins")),
     h("div", { class: "plugin-toolbar" }, h("span", { class: "plugin-project" }, pick),
-      pr && h("span", { class: "status-pill" }, t("nEnabled", { n: L.num(enabled) }))),
+      h("span", { class: "plugin-acts" }, pr && h("span", { class: "status-pill" }, t("nEnabled", { n: L.num(enabled) })),
+        data && button({ type: "button", id: "btn-add-plugin", "data-icon": "plus", "aria-expanded": String(!!pluginForm), disabled: !!pluginForm || null,
+          onclick: () => { pluginForm = { kind: "remote", auth: "none", enable: true }; renderPlugins(); $("#cp-name")?.focus(); } }, t("cpAdd")))),
     h("p", { class: "note" }, t("pluginsNote")),
     !data ? h("p", { class: "note" }, t("reading")) : h("div", {},
       !pr && h("p", { class: "note" }, t("pluginsNoProject")),
+      pluginForm && customForm(pr),
+      custom.length > 0 && h("section", { class: "custom-plugins" },
+        h("h3", { class: "set-group-title" }, t("customPlugins")), h("p", { class: "note" }, t("customPluginsNote")),
+        h("div", { class: "plugin-grid" }, ...custom.map((p) => customCard(p, pr)))),
       h("h3", { class: "set-group-title" }, t("builtinPlugins")),
       h("div", { class: "plugin-grid" }, ...ids.map(card))));
   drawIcons(el);

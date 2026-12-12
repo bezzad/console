@@ -1014,6 +1014,18 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .plugin-status.ok { color: var(--brand); }
 .plugin-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); margin-inline-start: auto; }
 #card-plugins .set-group-title { margin-block: var(--space-m) var(--space-s); padding-inline: 0; color: var(--text); font-weight: 600; font-size: var(--console-text-16); }
+/* CON-185: the custom plugin form and its cards */
+.cp-form { display: grid; gap: var(--space-m); margin-block-end: var(--space-m); padding: var(--space-m); }
+.cp-form .set-group-title { padding-inline: 0; color: var(--text); font-weight: 600; }
+.cp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-m); }
+.cp-grid > .field:has(textarea), .cp-grid > .field:has(#cp-url), .cp-grid > .field:has(#cp-source), .cp-grid > .field:has(#cp-plugin), .cp-grid > .field:has(#cp-command) { grid-column: 1 / -1; }
+.cp-grid select, .cp-grid input, .cp-grid textarea { inline-size: 100%; }
+.cp-why:empty { display: none; }
+.cp-form .pop-actions { justify-content: flex-start; }
+.cp-form .pop-actions > * { flex: none; }
+.plugin-source { margin: 0; padding: var(--console-space-xs) var(--space-s); border-radius: var(--radius-s); background: var(--bg); color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; text-align: start; }
+.custom-plugins { margin-block-end: var(--space-m); }
+@media (max-width: 40em) { .cp-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 40em) { .plugin-grid { grid-template-columns: minmax(0, 1fr); } }
 .row-actions { display: flex; flex: none; align-items: center; gap: var(--space-s); }
 .job-why { flex-basis: 100%; margin: 0; font-size: var(--console-text-12); }

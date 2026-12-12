@@ -83,6 +83,7 @@ static class Plugins
     {
         public readonly string Key = key;
         public string State = "running";  // running, ok, failed
+        public string Market = "";  // CON-185: the marketplace the `@market` step found
         public string Why = "", What = "";  // CON-118: denied, network, timeout, missing, failed; a folder or a program
         public readonly List<string> Out = new();
         public JsonObject Json()
@@ -110,7 +111,7 @@ static class Plugins
     /// <summary>A command list runs here: `sh` only on Linux and macOS.</summary>
     static bool Runs(IEnumerable<JsonNode?> cmds) => !OperatingSystem.IsWindows() || cmds.All(c => (c as JsonArray)?.FirstOrDefault()?.Text() != "sh");
 
-    static JsonObject? JobOf(string key) { lock (Jobs) return Jobs.TryGetValue(key, out var j) ? j.Json() : null; }
+    internal static JsonObject? JobOf(string key) { lock (Jobs) return Jobs.TryGetValue(key, out var j) ? j.Json() : null; }
 
     /// <summary>CON-103, CON-115, CON-116: whether a project has the tool on.</summary>
     static bool On(Cfg cfg, JsonObject t, Project pr)
@@ -159,8 +160,12 @@ static class Plugins
                     ["id"] = t.Str("id"), ["url"] = t.Str("url"), ["group"] = t.Str("group", "code"), ["on"] = On(cfg, t, pr),
                     ["job"] = JobOf($"project:{pr.Name}:{t.Str("id")}"),
                 }).ToArray()),
+                ["custom"] = new JsonArray(CustomPlugins.All(cfg).Select(c => (JsonNode)new JsonObject  // CON-185
+                {
+                    ["id"] = c.Str("id"), ["on"] = CustomPlugins.On(cfg, pr.Name, c.Str("id")), ["job"] = JobOf($"project:{pr.Name}:{c.Str("id")}"),
+                }).ToArray()),
             });
-        return new JsonObject { ["plugins"] = list, ["missing"] = missing, ["projects"] = projects };
+        return new JsonObject { ["plugins"] = list, ["missing"] = missing, ["projects"] = projects, ["custom"] = CustomPlugins.Json(cfg) };
     }
 
     /// <summary>Start a plugin's installer: "" or why not.</summary>
@@ -178,6 +183,7 @@ static class Plugins
     {
         var pr = cfg.Projects().FirstOrDefault(x => x.Name == name);
         var t = cfg.Raw.A("project_tools").OfType<JsonObject>().FirstOrDefault(x => x.Str("id") == id);
+        if (t == null && CustomPlugins.Of(cfg, id) != null) return CustomPlugins.Toggle(cfg, name, id, want, user);  // CON-185
         if (pr == null || t == null) return "no such project or tool";
         var on = want ?? !On(cfg, t, pr);
         var folder = pr.Folders[0];
@@ -261,7 +267,7 @@ static class Plugins
         }
     }
 
-    static string Start(Cfg cfg, string key, string folder, List<JsonArray> cmds)
+    internal static string Start(Cfg cfg, string key, string folder, List<JsonArray> cmds, Action? done = null)
     {
         var job = new Job(key);
         lock (Jobs)
@@ -269,17 +275,17 @@ static class Plugins
             if (Jobs.TryGetValue(key, out var old) && old.State == "running") return "it is running already";
             Jobs[key] = job;
         }
-        new Thread(() => Run(cfg, job, key, folder, cmds)) { IsBackground = true, Name = "install" }.Start();
+        new Thread(() => { if (Run(cfg, job, key, folder, cmds)) done?.Invoke(); }) { IsBackground = true, Name = "install" }.Start();
         return "";
     }
 
-    static void Run(Cfg cfg, Job job, string key, string folder, List<JsonArray> cmds)
+    static bool Run(Cfg cfg, Job job, string key, string folder, List<JsonArray> cmds)
     {
         var until = DateTime.UtcNow.AddSeconds(cfg.InstallTimeout);
         var ok = true;
         foreach (var c in cmds)
         {
-            var argv = c.Select(x => x.Text()).ToList();
+            var argv = c.Select(x => x.Text().Replace("{market}", job.Market, StringComparison.Ordinal)).ToList();  // CON-185
             if (argv.Count == 0) continue;
             var optional = argv[0] == "@try";  // CON-118
             if (optional) argv.RemoveAt(0);
@@ -305,6 +311,7 @@ static class Plugins
         }
         Log(job.Key, ok ? "done" : $"failed: {job.Why} {job.What}".TrimEnd());
         Audit.Write("install_done", ("job", key), ("ok", ok));
+        return ok;
     }
 
     /// <summary>A step the console does itself, only inside the folder: "" on the job's lines when it cannot.</summary>
@@ -322,6 +329,13 @@ static class Plugins
                     ep[argv[1]] = argv[2] == "on";
                     Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                     Paths.WriteAtomic(file, System.Text.Encoding.UTF8.GetBytes(J.Dump(o, true) + "\n"));
+                    return true;
+                }
+                case "@market" when argv.Count == 2:  // CON-185: the name Claude gave the marketplace of this source
+                {
+                    var name = CustomPlugins.Market(argv[1]);
+                    if (name.Length == 0) { Say(job, "no marketplace found for " + argv[1]); return false; }
+                    lock (job.Out) job.Market = name;
                     return true;
                 }
                 case "@cut" when argv.Count == 4:  // CON-103: from a line with the start to the end of the line with the end
