@@ -167,7 +167,7 @@ function accountMenu(scope) {
     h("div", { class: "pop-head" },
       h("div", { class: "pop-title" }, h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
         h("small", { class: "note", dir: "auto" }, choiceLabel(scope, cur))),
-      iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true }); }, "pop-close")),
+      iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close")),
     h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x)).map(row),
       claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
       locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)),
@@ -193,28 +193,30 @@ function choiceButton(b, cls, name, label, prefix) {
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
-/* ---- CON-32, CON-119: the session's own account, a small button on the chat header's grey line while the chat is on
-   the page (the approved design); a pick switches only this session. The app header always shows the app's default
-   (#btn-usage). ---- */
+/* ---- CON-32, CON-119: the header's rings follow the page: in a chat (or thread) they are that chat's own account and
+   open its account menu, where a pick switches only this session; elsewhere they are the app's default (#usage-pop). ---- */
+/** True while the header's rings show a chat's own account. */
+const chatRings = () => inChat() && (S.engine === "claude" || onCodex()) && menuItems("chat", chatChoice()).length > 0;
 function acctChip() {
-  const b = $("#chat-acct"), cur = chatChoice();
-  $("#acct-anchor").hidden = !inChat() || !(S.engine === "claude" || onCodex()) || !menuItems("chat", cur).length;
-  $("#usage-anchor").hidden = false;
-  if ($("#acct-anchor").hidden) popAcct(false);
-  const name = S.switching && !onCodex() ? S.switching.name : cur;
-  const local = !onCodex() && isLocal(name);
-  const label = onCodex() ? codexLabel(cur) : local ? localName(name) : acctLabel(name);
-  b.className = "button session-account" + (S.switching && !onCodex() ? " waiting" : "");
-  b.replaceChildren(icon(local ? "monitor" : onCodex() ? (cur === "pc" ? "monitor" : "user") : "bot", 13),
-    h("span", { class: "acct-label", dir: "auto" }, label), icon("down", 12));
-  if (onCodex()) b.title = `${t("codexAccount")}: ${label}`;
-  else if (local) b.title = `${t("sessionAccount")}: ${label} (${t("localModel")})`;
-  else {
-    const h5 = usedOf(name, "five_hour"), wk = usedOf(name, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
-    b.title = `${t("sessionAccount")}: ${label}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
+  const b = $("#btn-usage");
+  if (!chatRings()) {
+    if (!$("#acct-pop").hidden) popAcct(false);
+    b.setAttribute("aria-controls", "usage-pop"); b.setAttribute("aria-busy", "false");
+    choiceButton(b, "usage-btn", appChoice(), "", t("defaultAccount"));
+    return;
   }
-  b.setAttribute("aria-label", b.title.replace("\n", " — "));
-  b.setAttribute("aria-busy", S.switching && !onCodex() ? "true" : "false");
+  if (!$("#usage-pop").hidden) popUsage(false);
+  const cur = chatChoice(), wait = !!S.switching && !onCodex();
+  b.setAttribute("aria-controls", "acct-pop");
+  if (onCodex()) {
+    const label = codexLabel(cur);
+    b.className = "button usage-btn";
+    b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, label));
+    b.title = `${t("codexAccount")}: ${label}`;
+    b.setAttribute("aria-label", b.title);
+  } else choiceButton(b, "usage-btn", wait ? S.switching.name : cur, "", t("sessionAccount"));
+  b.classList.toggle("waiting", wait);  // CON-95: the picked account waits for the console's state
+  b.setAttribute("aria-busy", String(wait));
 }
 /* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
 /** The models the chat's engine offers (the local ones are in the account menu, CON-75). */
@@ -611,16 +613,17 @@ $("#btn-main").onclick = () => backToMain();
 
 function popAcct(open) {
   const pop = $("#acct-pop");
-  setPopover($("#chat-acct"), pop, open);
+  setPopover($("#btn-usage"), pop, open);
   if (!open) return;
-  popUsage(false); popModel(false); popThreads(false); popCtx(false); popMore(false);
+  $("#usage-pop").hidden = true;  // the same header button: never reset its aria-expanded
+  popModel(false); popThreads(false); popCtx(false); popMore(false);
   pop.replaceChildren(...accountMenu("chat"));
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
 /** A row picked in either menu. */
 function pickChoice(scope, name) {
   closeSessionPanels();
-  $(scope === "app" ? "#btn-usage" : "#chat-acct").focus({ preventScroll: true });
+  $("#btn-usage").focus({ preventScroll: true });
   if (scope === "app") { pickDefault(name); return; }  // the header: new sessions only (CON-75)
   if (onCodex() && isClaudeRow(name)) { backToClaude(claudeName(name)); return; }
   if (onCodex()) { pickCodexAccount(name); return; }
@@ -696,7 +699,7 @@ function sendSwitch() {
 function stopSwitch() {
   if (!S.switching) return;
   clearTimeout(S.switching.timer); S.switching = null;
-  if ($("#chat-acct")) acctChip();
+  acctChip();
 }
 /** CON-95: a state that answers the pick: switched now, or after this answer. */
 function switchAnswered(ev) {
@@ -712,15 +715,11 @@ function pickCodexAccount(name) {
   chatBar(); toast(t("codexSet", { name: codexLabel(name) }), "info");
   if (S.cwd && S.ws) send({ t: "codex_account", name });
 }
-$("#chat-acct").onclick = (e) => {
-  e.stopPropagation();
-  popAcct($("#acct-pop").hidden);
-};
 $("#acct-pop").onclick = (e) => e.stopPropagation();
 document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const open = !$("#acct-pop").hidden ? "#chat-acct" : !$("#usage-pop").hidden ? "#btn-usage" : !$("#model-pop").hidden ? "#chat-model"
+  const open = !$("#acct-pop").hidden || !$("#usage-pop").hidden ? "#btn-usage" : !$("#model-pop").hidden ? "#chat-model"
     : !$("#threads-pop").hidden ? "#btn-threads" : !$("#ctx-pop").hidden ? "#btn-ctx" : !$("#more-pop").hidden ? "#btn-more" : null;
   if (!open) return;
   closeSessionPanels();
@@ -817,15 +816,15 @@ $("#more-pop").onclick = () => popMore(false);
 $("#btn-gear").onclick = () => openProjectSettings(S.project);  // CON-168: the project's own settings, as the approved design
 /** Show both account limit windows wherever the console presents usage: the header button is the app's default (CON-75). */
 function usageRing() {
-  acctChip();
-  choiceButton($("#btn-usage"), "usage-btn", appChoice(), "", t("defaultAccount"));
+  acctChip();  // CON-119: the chat's own account in a chat, else the app's default
   for (const windows of $$(".popover .account-windows")) windows.replaceChildren(...usageParts(windows.dataset.account, true));
 }
 function popUsage(open) {
   const pop = $("#usage-pop");
   setPopover($("#btn-usage"), pop, open);
   if (!open) return;
-  popAcct(false); popModel(false); popThreads(false);
+  $("#acct-pop").hidden = true;  // the same header button: never reset its aria-expanded
+  popModel(false); popThreads(false);
   pop.replaceChildren(...usagePanel());
 }
 /** CON-182: the header rings' panel, as the approved design: the usage of the account the rings show (its name and engine),
@@ -855,7 +854,10 @@ function openAccounts() {
   setFromList = false;
   show("settings");
 }
-$("#btn-usage").onclick = (e) => { e.stopPropagation(); popUsage($("#usage-pop").hidden); };
+$("#btn-usage").onclick = (e) => {
+  e.stopPropagation();
+  if (chatRings()) popAcct($("#acct-pop").hidden); else popUsage($("#usage-pop").hidden);
+};
 $("#usage-pop").onclick = (e) => e.stopPropagation();
 async function loadUsage(fresh) {
   try { S.usage = await api("/api/usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); }

@@ -236,8 +236,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
    CON-75: the same menu under the header's usage button (the app's default), scrolled inside the screen */
 #acct-pop, #usage-pop, #model-pop, #threads-pop { gap: var(--space-s); padding: var(--space-s); }
 /* the header's menus hang from the header itself, not from their buttons, so they stay inside a 320 px screen.
-   CON-119: inside a chat the header's account is the chat's own (#chat-acct), elsewhere the app's default (#btn-usage) */
-.top { position: relative; } #usage-anchor, #acct-anchor, #threads-anchor { position: static; }
+   CON-119: inside a chat the header's rings are the chat's own account (its menu #acct-pop), elsewhere the app's default */
+.top { position: relative; } #usage-anchor, #threads-anchor { position: static; }
 #acct-pop, #threads-pop, #usage-pop { inset-block-start: calc(100% - var(--console-space-xs)); inset-inline-end: var(--space-m); inline-size: min(var(--console-size-360), calc(100vw - 2 * var(--space-m))); max-block-size: calc(100dvh - var(--console-size-140)); overflow: auto; overscroll-behavior: contain; }
 /* CON-157: the account panel's head (title, the chosen account, Close) and its actions row at the foot */
 .pop-title { display: grid; gap: 0; min-width: 0; }
@@ -1792,19 +1792,12 @@ button.ps-memory-file:hover { background: var(--surface-2); }
   .set-head-desc { margin-inline-start: 3.84rem; font-size: 0.9067rem; }
 }
 
-/* ---- CON-119, CON-168: the chat's own account on the header's grey line, as the approved design: a quiet text button
-   (its icon, the account, a chevron); its menu hangs from the chat header like Threads' ---- */
-.chat-sub > #acct-anchor { display: inline-flex; flex: 0 1 auto; min-inline-size: 0; }
-.chat-sub > #acct-anchor[hidden] { display: none; }
-.session-account { display: inline-flex; align-items: center; gap: 0.32rem; min-inline-size: 0; max-inline-size: 12.8rem; block-size: auto; min-block-size: 1.6rem;
-  padding: 0.1333rem 0.4rem; border: 0; border-radius: 0.4rem; background: transparent; color: var(--muted); font-size: inherit; font-weight: 400; line-height: 1.4; }
-.session-account:hover, .session-account[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
-.session-account .acct-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-account .icon { flex: none; }
-.session-account.waiting { position: relative; overflow: hidden; }
-.session-account.waiting::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+/* CON-95, CON-119: a chat's pick waits on the header's rings with a moving skeleton (as CLI-53) */
+.usage-btn.waiting { position: relative; overflow: hidden; }
+.usage-btn.waiting::after { content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 22%, transparent), transparent); transform: translateX(-100%); animation: acct-wait 1.1s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .session-account.waiting::after { animation: none; transform: none; background: color-mix(in srgb, currentColor 14%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .usage-btn.waiting::after { animation: none; transform: none; background: color-mix(in srgb, currentColor 14%, transparent); } }
+.usage-btn[aria-expanded="true"] { color: var(--text); border-color: var(--control-line); }
 /* CON-168: the dialog's own controls as the approved design: tabs start-aligned, a bare Close, a tinted icon tile, quiet small buttons */
 .ps-modal .ps-tab { justify-content: flex-start; box-shadow: none; font-weight: 400; }
 .ps-modal .ps-tab[aria-selected="true"] { border-color: transparent; }
@@ -1837,7 +1830,6 @@ dialog.modal.ps-dialog form { flex-direction: row; }
   #view-settings.set-wide .set-bar { padding-block-start: 4rem; }
   #view-settings.set-wide .set-card { padding-block-end: 3rem; }
 }
-.chat-sub #acct-pop { inset-inline-start: auto; inset-inline-end: var(--space-m); }
 
 /* CON-177: the Console page as the approved design: a hero card, then Installation and Maintenance */
 .con-hero { display: flex; align-items: center; gap: var(--space-m); padding: var(--space-m); border: var(--console-border) solid var(--brand); border-radius: var(--radius-l); background: linear-gradient(135deg, var(--brand-soft), var(--surface)); }
