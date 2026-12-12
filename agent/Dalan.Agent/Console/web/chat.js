@@ -886,8 +886,30 @@ function add(html, cls) {
   const box = $("#messages"); $(".empty", box)?.remove();
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const el = document.createElement("div"); el.className = cls; el.innerHTML = html; box.append(el);
+  msgHead(el);
   if (near) box.scrollTop = box.scrollHeight;
   return el;
+}
+/* ---- CON-186: the approved design's conversation: a heading (mark, You or Dalan, the hour) over the first message of each
+   turn, the user's words in a framed box, Copy under an answer, and one "Today" line where a day starts ---- */
+const msgRole = (el) => el?.matches?.(".msg.user:not(.console-note)") ? "user" : el?.matches?.(".msg.assistant") ? "assistant" : "";
+function msgHead(el) {
+  const role = msgRole(el); if (!role) return;
+  let prev = el.previousElementSibling;
+  while (prev && !msgRole(prev) && !prev.matches(".msg.console-note")) prev = prev.previousElementSibling;
+  if (msgRole(prev) === role) return;  // the same turn goes on: no new heading
+  const time = h("time", {}, hourOf(Date.now() / 1000));
+  el._head = h("div", { class: "msg-head " + role, "aria-hidden": "true" },
+    h("span", { class: "msg-mark" }, role === "user" ? icon("user", 14) : "D"), h("b", {}, t(role === "user" ? "you" : "dalanName")), time);
+  el.before(el._head);
+}
+/** An answer's actions under it: Copy (its words, without the code buttons). */
+function msgActs(el) {
+  if (msgRole(el) !== "assistant" || el.nextElementSibling?.classList.contains("msg-acts")) return;
+  el.after(h("div", { class: "msg-acts" }, iconButton("copy", t("copy"), async () => {
+    const copy = el.cloneNode(true); copy.querySelectorAll("button").forEach((b) => b.remove());
+    const ok = await copyText(copy.innerText.trim()); toast(t(ok ? "copied" : "copyFailed"), ok ? "ok" : "error");
+  })));
 }
 const note = (text, bad) => add(esc(text), "note" + (bad ? " bad" : ""));
 function toolDetail(name, input) {
@@ -1058,7 +1080,7 @@ function onEvent(ev) {
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
     case "assistant": { const handed = (ev.threads || []).map(String);
-      if (!ev.text) { S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
+      if (!ev.text) { S.stream?._head?.remove(); S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
       const el = !ev.text ? null : S.stream || add("", "msg assistant");
       if (el) { el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); }  // CON-77: in place
       if (handed.length) threadRefs(handed, false, el, ev.text);  // CON-148: its threads under it (their states come as thread events)
@@ -1436,20 +1458,24 @@ function putBack(s, items) {
 /* ---- CON-114: when a message was said ---- */
 const timeLang = () => (L.lang === "fa" ? "fa-IR" : "en-GB");
 const hourOf = (at) => new Date(at * 1000).toLocaleTimeString(timeLang(), { hour: "2-digit", minute: "2-digit" });
-/** The hour today; the weekday and hour within a week; else the date and hour, as the Claude app does. */
-function dayTime(at) {
+/** CON-186: a day's name: Today, Yesterday, the weekday within a week, else the date. */
+function dayName(at) {
   const d = new Date(at * 1000), now = new Date(), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 864e5);
-  if (days === 0) return hourOf(at);
-  const part = days > 0 && days < 7 ? { weekday: "long" }
-    : { day: "numeric", month: "long", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) };
-  return d.toLocaleDateString(timeLang(), part) + " " + hourOf(at);
+  if (days === 0) return t("today");
+  if (days === 1) return t("yesterday");
+  return d.toLocaleDateString(timeLang(), days > 0 && days < 7 ? { weekday: "long" }
+    : { day: "numeric", month: "long", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
-/** A message's full time in its tooltip; a day-and-hour line above it when it is the first, or time_gap minutes after the last. */
+const dayOf = (at) => new Date(at * 1000).toDateString();
+/** A message's full time in its tooltip and its hour in its heading; a day line above it when a new day starts (CON-114, CON-186). */
 function stamp(el, at) {
-  if (!el || !at) return;
+  if (!el) return;
+  msgActs(el);
+  if (!at) return;
   el.title = new Date(at * 1000).toLocaleString(timeLang(), { dateStyle: "full", timeStyle: "short" });
-  if (!S.lastAt || at - S.lastAt >= (S.st?.time_gap || 10) * 60) el.before(h("div", { class: "time-sep", role: "separator" }, dayTime(at)));
+  if (el._head) el._head.querySelector("time").textContent = hourOf(at);
+  if (!S.lastAt || dayOf(at) !== dayOf(S.lastAt)) (el._head || el).before(h("div", { class: "time-sep", role: "separator" }, h("span", {}, dayName(at))));
   S.lastAt = Math.max(S.lastAt || 0, at);
 }
 $("#btn-stop").onclick = () => send({ t: "interrupt" });
