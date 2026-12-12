@@ -166,6 +166,7 @@ static partial class CustomPlugins
     });
 
     static JsonArray Cmd(params string[] argv) => J.Arr(argv);
+    static readonly string[] RemoteAdd = ["claude", "mcp", "add", "--scope", "local", "--transport", "http"];
 
     /// <summary>The steps of on or off. `{market}` is the marketplace's name, found by the `@market` step (CON-185).</summary>
     internal static List<JsonArray> Commands(JsonObject p, bool on)
@@ -177,8 +178,7 @@ static partial class CustomPlugins
             ("remote", true) =>
             [
                 Cmd("@try", "claude", "mcp", "remove", "--scope", "local", id),
-                J.Arr(new[] { "claude", "mcp", "add", "--scope", "local", "--transport", "http" }
-                    .Concat(p.Str("auth") == "bearer" ? ["--header", $"Authorization: Bearer ${{{p.Str("token_var")}}}"] : Array.Empty<string>())
+                J.Arr(RemoteAdd.Concat(p.Str("auth") == "bearer" ? ["--header", $"Authorization: Bearer ${{{p.Str("token_var")}}}"] : Array.Empty<string>())
                     .Concat([id, p.Str("url")])),
             ],
             ("local", true) =>
