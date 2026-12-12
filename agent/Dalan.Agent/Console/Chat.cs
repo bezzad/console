@@ -1356,6 +1356,7 @@ sealed partial class Chat : Hub
             if (setup.Str("engine") != engine) { setup["model"] = "default"; setup["effort"] = "default"; }
             setup["engine"] = engine;
             if (Sessions.ModelOf(sid) is { } own) setup["model"] = own;  // CON-133: and on its own model, not the page's default
+            if (Threads.OfSid(sid) != null) setup["mode"] = cfg.ThreadMode;  // CON-204: a thread always runs on the thread permissions
         }
         else if (source == null)
         {
