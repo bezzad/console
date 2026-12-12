@@ -124,7 +124,14 @@ static partial class Accounts
     public static void CodexEnv(IDictionary<string, string?> env, string codex)
     {
         NoClaudeEnv(env);
-        if (Path.GetDirectoryName(codex) is { Length: > 0 } dir)
+        FirstOnPath(env, codex);
+    }
+
+    /// <summary>CON-81, CON-198: the folder of a program found outside PATH goes first on its process's PATH, because an
+    /// npm or nvm install keeps `node` beside it and a service's PATH often misses it.</summary>
+    public static void FirstOnPath(IDictionary<string, string?> env, string program)
+    {
+        if (Path.GetDirectoryName(program) is { Length: > 0 } dir)
             env["PATH"] = env.TryGetValue("PATH", out var p) && p is { Length: > 0 } ? dir + Path.PathSeparator + p : dir;
     }
 
@@ -247,6 +254,18 @@ static class Proc
             return f;
         }
         return null;
+    }
+
+    /// <summary>CON-198: Claude from the `claude` setting or PATH, else from the usual install folders: the native
+    /// installer's `~/.local/bin`, the old `~/.claude/local`, then the same folders as Codex. A desktop launcher or a
+    /// service often starts the console with a short PATH. Not saved: a later install on PATH wins.</summary>
+    public static string? Claude(Cfg cfg)
+    {
+        var set = cfg.Raw.Str("claude", "claude");
+        if ((Which(set) ?? Which("claude")) is { } found) return found;
+        var dirs = new List<string> { Path.Combine(Paths.User, ".local", "bin"), Path.Combine(Paths.User, ".claude", "local") };
+        dirs.AddRange(CodexDirs());
+        return Programs.Find("claude", string.Join(Path.PathSeparator, dirs), Environment.GetEnvironmentVariable("PATHEXT"), OperatingSystem.IsWindows(), File.Exists);
     }
 
     static readonly string[] HomeCodexDirs = [".local/bin", ".npm-global/bin", ".npm-packages/bin", ".volta/bin", ".bun/bin", ".local/share/pnpm", ".yarn/bin"];

@@ -150,7 +150,7 @@ sealed class Cfg(JsonObject raw)
     public string Owner => Raw.Str("owner");
     public JsonObject Auth => Raw.O("auth");
     public long CookieTtl => Raw.Long("cookie_ttl", 43200);
-    public string Claude => Raw.Str("claude", "claude");
+    public string Claude => Proc.Claude(this) ?? Raw.Str("claude", "claude");  // CON-198
     public string Codex => Proc.Codex(this) ?? Raw.Str("codex", "codex");  // CON-81
     public bool ShellEnabled => Raw.Bool("shell_enabled", true);
     public long ShellReauth => Raw.Long("shell_reauth", 600);

@@ -261,9 +261,9 @@ sealed partial class Chat : Hub
     }
 
     // ---- process -------------------------------------------------------------------------------------------------
-    List<string> Argv()
+    List<string> Argv(string claude)
     {
-        var a = new List<string> { cfg.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        var a = new List<string> { claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + (orchestrator ? "\n\n" + Threads.Rule : "") + "\n\n" + memo };
         // CON-90: a local model gets a small prompt; the full one (tools, MCP, skills, CLAUDE.md: 30k+ tokens) froze a CPU for hours
         if (Model.StartsWith(Accounts.Local)) a.AddRange(["--bare", "--model", Model[Accounts.Local.Length..]]);
@@ -278,10 +278,15 @@ sealed partial class Chat : Hub
     void Start()
     {
         lock (stderr) stderr.Clear();  // CON-87: a new process shows only its own errors
+        // CON-198: say which part is missing, the folder or the program, never the system's bare "No such file"
+        if (!Directory.Exists(Cwd)) throw new IOException($"the folder {Cwd} does not exist");
+        var claude = cfg.Claude;
+        if (Proc.Which(claude) == null)
+            throw new IOException($"the claude program was not found (not on PATH, not in ~/.local/bin or the other usual install folders); install Claude Code (claude.ai/install.sh) or put it on the console's PATH");
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
         memo = Memory.Prompt(Project);
         orchestrator = ThreadId == null && Cfg.Load().Threads && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-122, CON-152: one per project
-        var argv = Proc.Resolve(Argv());  // CON-84
+        var argv = Proc.Resolve(Argv(claude));  // CON-84
         var psi = new ProcessStartInfo(argv[0])
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
@@ -290,6 +295,7 @@ sealed partial class Chat : Hub
         };
         foreach (var x in argv.Skip(1)) psi.ArgumentList.Add(x);
         Accounts.ChildEnv(psi.Environment, Account, cfg, Model);
+        Accounts.FirstOnPath(psi.Environment, claude);  // CON-198
         Process p;
         try { p = Process.Start(psi)!; }
         catch { Accounts.Delete(settings); settings = null; throw; }
@@ -1329,7 +1335,8 @@ sealed partial class Chat : Hub
                 Audit.Write("session_refused", ("sid", sid), ("cwd", s.Str("cwd")), ("why", "outside workspaces"));
                 return (null, $"{s.Str("cwd")} is outside the allowed workspace folders");
             }
-            if (!Directory.Exists(s.Str("cwd"))) return (null, $"{s.Str("cwd")} no longer exists");
+            if (Cfg.IsGeneral(s.Str("cwd"))) Directory.CreateDirectory(s.Str("cwd"));  // CON-198: a general chat needs no folder of the owner's
+            if (!Directory.Exists(s.Str("cwd"))) return (null, $"the folder {s.Str("cwd")} no longer exists");
             if (Term.HasSession(sid)) return (null, "open in the console's terminal tab");
             var why = Sessions.Acquire(cfg, sid, "chat");
             if (why.Length > 0)

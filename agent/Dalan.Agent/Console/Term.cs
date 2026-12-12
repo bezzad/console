@@ -45,6 +45,7 @@ sealed class Term : Hub
             if (model != "default") argv.AddRange(["--model", model.StartsWith(Accounts.Local) ? model[Accounts.Local.Length..] : model]);
             if (Accounts.ClaudeEfforts.Contains(effort)) argv.AddRange(["--effort", effort]);
             Accounts.ChildEnv(env, account, cfg, model);
+            Accounts.FirstOnPath(env, argv[0]);  // CON-198
         }
         else if (kind == "codex")  // the Codex TUI, on this session's Codex thread when it has one
         {
