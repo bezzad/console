@@ -694,9 +694,9 @@ static partial class Threads
         return pick;
     }
 
-    /// <summary>CON-152: may this chat hand tasks to threads? A chat outside a project, or the project's main session (a new
-    /// chat only while its project has none yet).</summary>
-    public static bool MayLead(Cfg cfg, string? project, string? sid) => MainOf(cfg, project) is not { } main || main == sid;
+    /// <summary>CON-152, CON-181: may this chat hand tasks to threads? Only the project's main session (a new chat only while
+    /// its project has none yet); a general chat, of no project, never does.</summary>
+    public static bool MayLead(Cfg cfg, string? project, string? sid) => project != null && (MainOf(cfg, project) is not { } main || main == sid);
 
     /// <summary>CON-152: a project's main session is this one (the owner's pick, or a new project's first chat).</summary>
     public static void SetMain(string project, string sid, string by)

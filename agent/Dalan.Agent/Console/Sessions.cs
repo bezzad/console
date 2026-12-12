@@ -157,7 +157,8 @@ static partial class Sessions
             try { found.Add((File.GetLastWriteTimeUtc(p), p)); }
             catch (IOException) { }
         }
-        var allowed = cfg.Roots();
+        var allowed = cfg.Allowed();  // CON-181: and the general chats
+        var chats = new[] { Policy.Real(Paths.Chats) };
         var picked = Store.Doc.O("session_projects");
         var arch = Archived();
         var pins = Pinned();
@@ -202,6 +203,7 @@ static partial class Sessions
             i["archived"] = arch.Contains(id);
             i["pinned"] = pins.Contains(id);  // CON-156
             i["main"] = mains.Contains(id);  // CON-152: its project's main session
+            i["general"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), chats);  // CON-181: a chat of the Chat tab
             if (threads.TryGetValue(id, out var th)) (i["thread_of"], i["thread_title"]) = (th.Parent, th.Title);  // CON-125
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
             Named(cfg, i, name > 0);
@@ -240,7 +242,7 @@ static partial class Sessions
     {
         if (Transcript(sid) is not { } p) return;
         var i = (JsonObject)Info(p).DeepClone();
-        i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Roots());
+        i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
         Named(cfg, i, true);
     }
 
@@ -351,7 +353,7 @@ static partial class Sessions
         var p = Transcript(sid);
         if (p == null) return null;
         var i = (JsonObject)Info(p).DeepClone();
-        i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Roots());
+        i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
         i["project"] = cfg.ProjectOf(i.Str("cwd"), Store.Doc.O("session_projects").Str(sid!))?.Name;
         Named(cfg, i, false);
         i.Remove("first");

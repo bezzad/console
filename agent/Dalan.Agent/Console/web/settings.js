@@ -21,7 +21,6 @@ function renderPicks() {
   const setup = [`${MODE_ICON[prefs.get("mode", "auto")] || ""} ${ENGINE_NAME[de]}`,
     dm !== "default" && (m[de] || []).includes(dm) && modelLabel(dm), dx !== "default" && dx].filter(Boolean).join(" · ");
   $("#top-setup").textContent = setup;
-  $("#input").placeholder = S.cwd ? t("messageTo", { engine: ENGINE_NAME[S.engine] }) : t("firstMessage", { engine: ENGINE_NAME[S.engine] });
   chatBar(); usageRing();
   if (S.view === "settings") renderChatCard();
 }

@@ -1351,7 +1351,8 @@ sealed partial class Chat : Hub
         {
             var p = cfg.Projects().FirstOrDefault(x => x.Name == project);
             if (p != null && !(cwd != null && Policy.Inside(cwd, p.Folders))) cwd = p.Folders[0];
-            if (string.IsNullOrEmpty(cwd) || !Policy.Inside(cwd, cfg.Roots()) || !Directory.Exists(cwd)) return (null, "pick a folder inside the allowed workspaces");
+            if (p == null && Cfg.IsGeneral(cwd)) cwd = Cfg.ChatsDir();  // CON-181: a general chat, in the console's own chats folder
+            if (string.IsNullOrEmpty(cwd) || !Policy.Inside(cwd, cfg.Allowed()) || !Directory.Exists(cwd)) return (null, "pick a folder inside the allowed workspaces");
             cwd = Policy.Real(cwd);
         }
         project = cfg.ProjectOf(cwd, project)?.Name;
