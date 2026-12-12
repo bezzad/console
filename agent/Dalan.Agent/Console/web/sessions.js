@@ -251,7 +251,7 @@ function renderProjects() {
       : iconButton("pin", t(p.pinned ? "unpinProject" : "pinProject") + ": " + p.name, () => setProject(p.name, { pinned: !p.pinned }, p.pinned ? "projectUnpinned" : "projectPinned"), "project-act pin" + (p.pinned ? " on" : ""));
     if (!p.archived) pin.setAttribute("aria-pressed", String(!!p.pinned));
     return h("div", { class: "project-item" + (p.archived ? " arch" : "") }, button({ type: "button", class: "project-row", "data-project": p.name, ...(open ? { "aria-current": "true" } : {}),
-      onclick: () => { store.set("home.project", p.name); S.from = "projects"; openSession(projectStart(p.name)); } },
+      onclick: () => { store.set("home.project", p.name); S.from = "projects"; openProject(p.name); } },
       projectIcon(p.name, 20),
       h("span", { class: "project-copy" }, h("strong", {}, h("bdi", {}, p.name)),  // beside its icon in both languages
         // as the prototype: the active threads, else the project's goal, else "No active threads"

@@ -680,6 +680,15 @@ function projectStart(name) {
     : { id: null, cwd: p.folders[0], project: p.name, title: t("newSession") };
 }
 
+/** CON-200: open a project's main session; the project's chat already open shows again as it is (its messages, its live
+    turn, the typed text), never read again. */
+function openProject(name) {
+  const start = projectStart(name);
+  if (!start) return;
+  if (S.project === name && chatOpen() && !S.mainSid && (!start.id || start.id === S.sid)) { show("chat"); return; }
+  openSession(start);
+}
+
 /* ---- activity log: read only when its page opens ---- */
 function renderLog() {
   $("#card-log").replaceChildren(pageHead(t("log")), h("pre", { class: "audit", dir: "ltr" }));
