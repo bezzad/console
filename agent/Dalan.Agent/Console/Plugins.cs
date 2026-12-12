@@ -70,7 +70,12 @@ static class Plugins
         ClaudePlugin("feature-dev", "code"),
         ClaudePlugin("security-guidance", "code"),
         ClaudePlugin("code-simplifier", "code"),
-        ClaudePlugin("context7", "code"));
+        ClaudePlugin("context7", "code"),
+        new JsonObject  // CON-184: the design's catalog has Caveman per project too; its own marketplace
+        {
+            ["id"] = "caveman", ["url"] = "https://github.com/JuliusBrussee/caveman", ["group"] = "code",
+            ["plugin"] = "caveman@caveman", ["market"] = "JuliusBrussee/caveman",
+        });
 
     /// <summary>CON-118: the page gets only the state and, on a failure, why in one word (and the folder or program it
     /// is about); every line a job prints goes to the agent's log, never to the page.</summary>

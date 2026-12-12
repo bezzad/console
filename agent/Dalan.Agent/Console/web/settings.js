@@ -422,11 +422,16 @@ function renderFolders() {
 }
 
 /* ---- CON-102, CON-103, CON-115..CON-117: plugins on the PC and a project's toggles, each run by its own commands on a tap ---- */
-const PLUGIN_NAME = { "codebase-memory": "codebase-memory", rtk: "RTK", caveman: "caveman", openspec: "OpenSpec", "frontend-design": "Frontend design",
-  playwright: "Playwright", "code-review": "Code review", "pr-review-toolkit": "PR review", "feature-dev": "Feature dev", "security-guidance": "Security",
-  "code-simplifier": "Simplifier", context7: "Context7" };
+const PLUGIN_NAME = { "codebase-memory": "Codebase Memory", rtk: "RTK", caveman: "Caveman", openspec: "OpenSpec", "frontend-design": "Frontend design",
+  playwright: "Playwright", "code-review": "Code review", "pr-review-toolkit": "PR review toolkit", "feature-dev": "Feature development",
+  "security-guidance": "Security guidance", "code-simplifier": "Code simplifier", context7: "Context7" };
+/* CON-184: the approved design's catalog order, each plugin's tag and icon */
+const PLUGIN_ORDER = ["rtk", "codebase-memory", "openspec", "frontend-design", "playwright", "code-review", "context7", "caveman", "pr-review-toolkit", "feature-dev", "security-guidance", "code-simplifier"];
+const PLUGIN_TAG = { rtk: "context", "codebase-memory": "memory", openspec: "workflow", "frontend-design": "design", playwright: "testing", "code-review": "review",
+  context7: "reference", caveman: "context", "pr-review-toolkit": "review", "feature-dev": "workflow", "security-guidance": "guidance", "code-simplifier": "review" };
 const toolsOpen = new Set();  // CON-117: the projects whose plugins row is open, kept across a redraw
-const PLUGIN_ICON = { "codebase-memory": "database", rtk: "terminal", caveman: "bolt" };  // CON-174: the card's icon; any other plugin shows the box
+const PLUGIN_ICON = { "codebase-memory": "database", rtk: "terminal", caveman: "bolt", openspec: "book", "frontend-design": "monitor", playwright: "globe",
+  "code-review": "code", context7: "book", "pr-review-toolkit": "code", "feature-dev": "box", "security-guidance": "lock", "code-simplifier": "code" };  // CON-174, CON-184
 const pluginName = (id) => PLUGIN_NAME[id] || id;
 /** "2 missing", or "" when every plugin is there. */
 const pluginsMissing = () => S.plugins?.missing ? t("pluginsMissing", { n: L.num(S.plugins.missing) }) : "";
@@ -457,25 +462,55 @@ async function startJob(path, body) {
   try { await api(path, body); } catch (e) { toast(e.message, "error"); return; }
   loadPlugins();
 }
+let pluginProject = "";  // CON-184: the project the Plugins page shows
+/** CON-184: the Plugins page as the approved design: a project picker and its count, then one card per built-in plugin with
+    the project's switch (the same toggle as the project's own row, CON-103) and, for a tool that installs on this PC, Install. */
 function renderPlugins() {
   const el = $("#card-plugins"); if (!el) return;
-  const list = S.plugins?.plugins;
-  el.replaceChildren(pageHead(t("plugins")), h("p", { class: "note" }, t("pluginsNote")),
-    !list ? h("p", { class: "note" }, t("reading")) : h("div", { class: "plugin-grid" }, ...list.map((p) => {
-      const busy = p.job?.state === "running";
-      return h("article", { class: "plugin-card", "data-plugin": p.id },
-        h("div", { class: "plugin-top" },
-          h("span", { class: "plugin-mark" }, icon(PLUGIN_ICON[p.id] || "box", 20)),
-          h("span", { class: "plugin-name" }, h("b", { dir: "ltr" }, pluginName(p.id)),
-            h("small", { class: "note" }, t("pluginKind"))),
-          h("span", { class: "status-pill " + (p.installed ? "ok" : "warn") }, t(p.installed ? "installed" : "notInstalled"))),
-        h("p", { class: "note plugin-text" }, t("plugin_" + p.id.replace(/-/g, "_"))), jobOut(p.job),
-        h("div", { class: "plugin-tools" },
-          h("a", { class: "button small", href: p.url, target: "_blank", rel: "noopener noreferrer" }, t("github")),
-          p.installed ? null : p.can_install
-            ? button({ class: "small primary install" + (busy ? " busy" : ""), disabled: busy, onclick: () => startJob("/api/plugins/install", { id: p.id }) }, t(busy ? "installing" : "install"))
-            : h("small", { class: "note" }, t("unixOnly"))));
-    })));
+  const data = S.plugins, projects = data?.projects || [];
+  const names = projects.map((x) => x.name);
+  if (!names.includes(pluginProject)) pluginProject = [S.project, store.get("home.project", "")].find((n) => names.includes(n)) || names[0] || "";
+  const pr = projects.find((x) => x.name === pluginProject);
+  const pc = Object.fromEntries((data?.plugins || []).map((p) => [p.id, p]));
+  const tools = Object.fromEntries((pr?.tools || []).map((x) => [x.id, x]));
+  const ids = [...new Set([...PLUGIN_ORDER, ...Object.keys(tools), ...Object.keys(pc)])].filter((id) => tools[id] || pc[id]);
+  const enabled = ids.filter((id) => tools[id]?.on).length;
+  const pick = names.length > 1 ? choice(names.map((n) => [n, n]), pluginProject, (v) => { pluginProject = v; renderPlugins(); }, { id: "plugin-project", "aria-label": t("project") })
+    : pr ? projectLabel(pr.name) : null;
+  const card = (id) => {
+    const tool = tools[id], p = pc[id];
+    const job = tool?.job?.state === "running" ? tool.job : p?.job;
+    const busy = job?.state === "running", installed = p ? p.installed : null, on = !!tool?.on;
+    const sw = tool && h("input", { type: "checkbox", role: "switch", class: "switch", "data-key": "plugin:" + id, disabled: busy,
+      "aria-label": t("enableFor", { name: pluginName(id), project: pr.name }),
+      onchange: () => startJob("/api/projects/tool", { project: pr.name, tool: id, on: sw.checked }) });
+    if (sw) sw.checked = on;
+    const status = tool ? (on ? "enabledHere" : installed === false ? "installFirst" : "notEnabledHere") : installed ? "installedPc" : "installFirst";
+    const kind = [PLUGIN_TAG[id] ? t("tag_" + PLUGIN_TAG[id]) : null, installed === true ? t("installedPc") : installed === false ? t("available") : null].filter(Boolean).join(" · ");
+    const text = t("plugin_" + id.replace(/-/g, "_"));
+    return h("article", { class: "plugin-card", "data-plugin": id },
+      h("div", { class: "plugin-top" },
+        h("span", { class: "plugin-mark" }, icon(PLUGIN_ICON[id] || "box", 20)),
+        h("span", { class: "plugin-name" }, h("b", { dir: "ltr" }, pluginName(id)), kind && h("small", { class: "note" }, kind)),
+        sw && h("label", { class: "check" }, sw)),
+      text !== "plugin_" + id.replace(/-/g, "_") && h("p", { class: "note plugin-text" }, text), jobOut(job),
+      h("div", { class: "plugin-tools" },
+        h("span", { class: "plugin-status" + (on ? " ok" : " note") }, t(status)),
+        h("span", { class: "plugin-acts" },
+          (p?.url || tool?.url) && h("a", { class: "button small", href: p?.url || tool.url, target: "_blank", rel: "noopener noreferrer" }, t("github")),
+          p && !p.installed && (p.can_install
+            ? button({ class: "small primary install" + (busy ? " busy" : ""), disabled: busy, onclick: () => startJob("/api/plugins/install", { id }) }, t(busy ? "installing" : "install"))
+            : h("small", { class: "note" }, t("unixOnly"))))));
+  };
+  el.replaceChildren(pageHead(t("plugins")),
+    h("div", { class: "plugin-toolbar" }, h("span", { class: "plugin-project" }, pick),
+      pr && h("span", { class: "status-pill" }, t("nEnabled", { n: L.num(enabled) }))),
+    h("p", { class: "note" }, t("pluginsNote")),
+    !data ? h("p", { class: "note" }, t("reading")) : h("div", {},
+      !pr && h("p", { class: "note" }, t("pluginsNoProject")),
+      h("h3", { class: "set-group-title" }, t("builtinPlugins")),
+      h("div", { class: "plugin-grid" }, ...ids.map(card))));
+  drawIcons(el);
 }
 /** CON-103, CON-117: a project's plugins: one folded row "Plugins · 3 of 11 on"; open, toggle chips in two columns by group. */
 function projectTools(name) {
