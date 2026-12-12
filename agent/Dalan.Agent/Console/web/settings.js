@@ -22,7 +22,7 @@ function renderPicks() {
     dm !== "default" && (m[de] || []).includes(dm) && modelLabel(dm), dx !== "default" && dx].filter(Boolean).join(" · ");
   $("#top-setup").textContent = setup;
   chatBar(); usageRing();
-  if (S.view === "settings") renderChatCard();
+  if (S.view === "settings") renderModelsCard();
 }
 function pickChanged() {
   // a new chat follows the default; an open chat's pick is its own and never changes the default (CON-75, CON-97)
@@ -35,43 +35,40 @@ function pickChanged() {
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
   toast(t("saved"));
 }
-function renderChatCard() {
-  const m = S.st.models;
-  const box = h("div", { class: "grid" },
-    field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), S.engine, (v) => {
-      S.engine = v; S.model = prefs.get("model." + v, "default"); S.effort = prefs.get("effort." + v, "default"); pickChanged(); })),
-    field(t("model"), choice((m[S.engine] || ["default"]).map((x) => [x, modelLabel(x)]), S.model, (v) => { S.model = v; pickChanged(); })),
-    field(t("effort"), choice(["default", ...(m.efforts[S.engine] || [])].map((x) => [x, effortLabel(x)]), S.effort, (v) => { S.effort = v; pickChanged(); })),
-    field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), S.mode, async (v) => {
-      if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
-      S.mode = v; pickChanged(); }, { disabled: S.engine !== "claude" })));
-  // CON-121: two parts: the main session (this device, as before) and the threads (kept on the PC)
-  const part = (id, title, note, ...rows) => h("section", { class: "model-part chat-part", "data-part": id },
-    h("div", { class: "model-head" }, h("h3", { class: "model-engine" }, title)), ...rows, h("p", { class: "note" }, note));
-  $("#card-chat").replaceChildren(pageHead(t("chat")), part("main", t("mainSession"), t("chatNote"), box),
-    part("thread", t("threads"), t("threadsNote"), threadBox()));
+/** CON-183: "Parent defaults" under the default model: the effort and permissions of new main sessions (kept on this device). */
+function parentRows(m, de) {
+  const efforts = ["default", ...(m.efforts[de] || [])], ef = prefs.get("effort." + de, "default"), mode = prefs.get("mode", "auto");
+  const saved = () => { if (!S.cwd) { S.engine = de; S.effort = prefs.get("effort." + de, "default"); S.mode = prefs.get("mode", "auto"); } renderPicks(); toast(t("saved")); };
+  return h("div", { class: "set-box" },
+    setField("bolt", t("reasoningEffort"), t("effortNote"), choice(efforts.map((x) => [x, effortLabel(x)]), efforts.includes(ef) ? ef : "default",
+      (v) => { prefs.set("effort." + de, v); saved(); }, { id: "main-effort", "aria-label": t("reasoningEffort") })),
+    setField("lock", t("permissions"), t("permsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), mode, async (v) => {
+      if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
+      prefs.set("mode", v); saved(); }, { id: "main-mode", "aria-label": t("permissions"), disabled: de !== "claude" })));
 }
-/** CON-121: the threads' engine, model, effort and permissions, and the switch for threads at all. */
-function threadBox() {
-  const m = S.st.models, d = S.st.thread_defaults || { on: true, engine: "claude", model: "default", effort: "default", mode: "acceptEdits" };
+/** CON-121, CON-183: "Child threads": the switch for threads at all, then the threads' engine, model, effort and permissions (kept on the PC). */
+function threadPart(m) {
+  const d = S.st.thread_defaults || { on: true, engine: "claude", model: "default", effort: "default", mode: "acceptEdits" };
   const engine = enginesOn(m).includes(d.engine) ? d.engine : "claude";
   const save = async (body) => {
     try { S.st = { ...S.st, ...await api("/api/settings", body) }; toast(t("saved")); }
     catch (e) { toast(e.message, "error"); }
-    renderChatCard();
+    renderModelsCard();
   };
-  const on = h("input", { type: "checkbox", role: "switch", class: "switch", name: "threads", onchange: () => save({ threads: on.checked }) });
-  on.checked = d.on !== false;
   const models = m[engine] || ["default"], efforts = ["default", ...(m.efforts[engine] || [])];
-  return h("div", { class: "grid" },
-    h("label", { class: "set-row set-toggle" }, icon("threads"), h("span", { class: "set-label" }, t("threadsOn"), h("small", { class: "note" }, t("threadsOnNote"))), on),
-    field(t("engine"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
-      (v) => save({ thread_engine: v, thread_model: "default", thread_effort: "default" }), { id: "thread-engine" })),
-    field(t("model"), choice((models.includes(d.model) ? models : [...models, d.model]).map((x) => [x, modelLabel(x)]), d.model, (v) => save({ thread_model: v }), { id: "thread-model" })),
-    field(t("effort"), choice((efforts.includes(d.effort) ? efforts : [...efforts, d.effort]).map((x) => [x, effortLabel(x)]), d.effort, (v) => save({ thread_effort: v }), { id: "thread-effort" })),
-    field(t("permissions"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {
-      if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderChatCard(); return; }
-      save({ thread_mode: v }); }, { id: "thread-mode", disabled: engine !== "claude" })));
+  return h("section", { class: "model-section", "data-part": "thread" },
+    h("h3", { class: "set-group-title" }, t("childThreads")),
+    h("div", { class: "set-box" },
+      setSwitch("threads", "threads", "threadsOn", "threadsOnNote", d.on !== false, (box) => save({ threads: box.checked })),
+      setField("bot", t("engine"), t("threadEngineNote"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
+        (v) => save({ thread_engine: v, thread_model: "default", thread_effort: "default" }), { id: "thread-engine", "aria-label": t("engine") })),
+      setField("box", t("model"), t("threadModelNote"), choice((models.includes(d.model) ? models : [...models, d.model]).map((x) => [x, modelLabel(x)]), d.model,
+        (v) => save({ thread_model: v }), { id: "thread-model", "aria-label": t("model") })),
+      setField("bolt", t("reasoningEffort"), t("threadEffortNote"), choice((efforts.includes(d.effort) ? efforts : [...efforts, d.effort]).map((x) => [x, effortLabel(x)]), d.effort,
+        (v) => save({ thread_effort: v }), { id: "thread-effort", "aria-label": t("reasoningEffort") })),
+      setField("lock", t("permissions"), t("threadPermsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {
+        if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
+        save({ thread_mode: v }); }, { id: "thread-mode", "aria-label": t("permissions"), disabled: engine !== "claude" }))));
 }
 
 /* ---- CON-74: Models: which engines and models the pickers offer; kept on the PC, so every device sees the same ---- */
@@ -99,8 +96,8 @@ function defaultModelList(m) {
     { id: "codex", name: "Codex", icon: "code", list: m.codex || ["default"] },
   ].filter((g) => on.includes(g.id) && g.list.length);
   const pick = (g, x) => { prefs.set("engine", g.id); prefs.set("model." + g.id, x); renderPicks(); renderModelsCard(); toast(t("saved")); };
-  return h("section", { class: "model-section" },
-    h("h3", { class: "set-group-title" }, t("defaultModel")), h("p", { class: "note" }, t("defaultModelNote")),
+  return h("section", { class: "model-section", "data-part": "parent" },
+    h("h3", { class: "set-group-title" }, t("parentDefaults")), h("p", { class: "note" }, t("parentDefaultsNote")),
     h("div", { class: "model-defaults", role: "radiogroup", "aria-label": t("defaultModel") }, ...groups.map((g) => {
       const cur = prefs.get("model." + g.id, "default");
       return h("div", { class: "model-group", role: "group", "aria-label": g.name },
@@ -111,7 +108,7 @@ function defaultModelList(m) {
             h("span", { class: "model-name" }, h("bdi", {}, modelLabel(x)), x !== modelLabel(x) && h("small", { class: "mono", dir: "ltr" }, x)),
             h("span", { class: "model-check" }, icon("check", 14)));
         }));
-    })));
+    })), parentRows(m, de));
 }
 function renderModelsCard() {
   const el = $("#card-models"); if (!el) return;
@@ -165,7 +162,7 @@ function renderModelsCard() {
     modelFilter = filter.value;
     $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
   } });
-  el.replaceChildren(pageHead(t("models")), defaultModelList(m),
+  el.replaceChildren(pageHead(t("models")), defaultModelList(m), threadPart(m),
     h("section", { class: "model-section" }, h("h3", { class: "set-group-title" }, t("availableModels")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part)));
   drawIcons(el);
 }
@@ -838,7 +835,7 @@ function pageHead(title, id, ...extra) {
 
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
-const SET_PAGES = { general: "general", chat: "chat", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", plugins: "plugins",
+const SET_PAGES = { general: "general", models: "models", accounts: "accounts", codex: "codexAccounts", memory: "memory", folders: "folders", plugins: "plugins",
   tokens: "tokenHistory", devices: "devices", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
 /* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
    one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
@@ -847,6 +844,7 @@ SET_WIDE.addEventListener("change", () => { if (S.view === "settings") drawSetPa
 /** The settings page in the address (#settings/models), or "" for the list. */
 function setPageOf(hash = location.hash) {
   const [v, p] = hash.slice(1).split("/");
+  if (v === "settings" && p === "chat") return "models";  // CON-183: the old Chat page is now part of Models
   return v === "settings" && p in SET_PAGES ? p : "";
 }
 let setFromList = false;  // the page was opened from the list: the back button is the browser's back
@@ -881,8 +879,8 @@ function drawSetPage() {
   focusProjectPart(p);
 }
 /* each page's icon in its heading: the one of its menu row */
-const SET_ICONS = { general: "cog", chat: "chat", models: "bot", accounts: "user", codex: "user", memory: "database", folders: "folder",
-  plugins: "box", tokens: "chart", devices: "phone", appearance: "sun", language: "globe", console: "power", log: "clock" };
+const SET_ICONS = { general: "cog", models: "box", accounts: "bot", codex: "bot", memory: "database", folders: "folder",
+  plugins: "box", tokens: "chart", devices: "monitor", appearance: "sun", language: "globe", console: "code", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
 const MENU_OF = { chat: "general", folders: "general", codex: "accounts", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
@@ -951,15 +949,15 @@ function renderSetHome() {
     h("h2", { class: "set-menu-title" }, t("settings")),
     h("div", { class: "set-list set-menu" },
       page("general", "cog", "general", ""),
-      page("accounts", "user", "accounts", acctLabel(st.default_account || "pc")),
-      page("models", "bot", "models", enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · ")),
+      page("accounts", "bot", "accounts", acctLabel(st.default_account || "pc")),
+      page("models", "box", "models", enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · ")),
       page("tokens", "chart", "tokenHistory", "", { id: "btn-token-history" }),
       page("memory", "database", "memory", "", { valueId: "set-mem-n" }),
       page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
-      page("devices", "phone", "devices", ""),
+      page("devices", "monitor", "devices", ""),
       page("appearance", "sun", "groupLook", look ? t(look) : ""),
       page("language", "globe", "uiLanguage", L.lang === "fa" ? "فارسی" : "English"),
-      page("console", "power", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : "")),
+      page("console", "code", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : "")),
     h("div", { class: "set-list" }, button({ class: "set-row danger", id: "btn-signout", onclick: signOut }, icon("exit"), h("span", { class: "set-label" }, t("signOut")))));
 }
 /** A page's own groups (CON-158): its title for screen readers, one grey line, then its groups. */
@@ -968,8 +966,11 @@ function renderGeneral() {
   const st = S.st, ps = st.projects || [];
   setPage("general", "general", "",
     devSection(t("groupWorkspace"),
-      setRow("folder", t("folders"), L.num(ps.length), () => openSetPage("folders"), { "data-page": "folders", note: t("foldersRowNote") }),
-      setRow("chat", t("chat"), $("#top-setup")?.textContent.trim(), () => openSetPage("chat"), { "data-page": "chat", note: t("chatRowNote") }),
+      // CON-183: as the approved design: the selected project's own settings, then the terminal
+      setField("folder", t("projectDetails"), t("projectDetailsNote"), button({ type: "button", class: "small", id: "btn-manage-project", onclick: () => {
+        const name = [S.project, store.get("home.project", "")].find((n) => ps.some((p) => p.name === n)) || ps[0]?.name;
+        S.focusProject = name || true; openSetPage("folders");  // that project's block in Projects, or the new project form
+      } }, t("manageProject"))),
       shellSwitch()),
     devSection(t("groupNav"),
       setLocal("archive", "showOutside", "showOutside", "showOutsideNote"),
@@ -1164,7 +1165,7 @@ function renderSettings() {
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
-  renderChatCard(); renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
+  renderModelsCard(); renderAccounts(); renderCodex(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
   renderGeneral(); renderDevices(); renderLook(); renderLanguage(); renderHistory();
   renderSetHome(); drawSetPage(); loadPlugins();
 }
