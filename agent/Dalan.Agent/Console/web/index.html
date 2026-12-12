@@ -154,17 +154,18 @@
     <section id="view-projects" class="view list-col" hidden>
       <div class="panel-head"><h2 data-t="projects"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
       <div class="list-head">
-        <input id="project-search" type="search" dir="auto" data-t-ph="searchProjects" data-t-label="searchProjects">
+        <label class="search-wrap" data-icon="search"><input id="project-search" type="search" dir="auto" data-t-ph="searchProjects" data-t-label="searchProjects"></label>
       </div>
       <div id="project-filters" class="segments" role="group" data-t-label="projectFilters"></div>
       <div id="projects" class="projects scroll"></div>
+      <div class="list-foot"><button id="btn-new-project" class="button project-new" type="button" data-icon="plus"><span data-t="newProject"></span></button></div>
       <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
     </section>
 
     <section id="view-sessions" class="view list-col" hidden>
       <div class="panel-head"><h2 data-t="chatTab"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
       <div class="list-head">
-        <input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions">
+        <label class="search-wrap" data-icon="search"><input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions"></label>
         <select id="source-filter" class="source-filter" data-t-label="sourceFilter"></select>
         <button id="btn-select" class="button icon-btn square" type="button" data-icon="check" data-t-title="select" aria-pressed="false"></button>
       </div>

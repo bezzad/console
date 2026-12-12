@@ -38,6 +38,7 @@ function show(view, how) {
   document.body.classList.toggle("term-open", view === "term");
   if (view === "sessions" || side === "sessions") loadSessions();
   if (view === "projects" || side === "projects") { renderProjects(); loadSessions(); }
+  if (asked === "projects" && side === "projects" && !(chatOpen() && S.project)) openPickedProject();  // CON-190: a computer shows the picked project's main session
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
   if (view === "term") openTerm();
@@ -50,6 +51,14 @@ function show(view, how) {
 /* CON-154: Projects, Chat, Terminal, Settings. Chat is the chat list, or the open chat when the list shows; Settings
    always opens its list. */
 const chatOpen = () => !!(S.sid || S.cwd);
+/** CON-190: the project last opened (else the first one of the list, pinned first) opens its main session beside the list. */
+function openPickedProject() {
+  const ps = (S.st?.projects || []).filter((p) => !p.archived);
+  const order = [...ps.filter((p) => p.pinned), ...ps.filter((p) => !p.pinned)];
+  const name = [store.get("home.project", "")].find((n) => ps.some((p) => p.name === n)) || order[0]?.name;
+  const start = name && projectStart(name);
+  if (start) { S.from = "projects"; setTimeout(() => { if (!(chatOpen() && S.project) && S.list === "projects" && desk()) openSession(start); }); }
+}
 $$(".tabs button").forEach((b) => b.onclick = () => {
   let view = b.dataset.view;
   if (desk() && (view === "projects" || view === "chat")) {  // CON-162: the tab picks the list column (and shows it again)
