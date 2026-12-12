@@ -254,7 +254,8 @@ function renderProjects() {
       onclick: () => { store.set("home.project", p.name); S.from = "projects"; openSession(projectStart(p.name)); } },
       projectIcon(p.name, 20),
       h("span", { class: "project-copy" }, h("strong", {}, h("bdi", {}, p.name)),  // beside its icon in both languages
-        h("small", {}, n ? (n === 1 ? t("oneActiveThread") : t("activeThreads", { n: L.num(n) })) : t("projectIdle"))),
+        // as the prototype: the active threads, else the project's goal, else "No active threads"
+        h("small", { dir: "auto" }, n ? (n === 1 ? t("oneActiveThread") : t("activeThreads", { n: L.num(n) })) : (p.goal || "").split("\n")[0].trim() || t("projectIdle"))),
       h("span", { class: "project-chevron" }, icon("next", 16))),
       pin,
       iconButton("cog", t("projectSettings") + ": " + p.name, (e) => { e.stopPropagation(); openProjectSettings(p.name); }, "project-gear"));  // CON-168
@@ -265,7 +266,7 @@ function renderProjects() {
   const out = [...(pinned.length ? [label(t("fPinned")), ...pinned.map(row)] : []),
     ...(rest.length ? [label(cur === "archived" ? t("archivedProjects") : cur === "pinned" ? t("fPinned") : pinned.length ? t("allProjects") : t("projects")), ...rest.map(row)] : [])];
   const none = (S.st?.projects || []).length ? "noProjectsHere" : "noProjects";
-  $("#projects").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]),
-    button({ type: "button", class: "project-new", onclick: () => { S.setPage = "folders"; S.focusProject = true; show("settings"); } }, icon("plus", 16), h("span", {}, t("newProject"))));
+  $("#projects").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]));
 }
+$("#btn-new-project").onclick = () => openNewProject();  // CON-190: the New project dialog, fixed under the list
 $("#project-search").oninput = renderProjects;

@@ -263,3 +263,68 @@ async function psAddNote(e) {
 }
 /* another screen (a tab, Back, a link) closes the dialog unless it holds unsaved changes */
 addEventListener("hashchange", () => { if (ps && !ps.dirty) psLeave(); });
+
+/* ---- CON-190: New project, as the approved design: one dialog with the name, an optional goal, the icon and colour
+   (folded), the folders (a dashed box while there is none, Add local folder), then Cancel and Create project. Create
+   saves the project (POST /api/settings) and opens its main session. ---- */
+function openNewProject() {
+  closeSessionPanels?.();
+  const d = { name: "", goal: "", icon: PROJECT_ICONS[0], color: PROJECT_COLORS[0], folders: [] };
+  const el = h("dialog", { class: "modal np-dialog", "aria-labelledby": "np-title" });
+  const err = h("p", { class: "np-error", role: "alert" });
+  const name = h("input", { id: "np-name", class: "ps-input", maxlength: 60, required: true, autocomplete: "off", dir: "auto", placeholder: t("npNamePh") });
+  name.oninput = () => { d.name = name.value; err.textContent = ""; };
+  const goal = h("textarea", { id: "np-goal", class: "ps-textarea", rows: 2, maxlength: 8000, dir: "auto" });
+  goal.oninput = () => { d.goal = goal.value; };
+  const icons = h("div", { class: "ps-icon-options", role: "group", "aria-label": t("projectIcon") });
+  const colors = h("div", { class: "ps-color-options", role: "group", "aria-label": t("projectColor") });
+  const drawLook = () => {
+    icons.replaceChildren(...PROJECT_ICONS.map((i) => button({ class: "icon-btn ps-icon-choice", title: i, "aria-label": i, "aria-pressed": String(d.icon === i),
+      onclick: () => { d.icon = i; drawLook(); } }, icon(i, 18))));
+    colors.replaceChildren(...PROJECT_COLORS.map((c) => button({ class: "ps-color-choice pc-" + c, title: t("color_" + c), "aria-label": t("color_" + c),
+      "aria-pressed": String(d.color === c), onclick: () => { d.color = c; drawLook(); } }, d.color === c ? icon("check", 14) : null)));
+  };
+  const list = h("div", { class: "np-sources" });
+  const drawFolders = (focus) => {
+    list.replaceChildren(...(d.folders.length ? d.folders.map((f, i) => {
+      const inp = h("input", { class: "ps-input np-path", dir: "ltr", placeholder: "/home/me/Documents/sources/repo", "aria-label": t("psLocalFolder") });
+      inp.value = f; inp.oninput = () => { d.folders[i] = inp.value; err.textContent = ""; };
+      return h("div", { class: "ps-source" },
+        h("div", { class: "ps-source-head" }, icon("folder", 17), h("strong", {}, t(i === 0 ? "psFirstFolder" : "psLocalFolder")),
+          iconButton("x", t("remove"), () => { d.folders.splice(i, 1); drawFolders(); }, "ps-source-remove")),
+        inp, h("p", { class: "ps-help" }, t("psFolderNote")));
+    }) : [h("div", { class: "np-empty" }, icon("folder", 24), h("strong", {}, t("npWhere")), h("small", {}, t("npWhereNote")))]));
+    if (focus) list.querySelector(".np-path:last-of-type, .ps-source:last-child .np-path")?.focus();
+  };
+  const close = () => el.close();
+  const create = async (e) => {
+    e.preventDefault();
+    const n = d.name.trim(), folders = d.folders.map((f) => f.trim()).filter(Boolean), all = S.st.projects || [];
+    if (!n) { err.textContent = t("psNeedName"); name.focus(); return; }
+    if (all.some((p) => p.name.toLowerCase() === n.toLowerCase())) { err.textContent = t("npExists"); name.focus(); return; }
+    if (!folders.length) { err.textContent = t("npNeedFolder"); return; }
+    try {
+      S.st = { ...S.st, ...await api("/api/settings", { projects: [...all, { name: n, folders, icon: d.icon, color: d.color, goal: d.goal.trim() }] }) };
+      close(); toast(t("npCreated"));
+      store.set("home.project", n); S.from = "projects";
+      renderProjects?.();
+      const start = projectStart(n); if (start) openSession(start);
+    } catch (x) { err.textContent = x.message; toast(x.message, "error"); }
+  };
+  drawLook(); drawFolders();
+  el.append(h("form", { class: "np-form", onsubmit: create },
+    h("div", { class: "np-head" }, h("h2", { id: "np-title" }, t("newProject")), iconButton("x", t("close"), close, "np-close")),
+    h("div", { class: "ps-field" }, h("label", { class: "ps-label", for: "np-name" }, t("npName")), name),
+    h("div", { class: "ps-field" }, h("label", { class: "ps-label", for: "np-goal" }, t("npGoal")), goal),
+    h("details", { class: "ps-identity-options np-look" }, h("summary", {}, t("npLook")),
+      h("div", { class: "ps-field" }, h("span", { class: "ps-label" }, t("projectIcon")), icons),
+      h("div", { class: "ps-field" }, h("span", { class: "ps-label" }, t("projectColor")), colors)),
+    h("section", { class: "np-section" }, h("h3", {}, t("npSources")),
+      h("div", { class: "ps-source-actions" }, button({ class: "small", onclick: () => { d.folders.push(""); drawFolders(true); } }, icon("folder", 16), t("psAddFolder"))),
+      list),
+    err,
+    h("div", { class: "np-foot" }, button({ onclick: close }, t("cancel")), button({ type: "submit", class: "primary" }, t("npCreate")))));
+  el.addEventListener("close", () => el.remove());
+  document.body.append(el);
+  el.showModal(); name.focus();
+}

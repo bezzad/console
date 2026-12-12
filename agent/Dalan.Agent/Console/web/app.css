@@ -1513,12 +1513,12 @@ dialog.modal.ps-dialog { inline-size: min(72rem, calc(100vw - 2.6667rem)); block
 .ps-section-head > div { min-width: 0; }
 .ps-modal .ps-section-head h2, .ps-modal .ps-section-head h3, .ps-modal .ps-section-head h4 { margin: 0; font-size: 1.1333rem; font-weight: 600; line-height: 1.5; }
 .ps-modal .ps-section-head p { margin: 0.3333rem 0 0; font-size: 0.8667rem; line-height: 1.7; }
-.ps-modal .ps-field { display: grid; gap: 0.5333rem; min-width: 0; margin: 0 0 1.4667rem; }
+.ps-modal .ps-field, .np-form .ps-field { display: grid; gap: 0.5333rem; min-width: 0; margin: 0 0 1.4667rem; }
 .ps-modal .ps-field:last-child { margin-bottom: 0; }
-.ps-modal label.ps-label, .ps-modal .ps-label { display: block; margin: 0; font-size: 0.9333rem; font-weight: 500; color: var(--text); line-height: 1.6; }
+.ps-modal label.ps-label, .ps-modal .ps-label, .np-form .ps-label { display: block; margin: 0; font-size: 0.9333rem; font-weight: 500; color: var(--text); line-height: 1.6; }
 .ps-modal label { margin: 0; }
-.ps-modal .ps-help { margin: 0; color: var(--muted); font-size: 0.8667rem; line-height: 1.75; }
-.ps-modal .ps-input, .ps-modal .ps-textarea {
+.ps-modal .ps-help, .np-form .ps-help { margin: 0; color: var(--muted); font-size: 0.8667rem; line-height: 1.75; }
+.ps-modal .ps-input, .ps-modal .ps-textarea, .np-form .ps-input, .np-form .ps-textarea {
   min-width: 0;
   max-width: 100%;
   padding: 0.6rem 0.8rem;
@@ -1529,8 +1529,8 @@ dialog.modal.ps-dialog { inline-size: min(72rem, calc(100vw - 2.6667rem)); block
   font-size: 0.9333rem;
   line-height: 1.6;
 }
-.ps-modal .ps-input:hover, .ps-modal .ps-textarea:hover { border-color: var(--line); }
-.ps-modal .ps-input:focus, .ps-modal .ps-textarea:focus { border-color: var(--brand-line); }
+.ps-modal .ps-input:hover, .ps-modal .ps-textarea:hover, .np-form .ps-input:hover, .np-form .ps-textarea:hover { border-color: var(--line); }
+.ps-modal .ps-input:focus, .ps-modal .ps-textarea:focus, .np-form .ps-input:focus, .np-form .ps-textarea:focus { border-color: var(--brand-line); }
 .ps-modal .ps-textarea {
   display: block;
   width: 100%;
@@ -1864,3 +1864,40 @@ dialog.modal.ps-dialog form { flex-direction: row; }
 .con-log .set-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); }
 .con-log-lines { margin: 0; padding: var(--space-s) var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface);
   font-family: var(--mono); font-size: var(--console-text-12); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
+
+/* CON-190: New project, as the approved design (a dialog of its own, the project settings' fields) */
+dialog.modal.np-dialog { inline-size: min(48rem, calc(100vw - 2.1333rem)); max-block-size: calc(100dvh - 2.1333rem); padding: var(--console-size-24); overflow: auto; }
+dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
+.np-form .ps-field { margin: 0; }
+.np-form .ps-textarea { min-block-size: 5.3333rem; resize: vertical; }
+.np-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); }
+.np-head h2 { margin: 0; font-size: 1.2rem; font-weight: 650; }
+.np-look { margin: 0; }
+.np-section h3 { margin: 0 0 var(--space-s); font-size: .95rem; font-weight: 600; }
+.np-sources { display: grid; gap: .8rem; }
+.np-path { font: .82rem/1.6 var(--mono); }
+.np-empty { display: flex; flex-direction: column; align-items: center; gap: .3rem; padding: 1.5rem 1rem; border: var(--console-border) dashed var(--line); border-radius: .9333rem; color: var(--muted); text-align: center; }
+.np-empty strong { margin-block-start: .3rem; color: var(--text); font-weight: 600; }
+.np-empty small { line-height: 1.6; }
+.np-error { margin: 0; color: var(--danger); font-size: .82rem; }
+.np-error:empty { display: none; }
+.np-foot { display: flex; justify-content: flex-end; gap: var(--space-s); padding-block-start: 1rem; border-block-start: var(--console-border) solid var(--line); }
+@media (max-width: 37.5em) { dialog.modal.np-dialog { inline-size: calc(100vw - 1.6rem); } }
+
+/* CON-190: the lists' search with a magnifier, filled, as the approved design */
+.search-wrap { position: relative; display: flex; flex: 1; min-inline-size: 0; align-items: center; }
+.search-wrap > .icon { position: absolute; inset-inline-start: var(--console-size-12); inline-size: 1rem; block-size: 1rem; color: var(--muted); pointer-events: none; }
+.list-head .search-wrap > input { flex: 1; min-inline-size: 0; block-size: var(--console-size-38); min-block-size: var(--console-size-38); padding-inline-start: calc(var(--console-size-12) + 1rem + .5rem); border-color: var(--line); border-radius: var(--radius-m); background: var(--surface-2); }
+.list-head:has(> .source-filter:not([hidden])) .search-wrap { flex-basis: 100%; }
+
+/* CON-190: New project stays at the bottom of the column, over a line */
+.list-foot { flex: none; padding: var(--console-size-10) var(--space-m); border-block-start: var(--console-border) solid var(--line); }
+.list-foot > .button.project-new { gap: var(--space-s); border: 0; background: transparent; color: var(--muted); padding-inline: var(--space-s); }
+.list-foot > .button.project-new:hover { background: var(--surface-2); color: var(--text); }
+.np-form .ps-label { font-size: .88rem; font-weight: 400; }
+.np-form .np-look > summary { font-size: .9rem; color: var(--text); }
+.np-foot > .button:not(.primary) { border-color: transparent; background: transparent; }
+.np-foot > .button:not(.primary):hover { background: var(--surface-2); }
+@media (max-width: 37.5em) {
+  .np-foot > .button, .np-form .ps-source-actions > .button { flex: 1 1 12rem; justify-content: center; }
+}

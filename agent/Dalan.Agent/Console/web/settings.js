@@ -1116,7 +1116,7 @@ function renderGeneral() {
       // CON-183: as the approved design: the selected project's own settings, then the terminal
       setField("folder", t("projectDetails"), t("projectDetailsNote"), button({ type: "button", class: "small", id: "btn-manage-project", onclick: () => {
         const name = [S.project, store.get("home.project", "")].find((n) => ps.some((p) => p.name === n)) || ps[0]?.name;
-        S.focusProject = name || true; openSetPage("folders");  // that project's block in Projects, or the new project form
+        if (name) openProjectSettings(name); else openNewProject();  // CON-190: the project's own settings dialog, never the old page
       } }, t("manageProject"))),
       shellSwitch()),
     devSection(t("groupNav"),
