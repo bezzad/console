@@ -220,6 +220,15 @@ sealed class Cfg(JsonObject raw)
 
     public List<string> Roots() => Projects().SelectMany(p => p.Folders).Distinct().ToList();
 
+    /// <summary>CON-181: the general chats' folder (made on first use, only this user can open it), its real path.</summary>
+    public static string ChatsDir() => Policy.Real(Paths.Dir(Paths.Chats));
+
+    /// <summary>CON-181: true when cwd is the general chats' folder (a chat of the Chat tab, of no project).</summary>
+    public static bool IsGeneral(string? cwd) => !string.IsNullOrEmpty(cwd) && Policy.Inside(cwd, [Policy.Real(Paths.Chats)]);
+
+    /// <summary>The folders a session may be opened in: every project folder and the general chats' folder (CON-181).</summary>
+    public List<string> Allowed() => [.. Roots(), Policy.Real(Paths.Chats)];
+
     /// <summary>The project of a session in cwd: the named one when cwd is inside it, else the first holding cwd.</summary>
     public Project? ProjectOf(string? cwd, string? name = null)
     {
@@ -229,7 +238,7 @@ sealed class Cfg(JsonObject raw)
     }
 
     /// <summary>The folders a session may use: its project's (every allowed folder when cwd is in no project).</summary>
-    public List<string> ProjectRoots(string? cwd, string? name = null) => ProjectOf(cwd, name)?.Folders ?? Roots();
+    public List<string> ProjectRoots(string? cwd, string? name = null) => ProjectOf(cwd, name)?.Folders ?? (IsGeneral(cwd) ? [Policy.Real(Paths.Chats)] : Roots());
 }
 
 static class Policy

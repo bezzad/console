@@ -17,6 +17,14 @@ static class Paths
         : Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(User, ".config");
 
     public static string User => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    /// <summary>CON-181: the folder of general chats (the Chat tab), tied to no project and outside the console folder (whose
+    /// keys Claude may not read): Linux ~/.local/share/dalan/console-chats (XDG_DATA_HOME), macOS ~/Library/Application
+    /// Support/dalan/console-chats, Windows %LOCALAPPDATA%\dalan\console-chats; DALAN_CONSOLE_CHATS moves it.</summary>
+    public static string Chats => Environment.GetEnvironmentVariable("DALAN_CONSOLE_CHATS") is { Length: > 0 } env ? Path.GetFullPath(env)
+        : Path.Combine(OperatingSystem.IsWindows() ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+            : OperatingSystem.IsMacOS() ? Path.Combine(User, "Library", "Application Support")
+            : Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(User, ".local", "share"), "dalan", "console-chats");
     public static string Data => Path.Combine(Home, "store");
     public static string Key => Path.Combine(Home, "key");
     public static string AuditLog => Path.Combine(Home, "audit.sealed");

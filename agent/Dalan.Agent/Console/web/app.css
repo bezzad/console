@@ -1179,8 +1179,8 @@ html.pane .top, html.pane nav.tabs { display: none; }
 .project-copy small { font-size: var(--console-text-12-5); color: var(--muted); }
 .project-chevron { display: grid; place-items: center; flex: none; color: var(--muted); }
 [dir="rtl"] .project-chevron svg { transform: scaleX(-1); }
-.projects > .button.project-new { justify-self: start; gap: var(--space-s); border: 0; background: transparent; color: var(--muted); }
-.projects > .button.project-new:hover { color: var(--text); }
+.projects > .button.project-new, .sessions > .button.project-new { justify-self: start; gap: var(--space-s); border: 0; background: transparent; color: var(--muted); }
+.projects > .button.project-new:hover, .sessions > .button.project-new:hover { color: var(--text); }
 /* CON-154: on a computer the navigation is a dock at the start side, Settings at its foot; a phone keeps the bottom bar.
    CON-159: a phone on its side (740×360) takes the dock too, so the chat keeps its height */
 @media (min-width: 50em), (orientation: landscape) and (max-height: 30em) and (min-width: 40em) {
@@ -1255,7 +1255,7 @@ html.pane .top, html.pane nav.tabs { display: none; }
   body.ws .list-col { order: -1; position: relative; flex: 0 0 var(--ws-list-w); inline-size: var(--ws-list-w); background: var(--surface); border-inline-end: var(--console-border) solid var(--line); }
   body.ws.list-off .list-col { display: none; }
   body.ws .list-col .sessions, body.ws .list-col .projects { grid-template-columns: minmax(0, 1fr); }
-  body.ws .list-col .sessions > .list-title, body.ws .list-col .sessions > .empty, body.ws .list-col .projects > .project-new, body.ws .list-col .projects > .empty { grid-column: auto; }
+  body.ws .list-col .sessions > .list-title, body.ws .list-col .sessions > .empty, body.ws .list-col .sessions > .project-new, body.ws .list-col .projects > .project-new, body.ws .list-col .projects > .empty { grid-column: auto; }
   .panel-head { min-block-size: var(--ws-head-h); padding: var(--ws-head-pad); }
   .panel-head h2 { font-size: var(--ws-head-title); }
   .panel-head .list-off { display: inline-flex; }

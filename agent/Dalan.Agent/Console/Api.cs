@@ -635,6 +635,7 @@ static partial class Api
         {
             ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["workspaces"] = J.Arr(cfg.Roots()),
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
+            ["chats_dir"] = Cfg.ChatsDir(),  // CON-181: where a general chat (the Chat tab) runs
             ["project_mains"] = new JsonObject(Threads.Mains(cfg).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),  // CON-152
             ["default_account"] = Accounts.Default(cfg), ["codex_accounts"] = CodexAccounts.List(), ["default_codex_account"] = CodexAccounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),

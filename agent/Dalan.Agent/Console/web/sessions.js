@@ -102,6 +102,11 @@ function sessCard(s, o = {}) {
 const threadsOf = (s) => (S.sessions || []).filter((x) => x.thread_of === s.id);
 /** A session the lists show: never a thread (CON-125). */
 const notThread = (s) => !s.thread_of;
+/** CON-181: the Chat tab is for general chats: a project's main session and its threads live only in the Projects tab. */
+const inChatList = (s) => notThread(s) && !s.main;
+/** CON-181: a new general chat, in the console's own chats folder, tied to no project. */
+const generalStart = () => ({ id: null, cwd: S.st?.chats_dir || "", project: null, title: t("newChat") });
+function newChat() { S.from = "sessions"; openSession(generalStart()); }
 /** CON-126: live on the home: the session or one of its threads is active or waiting. */
 const liveWithThreads = (s) => [s, ...threadsOf(s)].some((x) => x.active || x.waiting);
 const waitingWithThreads = (s) => [s, ...threadsOf(s)].some((x) => x.waiting);
@@ -157,28 +162,31 @@ function sessFilter() {
 function renderSessions() {
   const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), keep = sessFilter();
   const src = sourceFilter();  // CON-156: the app picked beside Search
-  const list = S.sessions.filter(notThread).filter((s) => (s.allowed || hidden) && keep(s) && (!src || (s.source || "other") === src) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
+  const list = S.sessions.filter(inChatList).filter((s) => (s.allowed || hidden) && keep(s) && (!src || (s.source || "other") === src) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
   const ok = list.filter((s) => s.allowed), out = [];
   const pinned = ok.filter((s) => s.pinned && !s.archived);  // CON-156: first, in a section of their own
   const live = ok.filter((s) => !s.pinned && !s.archived && sessLive(s));  // CON-93, CON-126
   // CON-129: the console's own sessions keep their sections; every other one is in its app's section, Others last
-  const rest = ok.filter((s) => !live.includes(s) && !pinned.includes(s)), mine = rest.filter((s) => (s.source || "other") === "console");
+  const rest = ok.filter((s) => !live.includes(s) && !pinned.includes(s)), general = rest.filter((s) => s.general);  // CON-181: first, as the design
+  const mine = rest.filter((s) => !s.general && (s.source || "other") === "console");
   const apps = new Map();
-  for (const s of rest.filter((x) => !mine.includes(x))) { const k = s.source || "other"; apps.set(k, [...(apps.get(k) || []), s]); }
+  for (const s of rest.filter((x) => !mine.includes(x) && !general.includes(x))) { const k = s.source || "other"; apps.set(k, [...(apps.get(k) || []), s]); }
   const byApp = [...apps].sort(([a, x], [b, y]) => (a === "other") - (b === "other") || y.length - x.length || sourceName(a).localeCompare(sourceName(b)));
   for (const [id, title, items] of [["pinned", t("pinnedSessions"), pinned], ["waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
-    ["console", t("consoleSessions"), mine], ...byApp.map(([k, items]) => ["src:" + k, sourceName(k), items]), ["outside", t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
+    ["general", t("generalChats"), general], ["console", t("consoleSessions"), mine], ...byApp.map(([k, items]) => ["src:" + k, sourceName(k), items]), ["outside", t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
     if (!items.length) continue;
     out.push(...foldSection(id, title, items.map((s) => sessCard(s)), renderSessions));
   }
-  const none = S.sessions.some(notThread) ? "noSessionsHere" : "noSessions";
-  $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]));
+  const none = S.sessions.some(inChatList) ? "noSessionsHere" : "noSessions";
+  // CON-181: New chat under the list, as the approved design: a general chat, tied to no project
+  $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]),
+    button({ type: "button", id: "btn-new", class: "project-new", onclick: newChat }, icon("plus", 16), h("span", {}, t("newChat"))));
   S.shown = $$("#sessions > .sess").map((el) => el.dataset.sid).filter((id) => ok.some((s) => s.id === id)); selBar();  // folded ones are not picked by Select all
 }
 /** CON-156: the source filter beside Search: All apps, then each app that made a session; kept in this browser. */
 function sourceFilter() {
   const sel = $("#source-filter"), kept = store.get("sessSource", "");
-  const apps = [...new Set((S.sessions || []).filter(notThread).map((s) => s.source || "other"))]
+  const apps = [...new Set((S.sessions || []).filter(inChatList).map((s) => s.source || "other"))]
     .sort((a, b) => (a === "other") - (b === "other") || sourceName(a).localeCompare(sourceName(b)));
   const pick = apps.includes(kept) ? kept : "";
   sel.replaceChildren(h("option", { value: "" }, t("allApps")), ...apps.map((k) => h("option", { value: k }, sourceName(k))));
@@ -216,15 +224,6 @@ async function bulk(action) {
 }
 setInterval(() => { if (listOn("sessions") && !document.hidden) loadSessions(); }, 15000);  // active state changes
 $("#search").oninput = renderSessions;
-$("#btn-new").onclick = () => {
-  const box = $("#new-box"), btn = $("#btn-new"); box.hidden = !box.hidden;
-  btn.classList.toggle("on", !box.hidden); btn.setAttribute("aria-pressed", !box.hidden);
-  if (box.hidden) return;
-  const ps = S.st?.projects || [];
-  box.replaceChildren(...(ps.length ? ps.map((p) => button({ type: "button", class: "chip", dir: "auto", title: p.folders.join("\n"),
-    onclick: () => { store.set("home.project", p.name); box.hidden = true; btn.classList.remove("on"); openSession(projectStart(p.name)); } }, projectLabel(p.name)))
-    : [h("small", { class: "note" }, t("noFolders"))]));
-};
 
 /* ---- CON-154: the Projects tab: each project as one row (its icon, its name, its active threads); a tap opens the
    project's main session (CON-152), or a new one in it; New project opens Settings › Projects ---- */

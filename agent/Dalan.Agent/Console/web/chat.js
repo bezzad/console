@@ -51,21 +51,30 @@ function textDir(text) {
   const m = String(text || "").match(/[A-Za-z\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/);
   return !m ? "" : /[A-Za-z]/.test(m[0]) ? "ltr" : "rtl";
 }
+/** CON-181: the open chat is a general one (the Chat tab): it runs in the console's own chats folder, of no project. */
+function isGeneral() {
+  const dir = S.st?.chats_dir;
+  return !!S.cwd && !!dir && !S.project && (S.cwd === dir || S.cwd.startsWith(dir + "/") || S.cwd.startsWith(dir + "\\"));
+}
 function chatBar() {
   const home = !S.cwd, thread = !home && !!S.mainSid;
+  // CON-181: the box's words as the approved design: a thread, the project's main session, or a general chat
+  const main = !home && !thread && !!S.project && S.st?.project_mains?.[S.project] === S.sid;
+  $("#input").placeholder = t(thread ? "threadPh" : main || (!home && !S.sid && S.project) ? "parentPh" : "askAnything");
   // CON-163: one row as the approved prototype: Back, the project's tile, the title over one grey line, then Threads,
   // the project's gear and ⋯ (New session, Archive, End)
   for (const el of [$(".chat-head"), $(".chat-actions")]) el.hidden = home;
   const lim = home ? null : limitNote(S.limited ? S.limitedUntil : false);  // CON-98
   $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""),
     lim && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
-  $("#chat-title").title = home ? "" : [S.title, S.project, S.cwd].filter(Boolean).join("\n");  // the folder only on hover
+  $("#chat-title").title = home ? "" : [S.title, S.project, isGeneral() ? "" : S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-mark").hidden = home || thread;
   $("#chat-mark").replaceChildren(...(home || thread ? [] : [S.project ? projectIcon(S.project, 20) : h("span", { class: "proj-icon chat-mark-plain" }, icon("chat", 19))]));
   $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
   const isMain = !home && !thread && !!S.project && S.st?.project_mains?.[S.project] === S.sid;
-  const place = S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
-  $("#chat-project").replaceChildren(...(home ? [] : [h("span", { class: "proj-name", dir: "auto", title: S.cwd || "" }, place),
+  const general = !home && isGeneral();  // CON-181: "General chat", never its folder
+  const place = general ? t("generalChat") : S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+  $("#chat-project").replaceChildren(...(home ? [] : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place),
     isMain ? h("span", { class: "chat-role" }, " · " + t("mainSession")) : null].filter(Boolean)));
   $("#btn-gear").hidden = home || !S.project || !!PANE;
   $("#more-anchor").hidden = home;
@@ -1109,11 +1118,11 @@ function renderHome() {
   $("#home").hidden = !home; $("#messages").hidden = home;
   chatBar();
   if (!home) return;
-  $("#home-field").replaceChildren(h("div", { class: "field" }, h("span", { class: "field-label" }, t("project")), projectChips("home-project"), S.st?.projects?.length ? null : h("small", { class: "note" }, t("noFolders"))));
-  $("#input").placeholder = t("firstMessage", { engine: ENGINE_NAME[S.engine] });
+  $("#home-field").replaceChildren();  // CON-181: the Chat tab starts a general chat: no project to pick
+  $("#input").placeholder = t("askAnything");
   api("/api/sessions").then((all) => {
     S.sessions = all;
-    const live = all.filter((s) => notThread(s) && s.allowed && !s.archived && liveWithThreads(s));  // CON-126: sessions only
+    const live = all.filter((s) => inChatList(s) && s.allowed && !s.archived && liveWithThreads(s));  // CON-126, CON-181: chats only
     const draw = () => {
       const out = [];
       for (const [id, title, items] of [["home-waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["home-active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))]])
@@ -1345,8 +1354,7 @@ $("#composer").onsubmit = async (e) => {
   if (!text && !files.length && !images.length) return;
   if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
-    const s = projectStart($("#home-project")?.value); if (!s) { S.setPage = "folders"; S.focusProject = true; show("settings"); return; }
-    await openSession(s);
+    await openSession(generalStart());  // CON-181: a general chat, tied to no project
   } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go
     note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return;
   } else if (!S.ws || S.ws.readyState !== 1) {  // the stream dropped: reconnect now; send() keeps it until then (CON-61)
