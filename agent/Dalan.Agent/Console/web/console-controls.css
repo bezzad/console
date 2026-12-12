@@ -1,5 +1,14 @@
 /* Embedded console variants of the shared Dalan controls. */
 /* ---- buttons: one height per size, their words in the middle on both axes ---- */
+/* CON-189: the approved prototype's button: filled with the raised surface, a soft line, 38 high, 14 semibold; the small
+   one 32 high. Feature rules in app.css come later and keep their own look (rows, tabs, cards). */
+.button { min-height: var(--console-size-38); padding: 0 var(--console-size-14); border-color: var(--line); background: var(--surface-2);
+  font-size: var(--console-text-14); font-weight: 550; line-height: 1.3; }
+.button:hover:not(:disabled) { background: var(--surface-3); border-color: color-mix(in srgb, var(--text) 20%, var(--line)); }
+.button.primary, .button.primary:hover:not(:disabled) { border-color: transparent; background: var(--brand); color: var(--on-brand); }
+.button.primary:hover:not(:disabled) { filter: brightness(1.09); }
+.button.small { min-height: var(--console-size-32); height: auto; padding: 0 var(--console-size-10); font-size: var(--console-text-13); font-weight: 550; }
+.button .icon { flex: none; }
 button:disabled { opacity: .55; cursor: default; }
 button.danger { border-color: var(--danger); background: var(--danger); color: var(--on-danger); font-weight: 600; }
 .icon-btn { width: var(--header-btn); min-height: var(--header-btn); height: var(--header-btn); padding: 0; border-radius: 50%; border-color: var(--line); background: transparent; color: var(--muted); }

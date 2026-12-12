@@ -33,7 +33,7 @@ function show(view, how) {
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view && v !== side;
   document.body.classList.toggle("ws", !!side);
   $("#thread-pane").hidden = view !== "chat" || !S.paneSid;  // CON-153: the thread's pane only beside the chat
-  const tab = TAB_OF[side || view];
+  const tab = side ? TAB_OF[side] : view === "chat" && S.project ? "projects" : TAB_OF[view];  // CON-189: a project's chat lives under Projects
   $$(".tabs button").forEach((b) => { const on = b.dataset.view === tab; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   document.body.classList.toggle("term-open", view === "term");
   if (view === "sessions" || side === "sessions") loadSessions();

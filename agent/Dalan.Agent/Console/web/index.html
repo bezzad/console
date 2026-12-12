@@ -21,7 +21,7 @@
 <body>
 <div id="app">
   <header class="top">
-    <a class="brand" href="#chat" dir="ltr" lang="en" translate="no" aria-label="Dalan Console v{{VERSION}}"><svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect class="brand-tile" x="2" y="2" width="60" height="60" rx="19"/><path class="brand-c" d="M45 17H32a15 15 0 0 0 0 30h13"/></svg><strong>Dalan</strong><span class="brand-product">Console</span><small class="build" title="{{BUILD}}">v{{VERSION}}</small></a>
+    <a class="brand" href="#chat" dir="ltr" lang="en" translate="no" aria-label="Dalan Console v{{VERSION}}"><span class="brand-mark" aria-hidden="true"><span class="brand-turn"><svg class="brand-face" viewBox="0 0 64 64" focusable="false"><rect class="brand-tile" x="2" y="2" width="60" height="60" rx="19"/><path class="brand-c" d="M45 17H32a15 15 0 0 0 0 30h13"/></svg><svg class="brand-face brand-back" viewBox="0 0 64 64" focusable="false"><circle cx="32" cy="32" r="32" fill="#0b7a61"/><path d="M20 47V29a12 12 0 0 1 24 0v18" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/><path d="M27 47V33a5 5 0 0 1 10 0v14z" fill="#fff" opacity=".55"/></svg></span></span><strong>Dalan</strong><span class="brand-product">Console</span><small class="build" title="{{BUILD}}">v{{VERSION}}</small></a>
     <span id="top-setup" class="top-setup" dir="ltr"></span>
     <div class="anchor" id="usage-anchor">
       <button id="btn-usage" class="button usage-btn" type="button" aria-controls="usage-pop" aria-expanded="false" data-t-title="usage"></button>
@@ -138,7 +138,7 @@
         <form id="term-form" class="term-cmd" dir="ltr">
           <span class="term-prompt" aria-hidden="true">$</span>
           <input id="term-input" type="text" data-t-ph="termType" data-t-label="termType" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" data-1p-ignore data-lpignore="true">
-          <button class="button icon-btn term-run" type="submit" data-icon="tab-term" data-t-title="termRun" data-t-label="termRun"></button>
+          <button class="button icon-btn term-run" type="submit" data-icon="terminal" data-t-title="termRun" data-t-label="termRun"></button>
         </form>
         <div class="keys" dir="ltr">
           <div class="kgrid"><button class="button" data-k="esc">Esc</button><button class="button" data-k="tab">Tab</button><button data-k="shift" class="button sticky">Shift</button><button data-k="ctrl" class="button sticky">Ctrl</button>
@@ -191,9 +191,9 @@
   </main>
 
   <nav class="tabs" data-t-label="navigation">
-    <button class="button" type="button" data-view="projects" data-icon="tab-sessions" data-t-title="projects"><span data-t="projects"></span></button>
-    <button class="button" type="button" data-view="chat" data-icon="tab-chat" data-t-title="chatTab"><span data-t="chatTab"></span></button>
-    <button class="button" type="button" data-view="term" data-icon="tab-term" data-t-title="terminal"><span data-t="terminal"></span></button>
+    <button class="button" type="button" data-view="projects" data-icon="folder" data-t-title="projects"><span data-t="projects"></span></button>
+    <button class="button" type="button" data-view="chat" data-icon="chat" data-t-title="chatTab"><span data-t="chatTab"></span></button>
+    <button class="button" type="button" data-view="term" data-icon="terminal" data-t-title="terminal"><span data-t="terminal"></span></button>
     <button class="button" type="button" data-view="settings" data-icon="cog" data-t-title="settings"><span data-t="settings"></span></button>
   </nav>
 </div>
