@@ -1768,3 +1768,8 @@ dialog.modal.ps-dialog form { flex-direction: row; }
 @media (max-width: 47.5rem) { .con-hero { flex-wrap: wrap; } .set-box > .set-row.set-way { flex-wrap: wrap; } .set-code, .set-ctl { max-inline-size: 100%; } }
 .set-row.set-way:has(> .set-ctl) { align-items: center; }
 #card-console .set-box > * + * { border-block-start: var(--console-border) solid var(--line); }
+/* CON-182: the header rings' panel as the approved design: the account, its two windows, then two actions */
+#usage-pop .usage-meters { display: grid; gap: var(--space-m); padding: var(--space-s) var(--console-space-xs) var(--space-m); }
+#usage-pop .usage-meters .meter-head { font-size: var(--console-text-13); }
+#usage-pop .usage-meters .meter-label { color: var(--text); }
+#usage-pop .usage-meters .meter.ok .meter-bar i { background: var(--brand); }

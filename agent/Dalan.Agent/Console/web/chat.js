@@ -840,8 +840,27 @@ function popUsage(open) {
   setPopover($("#btn-usage"), pop, open);
   if (!open) return;
   popAcct(false); popModel(false); popThreads(false);
-  pop.replaceChildren(...accountMenu("app"));
-  pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+  pop.replaceChildren(...usagePanel());
+}
+/** CON-182: the header rings' panel, as the approved design: the usage of the account the rings show (its name and engine),
+    its 5-hour and 7-day windows with "% used" and the reset, then Token history and AI accounts. A local model shows its
+    name, never invented limits. The default account is picked in Settings › AI accounts. */
+function usagePanel() {
+  const name = appChoice(), local = isLocal(name), u = local ? null : S.usage.find((a) => a.name === name);
+  const close = iconButton("x", t("close"), (e) => { e.stopPropagation(); popUsage(false); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close");
+  const body = local ? [h("p", { class: "note usage-local" }, t("localNote"))]
+    : u && !u.error && (u.five_hour || u.seven_day) ? [meter(t("fiveHourWindow"), u.five_hour), meter(t("sevenDayWindow"), u.seven_day)]
+      : usageParts(name, false);
+  return [
+    h("div", { class: "pop-head" },
+      h("div", { class: "pop-title" }, h("h2", { id: "app-account-title", class: "card-title" }, t("usage")),
+        h("small", { class: "note", dir: "auto" }, local ? localName(name) + " · " + t("localModel") : acctLabel(name) + " · Claude")),
+      close),
+    h("div", { class: "usage-meters" }, ...body),
+    h("div", { class: "pop-actions" },
+      button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")),
+      button({ type: "button", class: "small", onclick: openAccounts }, t("accounts"))),
+  ];
 }
 /** ⚙︎ Settings → the AI accounts page (CON-78). */
 function openAccounts() {
