@@ -14,38 +14,43 @@ function modelName(m) {
   const c = /^(?:claude-)?(opus|sonnet|haiku|fable)\b/i.exec(m);
   return c ? c[1][0].toUpperCase() + c[1].slice(1).toLowerCase() : m.replace(/^ollama:/, "").replace(/:latest$/, "");
 }
-/** CON-107: provider, the model that really ran and the session's own account; an unknown one is left out. */
-function aiBadges(s) {
-  const badge = (text, title, cls = "") => h("span", { class: "sess-badge " + cls, dir: "auto", title }, h("bdi", {}, text));
-  const out = [];
-  if (PROVIDERS[s.provider]) out.push(badge(PROVIDERS[s.provider], t("aiProvider") + ": " + PROVIDERS[s.provider], "strong"));
-  if (s.ai_model) out.push(badge(modelName(s.ai_model), t("aiModel") + ": " + s.ai_model, "strong"));
-  return out;
-}
 /** CON-175: the card's last line: the session's own account, then when it was last used. */
 function accountLine(s) {
   const acct = s.provider === "ollama" ? t("localAcct") : s.ai_account ? (s.ai_account === "pc" ? t("thisPc") : s.ai_account) : "";
   const title = s.provider === "ollama" ? t("aiAccount") + ": " + t("localAcct") : s.ai_account ? t("aiAccount") + ": " + (s.provider === "claude" ? acctLabel(s.ai_account) : s.ai_account) : t("lastActivity");
   return h("span", { class: "sess-time", title }, acct ? h("bdi", { dir: "auto" }, acct) : null, acct ? " · " : null, h("span", {}, L.ago(s.last_activity)));
 }
-/** CON-107: one state, the most urgent: waiting for you, usage limit, locked, working, archived; idle has none. */
+/** CON-107, CON-191: one state word, the most urgent, coloured as the approved design: waiting for you, usage limit,
+ * locked, working, active elsewhere, archived; a live chat at rest is Ready. */
 function sessState(s) {
-  const st = (cls, ic, text) => h("span", { class: "sess-state " + cls, title: text }, icon(ic, 14), h("span", {}, text));
+  const st = (cls, text) => h("span", { class: "sess-state " + cls, title: text }, h("span", {}, text));
   const lim = s.limited ? limitNote(s.limited_until ?? null) : null;  // CON-98: red, with the reset
-  return s.waiting ? st("wait", "chat-wait", t("waitingAnswer"))
-    : lim ? st("limited", "gauge", lim)
-    : !s.allowed ? st("locked", "lock", t("outsideFolders"))
-    : s.busy ? st("work", "pulse", t("working"))
-    : s.active === "pc" ? st("work", "pulse", t("active_pc"))
-    : s.archived ? st("arch", "archive", t("archived")) : null;
+  return s.waiting ? st("wait", t("waitingOnYou"))
+    : lim ? st("limited", lim)
+    : !s.allowed ? st("locked", t("outsideFolders"))
+    : s.busy ? st("work", t("working"))
+    : s.active === "pc" ? st("work", t("activeElsewhere"))
+    : s.archived ? st("arch", t("archived")) : st("idle", t("ready"));
 }
 /** CON-175: the project as a chip in the chips row: its icon, then its name. */
 function projectSig(name) {
   return h("span", { class: "sess-sig", title: t("projectOf") + ": " + name },
     projectIcon(name, 14), h("span", { class: "proj-name", dir: "auto" }, name));
 }
-/** A session's card. o.compact: the home's list (no actions). o.demo: the gallery's example (CON-66): the same card with
- * no request and no navigation; o.current, o.picking and o.picked stand in for the page's state. */
+/** CON-191: the chips after the state: the model that really ran (else its engine), then the app that made the chat. */
+function sessChips(s) {
+  const chip = (text, title, cls = "") => h("span", { class: "sess-badge " + cls, dir: "auto", title }, h("bdi", {}, text));
+  const out = [];
+  if (s.ai_model) out.push(chip(modelName(s.ai_model), t("aiModel") + ": " + s.ai_model, "model"));
+  else if (PROVIDERS[s.provider]) out.push(chip(PROVIDERS[s.provider], t("aiProvider") + ": " + PROVIDERS[s.provider], "model"));
+  const src = s.source || "other";
+  out.push(chip(sourceName(src), t("sourceFilter") + ": " + sourceName(src), "app"));
+  return out;
+}
+/** A session's card (CON-191: as the approved design: the chat icon, then the title, the last message, the state with
+ * the model and app chips, and "account · time"; Pin and Archive at the bottom end, inside the card). o.compact: no
+ * actions. o.demo: the gallery's example (CON-66): the same card with no request and no navigation; o.current,
+ * o.picking and o.picked stand in for the page's state. */
 function sessCard(s, o = {}) {
   const { compact = false, demo = false } = o;
   const live = s.allowed, ext = s.origin === "external";
@@ -55,13 +60,13 @@ function sessCard(s, o = {}) {
   const rows = [
     h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
     s.last ? h("div", { class: "sess-preview", dir: "auto" }, s.last) : null,  // CON-175: what the chat last asked
-    h("div", { class: "sess-row sess-status" }, sessState(s),
-      s.main ? h("span", { class: "sess-main", title: t("mainOf", { name: s.project || "" }) }, icon("star", 14), h("span", {}, t("mainBadge"))) : null),  // CON-152
-    h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, ...aiBadges(s), s.project ? projectSig(s.project) : null)),
+    h("div", { class: "sess-row sess-ai" }, h("span", { class: "sess-group" }, sessState(s),
+      s.main ? h("span", { class: "sess-main", title: t("mainOf", { name: s.project || "" }) }, icon("star", 14), h("span", {}, t("mainBadge"))) : null,  // CON-152
+      ...sessChips(s), s.project ? projectSig(s.project) : null)),
   ];
   if (s.prs?.length) rows.push(h("div", { class: "sess-row sess-prs" }, h("span", { class: "sess-group" }, ...s.prs.map((p) => prPill(p, live ? "tip" : "badge")))));  // CON-93
   rows.push(h("div", { class: "sess-row sess-meta last" }, accountLine(s)));
-  // CON-126: the session's threads: one button just before Archive (on the home too), never a card of their own
+  // CON-126: the session's threads: one button just before Archive, never a card of their own
   const ths = o.threads ?? threadsOf(s);
   const thBtn = !ths.length || !live || picking ? null : threadsButton(s, ths, demo);
   // CON-111: one action: Archive, or Delete once archived (it asks first); none while picking
@@ -84,12 +89,13 @@ function sessCard(s, o = {}) {
   const acts = pin || thBtn || arch ? h("div", { class: "sess-act" }, pin, thBtn, arch) : null;
   const toggle = () => { if (S.sel.has(s.id)) S.sel.delete(s.id); else S.sel.add(s.id); renderSessions(); };
   const el = h("div", { class: "card sess" + (live ? "" : " off") + (s.archived ? " arch" : "") + (current ? " on" : "") + (ext ? " ext" : "")
-      + (picking ? " picking" + (picked ? " picked" : "") : ""),
+      + (picking ? " picking" + (picked ? " picked" : "") : "") + (acts ? " has-act" : ""),
     role: live ? "button" : null, tabindex: live ? "0" : null, "aria-disabled": live ? null : "true", "aria-label": s.title,
     title: s.cwd, "data-sid": s.id, "data-origin": s.origin || "unknown" },  // the folder only on hover
     picking ? h("label", { class: "sess-pick", onclick: (e) => e.stopPropagation() },
       h("input", { type: "checkbox", class: "sess-check", title: t("select"), "aria-label": t("select") + ": " + s.title, checked: picked, onchange: demo ? null : toggle })) : null,
-    ...rows, acts);
+    h("span", { class: "sess-icon", "aria-hidden": "true" }, icon(s.provider === "ollama" ? "monitor" : "chat", 19)),  // CON-191: a local model's chat is a monitor
+    h("div", { class: "sess-body" }, ...rows), acts);
   if (live && !demo) {
     const go = () => { if (el.dataset.held) { delete el.dataset.held; return; } if (!compact && S.selMode) toggle(); else { S.from = "sessions"; openSession(s); } };
     el.onclick = go;
@@ -148,6 +154,7 @@ function setSelMode(on) {
   renderSessions();
 }
 $("#btn-select").onclick = () => setSelMode(!S.selMode);
+$("#btn-new").onclick = () => newChat();  // CON-191: New chat at the bottom of the column, over a line
 async function act(e, fn) { e.stopPropagation(); try { await fn(); } catch (err) { toast(err.message, "error"); } }
 /** CON-93, CON-126: a chat that works now, waits, or has an open PR. */
 const sessLive = (s) => liveWithThreads(s) || (s.prs || []).some((p) => !["merged", "closed"].includes(p.state));
@@ -163,25 +170,18 @@ function renderSessions() {
   const q = $("#search").value.trim().toLowerCase(), hidden = store.get("showOutside", true), keep = sessFilter();
   const src = sourceFilter();  // CON-156: the app picked beside Search
   const list = S.sessions.filter(inChatList).filter((s) => (s.allowed || hidden) && keep(s) && (!src || (s.source || "other") === src) && (!q || (s.title + " " + s.cwd + " " + (s.project || "") + " " + s.last).toLowerCase().includes(q)));
-  const ok = list.filter((s) => s.allowed), out = [];
-  const pinned = ok.filter((s) => s.pinned && !s.archived);  // CON-156: first, in a section of their own
-  const live = ok.filter((s) => !s.pinned && !s.archived && sessLive(s));  // CON-93, CON-126
-  // CON-129: the console's own sessions keep their sections; every other one is in its app's section, Others last
-  const rest = ok.filter((s) => !live.includes(s) && !pinned.includes(s)), general = rest.filter((s) => s.general);  // CON-181: first, as the design
-  const mine = rest.filter((s) => !s.general && (s.source || "other") === "console");
-  const apps = new Map();
-  for (const s of rest.filter((x) => !mine.includes(x) && !general.includes(x))) { const k = s.source || "other"; apps.set(k, [...(apps.get(k) || []), s]); }
-  const byApp = [...apps].sort(([a, x], [b, y]) => (a === "other") - (b === "other") || y.length - x.length || sourceName(a).localeCompare(sourceName(b)));
-  for (const [id, title, items] of [["pinned", t("pinnedSessions"), pinned], ["waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))],
-    ["general", t("generalChats"), general], ["console", t("consoleSessions"), mine], ...byApp.map(([k, items]) => ["src:" + k, sourceName(k), items]), ["outside", t("outOfAccess"), list.filter((s) => !s.allowed)]]) {
-    if (!items.length) continue;
-    out.push(...foldSection(id, title, items.map((s) => sessCard(s)), renderSessions));
-  }
+  const ok = list.filter((s) => s.allowed);
+  // CON-191: one list under one label, as the approved design: pinned first (CON-156), then the ones waiting for you, then
+  // the live ones (CON-93, CON-126), then the rest in the server's order; the app filter beside Search picks an app
+  const pinned = ok.filter((s) => s.pinned && !s.archived), live = ok.filter((s) => !pinned.includes(s) && !s.archived && sessLive(s));
+  const order = [...pinned, ...live.filter(waitingWithThreads), ...live.filter((s) => !waitingWithThreads(s)), ...ok.filter((s) => !pinned.includes(s) && !live.includes(s))];
+  const label = (text) => h("div", { class: "list-label", dir: "auto" }, text);
+  const off = list.filter((s) => !s.allowed), out = [];
+  if (order.length) out.push(label(t("generalChats")), ...order.map((s) => sessCard(s)));
+  if (off.length) out.push(label(t("outOfAccess")), ...off.map((s) => sessCard(s)));
   const none = S.sessions.some(inChatList) ? "noSessionsHere" : "noSessions";
-  // CON-181: New chat under the list, as the approved design: a general chat, tied to no project
-  $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]),
-    button({ type: "button", id: "btn-new", class: "project-new", onclick: newChat }, icon("plus", 16), h("span", {}, t("newChat"))));
-  S.shown = $$("#sessions > .sess").map((el) => el.dataset.sid).filter((id) => ok.some((s) => s.id === id)); selBar();  // folded ones are not picked by Select all
+  $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]));
+  S.shown = order.map((s) => s.id); selBar();
 }
 /** CON-156: the source filter beside Search: All apps, then each app that made a session; kept in this browser. */
 function sourceFilter() {

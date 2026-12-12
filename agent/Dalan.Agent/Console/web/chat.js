@@ -80,7 +80,9 @@ function chatBar() {
   $("#more-anchor").hidden = home;
   $("#btn-home").hidden = home || !!PANE;
   $("#btn-end").hidden = home;
-  $("#btn-archive").hidden = home || !S.sid;
+  const archHead = !home && !!S.sid && !S.project && !thread && !PANE;  // CON-191: a general chat's Archive sits in its header
+  $("#btn-archive-head").hidden = !archHead;
+  $("#btn-archive").hidden = home || !S.sid || archHead;
   if ($("#more-anchor").hidden) popMore(false);
   const st = $("#chat-state"), me = thread ? (S.threads || []).find((x) => x.sid === S.sid) : null;
   st.hidden = home || thread;  // CON-149: inside a thread its one state is the badge
@@ -1153,26 +1155,19 @@ function forkSession() {  // a session busy on the PC: continue in a copy (claud
   chatBar();
 }
 
-/* ---- the home of the Claude tab: a new session in a picked folder, and the active ones ---- */
+/* ---- CON-191: the home of the Chat tab is a new general chat, empty as the approved design: the day, the chat icon,
+   "A little room to think" and one line; the chats themselves are in the list ---- */
 function renderHome() {
-  const home = !S.cwd;
-  $("#home").hidden = !home; $("#messages").hidden = home;
+  emptyChat();
   chatBar();
-  if (!home) return;
-  $("#home-field").replaceChildren();  // CON-181: the Chat tab starts a general chat: no project to pick
-  $("#input").placeholder = t("askAnything");
-  api("/api/sessions").then((all) => {
-    S.sessions = all;
-    const live = all.filter((s) => inChatList(s) && s.allowed && !s.archived && liveWithThreads(s));  // CON-126, CON-181: chats only
-    const draw = () => {
-      const out = [];
-      for (const [id, title, items] of [["home-waiting", t("waitingSessions"), live.filter(waitingWithThreads)], ["home-active", t("activeSessions"), live.filter((s) => !waitingWithThreads(s))]])
-        if (items.length) out.push(...foldSection(id, title, items.map((s) => sessCard(s, { compact: true })), draw));  // CON-129
-      $("#home-active").replaceChildren(...out);
-    };
-    draw();
-  }).catch(() => {});
+  if (!S.cwd) $("#input").placeholder = t("askAnything");
 }
+/** CON-191: the empty state stands in for the conversation until a new general chat has its first message. */
+function emptyChat() {
+  const empty = !S.cwd || (!S.sid && !S.project && !S.mainSid && !$("#messages").childElementCount);
+  $("#home").hidden = !empty; $("#messages").hidden = empty;
+}
+new MutationObserver(emptyChat).observe($("#messages"), { childList: true });
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
   if (PANE) { leavePane(); return; }  // CON-153: a thread's pane closes, it never shows a home
@@ -1225,14 +1220,14 @@ async function openSession(s) {
         else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
         else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
       }
-      note(t("continued"));
-      $("#messages").scrollTop = 1e9;
+      $("#messages").scrollTop = 1e9;  // CON-191: no "Session continues" line, as the approved design (m235 C8)
       putBack(s, hist.items);
       // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
       if (hist.seq != null) Object.assign(S, { lastSeq: hist.seq, run: hist.run });
     } catch (e) { note("⚠ " + e.message, true); }
   } else putBack(s, []);
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
+  if (s.id && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
   chatBar(); drawThreads();
   if (s.id) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
@@ -1488,4 +1483,4 @@ async function endSession(archive) {
   toast(t(archive && S.sid ? "archivedDone" : "sessionEnded")); goHome("sessions");
 }
 $("#btn-end").onclick = () => endSession(false);
-$("#btn-archive").onclick = () => endSession(true);
+$("#btn-archive").onclick = $("#btn-archive-head").onclick = () => endSession(true);

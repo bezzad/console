@@ -56,6 +56,7 @@
             <section id="threads-pop" class="popover app-panel" aria-labelledby="threads-title" hidden></section>
           </div>
           <button id="btn-gear" class="button icon-btn" type="button" data-icon="cog" data-t-title="projectSettings" hidden></button>
+          <button id="btn-archive-head" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveChat" hidden></button>
           <div class="anchor" id="more-anchor" hidden>
             <button id="btn-more" class="button icon-btn" type="button" data-icon="more" data-t-title="chatOptions" aria-controls="more-pop" aria-expanded="false" aria-haspopup="menu"></button>
             <div id="more-pop" class="popover more-menu" role="menu" hidden>
@@ -67,11 +68,11 @@
         </div>
       </header>
       <div id="home" class="home scroll">
-        <div>
-          <h1 data-t="newChat"></h1>
-          <div id="home-field"></div>
+        <div class="time-sep"><span data-t="today"></span></div>
+        <div class="chat-empty">
+          <span class="chat-empty-icon" data-icon="chat" aria-hidden="true"></span>
+          <h1 data-t="roomToThink"></h1>
           <p class="note" data-t="generalHint"></p>
-          <div id="home-active" class="list"></div>
         </div>
       </div>
       <div id="main-note" class="main-note" role="note" hidden></div>
@@ -163,15 +164,15 @@
     </section>
 
     <section id="view-sessions" class="view list-col" hidden>
-      <div class="panel-head"><h2 data-t="chatTab"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
+      <div class="panel-head"><h2 data-t="chatTab"></h2><span class="panel-acts"><button id="btn-select" class="button icon-btn" type="button" data-icon="check" data-t-title="select" aria-pressed="false"></button><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></span></div>
       <div class="list-head">
         <label class="search-wrap" data-icon="search"><input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions"></label>
         <select id="source-filter" class="source-filter" data-t-label="sourceFilter"></select>
-        <button id="btn-select" class="button icon-btn square" type="button" data-icon="check" data-t-title="select" aria-pressed="false"></button>
       </div>
       <div id="sess-filters" class="segments" role="group" data-t-label="chatFilters"></div>
       <div id="sel-bar" class="sel-bar" hidden></div>
       <div id="sessions" class="sessions scroll"></div>
+      <div class="list-foot"><button id="btn-new" class="button project-new" type="button" data-icon="plus"><span data-t="newChat"></span></button></div>
       <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
     </section>
 

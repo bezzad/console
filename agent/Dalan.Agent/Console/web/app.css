@@ -1901,3 +1901,65 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 @media (max-width: 37.5em) {
   .np-foot > .button, .np-form .ps-source-actions > .button { flex: 1 1 12rem; justify-content: center; }
 }
+
+/* ---- CON-191: the Chat tab as the approved design: Select beside the column's collapse, the app filter beside Search,
+   one label, cards with the chat icon and their actions inside, New chat at the bottom; the new chat's empty state ---- */
+.panel-acts { display: inline-flex; flex: none; align-items: center; gap: var(--console-space-xs); }
+.panel-head #btn-select { color: var(--muted); }
+.panel-head #btn-select[aria-pressed="true"] { color: var(--brand); background: var(--brand-soft); border-color: transparent; }
+@media (max-width: 56.25em) { .panel-head #btn-select { border-color: transparent; background: transparent; } }
+#view-sessions .list-head { flex-wrap: nowrap; }
+#view-sessions .list-head .search-wrap { flex: 1 1 0; flex-basis: auto; }
+#view-sessions .list-head > .source-filter { flex: 0 0 auto; inline-size: clamp(5.2rem, 30%, 9rem); max-inline-size: none; block-size: var(--header-btn); min-block-size: var(--header-btn);  /* the height of Search */
+  border-color: var(--line); border-radius: var(--radius-m); background-color: var(--surface-2); font-size: var(--console-text-13); }
+.sessions { gap: var(--console-size-12); }
+.sessions > .list-label { grid-column: 1 / -1; padding: var(--console-size-10) var(--console-size-10) 0; color: var(--muted); font-size: var(--console-text-12);
+  font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
+.sessions > .sess, .gallery-sessions > .sess { display: flex; flex-direction: row; align-items: flex-start; gap: var(--console-size-10); padding: var(--console-size-12) var(--console-size-14);
+  border: var(--console-border) solid var(--line); border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--surface-2) 75%, var(--surface) 25%); box-shadow: var(--chat-card-shadow);
+  transition: background-color .16s ease-out, border-color .16s ease-out, box-shadow .16s ease-out; }
+:is(.sessions, .gallery-sessions) > .sess.has-act { padding-block-end: var(--console-size-44); }
+:is(.sessions, .gallery-sessions) > .sess:not(.ext):hover { background: var(--surface-2); border-color: var(--control-line); }
+:is(.sessions, .gallery-sessions) > .sess.on, :is(.sessions, .gallery-sessions) > .sess.picked {
+  background: color-mix(in srgb, var(--brand-soft) 68%, var(--surface-2) 32%); border-color: color-mix(in srgb, var(--brand) 55%, var(--line) 45%);
+  box-shadow: inset var(--console-size-3) 0 0 var(--brand); }
+:root[dir="rtl"] :is(.sessions, .gallery-sessions) > .sess:is(.on, .picked) { box-shadow: inset calc(var(--console-size-3) * -1) 0 0 var(--brand); }
+:is(.sessions, .gallery-sessions) > .sess.ext.on { box-shadow: inset var(--console-size-3) 0 0 var(--brand), 0 0 0 var(--console-border) var(--text); }
+:root[dir="rtl"] :is(.sessions, .gallery-sessions) > .sess.ext.on { box-shadow: inset calc(var(--console-size-3) * -1) 0 0 var(--brand), 0 0 0 var(--console-border) var(--text); }
+:is(.sessions, .gallery-sessions) > .sess.arch { background: var(--surface-2); }  /* CON-110: archived is grey */
+.sess > .sess-pick { flex: none; margin-block: calc(var(--console-size-10) * -1) 0; margin-inline: calc(var(--console-size-10) * -1) 0; }
+.sess > .sess-icon { display: inline-flex; flex: none; margin-block-start: var(--console-size-3); color: var(--muted); }
+.sess > .sess-body { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--console-size-3); min-inline-size: 0; }
+.sess-body > .sess-title { font-size: var(--console-text-14); font-weight: 580; line-height: 1.4; }
+.sess-body > .sess-preview { overflow: hidden; color: var(--muted); font-size: var(--console-text-12); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+.sess-body > .sess-row { min-inline-size: 0; font-size: var(--console-text-12); }
+.sess-body > .sess-ai { margin-block-start: var(--console-size-3); }
+.sess-body .sess-group { gap: var(--console-space-xs) var(--console-size-7); }
+.sess-body .sess-state { min-block-size: 0; color: var(--muted); font-weight: 500; }
+.sess-body .sess-state.work { color: var(--brand); }
+.sess-body .sess-state.wait { color: var(--warn); }
+.sess-body .sess-state.limited, .sess-body .sess-state.locked { color: var(--bad); }
+.sess-body :is(.sess-badge, .sess-sig, .sess-main) { block-size: auto; min-block-size: 0; padding: var(--console-size-2) var(--console-size-5); line-height: 1.35;
+  border-radius: var(--console-size-5); background: color-mix(in srgb, var(--surface) 65%, transparent); color: var(--muted); font-weight: 400; }
+.sess-body .sess-sig .proj-icon { inline-size: var(--console-size-14); block-size: var(--console-size-14); }
+.sess-body > .sess-meta .sess-time { min-block-size: 0; color: var(--faint); line-height: 1.5; }
+.sess-body > .sess-meta { padding-inline-end: 0; }
+:is(.sessions, .gallery-sessions) > .sess > .sess-act { inset-inline-end: var(--console-size-10); inset-block-end: var(--space-s); gap: var(--console-size-5); }
+.sess-act .icon-btn { color: var(--muted); }
+.sess-act .icon-btn.pin svg { transform: rotate(45deg) scale(.7); }
+@media (max-width: 56.25em) {
+  .sessions > .sess { padding: var(--console-size-14) var(--console-size-14); border-radius: var(--console-size-14); }
+  .sessions > .sess.has-act { padding-block-end: var(--console-size-50); }
+  .sessions > .sess > .sess-act { inset-inline-end: var(--console-size-12); inset-block-end: var(--console-size-7); }
+}
+@media (prefers-reduced-motion: reduce) { .sessions > .sess { transition: none; } }
+/* the new general chat: the day, then the chat icon, the title and one line in the middle */
+.home { display: flex; flex-direction: column; gap: var(--console-size-44); }
+.home > .time-sep { inline-size: 100%; max-inline-size: var(--console-size-960); margin-inline: auto; }
+.home > .chat-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-s); max-inline-size: none; text-align: center; }
+.chat-empty .chat-empty-icon { display: inline-flex; color: var(--brand); }
+.chat-empty .chat-empty-icon .icon { inline-size: var(--console-size-34); block-size: var(--console-size-34); }
+.chat-empty h1 { margin: 0; font-size: var(--console-text-16); font-weight: 650; }
+.chat-empty .note { margin: 0; color: var(--muted); font-size: var(--console-text-14); }
+:is(.sessions, .gallery-sessions) > .sess.ext { border-color: var(--text); }  /* CON-110: made outside Dalan */

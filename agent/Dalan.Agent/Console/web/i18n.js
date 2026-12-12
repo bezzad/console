@@ -111,7 +111,7 @@ const TEXTS = {
     saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…", default: "پیش‌فرض",
     // Claude tab
     copy: "کپی", copied: "کپی شد.", copyFailed: "کپی نشد.",
-    chatTab: "گفت‌وگو", newChat: "گفت‌وگوی جدید", generalChat: "گفت‌وگوی عمومی", generalHint: "گفت‌وگویی جدا از پروژه‌ها؛ برای کار روی کد، از تب پروژه‌ها شروع کنید.",
+    chatTab: "گفت‌وگو", newChat: "گفت‌وگوی جدید", generalChat: "گفت‌وگوی عمومی", generalHint: "این گفت‌وگو مستقل از پروژه‌های شما باقی می‌ماند.", roomToThink: "فضایی برای فکرکردن", waitingOnYou: "منتظر پاسخ شما", activeElsewhere: "در جای دیگری فعال است", archiveChat: "بایگانی این گفت‌وگوی عمومی",
     askAnything: "پیامت را بنویس…", parentPh: "برای سشن مادر پیام بنویس…", threadPh: "برای این ترد پیام بنویس…",
     newSession: "سشن جدید",
     folder: "پوشه", noFolders: "هیچ پروژه‌ای تعریف نشده؛ در تنظیمات یک پروژه بسازید.", project: "پروژه", foldersShort: "پوشه",
@@ -390,7 +390,7 @@ const TEXTS = {
     ok: "OK", cancel: "Cancel", save: "Save", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
     saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…", default: "Default",
     copy: "Copy", copied: "Copied.", copyFailed: "Could not copy.",
-    chatTab: "Chat", newChat: "New chat", generalChat: "General chat", generalHint: "A chat apart from your projects; to work on code, start from the Projects tab.",
+    chatTab: "Chat", newChat: "New chat", generalChat: "General chat", generalHint: "This conversation stays separate from your projects.", roomToThink: "A little room to think", waitingOnYou: "Waiting on you", activeElsewhere: "Active elsewhere", archiveChat: "Archive this general chat",
     askAnything: "Ask Dalan anything…", parentPh: "Message the parent session…", threadPh: "Message this thread…",
     newSession: "New session",
     folder: "Folder", noFolders: "No project yet; make one in Settings.", project: "Project", foldersShort: "folders",

@@ -51,11 +51,10 @@ function renderGallery() {
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
-    // CON-129: section heads that fold, one per app that made the sessions
-    card(label("Session sections", "بخش‌های سشن"), h("div", { class: "gallery-sessions gallery-sections" },
-      ...foldSection("gallery-console", t("consoleSessions"), demoSessions(label).slice(1, 2).map(([s]) => sessCard({ ...s, source: "console" }, { demo: true })), renderGallery),
-      ...foldSection("gallery-app", "ArcaneBot", demoSessions(label).slice(0, 1).map(([s]) => sessCard({ ...s, source: "app:ArcaneBot" }, { demo: true })), renderGallery),
-      ...foldSection("gallery-other", t("srcOthers"), [], renderGallery))));
+    // CON-191: the chat list's one label over its cards, as the approved design
+    card(label("Chat list", "فهرست گفت‌وگوها"), h("div", { class: "gallery-sessions gallery-sections sessions" },
+      h("div", { class: "list-label" }, t("generalChats")),
+      ...demoSessions(label).slice(0, 2).map(([s], i) => sessCard({ ...s, project: null, source: i ? "console" : "app:ArcaneBot" }, { demo: true, current: i === 1 })))));
 }
 
 /** CON-132: a synthetic AskUserQuestion: one question with one answer, one with many. */

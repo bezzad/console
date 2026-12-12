@@ -39,6 +39,7 @@ function show(view, how) {
   if (view === "sessions" || side === "sessions") loadSessions();
   if (view === "projects" || side === "projects") { renderProjects(); loadSessions(); }
   if (asked === "projects" && side === "projects" && !(chatOpen() && S.project)) openPickedProject();  // CON-190: a computer shows the picked project's main session
+  if (asked === "sessions" && side === "sessions" && chatOpen() && (S.project || S.mainSid)) openPickedChat();  // CON-191: and the Chat tab a general chat
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
   if (view === "term") openTerm();
@@ -58,6 +59,15 @@ function openPickedProject() {
   const name = [store.get("home.project", "")].find((n) => ps.some((p) => p.name === n)) || order[0]?.name;
   const start = name && projectStart(name);
   if (start) { S.from = "projects"; setTimeout(() => { if (!(chatOpen() && S.project) && S.list === "projects" && desk()) openSession(start); }); }
+}
+/** CON-191: the Chat tab never keeps a project's chat beside the chat list: the general chat last opened comes back
+    (if it is still in the list), else an empty new chat. */
+function openPickedChat() {
+  const id = store.get("home.chat", ""), s = (S.sessions || []).find((x) => x.id === id && inChatList(x) && x.allowed && !x.archived && !x.project);
+  setTimeout(() => {
+    if (!(S.list === "sessions" && desk() && chatOpen() && (S.project || S.mainSid))) return;
+    if (s) { S.from = "sessions"; openSession(s); } else goHome();
+  });
 }
 $$(".tabs button").forEach((b) => b.onclick = () => {
   let view = b.dataset.view;

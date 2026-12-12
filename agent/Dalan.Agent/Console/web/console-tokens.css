@@ -196,6 +196,7 @@
   --pop-radius: 13px; --more-pop-w: 220px; --menu-row-h: 38px;
   --composer-max: 920px; --composer-zone-pad: 10px clamp(16px, 3vw, 32px) 20px; --composer-radius: 15px;
   --nav-shadow: 0 6px 25px rgb(0 0 0 / .13);  /* CON-188: the floating phone navigation */
+  --chat-card-shadow: 0 1px 2px rgb(0 0 0 / .09);  /* CON-191: a chat card, raised a little */
   --composer-shadow: 0 5px 24px rgb(0 0 0 / .04); --composer-text-pad: 14px 16px 2px; --composer-text-min: 61px; --composer-text-max: 186px;
   --composer-text: .9375rem; --composer-tools-h: 51px; --composer-tools-pad: 4px 10px 10px; --composer-tool: 36px;
   --composer-start-gap: 3px; --composer-end-gap: 8px; --composer-send: 35px; --composer-send-radius: 10px;
