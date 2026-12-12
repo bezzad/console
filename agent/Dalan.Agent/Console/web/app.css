@@ -1006,7 +1006,14 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .plugin-mark { display: grid; place-items: center; flex: none; inline-size: var(--control); block-size: var(--control); border-radius: var(--radius-m); background: var(--surface-2); color: var(--brand); }
 .plugin-name { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; }
 .plugin-text { margin: 0; overflow-wrap: anywhere; }
-.plugin-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
+.plugin-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
+/* CON-184: the project picker and its count above the cards; the card's status at the start of its foot, actions at the end */
+.plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); }
+.plugin-toolbar select { max-inline-size: 100%; }
+.plugin-status { font-size: var(--text-small); }
+.plugin-status.ok { color: var(--brand); }
+.plugin-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); margin-inline-start: auto; }
+#card-plugins .set-group-title { margin-block: var(--space-m) var(--space-s); padding-inline: 0; color: var(--text); font-weight: 600; font-size: var(--console-text-16); }
 @media (max-width: 40em) { .plugin-grid { grid-template-columns: minmax(0, 1fr); } }
 .row-actions { display: flex; flex: none; align-items: center; gap: var(--space-s); }
 .job-why { flex-basis: 100%; margin: 0; font-size: var(--console-text-12); }
