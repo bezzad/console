@@ -659,9 +659,13 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .audit { max-height: var(--console-size-320); margin: 0; overflow: auto; font-size: var(--console-text-11-5); line-height: 1.5; white-space: pre-wrap; text-align: left; }
 
 /* ---- bottom tabs ---- */
-.tabs { display: flex;  /* no bottom padding in any tab, as in the terminal: iOS already leaves room under the app */ border-top: var(--console-border) solid var(--line); background: var(--surface); }
-.tabs button { flex: 1; flex-direction: column; justify-content: center; align-items: center; gap: var(--console-focus); min-height: var(--console-size-56); padding: var(--console-size-5) 0; border: 0; border-radius: 0; background: transparent; font-size: var(--console-text-12); color: var(--muted); }  /* even padding: icon and name centred top to bottom */
-.tabs button.on { color: var(--brand); }
+/* CON-188: on a phone the navigation is a floating pill like the approved design: rounded, a soft line and shadow,
+   see-through with a blur; it stays in the page flow, so it never covers the message box */
+.tabs { display: flex; gap: var(--console-space-xs); inline-size: min(23.75rem, calc(100% - 2.25rem)); margin: var(--console-space-xs) auto max(var(--console-space-sm), env(safe-area-inset-bottom));
+  padding: var(--console-space-xs); border: var(--console-border) solid color-mix(in srgb, var(--text) 12%, var(--line)); border-radius: 1.2rem;
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent); backdrop-filter: blur(1rem); box-shadow: var(--nav-shadow); }
+.tabs button { flex: 1; flex-direction: column; justify-content: center; align-items: center; gap: var(--console-focus); min-height: 3.05rem; padding: var(--console-size-5) 0; border: 0; border-radius: 0.8rem; background: transparent; font-size: var(--console-text-12); color: var(--muted); }  /* even padding: icon and name centred top to bottom */
+.tabs button.on { color: var(--brand); background: var(--brand-soft); }
 body.icon-tabs .tabs button > span { display: none; }  /* Settings → Display: icons only */
 body.icon-tabs .tabs button { min-height: var(--console-size-50); }
 body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--console-size-24); }
@@ -1255,13 +1259,14 @@ html.pane .top, html.pane nav.tabs { display: none; }
   #app > .banner { grid-column: 2; grid-row: 2; }
   #app > main { grid-column: 2; grid-row: 3; }
   #app > nav.tabs { grid-column: 1; grid-row: 1 / -1; flex-direction: column; justify-content: flex-start; gap: var(--console-space-xs); inline-size: var(--console-size-76);
-    padding: calc(env(safe-area-inset-top) + var(--console-topbar-h) + var(--console-space-xs)) var(--console-space-xs) var(--console-space-sm); border-top: 0; border-inline-end: var(--console-border) solid var(--line); }
+    padding: calc(env(safe-area-inset-top) + var(--console-topbar-h) + var(--console-space-xs)) var(--console-space-xs) var(--console-space-sm); border: 0; border-inline-end: var(--console-border) solid var(--line);
+    margin: 0; border-radius: 0; background: var(--surface); backdrop-filter: none; box-shadow: none; }
   /* CON-163: the C mark heads the dock (the approved design); the header's words start after it. The header reads left to
      to right, so its mark sits outside its left edge, or its right edge when the dock is on the right (Persian) */
   #app > .top .brand-mark { position: absolute; inset-block-start: calc(50% + env(safe-area-inset-top) / 2); translate: 0 -50%;
     left: calc((var(--console-size-34) + var(--console-size-76)) / -2); }
   :root[dir="rtl"] #app > .top .brand-mark { left: calc(100% + (var(--console-size-76) - var(--console-size-34)) / 2); }
-  #app > nav.tabs button { flex: none; border-radius: var(--radius-m); }
+  #app > nav.tabs button { flex: none; min-height: var(--console-size-56); border-radius: var(--radius-m); }
   #app > nav.tabs button.on { background: var(--brand-soft); }
   #app > nav.tabs button[data-view="settings"] { margin-block-start: auto; }
   .projects { grid-template-columns: 1fr 1fr; }  /* two columns, like the chat list */
