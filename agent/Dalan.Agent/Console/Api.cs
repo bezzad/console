@@ -419,6 +419,12 @@ static partial class Api
                 case "/api/plugins/install":  // CON-102: the plugin's own installer
                     OkOr(r, Plugins.Install(cfg, data.Str("id"), r.User));
                     return;
+                case "/api/plugins/custom":  // CON-185: add or edit one of the owner's own plugins
+                    OkOr(r, CustomPlugins.Save(cfg, data, r.User));
+                    return;
+                case "/api/plugins/custom/remove":  // CON-185: {id}
+                    OkOr(r, CustomPlugins.Remove(cfg, data.Str("id"), r.User));
+                    return;
                 case "/api/projects/rename":  // CON-168: {from, to}
                     OkOr(r, ProjectRename.Run(cfg, data.Str("from"), data.Str("to")));
                     return;
