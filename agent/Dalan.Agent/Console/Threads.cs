@@ -33,7 +33,8 @@ static partial class Threads
         " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
         "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (a new task opens it " +
         "again), priority changes a waiting task. Do what the owner asks of the threads with these lines. Short answers and questions you " +
-        "answer yourself.";
+        "answer yourself. A task the owner does with you step by step in the chat (for example: open Kafka and check that the message " +
+        "arrives) you do yourself, talking with the owner; everything else goes to threads, and you watch them.";
 
     static readonly string[] Priorities = ["high", "normal", "low"];
     static readonly string[] Actions = ["stop", "continue", "cancel", "close", "priority"];
@@ -694,9 +695,10 @@ static partial class Threads
         return pick;
     }
 
-    /// <summary>CON-152, CON-181: may this chat hand tasks to threads? Only the project's main session (a new chat only while
-    /// its project has none yet); a general chat, of no project, never does.</summary>
-    public static bool MayLead(Cfg cfg, string? project, string? sid) => project != null && (MainOf(cfg, project) is not { } main || main == sid);
+    /// <summary>CON-152, CON-181: may this chat hand tasks to threads? Only the project's main session; a general chat, of no
+    /// project, never does.</summary>
+    /// A new chat of a project (no id yet) leads: the owner opened it, so it becomes the main session when it is made.
+    public static bool MayLead(Cfg cfg, string? project, string? sid) => project != null && (sid == null || MainOf(cfg, project) is not { } main || main == sid);
 
     /// <summary>CON-152: a project's main session is this one (the owner's pick, or a new project's first chat).</summary>
     public static void SetMain(string project, string sid, string by)

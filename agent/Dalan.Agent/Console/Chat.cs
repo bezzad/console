@@ -701,7 +701,7 @@ sealed partial class Chat : Hub
             Threads.Reparent(parent, sid);    // CON-135: and its threads go with it
         }
         if (ThreadId != null) Threads.Adopt(ThreadId, sid, this);  // CON-122
-        else if (orchestrator && parent == null && Project != null && Threads.MainOf(cfg, Project) == null) Threads.SetMain(Project, sid, "first chat");  // CON-152
+        else if (parent == null && Project != null) Threads.SetMain(Project, sid, "opened");  // CON-152: a project chat the owner opens is its main session
         Audit.Write("session_created", ("sid", sid), ("cwd", Cwd), ("account", Account), ("who", Who), ("project", Project));
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
@@ -834,6 +834,9 @@ sealed partial class Chat : Hub
                     {
                         if (id.Length > 0 && sends.TryGetValue(id, out var was)) { Emit(Ack(id, was)); break; }
                         var said = msg.Str("text").Trim();
+                        // CON-152: the project chat the owner writes in is the project's main session, without a question
+                        if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
+                            Threads.SetMain(Project, me, "opened");
                         var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Send(said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList());
                         // CON-112: only the owner's own message, once it is taken, brings an archived session back
                         if (ok && Sid is { } back && Sessions.Archived().Contains(back))
