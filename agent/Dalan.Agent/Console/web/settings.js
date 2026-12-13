@@ -999,6 +999,9 @@ function setBack() {
   if (setFromList) { setFromList = false; history.back(); return; }
   location.replace("#settings");
 }
+/** CON-236: on a computer the menu folds away (kept in this browser); the button at the page's start brings it back. */
+function setCollapsed(on) { store.set("set.collapsed", !!on); drawSetPage(); }
+$("#set-expand").onclick = () => setCollapsed(false);
 /** Shows the list or one page, with its title and the back button. */
 function drawSetPage() {
   let p = S.setPage || "";
@@ -1007,6 +1010,7 @@ function drawSetPage() {
   const wide = SET_WIDE.matches;
   if (!p && wide) p = "general";
   $("#view-settings").classList.toggle("set-wide", wide);
+  $("#view-settings").classList.toggle("set-collapsed", wide && !!store.get("set.collapsed", false));
   $("#set-home").hidden = !!p && !wide;
   for (const k in SET_PAGES) $("#card-" + k).hidden = k !== p;
   if (p === "devices" && !devList?.busy) devLoad();  // CON-179: the list is read again each time the page opens
@@ -1102,7 +1106,8 @@ function renderSetHome() {
   const st = S.st, page = (id, ic, label, value, extra = {}) => setRow(ic, t(label), value, () => openSetPage(id), { "data-page": id, ...extra });
   const look = { light: "themeLight", dark: "themeDark", system: "themeSystem" }[L.themePick()];
   el.replaceChildren(
-    h("h2", { class: "set-menu-title" }, t("settings")),
+    h("div", { class: "set-menu-head" }, h("h2", { class: "set-menu-title" }, t("settings")),
+      iconButton("panel-left", t("setCollapse"), () => setCollapsed(true), "set-collapse")),  // CON-236
     h("div", { class: "set-list set-menu" },
       page("general", "cog", "general", ""),
       page("accounts", "bot", "accounts", acctLabel(st.default_account || "pc")),

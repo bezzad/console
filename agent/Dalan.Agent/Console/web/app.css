@@ -1972,3 +1972,26 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .chat-empty h1 { margin: 0; font-size: var(--console-text-16); font-weight: 650; }
 .chat-empty .note { margin: 0; color: var(--muted); font-size: var(--console-text-14); }
 :is(.sessions, .gallery-sessions) > .sess.ext { border-color: var(--text); }  /* CON-110: made outside Dalan */
+
+/* ---- m263 (CON-236 to CON-238): the Settings frame as the approved prototype ---- */
+/* CON-238: rows in a box have a 1px line between them */
+.set-box > * + * { border-block-start: var(--console-border) solid var(--line); }
+/* CON-236: the menu's head holds its title and the button that folds it away (a computer only) */
+.set-menu-head { display: none; }
+#set-expand { display: none; position: absolute; inset-block-start: var(--space-m); inset-inline-start: var(--space-m); z-index: 1; }
+@media (min-width: 50em) {
+  #view-settings.set-wide .page { position: relative; }
+  #view-settings.set-wide #set-home .set-menu-head { display: flex; align-items: center; justify-content: space-between; gap: var(--field-gap); }
+  #view-settings.set-wide.set-collapsed #set-home { display: none; }
+  #view-settings.set-wide.set-collapsed .page { grid-template-columns: 0 minmax(0, 1fr); }
+  #view-settings.set-wide.set-collapsed #set-expand { display: inline-flex; }
+}
+/* CON-237: on a phone the list is flat rows over lines: no box, no value at the end; the page's back row spans the screen */
+@media (max-width: 49.99em) {
+  #set-home .set-list { border: 0; border-radius: 0; background: transparent; overflow: visible; }
+  #set-home .set-list > * + * { border-block-start: 0; }
+  #set-home .set-row { min-block-size: var(--console-size-58); padding-inline: var(--console-size-2); border-block-end: var(--console-border) solid var(--line); font-size: var(--console-text-16); }
+  #set-home .set-row.danger { border-block-end: 0; }
+  #set-home .set-value { display: none; }
+  .set-back { flex: none; inline-size: calc(100% + 2 * var(--space-m)); margin-inline: calc(-1 * var(--space-m)); padding-inline: var(--space-m); }
+}
