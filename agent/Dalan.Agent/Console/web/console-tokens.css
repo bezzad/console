@@ -21,10 +21,9 @@
   --console-focus: 2px;
   --console-space-xs: 4px;
   --console-space-sm: 12px;
-  /* CON-201: the phone's bottom bar: 8px over the edge with no home bar; with one (iPhone) it goes into the inset and
-     keeps 12px of it, enough to clear the home indicator. The test sets --console-home-bar to a phone's inset. */
+  /* CON-201: the iPhone's home-bar inset under the phone's bottom bar (padding inside the bar, so its background reaches
+     the edge). The browser tests set --console-home-bar to a phone's inset. */
   --console-home-bar: env(safe-area-inset-bottom, 0px);
-  --console-tabs-under: max(var(--space-s), calc(var(--console-home-bar) - var(--console-space-sm)));
   --console-radius-full: 999px;
   --console-photo-progress: rgb(0 0 0 / .5);
   --console-photo-remove: rgb(0 0 0 / .6);
@@ -202,7 +201,6 @@
   --head-btn: 36px; --head-btn-radius: 9px; --head-actions-gap: 2px; --head-toggle-pad: 9px; --head-title: 1rem; --head-sub: .75rem;
   --pop-radius: 13px; --more-pop-w: 220px; --menu-row-h: 38px;
   --composer-max: 920px; --composer-zone-pad: 10px clamp(16px, 3vw, 32px) 20px; --composer-radius: 15px;
-  --nav-shadow: 0 6px 25px rgb(0 0 0 / .13);  /* CON-188: the floating phone navigation */
   --chat-card-shadow: 0 1px 2px rgb(0 0 0 / .09);  /* CON-191: a chat card, raised a little */
   --composer-shadow: 0 5px 24px rgb(0 0 0 / .04); --composer-text-pad: 14px 16px 2px; --composer-text-min: 61px; --composer-text-max: 186px;
   --composer-text: .9375rem; --composer-tools-h: 51px; --composer-tools-pad: 4px 10px 10px; --composer-tool: 36px;
