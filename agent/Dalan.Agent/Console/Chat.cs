@@ -233,6 +233,15 @@ sealed partial class Chat : Hub
         ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, until));
     }
 
+    /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
+    /// scheduler), anything else clears the pause (off this chat's lock).</summary>
+    void MainTurnEnded()
+    {
+        if (ThreadId != null || Project is not { } project || Sid is not { } sid) return;
+        var (limit, until, account) = (IsLimited && orchestrator, limitedUntil, Account);
+        ThreadPool.QueueUserWorkItem(_ => { if (limit) Resume.Pause(sid, project, account, until); else Resume.Clear(sid); });
+    }
+
     /// <summary>CON-145: stop the turn that runs now (the owner's Stop, or the main session's stop of a thread). The
     /// conversation stays; a new message goes on with it.</summary>
     public void Interrupt(string by)
@@ -575,6 +584,7 @@ sealed partial class Chat : Hub
         if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
         edited = false;
         ThreadTurnEnded(isError);
+        MainTurnEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
         else if (nextAccount != null)
         {
@@ -1027,6 +1037,7 @@ sealed partial class Chat : Hub
             Sessions.SetAccount(Sid, name);
             var resume = limited && Engine == "claude";
             (limited, limitedUntil, lastTurn) = (false, null, 0);  // CON-100: the new account's cache is not warm
+            if (Sid != null) Resume.Clear(Sid);  // CON-228: the owner moved it to another account (and it goes on there)
             if (Engine == "claude" && (running || resume))
             {
                 try { Start(); }
@@ -1107,6 +1118,7 @@ sealed partial class Chat : Hub
         Audit.Write("account_switch", ("sid", old), ("old", Account), ("new", name), ("by", by), ("resumed", resume), ("carried", text.Length));
         lock (All) if (All.TryGetValue(old, out var me) && me == this) All.Remove(old);
         Sessions.Release(old);
+        Resume.Clear(old);  // CON-228: the carry moves it to a new session on the new account
         (Account, Sid, Fork, parent, carrying, limited, limitedUntil, ctx[0], lastTurn) = (name, null, null, old, true, false, null, 0, 0);
         Emit(new JsonObject { ["t"] = "carried", ["from"] = old, ["account"] = name, ["chars"] = text.Length });
         try { Start(); }
@@ -1300,6 +1312,7 @@ sealed partial class Chat : Hub
             Sessions.SetArchived(Sid, true);
             Audit.Write("session_archived", ("user", by), ("sid", Sid));
         }
+        if (Sid != null) Resume.Clear(Sid);  // CON-228: the owner ended it: nothing resumes it
         Close($"ended by {by}");
         Emit(new JsonObject { ["t"] = "ended", ["archived"] = archive && Sid != null, ["by"] = by });
     }
@@ -1418,7 +1431,6 @@ sealed partial class Chat : Hub
             lock (Live) live = Live.ToList();
             foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending, c.Seen, c.lastTurn, Sessions.Now, IdleClose))) c.Close("idle");
             Term.Reap();
-            try { Threads.ResumeLimited(Cfg.Load()); } catch (Exception e) when (e is IOException or InvalidOperationException) { }  // CON-168
         }
     }
 }

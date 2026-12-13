@@ -139,7 +139,46 @@ static class Usage
             .Where(w => w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)  // a passed reset is not known
             .Select(w => w.Str("resets_at")).FirstOrDefault() : null;
 
+    /// <summary>CON-227: which window of the account is full now (`five_hour`, `seven_day`), from the last numbers read, or "".</summary>
+    public static string FullWindowOf(string name) =>
+        Cache.TryGetValue(name, out var c) ? Windows.FirstOrDefault(k => c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
+
     static readonly string[] Windows = ["seven_day", "five_hour"];
+
+    /// <summary>CON-226: what an account can take now. State: available (every known window has room), exhausted (a window is full
+    /// until Until: the latest one, Window names it) or unknown (the read failed, has no window, or shows a full window whose reset
+    /// has passed): unknown is never available.</summary>
+    public sealed record Capacity(string State, DateTimeOffset? Until = null, string Window = "")
+    {
+        public static readonly Capacity Unknown = new("unknown");
+    }
+
+    /// <summary>CON-226: the capacity from one read's numbers.</summary>
+    public static Capacity Judge(JsonObject data, DateTimeOffset now)
+    {
+        if (data.ContainsKey("error")) return Capacity.Unknown;
+        var known = 0;
+        Capacity? full = null;
+        foreach (var k in Windows)
+        {
+            if (data.O(k) is not { } w || w["used"] is not JsonValue) continue;
+            known++;
+            if (w.Num("used") < 100) continue;
+            if (!DateTimeOffset.TryParse(w.Str("resets_at"), out var at) || at <= now) return Capacity.Unknown;  // full, but no reset to wait for
+            if (full?.Until is not { } old || at > old) full = new Capacity("exhausted", at, k);
+        }
+        return full ?? (known > 0 ? new Capacity("available") : Capacity.Unknown);
+    }
+
+    /// <summary>CON-226: read the account's usage now (not from the minute cache) and judge it. An account the console has no
+    /// usage for (a Codex or local account) is unknown.</summary>
+    public static Capacity Of(Cfg cfg, string account)
+    {
+        if (!Accounts.Exists(account)) return Capacity.Unknown;
+        Read(cfg, account);
+        return Cache.TryGetValue(account, out var hit) ? Judge(hit.Data, DateTimeOffset.Now) : Capacity.Unknown;
+    }
+
 
     static JsonObject Entry(JsonObject d, string key, double pct, string? at)
     {

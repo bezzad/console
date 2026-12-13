@@ -346,25 +346,55 @@ static partial class Threads
         if (ended) Schedule(Cfg.Load());
     }
 
-    /// <summary>CON-168: a thread a usage limit stopped goes on by itself once the limit has reset, when its project's
-    /// "Continue threads automatically" is on (the default). Called once a minute.</summary>
-    public static void ResumeLimited(Cfg cfg)
+    // ---- CON-225..CON-228: automatic resume after a usage limit (the scheduler is Resume.cs) ------------------------------
+    static readonly string[] ResumeKeys = ["resume_tries", "resume_next", "resume_unknown", "resume_held", "resume_window"];
+    static string? Iso(DateTimeOffset? t) => t?.ToString("yyyy-MM-dd'T'HH:mm:sszzz");
+    static DateTimeOffset? Time(string s) => DateTimeOffset.TryParse(s, out var t) ? t : null;
+
+    /// <summary>The threads a usage limit paused: state `limited` and their task kept `running` (never done or failed by the
+    /// limit). A task the owner or the main session stopped, cancelled or closed is no longer running, so it is not here.</summary>
+    public static List<ResumeItem> Limited()
     {
-        var now = DateTimeOffset.Now;
-        var go = new List<string>();
         lock (Gate)
-            foreach (var (id, node) in Doc.ToList())
+            return Doc.Where(kv => kv.Value is JsonObject t && t.Str("state") == "limited" && TasksOf(t).Any(k => k.Str("state") == "running"))
+                .Select(kv =>
+                {
+                    var t = (JsonObject)kv.Value!;
+                    return new ResumeItem("thread", kv.Key, t.Str("project"), AccountOf(t), Time(t.Str("until")), Time(t.Str("resume_next")),
+                        t.Long("resume_tries"), t.Long("resume_unknown"), t.Bool("resume_held"), t.Str("resume_window"));
+                }).ToList();
+    }
+
+    /// <summary>The account a thread runs on: its session's, else the one it will open on.</summary>
+    static string AccountOf(JsonObject t) => t.Str("sid") is { Length: > 0 } s && Sessions.AccountOf(s) is { Length: > 0 } a ? a : t.Str("account", "pc");
+
+    /// <summary>The scheduler's look at a paused thread: when it waits for, how often it was tried, whether it gave up.</summary>
+    public static void SetResume(ResumeItem i) => Save(i.Key, t =>
+    {
+        if (Iso(i.Until) is { } u) t["until"] = u;
+        if (i.Window.Length > 0) t["resume_window"] = i.Window;
+        if (Iso(i.Next) is { } n) t["resume_next"] = n; else t.Remove("resume_next");
+        if (i.Unknown > 0) t["resume_unknown"] = i.Unknown; else t.Remove("resume_unknown");
+        if (i.Held) t["resume_held"] = true; else t.Remove("resume_held");
+    });
+
+    /// <summary>The limit has reset and the account has room: the paused task is queued again to go on in its own session. Once:
+    /// a thread that is no longer paused is left alone. `next` is the earliest the next try may be if it is limited again.</summary>
+    public static bool Requeue(ResumeItem i, DateTimeOffset next)
+    {
+        lock (Gate)
+        {
+            if (Get(i.Key) is not { } t || t.Str("state") != "limited" || TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run) return false;
+            SaveTask(i.Key, run.Str("id"), k => { k["state"] = "queued"; k["resume"] = true; k.Remove("ended"); });
+            Save(i.Key, x =>
             {
-                if (node is not JsonObject t || t.Str("state") != "limited" || !DateTimeOffset.TryParse(t.Str("until"), out var at) || at > now) continue;
-                if (cfg.Projects().FirstOrDefault(p => p.Name == t.Str("project")) is { AutoResume: false }) continue;
-                if (TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run) continue;
-                SaveTask(id, run.Str("id"), k => { k["state"] = "queued"; k["resume"] = true; k.Remove("ended"); });
-                Save(id, x => { x["state"] = "queued"; x.Remove("until"); });
-                go.Add(id);
-            }
-        if (go.Count == 0) return;
-        foreach (var id in go) { Audit.Write("thread_resumed", ("id", id), ("why", "limit_reset")); Changed(id); }
-        Schedule(cfg);
+                x["state"] = "queued"; x.Remove("until"); x.Remove("resume_unknown"); x.Remove("resume_held");
+                x["resume_next"] = Iso(next); x["resume_tries"] = i.Tries + 1;
+            });
+        }
+        Audit.Write("thread_resumed", ("id", i.Key), ("why", "limit_reset"), ("by", "scheduler"), ("try", i.Tries + 1));
+        Changed(i.Key);
+        return true;
     }
 
     /// <summary>CON-140: a thread's chat closed: its card says it at once. A task that ran in it is stopped (CON-146) and
@@ -373,7 +403,7 @@ static partial class Threads
     {
         var stopped = false;
         lock (Gate)
-            if (Get(id) is { } t && TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is { } run && Live(id, t.Str("sid")) == null)
+            if (Get(id) is { } t && t.Str("state") != "limited" && TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is { } run && Live(id, t.Str("sid")) == null)
             {
                 SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; });
                 stopped = true;
@@ -405,7 +435,8 @@ static partial class Threads
         if (until != null)
         {
             Note(id, "limited", "", until);
-            Audit.Write("thread_limited", ("id", id), ("until", until));
+            Audit.Write("thread_limited", ("id", id), ("until", until), ("window", Get(id) is { } g ? Usage.FullWindowOf(AccountOf(g)) : ""));  // CON-227: which window
+            Schedule(cfg);  // CON-143: a paused thread holds its task, not a place: the queue goes on
             return;
         }
         var (open, total) = StepsLeft(id);
@@ -416,6 +447,8 @@ static partial class Threads
             (asked, unfinished) = (true, true);  // told twice: it waits for the owner or the main session, like a question
         }
         Note(id, error ? "failed" : asked ? "question" : "done", reply);
+        lock (Gate)  // CON-228: it went on: the tries, wake-up and give-up of its pause are over
+            if (Get(id) is { } w && ResumeKeys.Any(w.ContainsKey)) Save(id, x => { foreach (var k in ResumeKeys) x.Remove(k); });
         bool quiet;
         lock (Gate)
         {
@@ -577,7 +610,7 @@ static partial class Threads
     public static void Recover(Cfg cfg)
     {
         lock (Gate)
-            foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "running").ToList())
+            foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "running" && Get(x.Id)?.Str("state") != "limited").ToList())  // CON-228: a limit's pause survives a restart
             {
                 SaveTask(id, k.Str("id"), x => { x["state"] = "stopped"; x["ended"] = Sessions.Now; });
                 Audit.Write("thread_task_stopped_by_restart", ("id", id), ("task_id", k.Str("id")));
@@ -683,6 +716,7 @@ static partial class Threads
                 ["state"] = k.Str("state") == "queued" && WaitsFor(k) != null ? "blocked" : k.Str("state"), ["waits_for"] = k.Str("state") == "queued" ? WaitsFor(k) : null,
             }).ToArray()),
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
+            ["resume_next"] = state == "limited" && t.Str("resume_next").Length > 0 && !t.Bool("resume_held") ? t.Str("resume_next") : null,  // CON-228: when the console looks again
             ["account"] = sid.Length > 0 ? Sessions.AccountOf(sid) : null, ["engine"] = sid.Length > 0 ? Sessions.EngineOf(sid) : null,
             ["model"] = ModelOf(id, sid), ["updated"] = t.Num("updated"),
             ["steps"] = t.A("steps").DeepClone(),  // CON-161: its own checklist

@@ -84,7 +84,7 @@ function psGeneral() {
       h("div", { class: "ps-section-head" }, h("h4", {}, t("models")), h("p", { class: "ps-help" }, t("psModelsNote"))),
       h("div", { class: "ps-model-grid" }, psModel("main"), psModel("thread"))),
     h("section", { class: "ps-section ps-rows" },
-      h("label", { class: "ps-toggle-row", for: "ps-auto" }, h("span", {}, t("psAutoResume")), auto),
+      h("label", { class: "ps-toggle-row", for: "ps-auto" }, h("div", {}, h("strong", {}, t("psAutoResume")), h("p", { class: "ps-help" }, t("psAutoResumeNote"))), auto),
       h("div", { class: "ps-action-row" },
         h("span", {}, h("strong", {}, t(d.archived ? "psArchived" : "archiveProject")), h("p", { class: "ps-help" }, t("psArchiveNote"))),
         button({ class: "small", onclick: psArchive }, icon(d.archived ? "unarchive" : "archive", 16), t(d.archived ? "psRestore" : "psArchive"))),

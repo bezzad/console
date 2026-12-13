@@ -6,8 +6,8 @@ namespace Dalan.WebConsole;
 /// file tools reach only these folders. Icon and Color (CON-72): "" = the page's default (folder, colour by name).
 /// Pinned and Archived (CON-165): only how the Projects list shows it; an archived project keeps its folders and chats.
 /// CON-168: Goal and Instructions go to every session and thread of the project with the memory (<see cref="Memory.Prompt"/>);
-/// MainModel is the model of its new main sessions, ThreadModel of its threads ("" = the app's default); AutoResume
-/// continues its threads that a usage limit stopped once the limit resets.</summary>
+/// MainModel is the model of its new main sessions, ThreadModel of its threads ("" = the app's default); AutoResume (CON-225)
+/// lets the main session resume its own work and its threads that a usage limit paused once the limit resets.</summary>
 sealed record Project(string Name, List<string> Folders, string Icon = "", string Color = "", bool Pinned = false, bool Archived = false,
     string Goal = "", string Instructions = "", string MainModel = "", string ThreadModel = "", bool AutoResume = true)
 {
@@ -102,6 +102,10 @@ sealed class Cfg(JsonObject raw)
         ["custom_on"] = new JsonObject(),     // CON-185: project → the custom plugins on in its first folder
         ["threads"] = true,                // CON-122: the main session hands real tasks to threads
         ["thread_follow_gap"] = 2,         // CON-224: seconds between two threads that follow their main chat's account switch
+        ["resume_tick"] = 60,              // CON-228: seconds between two looks at what a usage limit paused
+        ["resume_delay"] = 60,             // CON-226: seconds after the last window resets before work goes on
+        ["resume_backoff"] = 60,           // CON-226: first wait after a try that did not work (doubles, at most 15 minutes)
+        ["resume_tries"] = 5,              // CON-228: tries before the paused work waits for the owner
         ["thread_max"] = 3,                // CON-143: threads that may work at once; a queued task waits for a place
         ["thread_engine"] = "claude",      // CON-121: the setup of a new thread
         ["thread_model"] = "default",
@@ -191,6 +195,10 @@ sealed class Cfg(JsonObject raw)
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
     public bool Threads => Raw.Bool("threads", true);
     public double ThreadFollowGap => Math.Clamp(Raw.Long("thread_follow_gap", 2), 0, 3600);
+    public int ResumeTick => (int)Math.Clamp(Raw.Long("resume_tick", 60), 1, 3600);
+    public int ResumeDelay => (int)Math.Clamp(Raw.Long("resume_delay", 60), 0, 3600);
+    public int ResumeBackoff => (int)Math.Clamp(Raw.Long("resume_backoff", 60), 1, 3600);
+    public int ResumeTries => (int)Math.Clamp(Raw.Long("resume_tries", 5), 1, 100);
     public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), 1, 20);
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";
