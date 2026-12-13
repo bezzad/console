@@ -892,7 +892,7 @@ function usagePanel() {
 /** ⚙︎ Settings → the AI accounts page (CON-78). */
 function openAccounts() {
   popUsage(false); popAcct(false);
-  S.setPage = onCodex() ? "codex" : "accounts";  // CON-64: on Codex, its own accounts
+  S.setPage = "accounts";  // CON-239: the Codex accounts are cards of this page
   setFromList = false;
   show("settings");
 }
