@@ -344,7 +344,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 /* CON-186: the approved design's conversation: one centred column, a heading per turn, the user's words framed, answers indented */
 .messages { --conv: max(0rem, (100% - 54rem) / 2); --msg-indent: 2.125rem; }
 .messages > * { margin-inline: var(--conv); }
-.messages > .msg.user:not(.console-note), .messages > .msg.assistant, .messages > .msg-acts { margin-inline-start: calc(var(--conv) + var(--msg-indent)); }
+.messages > .msg.user:not(.console-note), .messages > .msg.assistant { margin-inline-start: calc(var(--conv) + var(--msg-indent)); }
 .messages > .msg.user:not(.console-note) { align-self: stretch; max-width: none; padding: var(--space-s) var(--space-m); border: var(--console-border) solid var(--line);
   border-radius: var(--radius-l); border-start-start-radius: var(--console-border); background: var(--surface-2); }
 .msg-head { display: flex; align-items: center; gap: var(--space-s); font-size: var(--console-text-13); margin-block-start: var(--space-s); }
@@ -353,10 +353,8 @@ dialog.threads-sheet:not([open]) { display: none; }
 .msg-mark { display: grid; place-items: center; flex: none; inline-size: 1.5625rem; block-size: 1.5625rem; border-radius: 50%; background: var(--surface-2); color: var(--muted); }
 .msg-head.assistant .msg-mark { border-radius: var(--radius-m); border: var(--console-border) solid color-mix(in srgb, var(--brand) 35%, transparent); background: var(--brand-soft); color: var(--brand); font-weight: 700; font-size: var(--console-text-12); }
 .messages > .msg-head + .msg { margin-block-start: calc(-1 * var(--console-space-xs)); }
-.msg-acts { display: flex; gap: var(--console-space-xs); margin-block-start: calc(-1 * var(--console-space-xs)); }
-.msg-acts .icon-btn { inline-size: var(--console-size-28); block-size: var(--console-size-28); opacity: .55; }
-.msg-acts .icon-btn:hover, .msg-acts .icon-btn:focus-visible { opacity: 1; }
 @media (max-width: 47.5em) { .messages { --msg-indent: 0rem; } }
+.messages > .note.compact .icon { vertical-align: -.125em; }  /* CON-221: the line icon of the compact line, as text */
 .msg.assistant p { margin: 0 0 .6em; }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 .6em; padding-inline-start: 1.4em; }
 .msg.assistant h1, .msg.assistant h2, .msg.assistant h3 { font-size: 1.05em; margin: .6em 0 .3em; }

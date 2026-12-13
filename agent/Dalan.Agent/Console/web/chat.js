@@ -60,7 +60,10 @@ function chatBar() {
   const home = !S.cwd, thread = !home && !!S.mainSid;
   // CON-181: the box's words as the approved design: a thread, the project's main session, or a general chat
   const main = !home && !thread && !!S.project && S.st?.project_mains?.[S.project] === S.sid;
-  $("#input").placeholder = t(thread ? "threadPh" : main || (!home && !S.sid && S.project) ? "parentPh" : "askAnything");
+  // CON-220: a project's main chat names the project ("Message to Dalan project"); the name isolated (FSI…PDI, the
+  // plain-text <bdi>) so a Latin name keeps its place in Persian
+  $("#input").placeholder = thread ? t("threadPh") : main || (!home && !S.sid && S.project)
+    ? t("projectPh", { name: "\u2068" + S.project + "\u2069" }) : t("askAnything");
   // CON-163: one row as the approved prototype: Back, the project's tile, the title over one grey line, then Threads,
   // the project's gear and ⋯ (New session, Archive, End)
   for (const el of [$(".chat-head"), $(".chat-actions")]) el.hidden = home;
@@ -887,7 +890,7 @@ function add(html, cls) {
   return el;
 }
 /* ---- CON-186: the approved design's conversation: a heading (mark, You or Dalan, the hour) over the first message of each
-   turn, the user's words in a framed box, Copy under an answer, and one "Today" line where a day starts ---- */
+   turn, the user's words in a framed box, and one "Today" line where a day starts. Copy is only on code (CON-221). ---- */
 const msgRole = (el) => el?.matches?.(".msg.user:not(.console-note)") ? "user" : el?.matches?.(".msg.assistant") ? "assistant" : "";
 function msgHead(el) {
   const role = msgRole(el); if (!role) return;
@@ -898,14 +901,6 @@ function msgHead(el) {
   el._head = h("div", { class: "msg-head " + role, "aria-hidden": "true" },
     h("span", { class: "msg-mark" }, role === "user" ? icon("user", 14) : "D"), h("b", {}, t(role === "user" ? "you" : "dalanName")), time);
   el.before(el._head);
-}
-/** An answer's actions under it: Copy (its words, without the code buttons). */
-function msgActs(el) {
-  if (msgRole(el) !== "assistant" || el.nextElementSibling?.classList.contains("msg-acts")) return;
-  el.after(h("div", { class: "msg-acts" }, iconButton("copy", t("copy"), async () => {
-    const copy = el.cloneNode(true); copy.querySelectorAll("button").forEach((b) => b.remove());
-    const ok = await copyText(copy.innerText.trim()); toast(t(ok ? "copied" : "copyFailed"), ok ? "ok" : "error");
-  })));
 }
 const note = (text, bad) => add(esc(text), "note" + (bad ? " bad" : ""));
 function toolDetail(name, input) {
@@ -1038,13 +1033,13 @@ function streamText(ev) {
   S.stream.innerHTML = md(unmark(S.stream.dataset.raw));
   const box = $("#messages"); if (box.scrollHeight - box.scrollTop - box.clientHeight < 200) box.scrollTop = box.scrollHeight;
 }
-/** CON-99: the compact's line: "Compacting the chat…" while it works, then the tokens before and after, in place. */
+/** CON-99: the compact's line (CON-221: the prototype's line database icon, never a button-like glyph): "Compacting the chat…" while it works, then the tokens before and after, in place. */
 function compactLine(ev) {
   const how = ev.why ? t("why_" + ev.why) : t("how_" + (ev.trigger === "auto" ? "auto" : "manual"));
-  if (ev.state === "start") { S.compactEl ||= add("", "note compact"); S.compactEl.replaceChildren("⏳ " + t("compacting")); return; }
+  if (ev.state === "start") { S.compactEl ||= add("", "note compact"); S.compactEl.replaceChildren(icon("database", 13), " " + t("compacting")); return; }
   const el = S.compactEl || add("", "note compact"); S.compactEl = null;
   if (ev.state === "failed") { el.className = "note compact bad"; el.replaceChildren("⚠ " + t("compactFailed")); return; }
-  el.replaceChildren("🗜 " + t("compacted") + " ", h("bdi", { dir: "ltr" }, `${tokens(ev.pre || 0)} → ${tokens(ev.post || 0)}`), ` ${t("compactTokens")} (${how})`);
+  el.replaceChildren(icon("database", 13), " " + t("compacted") + " ", h("bdi", { dir: "ltr" }, `${tokens(ev.pre || 0)} → ${tokens(ev.post || 0)}`), ` ${t("compactTokens")} (${how})`);
 }
 function onEvent(ev) {
   if (ev.n && ev.n <= S.lastSeq) return;
@@ -1465,7 +1460,6 @@ const dayOf = (at) => new Date(at * 1000).toDateString();
 /** A message's full time in its tooltip and its hour in its heading; a day line above it when a new day starts (CON-114, CON-186). */
 function stamp(el, at) {
   if (!el) return;
-  msgActs(el);
   if (!at) return;
   el.title = new Date(at * 1000).toLocaleString(timeLang(), { dateStyle: "full", timeStyle: "short" });
   if (el._head) el._head.querySelector("time").textContent = hourOf(at);
