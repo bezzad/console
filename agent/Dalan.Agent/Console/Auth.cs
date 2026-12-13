@@ -104,13 +104,15 @@ static class Auth
     public static string Sign(string text) =>
         Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(Store.Secret("cookie")), Encoding.UTF8.GetBytes(text)));
 
-    public static string MakeCookie(Cfg cfg, string user, double authTime)
+    /// <summary>CON-199: <paramref name="nonce"/> of the page's cookie is kept, so the csrf token of an open page stays
+    /// good when the page loads again (a second tab, the thread pane's frame).</summary>
+    public static string MakeCookie(Cfg cfg, string user, double authTime, string? nonce = null)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var body = new JsonObject
         {
             ["u"] = user, ["iat"] = now, ["at"] = authTime > 0 ? (long)authTime : now, ["exp"] = now + cfg.CookieTtl,
-            ["n"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)),
+            ["n"] = nonce is { Length: > 0 } ? nonce : Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)),
         };
         var raw = B64(Encoding.UTF8.GetBytes(J.Dump(body)));
         return $"{raw}.{Sign(raw)}";

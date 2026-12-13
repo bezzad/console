@@ -125,7 +125,8 @@ static partial class Api
     {
         if (!Gate(r, false)) return;
         var cfg = r.Cfg;
-        var cookie = Auth.MakeCookie(cfg, r.User, r.AuthTime);
+        var old = Auth.ReadCookie(r);  // CON-199: the same user keeps the nonce, so open pages keep their csrf token
+        var cookie = Auth.MakeCookie(cfg, r.User, r.AuthTime, old?.Str("u") == r.User ? old.Str("n") : null);
         Audit.Write(reauth ? "reauth" : "login", ("user", r.User), ("ua", r.H("User-Agent") is var ua && ua.Length > 120 ? ua[..120] : ua));
         var secure = r.H("X-Forwarded-Proto") == "https" || cfg.PublicUrl.StartsWith("https") ? "; Secure" : "";
         var set = ("Set-Cookie", $"{Auth.CookieName}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={cfg.CookieTtl}{secure}");
@@ -249,7 +250,13 @@ static partial class Api
     static void Post(Request r)
     {
         if (!Gate(r)) return;
-        if (r.H("X-CSRF") != Auth.Csrf(r.Cookie!)) { Deny(r, 403, "bad csrf token"); return; }
+        if (r.H("X-CSRF") != Auth.Csrf(r.Cookie!))
+        {
+            // CON-199: read the body first; an answer with the body unread reset the line, and the relay said HTTP 502
+            if (r.ContentLength <= r.Cfg.UploadMb * 1024 * 1024) r.CopyBody(System.IO.Stream.Null, r.ContentLength);
+            Deny(r, 403, "bad csrf token");
+            return;
+        }
         Idle.Touch();  // CON-67: the owner uses the console (a message, a key in a terminal, a setting)
         if (r.Path == "/api/upload") { Upload(r); return; }
         var data = r.JsonBody();
