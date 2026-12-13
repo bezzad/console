@@ -1125,6 +1125,7 @@ function onEvent(ev) {
     case "question_done": questionDone(ev); break;
     case "remember": addRemember(ev); break;
     case "thread": threadEvent(ev); break;  // CON-123
+    case "thread_account": toast(t("threadAccount", { name: ev.title, account: ev.account }), "info"); break;  // CON-224
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();

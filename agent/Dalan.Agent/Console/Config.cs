@@ -101,6 +101,7 @@ sealed class Cfg(JsonObject raw)
         ["custom_plugins"] = new JsonArray(), // CON-185: the owner's own plugins (remote MCP, local MCP, Claude plugin)
         ["custom_on"] = new JsonObject(),     // CON-185: project → the custom plugins on in its first folder
         ["threads"] = true,                // CON-122: the main session hands real tasks to threads
+        ["thread_follow_gap"] = 2,         // CON-224: seconds between two threads that follow their main chat's account switch
         ["thread_max"] = 3,                // CON-143: threads that may work at once; a queued task waits for a place
         ["thread_engine"] = "claude",      // CON-121: the setup of a new thread
         ["thread_model"] = "default",
@@ -189,6 +190,7 @@ sealed class Cfg(JsonObject raw)
     public long ReindexDelay => Math.Clamp(Raw.Long("reindex_delay", 30), 0, 86400);
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
     public bool Threads => Raw.Bool("threads", true);
+    public double ThreadFollowGap => Math.Clamp(Raw.Long("thread_follow_gap", 2), 0, 3600);
     public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), 1, 20);
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";

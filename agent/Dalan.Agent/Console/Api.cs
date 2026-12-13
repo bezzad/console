@@ -540,7 +540,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_follow_gap", 0L, 3600L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }

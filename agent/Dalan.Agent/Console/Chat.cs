@@ -122,6 +122,7 @@ sealed partial class Chat : Hub
     double thinking;
     readonly long[] ctx = [0, 200000];
     string? endAfter, nextAccount;
+    string nextBy = "owner";  // CON-224: who asked for the switch that waits for the end of the turn
     JsonObject? nextSetup;  // CON-104: a setup picked while answering: the next message uses it
     string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
     readonly Dictionary<string, bool> sends = new();  // CON-113: the page's message ids and whether each was taken
@@ -579,7 +580,7 @@ sealed partial class Chat : Hub
         {
             var name = nextAccount;
             nextAccount = null;
-            SwitchAccount(name);
+            SwitchAccount(name, nextBy);
         }
         else if (carrying)  // CON-101: the carried text is still big: compact it on the new account
         {
@@ -997,16 +998,26 @@ sealed partial class Chat : Hub
     /// limit stopped goes on by itself. While Claude answers, the switch waits for the end of the turn.</summary>
     public void SwitchAccount(string name, string by = "owner")
     {
+        var (before, sidBefore, tid) = (Account, Sid, ThreadId ?? Threads.OfSid(Sid));
+        if (tid != null && by == "owner" && name != Account) Threads.PickedByHand(tid);  // CON-224: a pick by hand is kept
+        SwitchAccountNow(name, by);
+        if (Account == before) return;
+        if (tid != null && by == "parent") Threads.Followed(tid, Account);  // CON-224: the card's badge and one toast
+        else if (tid == null && by != "parent" && !Closed) Threads.FollowAccount(this, sidBefore);  // CON-224: the threads follow, one by one
+    }
+
+    void SwitchAccountNow(string name, string by)
+    {
         lock (Gate)
         {
             if (Closed) return;
             // CON-95: every pick is answered at once, so the page knows it arrived: the account in use, or the one after this answer
             if (name == Account) { nextAccount = null; Emit(State()); return; }
-            if (Busy && codex == null) { nextAccount = name; Emit(State()); return; }
+            if (Busy && codex == null) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
             var c = Cfg.Load();
             var carry = Engine == "claude" && Sid != null && (c.SwitchCarry == "text" || (c.SwitchCarry == "auto" && limited));
             // CON-100: first a compact on the old account, while its cache is warm; the switch follows its answer
-            if (!carry && c.CompactBeforeSwitch && Compact("switch")) { nextAccount = name; Emit(State()); return; }
+            if (!carry && c.CompactBeforeSwitch && Compact("switch")) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
             if (carry && Carry(name, by)) return;
             DenyAll("account switch", "switch");
             var running = Running;

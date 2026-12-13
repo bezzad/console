@@ -604,6 +604,52 @@ static partial class Threads
         return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadMax} threads at once):\n{string.Join("\n", lines)}";
     }
 
+    // ---- CON-224: the threads follow their main chat's account switch -------------------------------------------------
+    /// <summary>The owner picked this thread's account by hand: a switch of the main chat leaves it alone.</summary>
+    public static void PickedByHand(string id) => Save(id, t => t["account_hand"] = true);
+
+    /// <summary>The main chat (`oldSid` before a carry) switched to its account now: every thread not picked by hand follows, one at a
+    /// time, `thread_follow_gap` seconds apart, and stops when the new account is at its limit. An idle thread switches at
+    /// once; a working one, or one with a question or permission open, after its turn (its chat waits for it).</summary>
+    public static void FollowAccount(Chat parent, string? oldSid)
+    {
+        var target = parent.Account;
+        List<string> ids;
+        lock (Gate) ids = Doc.Where(kv => kv.Value.Str("parent") is { Length: > 0 } p && (p == oldSid || p == parent.Sid) && !kv.Value.Bool("account_hand"))
+            .OrderBy(kv => kv.Value.Num("created")).Select(kv => kv.Key).ToList();
+        if (ids.Count == 0) return;
+        new Thread(() =>
+        {
+            foreach (var id in ids)
+            {
+                if (parent.Closed || parent.Account != target || ShuttingDown) return;
+                if (Usage.FullResetOf(target) != null) { Audit.Write("thread_account_stopped", ("parent", parent.Sid), ("account", target), ("why", "limit")); return; }
+                if (Get(id) is not { } t || t.Bool("account_hand")) continue;
+                var tsid = t.Str("sid");
+                if (tsid.Length > 0 && Sessions.AccountOf(tsid) == target) continue;
+                Save(id, x => x["account"] = target);  // a thread that has not started yet opens on it
+                if (tsid.Length > 0)
+                {
+                    if (Live(id, tsid) is { } chat) chat.SwitchAccount(target, "parent");
+                    else
+                    {
+                        Audit.Write("account_switch", ("sid", tsid), ("old", Sessions.AccountOf(tsid)), ("new", target), ("by", "parent"));
+                        Sessions.SetAccount(tsid, target);
+                        Followed(id, target);
+                    }
+                }
+                Thread.Sleep((int)(Cfg.Load().ThreadFollowGap * 1000));
+            }
+        }) { IsBackground = true, Name = "thread-follow" }.Start();
+    }
+
+    /// <summary>A thread is on the main chat's account now: its card shows it and the main chat's page says it once.</summary>
+    public static void Followed(string id, string account)
+    {
+        Changed(id);
+        if (Get(id) is { } t) Chat.Notice(t.Str("parent"), new JsonObject { ["t"] = "thread_account", ["id"] = id, ["title"] = t.Str("title"), ["account"] = account });
+    }
+
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
     static void Changed(string id)
     {
