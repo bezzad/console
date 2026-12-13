@@ -748,6 +748,13 @@ sealed partial class Chat : Hub
             Emit(QuestionEvent(rid, input));
             return;
         }
+        if (Mode == "bypassPermissions")  // CON-251: Full access never asks; the deny rules and the policy above still stop a tool
+        {
+            pending.Remove(rid);
+            Audit.Write("permission_auto", ("sid", Sid), ("tool", tool), ("input", summary));
+            Write(Response(rid, new JsonObject { ["behavior"] = "allow", ["updatedInput"] = input.DeepClone() }));
+            return;
+        }
         if (ThreadId != null) Threads.Note(ThreadId, "waiting");  // CON-123
         Audit.Write("permission_asked", ("sid", Sid), ("tool", tool), ("input", summary));
         Emit(new JsonObject
@@ -1391,6 +1398,7 @@ sealed partial class Chat : Hub
             cwd = Policy.Real(cwd);
         }
         project = cfg.ProjectOf(cwd, project)?.Name;
+        if (!Modes.Contains(setup.Str("mode"))) setup["mode"] = cfg.MainMode;  // CON-251: opened by the console itself: the PC's permissions
         var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, setup.Str("engine") is { Length: > 0 } e ? e : "claude", setup.Str("model") is { Length: > 0 } m ? m : "default",
             setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
             { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread

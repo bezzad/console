@@ -206,6 +206,7 @@ sealed class Cfg(JsonObject raw)
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";
     public string ThreadEffort => Raw.Str("thread_effort", "default") is { Length: > 0 } e ? e : "default";
+    public string MainMode => Chat.Modes.Contains(Raw.Str("main_mode")) ? Raw.Str("main_mode") : "auto";  // CON-251
     public string ThreadMode => Chat.Modes.Contains(Raw.Str("thread_mode")) ? Raw.Str("thread_mode") : "acceptEdits";
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
     public string Ollama => (Raw.Str("ollama") is { Length: > 0 } o ? o
