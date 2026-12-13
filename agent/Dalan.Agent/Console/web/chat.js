@@ -237,7 +237,7 @@ function modelChip() {
   // CON-133: "default" is Claude's own pick; once Claude says which model it runs, the chip shows that one
   const real = S.model === "default" && S.cwd && S.realModel ? S.realModel : null;
   const name = real ? shortModel(real) : shortModel(S.model);
-  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "ltr" }, name), icon("down", 13));
+  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "auto" }, name), icon("down", 13));
   b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${real ? `${t("defaultModel")} · ${name}` : name}`;
   b.setAttribute("aria-label", b.title);
 }

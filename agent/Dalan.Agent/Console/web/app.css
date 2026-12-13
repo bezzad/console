@@ -4,6 +4,13 @@
 @import url("console-controls.css");
 
 @font-face { font-family: "Vazirmatn"; src: url("fonts/Vazirmatn.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+/* CON-229: the console ships no Inter, so English text is drawn by Vazirmatn's Latin glyphs, and Vazirmatn's line metrics (ascent 1.025em,
+   descent .535em) are made for Persian: capitals sit about .11em above the centre of the line box, so every English label looked
+   high in its button. The same file as a second family with Latin-balanced metrics (the centre of the line box on the middle of the capitals) serves the English page. */
+@font-face { font-family: "Vazirmatn Latin"; src: url("fonts/Vazirmatn.woff2") format("woff2"); font-weight: 100 900; font-display: swap;
+  ascent-override: 100%; descent-override: 28.5%; line-gap-override: 0%; }
+:root { --console-font: var(--font); }
+:root[dir="ltr"] { --console-font: Inter, "Vazirmatn Latin", system-ui, sans-serif; }  /* its own name: the shared --font is not redefined (CLI-175) */
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
 
@@ -11,7 +18,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-html, body { overflow: hidden; margin: 0; height: 100%; background: var(--bg); color: var(--text); font: var(--console-text-16)/1.55 var(--font); }  /* CON-189: the prototype's 16 */
+html, body { overflow: hidden; margin: 0; height: 100%; background: var(--bg); color: var(--text); font: var(--console-text-16)/1.55 var(--console-font); }  /* CON-189: the prototype's 16 */
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: var(--console-text-20); font-weight: 700; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -148,7 +155,7 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .top { display: flex; align-items: center; gap: var(--space-s); min-block-size: calc(env(safe-area-inset-top) + var(--console-topbar-h)); padding: calc(env(safe-area-inset-top) + var(--console-size-10)) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
 @media (display-mode: standalone) { .top { padding-top: calc(env(safe-area-inset-top) + var(--console-size-22)); } }  /* iPhone app: iOS blurs a strip under the status bar; the header starts below it */
 /* CON-160: the brand "Dalan Console v2" of the approved design: the C mark in the accent, then the name, always left to right */
-.brand { display: flex; align-items: center; gap: var(--console-size-7); flex: 1; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
+.brand { display: flex; align-items: center; gap: var(--console-size-7); flex: 1; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--console-font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
 .brand-mark { inline-size: var(--console-size-34); block-size: var(--console-size-34); flex: none; perspective: var(--console-size-300); }
 /* CON-189: the C mark turns over to Dalan's gate when pointed at or focused (the approved prototype's brand.js) */
 .brand-turn { position: relative; display: block; inline-size: 100%; block-size: 100%; transform-style: preserve-3d; }
@@ -161,7 +168,7 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .brand-c { fill: none; stroke: var(--brand); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
 .brand strong { font-weight: 650; }  /* CON-189: not the browser's bolder 900 */
 .brand-product, .brand .build { color: var(--muted); font-size: var(--console-text-13); font-weight: 400; letter-spacing: 0; }
-.brand .build { font-family: var(--font); overflow: hidden; text-overflow: ellipsis; }
+.brand .build { font-family: var(--console-font); overflow: hidden; text-overflow: ellipsis; }
 .top-setup { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); color: var(--muted); }
 @media (max-width: 22.5em) { .brand { gap: var(--console-space-xs); } .brand-mark { inline-size: var(--console-size-28); block-size: var(--console-size-28); } .usage-btn { gap: var(--console-space-xs); } .usage-num { font-size: var(--console-text-11); } }  /* CON-159: at 320 px the name and the version stay whole */
 @media (max-width: 40em) { .top-setup { display: none; } }
@@ -326,7 +333,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 .home > div { display: flex; flex-direction: column; gap: var(--space-m); max-width: var(--console-size-640); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-s); }
 .chip { display: inline-flex; align-items: center; justify-content: center; min-height: var(--control-s); height: var(--control-s); padding: 0 var(--console-size-14); border-radius: var(--console-radius-full); border: var(--console-border) solid var(--line); background: var(--surface);
-  color: var(--muted); font: 500 var(--text-small)/1 var(--font); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+  color: var(--muted); font: 500 var(--text-small)/1 var(--console-font); cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
 .chip:hover { color: var(--text); border-color: var(--control-line); }
 .chip[aria-checked="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
 .chip:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
@@ -394,15 +401,15 @@ dialog.threads-sheet:not([open]) { display: none; }
 /* CON-132: Claude's questions: a card in the chat and the form in dialog.modal */
 .ask-list { display: flex; flex-direction: column; gap: var(--console-space-xs); margin: 0; padding-inline-start: var(--console-size-20); overflow-wrap: anywhere; }
 .tool.ask > summary { direction: inherit; }
-.tool.ask .name { font-family: var(--font); }
-.tool.ask .sum { font-family: var(--font); }
+.tool.ask .name { font-family: var(--console-font); }
+.tool.ask .sum { font-family: var(--console-font); }
 .tool.ask > .ask-list, .tool.ask > .ask-out { padding: var(--space-s) var(--console-size-10); border-top: var(--console-border) solid var(--line); }
 .tool.ask .ask-list { padding-inline-start: var(--console-size-28); }
 .ask-out .ask-list { padding-block: var(--console-space-xs) 0; }
 dialog.ask-sheet { width: min(var(--console-size-640), calc(100vw - var(--console-size-32))); max-height: calc(100dvh - var(--console-size-32)); overflow: auto; }
 .ask-q { display: flex; flex-direction: column; gap: var(--space-s); min-width: 0; margin: 0; padding: 0; border: 0; }
 .ask-q legend { display: flex; flex-direction: column; align-items: flex-start; gap: var(--console-space-xs); padding: 0; margin-block-end: var(--space-s); font-weight: 600; overflow-wrap: anywhere; }
-.ask-head { display: inline-flex; align-items: center; min-height: var(--console-size-24); padding: 0 var(--console-size-10); border-radius: var(--console-radius-full); background: var(--brand-soft); color: var(--brand); font: 600 var(--text-small)/1.2 var(--font); }
+.ask-head { display: inline-flex; align-items: center; min-height: var(--console-size-24); padding: 0 var(--console-size-10); border-radius: var(--console-radius-full); background: var(--brand-soft); color: var(--brand); font: 600 var(--text-small)/1.2 var(--console-font); }
 .ask-option { display: flex; align-items: flex-start; gap: var(--space-s); min-height: var(--control); padding: var(--console-size-10) var(--console-space-sm); border: var(--console-border) solid var(--control-line); border-radius: var(--radius-m); cursor: pointer; }
 .ask-option > input { margin-block-start: calc((1lh - var(--console-size-18)) / 2); }
 .ask-option:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
@@ -566,9 +573,9 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .list-head .icon-btn.brand { color: var(--brand); }
 .list-head .icon-btn.brand.on { background: var(--brand); color: var(--on-brand); }
 .new-box:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--field-gap); padding: 0 var(--space-m) var(--console-size-10); }
-.sessions { flex: 1; display: grid; align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
-@media (min-width: 50em) { .sessions { grid-template-columns: 1fr 1fr; } .sessions > .list-title, .sessions > .empty { grid-column: 1 / -1; } }
-@media (min-width: 87.5em) { .sessions { grid-template-columns: repeat(3, 1fr); } }
+.sessions { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
+@media (min-width: 50em) { .sessions { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sessions > .list-title, .sessions > .empty { grid-column: 1 / -1; } }
+@media (min-width: 87.5em) { .sessions { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 /* ---- CON-107..CON-111: the session card (A3.1a): title; state and time; AI badges; pull requests; the project signs the last row ---- */
 .sess { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; align-items: center; row-gap: var(--space-s); column-gap: 0;
   padding: var(--console-space-sm) var(--console-size-14); cursor: pointer; -webkit-touch-callout: none; }
@@ -1254,14 +1261,15 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .thread-ref-list .button.thread-ref[aria-current="true"] { border-color: var(--brand); background: var(--brand-soft); }
 html.pane .top, html.pane nav.tabs { display: none; }
 /* CON-154: the Projects tab: one row per project, its icon on a soft tile of its colour, the name over its active threads */
-.projects { flex: 1; display: grid; align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
-.projects .project-item { display: flex; align-items: center; gap: var(--space-s); }
+.projects { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-s); padding: 0 var(--space-m) var(--console-space-sm); }
+.projects .project-item { display: flex; align-items: center; gap: var(--space-s); min-inline-size: 0; }  /* CON-230: a 1fr track grew to a long project name and pushed the row's buttons off the screen; minmax(0, 1fr) keeps the list in its column */
 .projects .button.project-row { flex: 1; min-inline-size: 0; display: flex; justify-content: flex-start; align-items: center; gap: var(--console-size-14); inline-size: 100%; min-block-size: var(--console-size-56);
   padding: var(--console-size-10) var(--console-size-14); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); color: var(--text); font: inherit; text-align: start; }
 .projects .button.project-row:hover { background: var(--surface-2); border-color: var(--control-line); }
 .project-row .proj-icon { display: grid; place-items: center; inline-size: var(--console-size-40); block-size: var(--console-size-40); border-radius: var(--radius-s); background: color-mix(in srgb, var(--pc) 14%, transparent); }
 .project-copy { display: flex; flex: 1 1 0; flex-direction: column; min-inline-size: 0; gap: var(--console-size-2-5); }
 .project-copy strong { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-copy strong > bdi { display: block; inline-size: fit-content; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }  /* CON-230: a long Latin name in a Persian row is cut at its end, not at its first letters */
 .project-copy small { font-size: var(--console-text-12-5); color: var(--muted); }
 .project-chevron { display: grid; place-items: center; flex: none; color: var(--muted); }
 [dir="rtl"] .project-chevron svg { transform: scaleX(-1); }
@@ -1292,7 +1300,7 @@ html.pane .top, html.pane nav.tabs { display: none; }
   #app > nav.tabs button { flex: none; min-height: var(--console-size-62); border-radius: var(--console-size-12); }
   #app > nav.tabs button.on { background: var(--brand-soft); }
   #app > nav.tabs button[data-view="settings"] { margin-block-start: auto; }
-  .projects { grid-template-columns: 1fr 1fr; }  /* two columns, like the chat list */
+  .projects { grid-template-columns: repeat(2, minmax(0, 1fr)); }  /* two columns, like the chat list */
   .projects > .project-new, .projects > .empty { grid-column: 1 / -1; }
 }
 
@@ -1885,7 +1893,10 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 /* CON-190: the lists' search with a magnifier, filled, as the approved design */
 .search-wrap { position: relative; display: flex; flex: 1; min-inline-size: 0; align-items: center; }
 .search-wrap > .icon { position: absolute; inset-inline-start: var(--console-size-12); inline-size: 1rem; block-size: 1rem; color: var(--muted); pointer-events: none; }
-.list-head .search-wrap > input { flex: 1; min-inline-size: 0; block-size: var(--console-size-38); min-block-size: var(--console-size-38); padding-inline-start: calc(var(--console-size-12) + 1rem + .5rem); border-color: var(--line); border-radius: var(--radius-m); background: var(--surface-2); }
+.list-head .search-wrap > input { flex: 1; min-inline-size: 0; block-size: var(--console-size-38); min-block-size: var(--console-size-38); padding-inline: calc(var(--console-size-12) + 1rem + .5rem); text-overflow: ellipsis; border-color: var(--line); border-radius: var(--radius-m); background: var(--surface-2); }
+/* CON-231: dir="auto" gives an empty box the left-to-right direction, so the icon (at the page's start) sat over the end of a Persian placeholder and a long
+   one lost its first words: an empty box takes the page's direction, both sides keep room, and a long placeholder ends in an ellipsis */
+.list-head .search-wrap > input:placeholder-shown { direction: inherit; }
 .list-head:has(> .source-filter:not([hidden])) .search-wrap { flex-basis: 100%; }
 
 /* CON-190: New project stays at the bottom of the column, over a line */
@@ -1908,7 +1919,7 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 @media (max-width: 56.25em) { .panel-head #btn-select { border-color: transparent; background: transparent; } }
 #view-sessions .list-head { flex-wrap: nowrap; }
 #view-sessions .list-head .search-wrap { flex: 1 1 0; flex-basis: auto; }
-#view-sessions .list-head > .source-filter { flex: 0 0 auto; inline-size: clamp(5.2rem, 30%, 9rem); max-inline-size: none; block-size: var(--header-btn); min-block-size: var(--header-btn);  /* the height of Search */
+#view-sessions .list-head > .source-filter { flex: 0 0 auto; inline-size: auto; min-inline-size: 5.2rem; max-inline-size: 45%;  /* CON-231: as wide as its words ("All apps" was cut at 320), never more than 45% */ block-size: var(--header-btn); min-block-size: var(--header-btn);  /* the height of Search */
   border-color: var(--line); border-radius: var(--radius-m); background-color: var(--surface-2); font-size: var(--console-text-13); }
 .sessions { gap: var(--console-size-12); }
 .sessions > .list-label { grid-column: 1 / -1; padding: var(--console-size-10) var(--console-size-10) 0; color: var(--muted); font-size: var(--console-text-12);
