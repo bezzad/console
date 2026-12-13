@@ -282,6 +282,8 @@ $("#model-pop").onclick = (e) => e.stopPropagation();
 /* ---- CON-123, CON-124: threads: a card per thread in the main chat, the list in the header, the way back ---- */
 const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop", limited: "clock",
   queued: "clock", blocked: "lock", cancelled: "x" };  // CON-143..CON-145: the queue's own states
+/** CON-247: a thread at work or waiting its turn: running, asking, queued or held by another thread or a usage limit. */
+const threadWorking = (th) => ["starting", "working", "waiting", "question", "limited", "queued", "blocked"].includes(th.state);
 const threadBusy = (th) => ["starting", "working", "waiting"].includes(th.state);
 async function loadThreads() {
   const sid = S.sid;
@@ -626,8 +628,8 @@ function taskControls(r) {
 function taskStrip() {
   const el = $("#task-strip"), list = !S.mainSid && inChat() ? S.threads || [] : [];
   const open = taskRows(list).filter((r) => r.state !== "done" && r.state !== "cancelled");
-  // CON-216: the chip is the one way to the threads and its number is all the parent's threads (the panel's count);
-  // it shows while the parent has any thread, the line of the open ones only while one is open
+  // CON-216: the chip is the one way to the threads and shows while the parent has any thread; CON-247: its number is
+  // only the threads at work or waiting their turn (the panel still lists them all), none when every one has ended
   el.hidden = !list.length;
   if (!list.length) { el.replaceChildren(); return; }
   const pop = (e) => {
@@ -638,12 +640,12 @@ function taskStrip() {
     }
     popThreads($("#threads-pop").hidden);
   };
-  const first = open[0], rest = open.length - 1;
+  const first = open[0], rest = open.length - 1, working = list.filter(threadWorking).length;
   el.replaceChildren(...[
     first ? button({ class: "task-line", onclick: pop, "aria-label": t("threads") }, taskMark(first.state),
       h("span", { class: "task-title", dir: "auto" }, first.th.title), rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null) : null,
     button({ class: "task-chip", onclick: pop, "aria-controls": "threads-pop", "aria-expanded": String(!$("#threads-pop").hidden || threadsCol()) },
-      icon("threads", 14), h("span", {}, t("threadsChip", { n: L.num(list.length) })))].filter(Boolean));  // replaceChildren would write "null"
+      icon("threads", 14), h("span", {}, working ? t(working === 1 ? "threadsChipOne" : "threadsChip", { n: L.num(working) }) : t("threads")))].filter(Boolean));  // replaceChildren would write "null"
 }
 $("#threads-pop").onclick = (e) => e.stopPropagation();
 $("#btn-main").onclick = () => backToMain();
