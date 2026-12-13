@@ -4,13 +4,12 @@
 (() => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) return;
-  const mic = $("#btn-mic"), badge = $("#mic-lang"), menu = $("#mic-menu"), box = $("#input");
+  const mic = $("#btn-mic"), menu = $("#mic-menu"), box = $("#input");
   const code = dictCode;  // CON-166: Settings > Language, or the page's language
   let rec = null;
   const paint = (on) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false");
     const language = code().slice(0, 2).toUpperCase();
-    badge.textContent = language;
     mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
     mic.setAttribute("aria-label", mic.title);
   };

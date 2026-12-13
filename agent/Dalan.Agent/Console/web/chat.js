@@ -68,19 +68,22 @@ function chatBar() {
   // the project's gear and ⋯ (New session, Archive, End)
   for (const el of [$(".chat-head"), $(".chat-actions")]) el.hidden = home;
   const lim = home ? null : limitNote(S.limited ? S.limitedUntil : false);  // CON-98
-  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, S.title || ""),
+  // CON-215: the project's main session (or the one it is about to be) is titled by its project, as the approved design
+  const parent = !home && !thread && !!S.project && (S.st?.project_mains?.[S.project] === S.sid || !S.sid);
+  $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, parent ? S.project : S.title || ""),
     lim && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
   $("#chat-title").title = home ? "" : [S.title, S.project, isGeneral() ? "" : S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-mark").hidden = home || thread;
   $("#chat-mark").replaceChildren(...(home || thread ? [] : [S.project ? projectIcon(S.project, 20) : h("span", { class: "proj-icon chat-mark-plain" }, icon("chat", 19))]));
   $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
-  const isMain = !home && !thread && !!S.project && S.st?.project_mains?.[S.project] === S.sid;
   const general = !home && isGeneral();  // CON-181: "General chat", never its folder
   const place = general ? t("generalChat") : S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
-  $("#chat-project").replaceChildren(...(home ? [] : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place),
-    isMain ? h("span", { class: "chat-role" }, " · " + t("mainSession")) : null].filter(Boolean)));
+  // CON-215: a parent session's grey line is "Main chat · Persistent" (CON-220); any other chat names its place
+  $("#chat-project").replaceChildren(...(home ? [] : parent ? [h("span", { class: "chat-role" }, t("mainChatRole") + " · " + t("persistent"))]
+    : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place)]));
   $("#btn-gear").hidden = home || !S.project || !!PANE;
-  $("#more-anchor").hidden = home;
+  // CON-216: a project's main session is always there (it is never ended, closed or archived): no ⋯ menu in its header
+  $("#more-anchor").hidden = home || parent;
   $("#btn-home").hidden = home || !!PANE;
   $("#btn-end").hidden = home;
   const archHead = !home && !!S.sid && !S.project && !thread && !PANE;  // CON-191: a general chat's Archive sits in its header
@@ -241,16 +244,25 @@ function popModel(open) {
   setPopover(b, pop, open);
   if (!open) return;
   popAcct(false); popUsage(false); popThreads(false); popCtx(false); popMore(false);
-  const row = (m) => {
-    const on = m === S.model;
-    return button({ class: "selection-row", "data-model": m, "aria-pressed": String(on), onclick: (e) => { e.stopPropagation(); pickModel(m); } },
-      h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "acct-label", dir: "ltr" }, shortModel(m)),
-      m !== "default" && shortModel(m) !== m ? h("small", { class: "note mono", dir: "ltr" }, m)
-        : m === "default" && S.cwd && S.realModel ? h("small", { class: "note mono", dir: "ltr" }, S.realModel) : null,  // CON-133
-      on ? h("span", { class: "acct-active" }, t("active")) : null);
+  // CON-215: as the approved design: "Engine & model", a group per engine with its icon, readable names, a check on the
+  // chosen one, then Manage models. The chat's engine, and on Claude the local models (picked as in the account menu, CON-75).
+  const row = (m, local) => {
+    const on = local ? m === S.model : m === S.model && !isLocal(S.model);
+    const sub = m === "default" && S.cwd && S.realModel ? shortModel(S.realModel) : null;  // CON-133: what the default runs
+    return button({ class: "selection-row model-option" + (on ? " selected" : ""), "data-model": m, "aria-pressed": String(on), title: local ? localName(m) : m,
+      onclick: (e) => { e.stopPropagation(); if (local) pickChoice("chat", m); else pickModel(m); } },
+      icon(local ? "monitor" : onCodex() ? "code" : "bot", 16),
+      h("span", { class: "acct-label row-copy", dir: "ltr" }, local ? localName(m) : shortModel(m), sub ? h("small", { class: "note" }, sub) : null),
+      on ? icon("check", 16) : null);
   };
-  pop.replaceChildren(h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "card-title" }, t(S.cwd ? "chatModel" : "newModel"))),
-    h("div", { class: "acct-menu" }, ...chatModels().map(row)), h("p", { class: "note" }, t("modelPopNote")));
+  const group = (name, ic, items) => h("div", { class: "model-engine-group", role: "group", "aria-label": name },
+    h("div", { class: "model-engine-title" }, icon(ic, 14), h("span", {}, name)), ...items);
+  const locals = onCodex() ? [] : localModels();
+  pop.replaceChildren(...[h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "model-menu-title" }, t("engineModel"))),
+    group(ENGINE_NAME[S.engine] || S.engine, onCodex() ? "code" : "bot", chatModels().map((m) => row(m, false))),
+    locals.length ? group(t("localModels"), "monitor", locals.map((m) => row(m, true))) : null,
+    button({ class: "model-manage", onclick: (e) => { e.stopPropagation(); closeSessionPanels(); S.setPage = "models"; setFromList = false; show("settings"); } },
+      icon("cog", 16), h("span", {}, t("manageModels")))].filter(Boolean));  // replaceChildren would write "null"
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
 function pickModel(m) {
@@ -279,12 +291,10 @@ async function loadThreads() {
   drawThreads();
 }
 function drawThreads() {
-  const list = S.threads || [], busy = list.filter(threadBusy).length;
+  const list = S.threads || [];
+  // CON-216: the header has no threads button; its anchor only holds the threads panel, opened by the chip above the box
   $("#threads-anchor").hidden = !inChat() || !list.length || !!S.mainSid;  // CON-149: not inside a thread
   if ($("#threads-anchor").hidden) popThreads(false);
-  $("#threads-n").textContent = busy ? L.num(busy) : "";
-  $("#btn-threads").title = t("threads") + (busy ? ` · ${t("threadsWorking", { n: L.num(busy) })}` : "");
-  $("#btn-threads").setAttribute("aria-label", $("#btn-threads").title);
   fillRefs();  // CON-148: the cards under the messages that name the threads
   threadSteps();  // CON-161
   chatBar();
@@ -295,7 +305,7 @@ function drawThreads() {
 function drawThreadsCol() {
   const col = $("#threads-col"), on = threadsCol();
   col.hidden = !on; document.body.classList.toggle("ws-threads", on);
-  if (WIDE.matches && !PANE) $("#btn-threads").setAttribute("aria-expanded", String(on));
+  $("#task-strip .task-chip")?.setAttribute("aria-expanded", String(on || !$("#threads-pop").hidden));
   if (!on) { col.replaceChildren(); return; }
   const list = S.threads || [], keep = col.querySelector(".threads-body")?.scrollTop || 0;
   const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, ...filteredThreads(list));
@@ -466,6 +476,12 @@ function fillRefs() {
     if (th?.sid && th.sid === S.paneSid) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");  // CON-153
   }
   for (const g of document.querySelectorAll("#messages .thread-ref-group")) g.hidden = !g.querySelector(".thread-ref:not([hidden])");
+  // CON-215: a thread's result is only its card under the arrow (the approved design); the console's raw report line shows
+  // only while no card can stand for it
+  for (const box of document.querySelectorAll("#messages .thread-refs")) {
+    const note = box.previousElementSibling;
+    if (note?.matches(".msg.console-note") && box.querySelector(".thread-ref-group.result")) note.hidden = !!box.querySelector(".thread-ref-group:not([hidden])");
+  }
 }
 /** One card: the state's icon, the title in its own direction, the state, a chevron. */
 function fillRef(el, th) {
@@ -539,14 +555,14 @@ function backToMain() {
   openSession({ id: S.mainSid, cwd: S.cwd, project: S.project, title: S.mainTitle || "" });
 }
 function popThreads(open) {
-  const pop = $("#threads-pop"), b = $("#btn-threads");
-  if (!pop || !b) return;
+  const pop = $("#threads-pop"), chip = () => $("#task-strip .task-chip");  // CON-216: the chip above the box opens it
+  if (!pop) return;
   if (WIDE.matches && !PANE) {  // CON-162: a wide screen has the column instead; the button tells the column's state
     if (!pop.hidden) { pop.hidden = true; document.body.classList.remove("threads-page"); }
-    b.setAttribute("aria-expanded", String(threadsCol())); return;
+    chip()?.setAttribute("aria-expanded", String(threadsCol())); return;
   }
   const was = !pop.hidden;
-  setPopover(b, pop, open);
+  pop.hidden = !open; chip()?.setAttribute("aria-expanded", String(open));
   document.body.classList.toggle("threads-page", open && !WS.matches);
   if (!open) return;
   popAcct(false); popUsage(false); popModel(false); popCtx(false); popMore(false);
@@ -557,7 +573,7 @@ function popThreads(open) {
     pop.style.setProperty("--threads-bottom", Math.round(tabs.height && tabs.top < innerHeight ? innerHeight - tabs.top : 0) + "px");
   }
   pop.replaceChildren(h("div", { class: "pop-head" },
-      page ? iconButton("back", t("back"), (e) => { e.stopPropagation(); popThreads(false); b.focus({ preventScroll: true }); }, "threads-back") : null,
+      page ? iconButton("back", t("back"), (e) => { e.stopPropagation(); popThreads(false); chip()?.focus({ preventScroll: true }); }, "threads-back") : null,
       h("h2", { id: "threads-title", class: "card-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
     threadFilter(list), h("div", { class: "threads-body" }, ...filteredThreads(list)),
@@ -606,19 +622,25 @@ function taskControls(r) {
 function taskStrip() {
   const el = $("#task-strip"), list = !S.mainSid && inChat() ? S.threads || [] : [];
   const open = taskRows(list).filter((r) => r.state !== "done" && r.state !== "cancelled");
-  el.hidden = !open.length;
-  if (!open.length) { el.replaceChildren(); return; }
-  const first = open[0], rest = open.length - 1, pop = (e) => { e.stopPropagation(); if (threadsCol()) $("#threads-col .threads-body")?.focus(); else popThreads(true); };
-  el.replaceChildren(
-    button({ class: "task-line", onclick: pop, "aria-label": t("threads") }, taskMark(first.state),
-      h("span", { class: "task-title", dir: "auto" }, first.th.title), rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null),
-    button({ class: "task-chip", onclick: pop }, icon("threads", 14), h("span", {}, t("threadsChip", { n: L.num(list.length) }))));
+  // CON-216: the chip is the one way to the threads and its number is all the parent's threads (the panel's count);
+  // it shows while the parent has any thread, the line of the open ones only while one is open
+  el.hidden = !list.length;
+  if (!list.length) { el.replaceChildren(); return; }
+  const pop = (e) => {
+    e.stopPropagation();
+    if (WIDE.matches && !PANE) {  // CON-162: a wide screen: the column; the chip brings it back when hidden
+      if (threadsCol()) $("#threads-col .threads-body")?.focus(); else { store.set("ws.threadsOff", false); drawThreads(); }
+      return;
+    }
+    popThreads($("#threads-pop").hidden);
+  };
+  const first = open[0], rest = open.length - 1;
+  el.replaceChildren(...[
+    first ? button({ class: "task-line", onclick: pop, "aria-label": t("threads") }, taskMark(first.state),
+      h("span", { class: "task-title", dir: "auto" }, first.th.title), rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null) : null,
+    button({ class: "task-chip", onclick: pop, "aria-controls": "threads-pop", "aria-expanded": String(!$("#threads-pop").hidden || threadsCol()) },
+      icon("threads", 14), h("span", {}, t("threadsChip", { n: L.num(list.length) })))].filter(Boolean));  // replaceChildren would write "null"
 }
-$("#btn-threads").onclick = (e) => {
-  e.stopPropagation();
-  if (WIDE.matches && !PANE) { store.set("ws.threadsOff", threadsCol()); popThreads(false); drawThreads(); return; }  // CON-162: shows or hides the column
-  popThreads($("#threads-pop").hidden);
-};
 $("#threads-pop").onclick = (e) => e.stopPropagation();
 $("#btn-main").onclick = () => backToMain();
 
@@ -731,7 +753,7 @@ document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const open = !$("#acct-pop").hidden || !$("#usage-pop").hidden ? "#btn-usage" : !$("#model-pop").hidden ? "#chat-model"
-    : !$("#threads-pop").hidden ? "#btn-threads" : !$("#ctx-pop").hidden ? "#btn-ctx" : !$("#more-pop").hidden ? "#btn-more" : null;
+    : !$("#threads-pop").hidden ? "#task-strip .task-chip" : !$("#ctx-pop").hidden ? "#btn-ctx" : !$("#more-pop").hidden ? "#btn-more" : null;
   if (!open) return;
   closeSessionPanels();
   $(open).focus({ preventScroll: true });
@@ -772,6 +794,8 @@ function doneLine(ev) {
     ev.cost ? "$" + ev.cost.toLocaleString(L.lang === "fa" ? "fa-IR" : "en-GB", { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : "", ev.at ? hourOf(ev.at) : ""].filter(Boolean);
   return "✓ " + parts.map((x) => `<bdi>${esc(x)}</bdi>`).join(" · ");
 }
+/** CON-215: a finished turn adds to the chat's own totals. */
+function spend(ev) { S.spent ||= { tokens: 0, cost: 0 }; S.spent.tokens += ev.tokens || 0; S.spent.cost += ev.cost || 0; }
 /** Tokens in short: 45k, 1M, 1.5M. */
 const tokens = (n) => n >= 1e6 ? L.num(+(n / 1e6).toFixed(1)) + "M" : L.num(Math.round(n / 1000)) + "k";
 /** The session's context: {used %, note "45k of 1M tokens"} or null before its first reply. */
@@ -802,7 +826,10 @@ function fillCtx() {
     ...(pct == null ? [h("p", { class: "ctx-none" }, t("ctxUnknown"))] : [
       h("div", { class: "ctx-big" }, L.num(pct) + "%", h("span", {}, t("ctxUsed"))),
       stepMeter(pct),
-      stat("ctxCurrent", tokens(c.used)), stat("ctxCapacity", tokens(c.max)), stat("ctxLeft", tokens(Math.max(0, c.max - c.used)))]));
+      stat("ctxCurrent", tokens(c.used)), stat("ctxCapacity", tokens(c.max)), stat("ctxLeft", tokens(Math.max(0, c.max - c.used)))]),
+    // CON-215: the chat's own turns added up (their done lines, read back and live); the cost only when Claude gave one
+    ...(S.spent?.tokens ? [h("div", { class: "ctx-sep" }), stat("ctxTotal", tokens(S.spent.tokens)),
+      S.spent.cost ? stat("ctxCost", "$" + S.spent.cost.toLocaleString(L.lang === "fa" ? "fa-IR" : "en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : null].filter(Boolean) : []));
   fillMeters($("#ctx-pop"));
 }
 function popCtx(open) {
@@ -1097,6 +1124,7 @@ function onEvent(ev) {
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
+      if (!ev.error) { spend(ev); if (!$("#ctx-pop").hidden) fillCtx(); }
       add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : doneLine(ev), "note" + (ev.error ? " bad" : ""));  // CON-114: the hour it ended
       loadUsage(false); break;
     case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
@@ -1184,7 +1212,7 @@ async function openSession(s) {
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null,
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   const own = !s.id && (S.st?.projects || []).find((p) => p.name === s.project)?.main_model;  // CON-168: the project's own model
@@ -1210,7 +1238,7 @@ async function openSession(s) {
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
-        else if (it.kind === "done") add(doneLine(it), "note turn-line");  // CON-130: the same line as a live turn
+        else if (it.kind === "done") { spend(it); add(doneLine(it), "note turn-line"); }  // CON-130: the same line as a live turn
         else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
         else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
       }
