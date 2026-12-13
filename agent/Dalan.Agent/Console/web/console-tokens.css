@@ -52,8 +52,10 @@
   --console-text-20: 20px;
 
   /* Dimensions used by the console shell, terminal, and message content. */
+  --console-size-1-5: 1.5px;
   --console-size-2-5: 2.5px;
   --console-size-3: 3px;
+  --console-size-4: 4px;
   --console-size-5: 5px;
   --console-size-7: 7px;
   --console-size-10: 10px;

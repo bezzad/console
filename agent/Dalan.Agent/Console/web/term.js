@@ -97,11 +97,11 @@ function drawTabs() {
   $("#term-tabs").replaceChildren(...S.tabs.map((name) => {
     const on = name === S.tab;
     return h("div", { class: "term-tab" + (on ? " on" : "") },
-      button({ class: "term-tab-name", role: "tab", "aria-selected": String(on), onclick: () => switchTab(name) }, tabLabel(name)),
+      button({ class: "term-tab-name", role: "tab", "aria-selected": String(on), onclick: () => switchTab(name) }, h("span", { class: "term-dot" + (on && S.tws && S.tws.readyState === 1 ? " live" : ""), "aria-hidden": "true" }), h("span", { dir: "auto" }, tabLabel(name))),
       iconButton("x", t("closeTerminal"), () => closeTab(name)));
   }));
   $("#term-tabs .term-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  $("#term-where").textContent = tabLabel(S.tab);
+  $("#term-where").textContent = "~"; $("#term-where").title = S.st?.home || "";  // CON-234: the shells start in the user's own folder
   $("#term-count").textContent = t("termReady", { n: L.num(S.tabs.length) });
 }
 function ensureTabs() {
@@ -163,7 +163,7 @@ function openTerm() {
 $("#btn-term-new").onclick = () => addTab();
 
 /* CON-169: the card around the screen (as the approved prototype): tools, a command box, a status line */
-function conn(on) { const c = $("#term-conn"); c.classList.toggle("off", !on); c.replaceChildren(icon("monitor"), h("span", {}, on ? t("termLocal") : t("termOffline"))); }
+function conn(on) { $$("#term-tabs .term-tab.on .term-dot").forEach((d) => d.classList.toggle("live", !!on)); const c = $("#term-conn"); c.classList.toggle("off", !on); c.replaceChildren(icon("monitor"), h("span", {}, on ? t("termLocal") : t("termOffline"))); }
 /* CON-172: the command box types its text into the shown shell, exactly as written, and Enter after it: the same as
    typing in the screen. Nothing typed is kept or shown anywhere else (no history, no chips). While the shell waits for
    a password (canonical input with echo off, told by the console) the box shows dots. */

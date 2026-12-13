@@ -510,15 +510,18 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 #view-term { padding: var(--space-m); min-height: 0; }
 .term-card { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--term-bg); box-shadow: var(--shadow); }
 @media (max-width: 40em) { #view-term { padding: 0; } .term-card { border: 0; border-radius: 0; box-shadow: none; } }
-.term-head { display: flex; align-items: center; gap: var(--field-gap); padding: var(--field-gap) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
-.term-tabs { flex: 1; min-width: 0; display: flex; gap: var(--field-gap); overflow-x: auto; scrollbar-width: none; }
-.term-tab { flex: none; display: flex; align-items: center; border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); color: var(--muted); }
-.term-tab.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
-.term-tab .term-tab-name { min-height: var(--header-btn); padding: 0 var(--console-space-xs) 0 var(--space-s); border: 0; background: transparent; color: inherit; font-size: var(--text-small); white-space: nowrap; }
+.term-head { display: flex; align-items: flex-end; gap: var(--field-gap); padding: var(--field-gap) var(--field-gap) 0; border-bottom: var(--console-border) solid var(--line); background: var(--surface); }  /* CON-233: raised tabs sit on the line below */
+.term-tabs { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: var(--console-size-4); margin-bottom: calc(var(--console-border) * -1); overflow-x: auto; scrollbar-width: none; }
+.term-tab { flex: none; display: flex; align-items: center; border: var(--console-border) solid transparent; border-bottom: 0; border-radius: var(--radius-m) var(--radius-m) 0 0; background: transparent; color: var(--muted); }
+.term-tab.on { border-color: var(--line); background: var(--surface-2); color: var(--text); padding-bottom: var(--console-border); }  /* the same colour as the row under it: one piece */
+.term-tab .term-tab-name { display: flex; align-items: center; gap: var(--console-space-sm); min-height: var(--header-btn); padding: 0 var(--console-space-xs) 0 var(--space-s); border: 0; background: transparent; color: inherit; font-size: var(--text-small); white-space: nowrap; }
 [dir="rtl"] .term-tab .term-tab-name { padding: 0 var(--space-s) 0 var(--console-space-xs); }
-.term-tab .icon-btn { width: var(--console-size-32); height: var(--header-btn); min-height: var(--header-btn); border: 0; border-radius: var(--radius-m); color: inherit; }
+.term-dot { flex: none; width: var(--console-size-7); height: var(--console-size-7); border: var(--console-size-1-5) solid var(--faint); border-radius: 50%; }
+.term-tab.on .term-dot { border-color: var(--brand); }
+.term-dot.live { border-color: var(--ok); background: var(--ok); }
+.term-tab .icon-btn { width: var(--console-size-32); height: var(--header-btn); min-height: var(--header-btn); border: 0; border-radius: var(--radius-m); background: transparent; color: inherit; }
 .term-tab .icon-btn svg { width: var(--console-size-14); height: var(--console-size-14); }
-.term-head #btn-term-new { flex: none; width: var(--header-btn); height: var(--header-btn); min-height: var(--header-btn); border-radius: var(--radius-m); color: var(--brand); }
+.term-head #btn-term-new { flex: none; align-self: center; margin-bottom: var(--field-gap); width: var(--header-btn); height: var(--header-btn); min-height: var(--header-btn); border: 0; border-radius: var(--radius-m); background: var(--brand-soft); color: var(--brand); }
 .term-sub { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface-2); }
 .term-where { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--field-gap); color: var(--muted); font-size: var(--console-text-13); }
 .term-where > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -548,13 +551,8 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--space-s) var(--space-s) var(--console-space-xs); background: var(--term-bg); color: var(--term-fg); touch-action: none; }  /* app.js scrolls it by the finger */
 .term .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--console-terminal-scroll) transparent; }
 .keys { display: grid; gap: var(--field-gap); padding: var(--field-gap) var(--space-s);  /* no safe-area band: the tabs are under it */ border-top: var(--console-border) solid var(--line); background: var(--surface); }
-.keys .kgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 0 repeat(3, var(--console-size-40)); gap: var(--field-gap); }
+.keys .kgrid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--field-gap); }  /* CON-235: twelve keys, two even rows; ↑ ↓ on the first, ← → on the second */
 .keys button { min-width: 0; min-height: var(--console-size-38); padding: 0 var(--console-space-xs); border-color: var(--line); font-family: var(--mono); font-size: var(--console-text-13); white-space: nowrap; overflow: hidden; }
-.keys [data-k="enter"] { grid-column: 1; }  /* Enter starts the second row */
-.keys [data-k="up"] { grid-area: 1 / 7; }  /* arrows: a square block on the right, ↑ straight above ↓ */
-.keys [data-k="left"] { grid-area: 2 / 6; }
-.keys [data-k="down"] { grid-area: 2 / 7; }
-.keys [data-k="right"] { grid-area: 2 / 8; }
 .keys button.arrow { font-size: var(--console-text-16); }
 .keys button.sticky.on { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
 @media (pointer: fine) { .keys { display: none; } }  /* a real keyboard: no key bar (CON-49) */
