@@ -664,7 +664,7 @@ static partial class Api
             ["time_gap"] = cfg.TimeGap,
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122
             {
-                ["on"] = cfg.Threads, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
+                ["parallel"] = cfg.ParallelThreads, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
             },
             ["main_defaults"] = cfg.MainDefaults(), ["main_saved"] = Cfg.MainSaved(),  // CON-142
             ["compact"] = new JsonObject  // CON-100, CON-101

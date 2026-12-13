@@ -100,7 +100,7 @@ sealed class Cfg(JsonObject raw)
         ["reindex_off"] = new JsonArray(), // CON-115: projects that turned it off
         ["custom_plugins"] = new JsonArray(), // CON-185: the owner's own plugins (remote MCP, local MCP, Claude plugin)
         ["custom_on"] = new JsonObject(),     // CON-185: project → the custom plugins on in its first folder
-        ["threads"] = true,                // CON-122: the main session hands real tasks to threads
+        ["threads"] = true,                // CON-232: threads run at the same time (off: one after another)
         ["thread_follow_gap"] = 2,         // CON-224: seconds between two threads that follow their main chat's account switch
         ["resume_tick"] = 60,              // CON-228: seconds between two looks at what a usage limit paused
         ["resume_delay"] = 60,             // CON-226: seconds after the last window resets before work goes on
@@ -193,13 +193,16 @@ sealed class Cfg(JsonObject raw)
     public bool Reindex => Raw.Bool("reindex", true);
     public long ReindexDelay => Math.Clamp(Raw.Long("reindex_delay", 30), 0, 86400);
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
-    public bool Threads => Raw.Bool("threads", true);
+    /// <summary>CON-232: threads run at the same time (up to `thread_max`); off, one after another. The key `threads` keeps its saved value: an old `false` now means one by one, never "no threads".</summary>
+    public bool ParallelThreads => Raw.Bool("threads", true);
     public double ThreadFollowGap => Math.Clamp(Raw.Long("thread_follow_gap", 2), 0, 3600);
     public int ResumeTick => (int)Math.Clamp(Raw.Long("resume_tick", 60), 1, 3600);
     public int ResumeDelay => (int)Math.Clamp(Raw.Long("resume_delay", 60), 0, 3600);
     public int ResumeBackoff => (int)Math.Clamp(Raw.Long("resume_backoff", 60), 1, 3600);
     public int ResumeTries => (int)Math.Clamp(Raw.Long("resume_tries", 5), 1, 100);
     public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), 1, 20);
+    /// <summary>CON-232: how many threads may work at once: `thread_max`, or 1 when they run one after another.</summary>
+    public int ThreadSlots => ParallelThreads ? ThreadMax : 1;
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";
     public string ThreadEffort => Raw.Str("thread_effort", "default") is { Length: > 0 } e ? e : "default";

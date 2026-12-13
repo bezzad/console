@@ -295,7 +295,7 @@ sealed partial class Chat : Hub
             throw new IOException($"the claude program was not found (not on PATH, not in ~/.local/bin or the other usual install folders); install Claude Code (claude.ai/install.sh) or put it on the console's PATH");
         settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
         memo = Memory.Prompt(Project);
-        orchestrator = ThreadId == null && Cfg.Load().Threads && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-122, CON-152: one per project
+        orchestrator = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-122, CON-152: one per project
         var argv = Proc.Resolve(Argv(claude));  // CON-84
         var psi = new ProcessStartInfo(argv[0])
         {
@@ -936,7 +936,7 @@ sealed partial class Chat : Hub
         caughtUp[Engine] = turns.Count;
         if (Engine == "codex") return Taken(CodexTurn(prompt, pics));
         if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
-        if (Running && ThreadId == null && orchestrator != (Cfg.Load().Threads && Threads.MayLead(cfg, Project, Sid ?? parent))) Stop();  // CON-152: it became (or stopped being) the main session: it starts again with its rules
+        if (Running && ThreadId == null && orchestrator != Threads.MayLead(cfg, Project, Sid ?? parent)) Stop();  // CON-152: it became (or stopped being) the main session: it starts again with its rules
         if (!Running)
         {
             try { Start(); }

@@ -240,7 +240,7 @@ static partial class Threads
     }
 
     /// <summary>CON-143: start the eligible tasks (queued, prerequisites done, their thread free) by priority, then age,
-    /// while fewer than thread_max threads work. The change to running is made once, under the lock (CON-146).</summary>
+    /// while fewer than `ThreadSlots` threads work (`thread_max`, or 1 when `threads` is off: one after another, CON-232). The change to running is made once, under the lock (CON-146).</summary>
     public static void Schedule(Cfg cfg)
     {
         if (ShuttingDown) return;  // the chats close as the console stops: nothing new starts (CON-146)
@@ -252,7 +252,7 @@ static partial class Threads
             var states = all.ToDictionary(x => x.Task.Str("id"), x => x.Task.Str("state"));
             var busy = all.Where(x => x.Task.Str("state") == "running").Select(x => x.Id).ToHashSet();
             // a thread that waits for the owner's answer or for its account's limit holds its task, not a place
-            var free = cfg.ThreadMax - busy.Count(id => Get(id)?.Str("state") is not ("question" or "limited"));
+            var free = cfg.ThreadSlots - busy.Count(id => Get(id)?.Str("state") is not ("question" or "limited"));
             var next = all.Where(x => x.Task.Str("state") == "queued" && !busy.Contains(x.Id))
                 .GroupBy(x => x.Id).Select(g => g.OrderBy(x => x.Task.Long("seq")).First())  // a thread runs its tasks in order
                 .Where(x => Ready(x.Task, states))
@@ -634,7 +634,7 @@ static partial class Threads
             foreach (var (title, k) in mine.Where(x => x.Task.Str("state") is "stopped" or "failed"))
                 lines.Add($"- {k.Str("state")}: \"{title}\"");
         }
-        return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadMax} threads at once):\n{string.Join("\n", lines)}";
+        return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadSlots} thread{(Cfg.Load().ThreadSlots == 1 ? "" : "s")} at once):\n{string.Join("\n", lines)}";
     }
 
     // ---- CON-224: the threads follow their main chat's account switch -------------------------------------------------
@@ -820,7 +820,7 @@ static partial class Threads
         {
             ["main"] = main, ["main_title"] = Sessions.Find(cfg, main)?.Str("title"),
             ["threads"] = new JsonArray(ids.Select(Item).Where(i => i != null).ToArray<JsonNode?>()),
-            ["thread_max"] = cfg.ThreadMax,  // CON-147
+            ["thread_max"] = cfg.ThreadSlots,  // CON-147, CON-232: one when they run one after another
         };
     }
 }

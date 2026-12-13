@@ -48,7 +48,7 @@ function parentRows(m, de) {
 }
 /** CON-121, CON-183: "Child threads": the switch for threads at all, then the threads' engine, model, effort and permissions (kept on the PC). */
 function threadPart(m) {
-  const d = S.st.thread_defaults || { on: true, engine: "claude", model: "default", effort: "default", mode: "acceptEdits" };
+  const d = S.st.thread_defaults || { parallel: true, engine: "claude", model: "default", effort: "default", mode: "acceptEdits" };
   const engine = enginesOn(m).includes(d.engine) ? d.engine : "claude";
   const save = async (body) => {
     try { S.st = { ...S.st, ...await api("/api/settings", body) }; toast(t("saved")); }
@@ -59,7 +59,7 @@ function threadPart(m) {
   return h("section", { class: "model-section", "data-part": "thread" },
     h("h3", { class: "set-group-title" }, t("childThreads")),
     h("div", { class: "set-box" },
-      setSwitch("threads", "threads", "threadsOn", "threadsOnNote", d.on !== false, (box) => save({ threads: box.checked })),
+      setSwitch("threads", "threads", "threadsOn", "threadsOnNote", d.parallel !== false, (box) => save({ threads: box.checked })),
       setField("bot", t("engine"), t("threadEngineNote"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
         (v) => save({ thread_engine: v, thread_model: "default", thread_effort: "default" }), { id: "thread-engine", "aria-label": t("engine") })),
       setField("box", t("model"), t("threadModelNote"), choice((models.includes(d.model) ? models : [...models, d.model]).map((x) => [x, modelLabel(x)]), d.model,
