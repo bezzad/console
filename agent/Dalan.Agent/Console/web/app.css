@@ -190,7 +190,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .chat-head[hidden] { display: none; }
 .chat-title { flex: 1 1 auto; min-inline-size: 0; margin: 0; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-size: var(--head-title); letter-spacing: -.02em; }
 .chat-title .title-text { display: block; overflow: hidden; text-overflow: ellipsis; }
-.chat-sub { flex: 0 1 auto; display: flex; align-items: center; gap: var(--field-gap); min-inline-size: 0; color: var(--muted); font-size: var(--head-sub); line-height: 1.4; }
+.chat-sub { flex: 0 1 auto; display: flex; align-items: center; gap: var(--field-gap); min-inline-size: 0; max-inline-size: 100%; color: var(--muted); font-size: var(--head-sub); line-height: 1.4; }
 .chat-actions { flex: none; display: flex; align-items: center; gap: var(--head-actions-gap); }
 .chat-actions[hidden] { display: none; }
 .chat-project { display: flex; min-inline-size: 0; overflow: hidden; white-space: nowrap; }
@@ -206,7 +206,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .chat-state.busy, .chat-state.think { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .chat-state.busy, .chat-state.think { animation: none; } }
-.chat-prs { display: inline-flex; flex: none; gap: var(--console-space-xs); }
+.chat-prs { display: flex; flex: 0 1 auto; flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; gap: var(--console-space-xs); }  /* CON-223: its own row that wraps, never under the buttons */
+@media (max-width: 43.75em) { .chat-head > .chat-sub { flex: 1 1 100%; flex-wrap: wrap; } .chat-prs { flex-basis: 100%; } }
 .chat-prs:empty { display: none; }
 .messages > .msg.console-note[hidden] { display: none; }  /* CON-215: a thread's result is its card alone */
 .msg.user.console-note { border: var(--console-border) dashed var(--line); background: transparent; color: var(--muted); font-size: var(--console-text-12); }
@@ -1208,6 +1209,9 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .step-meter > span { display: block; block-size: 100%; inline-size: 0; border-radius: inherit; background: var(--brand); transition: inline-size .5s ease; }
 .dependency-note { display: flex; gap: var(--console-space-xs); margin-block-start: var(--space-s); color: var(--muted); font-size: var(--console-text-12); line-height: 1.5; }
 .dependency-note .icon { flex: none; inline-size: var(--console-size-14); block-size: var(--console-size-14); margin-block-start: var(--console-size-2-5); }
+.thread-prs { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: var(--console-space-xs); min-inline-size: 0; margin-block-start: var(--space-s); }  /* CON-222: above the card's open layer */
+.threads-sheet .thread-row { flex-wrap: wrap; }
+.threads-sheet .thread-row .thread-prs { flex: 1 1 100%; margin-block-start: 0; }
 .thread-card-acts { position: absolute; z-index: 1; inset-block-start: calc(var(--thread-card-pad) - var(--console-size-2-5)); inset-inline-end: calc(var(--thread-card-pad) - var(--console-size-2-5)); display: flex; gap: var(--console-size-2-5); }
 .thread-card.has-acts .thread-card-title { padding-inline-end: calc(var(--acts, 1) * (var(--task-act) + var(--console-size-2-5))); }
 .thread-card-acts .button.icon-btn.task-act { inline-size: var(--task-act); block-size: var(--task-act); min-block-size: var(--task-act); padding: 0; }

@@ -18,14 +18,14 @@ static partial class PrWatch
     static JsonObject All => Store.Doc.O("pr_watch");
 
     /// <summary>The session's watched pull requests, for the page.</summary>
-    public static JsonArray Of(string? sid) => sid == null ? new JsonArray() : (JsonArray)All.A(sid).DeepClone();
+    public static JsonArray Of(string? sid) => sid == null || Threads.HasThreads(sid) ? new JsonArray() : (JsonArray)All.A(sid).DeepClone();  // CON-222: a main session with threads shows none
 
     public static JsonObject Event(string? sid) => new() { ["t"] = "prs", ["list"] = Of(sid) };
 
     /// <summary>Every pull request link in a text the session showed starts to be watched (CON-92).</summary>
     public static void Scan(Cfg cfg, string? sid, string text)
     {
-        if (sid == null || !cfg.PrWatch || !text.Contains("github.com/")) return;
+        if (sid == null || !cfg.PrWatch || !text.Contains("github.com/") || Threads.HasThreads(sid)) return;  // CON-222: only its thread's own
         var found = Link().Matches(text).Select(m => (Repo: m.Groups[1].Value, N: long.Parse(m.Groups[2].Value))).Distinct().ToList();
         if (found.Count == 0) return;
         var added = Store.Update(d =>
@@ -77,6 +77,12 @@ static partial class PrWatch
     {
         var gh = cfg.Gh;
         foreach (var (sid, node) in All.ToList())
+        {
+            if (Threads.HasThreads(sid))  // CON-222: an old entry of a main session that has threads is dropped
+            {
+                Store.Update(d => ((JsonObject)d["pr_watch"]!).Remove(sid));
+                continue;
+            }
             foreach (var p in (node as JsonArray ?? new JsonArray()).OfType<JsonObject>().Select(x => (JsonObject)x.DeepClone()).ToList())
             {
                 var repo = p.Str("repo");
@@ -123,6 +129,7 @@ static partial class PrWatch
                 if (tell && Chat.Tell(cfg, sid, Message(repo, n, title, state, failed)))
                     Change(sid, repo, n, x => x["said"] = state);
             }
+        }
     }
 
     /// <summary>Change (or, with null, drop) one watched pull request; the session's open chat sees the new list.</summary>

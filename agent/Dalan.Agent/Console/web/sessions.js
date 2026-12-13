@@ -129,7 +129,8 @@ function threadsSheet(s, ths) {
     h("div", { class: "pop-head" }, h("h2", { id: "threads-sheet-title", class: "card-title", dir: "auto" }, t("threads") + " · " + s.title),
       iconButton("x", t("close"), () => d.close())),
     h("div", { class: "acct-menu" }, ...ths.map((x) => button({ class: "selection-row thread-row", "data-sid": x.id, onclick: () => { d.close(); openSession(x); } },
-      h("span", { class: "acct-label", dir: "auto" }, x.thread_title || x.title), sessState(x)))));
+      h("span", { class: "acct-label", dir: "auto" }, x.thread_title || x.title), sessState(x),
+      x.prs?.length ? h("span", { class: "thread-prs" }, ...x.prs.map((p) => prPill(p, "badge"))) : null))));  // CON-222
   d.addEventListener("close", () => d.remove());
   d.addEventListener("click", (e) => { if (e.target === d) d.close(); });  // a tap outside closes it
   document.body.append(d); d.showModal();

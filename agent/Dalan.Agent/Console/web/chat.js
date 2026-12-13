@@ -75,7 +75,8 @@ function chatBar() {
   $("#chat-title").title = home ? "" : [S.title, S.project, isGeneral() ? "" : S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-mark").hidden = home || thread;
   $("#chat-mark").replaceChildren(...(home || thread ? [] : [S.project ? projectIcon(S.project, 20) : h("span", { class: "proj-icon chat-mark-plain" }, icon("chat", 19))]));
-  $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
+  // CON-93, CON-222: a pull request is its thread's: a main chat with threads shows none (they show on the thread cards)
+  $("#chat-prs").replaceChildren(...(home || (!thread && (S.threads || []).length) ? [] : (S.prs || []).map((p) => prPill(p, "link"))));
   const general = !home && isGeneral();  // CON-181: "General chat", never its folder
   const place = general ? t("generalChat") : S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
   // CON-215: a main chat's grey line is "Main chat · Persistent" (CON-220); any other chat names its place
@@ -369,6 +370,7 @@ function threadCard(th) {
           .flatMap((x, i) => i ? [" · ", h("bdi", {}, x)] : [h("bdi", {}, x)]))),
       total && g !== "resolved" && g !== "cancelled" ? stepMeter(pct) : null, note),
     acts.length ? h("span", { class: "thread-card-acts" }, ...acts) : null,
+    th.prs?.length ? h("span", { class: "thread-prs" }, ...th.prs.map((p) => prPill(p, "link"))) : null,  // CON-222: its own pull requests
     total ? stepList(th, "card", 4) : null);
   if (acts.length) el.style.setProperty("--acts", String(acts.length));  // the title keeps clear of them (no style attribute: CSP)
   return el;

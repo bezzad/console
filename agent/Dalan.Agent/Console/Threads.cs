@@ -111,6 +111,9 @@ static partial class Threads
         return res;
     }
 
+    /// <summary>CON-222: a main session that has any thread (its pull requests are its threads', not its own).</summary>
+    public static bool HasThreads(string? sid) => sid != null && Doc.Any(kv => kv.Value.Str("parent") == sid);
+
     /// <summary>The main session of a thread's session, or null.</summary>
     public static string? ParentOf(string? sid) => OfSid(sid) is { } id ? Get(id)?.Str("parent") : null;
 
@@ -637,6 +640,7 @@ static partial class Threads
             ["account"] = sid.Length > 0 ? Sessions.AccountOf(sid) : null, ["engine"] = sid.Length > 0 ? Sessions.EngineOf(sid) : null,
             ["model"] = ModelOf(id, sid), ["updated"] = t.Num("updated"),
             ["steps"] = t.A("steps").DeepClone(),  // CON-161: its own checklist
+            ["prs"] = sid.Length > 0 ? PrWatch.Of(sid) : new JsonArray(),  // CON-222: its pull requests show on its card
         };
     }
 
