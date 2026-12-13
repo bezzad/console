@@ -826,8 +826,10 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 @keyframes upd-bob { 50% { transform: translateY(var(--console-focus)); } }
 
 /* ---- CON-73: Token history: pickers, the total and each engine beside the chart, totals, the type bar, the table ---- */
-.hist-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
-.hist-tools .icon-btn { margin-inline-start: auto; }
+.hist-tools { display: flex; flex-direction: column; gap: var(--space-s); }
+.hist-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.hist-row-label { flex: none; min-inline-size: var(--console-size-56); margin: 0; }
+.hist-row .icon-btn { margin-inline-start: auto; }
 .hist-seg .chip { min-width: var(--console-size-56); }
 .hist-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--console-size-140), 1fr)); gap: var(--space-s); }
 .hist-stat { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; padding: 1.1rem; border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); min-width: 0; }

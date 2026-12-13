@@ -819,15 +819,15 @@ function renderConsoleCard() {
     h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("span", { class: "set-ctl" }, ...ctl));
   $("#card-console").replaceChildren(...[pageHead(t("consoleCard")),
     h("div", { class: "con-hero" }, h("span", { class: "con-hero-icon" }, icon("terminal", 32)),
-      h("div", { class: "con-hero-text" }, h("span", { class: "note" }, t("conHero")), h("h3", {}, "Dalan Console"), h("p", { class: "note" }, t("conTagline"))),
+      h("div", { class: "con-hero-text" }, h("span", { class: "note" }, t("conHero")), h("h3", {}, "Dalan Console v2"), h("p", { class: "note" }, t("conTagline"))),
       h("span", { class: "status-pill ok" }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, t("conReady")))),
     devSection(t("conInstall"),
       fact("box", t("version"), t("conVersionNote"), "v" + (S.st.server_version || S.st.version?.installed || "")),
       fact("folder", t("dataFolder"), t("dataFolderNote"), S.st.home || "", true)),
     devSection(t("conMaint"),
       act("refresh", t("restart"), t(S.st.inside_agent ? "restartNote" : "restartReloadNote"),
-        button({ type: "button", onclick: restartConsole }, t("restart"))),
-      act("globe", t("hardRefresh"), t("hardRefreshNote"), button({ type: "button", id: "btn-hard", onclick: hardRefresh }, t("hardRefresh"))),
+        button({ type: "button", id: "btn-restart", "data-icon": "power", onclick: restartConsole }, t("restart"))),
+      act("globe", t("hardRefresh"), t("hardRefreshNote"), button({ type: "button", id: "btn-hard", "data-icon": "refresh", onclick: hardRefresh }, t("hardRefresh"))),
       S.st.can_update && act("download", t("conUpdateRow"), t("updateNote"), updateButton()),
       // CON-158: Updates live inside Console, with the log
       S.st.can_update && autoUpdateSwitch(),
@@ -1242,7 +1242,7 @@ function renderDevices() {
       h("label", { class: "mem-field" }, h("span", {}, t("devKind")),
         choice([["computer", t("devKindComputer")], ["phone", t("devKindPhone")]], kind, (v) => (kind = v), { id: "dev-kind", class: "field" })),
       button({ type: "submit", "data-icon": "plus", id: "btn-add-device" }, t("devContinue"))));
-  setPage("devices", "devices", "devicesNote",
+  setPage("devices", "devices", "",
     devSection(t("devConnected"), ...[devConnected()].flat()),
     devSection(t("addDevice"), devPair ? devFlow() : chooser),
     devSection(t("devOther"), way("terminal", "devHere", "devHereNote", "dalan passkey link")));
@@ -1291,17 +1291,17 @@ function renderLanguage() {
     h("span", { class: "lang-check", "aria-hidden": "true" }, icon("check", 14)));
   const dict = choice(DICT_LANGS.map(([v, name]) => [v, name || t("dictFollow")]), dictPick(),
     (v) => { store.set("dict", v); document.dispatchEvent(new Event("dalan:dict")); toast(t("saved")); }, { id: "set-dict", class: "field", "aria-label": t("dictRecog") });
-  setPage("language", "uiLanguage", "languageNote",
+  setPage("language", "uiLanguage", "",
     devSection(t("uiLangTitle"), h("div", { class: "lang-opts", role: "radiogroup", "aria-label": t("uiLangTitle") },
       ...[["en", "English", L.lang === "fa" ? "چپ به راست" : "Left to right"], ["fa", "فارسی", "راست به چپ"]].map(opt))),
-    devSection(t("dictation"), h("div", { class: "set-row set-toggle" }, icon("mic"),
+    devSection(t("dictation"), h("div", { class: "set-row set-toggle" },
       h("span", { class: "set-label" }, t("dictRecog"), h("small", { class: "note" }, t("dictLangNote"))), dict)),
     devSection(t("mixedTitle"), h("div", { class: "lang-sample" },
       h("span", { class: "mem-eyebrow" }, t("chatPreview")),
       h("p", { dir: "rtl", lang: "fa" }, "تغییرات پروژهٔ ", h("bdi", { dir: "ltr" }, "Dalan"), " آماده است. پیام‌ها و کدها جهت خواندن مستقل دارند."),
       h("pre", { dir: "ltr" }, h("code", {}, 'const project = "Dalan";')),
       h("p", { class: "note" }, t("mixedNote")))),
-    h("div", { class: "set-foot-note" }, icon("monitor", 16), h("p", {}, t("languageFoot"))));
+  );
 }
 
 function renderSettings() {

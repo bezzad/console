@@ -43,14 +43,16 @@ function renderHistory() {
   const d = hist.data, card = $("#card-tokens"); if (!d || !card) return;
   const head = [pageHead(t("tokenHistory"))];
   const pick = (k, v) => { hist[k] = v; store.set("hist." + k, v); loadHistory(); };
+  // m235 L1: three chip rows (range, engine, app), each under its small label; refresh at the end of the first
+  const row = (label, seg, ...extra) => h("div", { class: "hist-row" }, h("span", { class: "note hist-row-label" }, label), seg, ...extra);
   const tools = h("div", { class: "hist-tools" },
-    segment(t("histRange"), HIST_RANGES.map(([v, k]) => [v, t(k)]), hist.days, (v) => pick("days", v)),
-    segment(t("engine"), [["all", t("allEngines")], ["claude", "Claude"], ["codex", "Codex"]], hist.engine, (v) => pick("engine", v)),
-    iconButton("refresh", t("refresh"), () => loadHistory()));
+    row(t("histRange"), segment(t("histRange"), HIST_RANGES.map(([v, k]) => [v, t(k)]), hist.days, (v) => pick("days", v)),
+      iconButton("refresh", t("refresh"), () => loadHistory())),
+    row(t("engine"), segment(t("engine"), [["all", t("allEngines")], ["claude", "Claude"], ["codex", "Codex"]], hist.engine, (v) => pick("engine", v))));
   // CON-131: which app: All and every source found in the range
   const srcs = d.sources || [];
   if (srcs.length > 1 || hist.source !== "all")
-    tools.append(segment(t("histSource"), [["all", t("allSources")], ...srcs.map((x) => [x.source, sourceName(x.source)])], hist.source, (v) => pick("source", v)));
+    tools.append(row(t("histSource"), segment(t("histSource"), [["all", t("allSources")], ...srcs.map((x) => [x.source, sourceName(x.source)])], hist.source, (v) => pick("source", v))));
   const tot = d.total;
   if (!tot.processed) {
     card.replaceChildren(...head, tools, h("div", { class: "set-box" }, h("p", { class: "note hist-pad" }, t("histEmpty"))));
