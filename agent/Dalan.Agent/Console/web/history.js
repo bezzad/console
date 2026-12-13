@@ -18,7 +18,7 @@ const pct = (n, all) => all ? L.num(+(n * 100 / all).toFixed(1)) + "%" : L.num(0
 /** A row of chips where one is on (role radio). */
 function segment(label, options, value, onpick) {
   return h("div", { class: "chips hist-seg", role: "radiogroup", "aria-label": label },
-    ...options.map(([v, text]) => button({ class: "chip", role: "radio", "aria-checked": String(v === value), onclick: () => onpick(v) }, text)));
+    ...options.map(([v, text]) => button({ class: "chip", role: "radio", dir: "auto", "aria-checked": String(v === value), onclick: () => onpick(v) }, text)));
 }
 
 function openHistory() { popUsage(false); S.setPage = "tokens"; setFromList = false; show("settings"); }

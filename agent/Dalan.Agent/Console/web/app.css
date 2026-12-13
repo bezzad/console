@@ -11,6 +11,9 @@
   ascent-override: 100%; descent-override: 28.5%; line-gap-override: 0%; }
 :root { --console-font: var(--font); }
 :root[dir="ltr"] { --console-font: Inter, "Vazirmatn Latin", system-ui, sans-serif; }  /* its own name: the shared --font is not redefined (CLI-175) */
+/* CON-248: Latin words in the Persian page (a PR number, Claude, a model or a count, marked left to right) take the Latin metrics too:
+   in their own box (a badge's part, a chip) their capitals sat about .11em above its middle. Inline in a Persian line nothing moves (one baseline) */
+:root[dir="rtl"] :is([dir="ltr"], [dir="auto"]:dir(ltr)):not(input, textarea, select, pre, code, .mono, .codebox) { --console-font: "Vazirmatn Latin", "Vazirmatn", system-ui, sans-serif; font-family: var(--console-font); }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
 @font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
 
