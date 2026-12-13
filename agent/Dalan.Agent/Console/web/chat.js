@@ -448,7 +448,7 @@ function threadRefs(titles, result, el, text) {
   const dir = result ? "ltr" : textDir(text) || document.documentElement.dir || "ltr";
   const box = h("div", { class: "thread-refs" }, ...groups.map((g) => h("section", { class: "thread-ref-group " + g.kind, dir, "data-kind": g.kind, "aria-label": t("threadRefs") },
     threadArrow(g.kind), h("div", { class: "thread-ref-list" }, ...g.titles.map((title) =>
-      button({ class: "thread-ref", "data-title": title, hidden: true, onclick: () => openThreadTitled(title) }))))));
+      button({ class: "thread-ref", "data-title": title, hidden: true, onclick: (e) => { e.stopPropagation(); openThreadRef(e.currentTarget); } }))))));
   if (el) el.after(box); else add("", "thread-refs-only").replaceWith(box);
   fillRefs();
   return box;
@@ -478,7 +478,11 @@ function fillRef(el, th) {
 const refGroup = (kind, threads, dir) => h("section", { class: "thread-ref-group " + kind, dir, "data-kind": kind, "aria-label": t("threadRefs") },
   threadArrow(kind), h("div", { class: "thread-ref-list" }, ...threads.map((th) => fillRef(button({ class: "thread-ref" }), th))));
 const threadWord = (th) => th.state === "limited" ? limitNote(th.limited_until || null) || t("thread_stopped") : t("thread_" + th.state);
-function openThreadTitled(title) { const th = (S.threads || []).find((x) => x.title === title); if (th) openThread(th.id); }
+/** CON-205: a card opens the thread it shows (its id), else the thread of its title. */
+function openThreadRef(el) {
+  const list = S.threads || [], th = list.find((x) => x.id === el.dataset.thread) || list.findLast((x) => x.title === el.dataset.title);
+  if (th) openThread(th.id);
+}
 /** An event of a thread of this chat: its card, and the list. */
 function threadEvent(ev) {
   const list = (S.threads ||= []), i = list.findIndex((x) => x.id === ev.id);
@@ -502,15 +506,16 @@ function openPane(th) {
     pane.replaceChildren(h("iframe", { class: "thread-frame", src: "./?" + q + "#chat", title: th.title }));
   }
   S.paneSid = th.sid; pane.hidden = S.view !== "chat";
-  document.body.classList.add("split");
-  fillRefs();
+  document.body.classList.add("split", "list-off");  // CON-205: the list folds to make room, and its button brings it back
+  fillRefs(); chatBar();
 }
 function closePane() {
   if (!S.paneSid) return;
   S.paneSid = null;
   const pane = $("#thread-pane"); pane.replaceChildren(); pane.hidden = true;
   document.body.classList.remove("split");
-  fillRefs();
+  document.body.classList.toggle("list-off", !!store.get("ws.listOff", false));  // CON-205: the list as the owner left it
+  fillRefs(); chatBar();
 }
 if (PANE) document.documentElement.classList.add("pane");
 else {

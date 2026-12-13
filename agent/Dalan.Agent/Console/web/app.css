@@ -1348,7 +1348,6 @@ html.pane .top, html.pane nav.tabs { display: none; }
   .threads-body { flex: 1; min-block-size: 0; padding: var(--ws-body-pad); outline: none; }
   .threads-body { padding-block-start: var(--space-s); }
   .threads-btn[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
-  body.split .list-col { display: none; }  /* CON-153: a thread beside its parent takes the list's room */
   .ws-handle { position: absolute; inset-block: 0; inset-inline-end: var(--ws-handle-out); z-index: var(--console-layer-popover); inline-size: var(--ws-handle); cursor: col-resize; touch-action: none; }
   .threads-col > .ws-handle { inset-inline-end: auto; inset-inline-start: var(--ws-handle-out); }
   .ws-handle::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: var(--ws-handle-in); inline-size: var(--ws-handle-line); background: transparent; }
