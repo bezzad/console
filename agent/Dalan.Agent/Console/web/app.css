@@ -33,7 +33,7 @@ a { color: inherit; text-decoration: none; }
 .icon .fill { fill: currentColor; stroke: none; }
 .note { font-size: var(--text-small); color: var(--muted); }
 .bad { color: var(--bad); }
-#app { position: fixed; inset: 0; display: flex; flex-direction: column; }  /* not 100dvh: an iPhone home-screen app takes the status bar off it and leaves a band under the tabs */
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; }  /* not 100dvh; an iPhone home-screen app gets the whole screen from screenFill() in app.js (CON-201) */
 /* scrollers keep their scrollbar on the right in both directions (Dalan's scroller) */
 .scroll { overflow-y: auto; overscroll-behavior: contain; direction: ltr; }
 .scroll > * { direction: rtl; }
