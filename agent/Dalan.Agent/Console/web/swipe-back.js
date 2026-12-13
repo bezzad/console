@@ -1,4 +1,4 @@
-/* CON-205: on a phone a swipe to the right on an empty place of the page is Back (goBack() in app.js), like a page flip.
+/* CON-206: on a phone a swipe to the right on an empty place of the page is Back (goBack() in app.js), like a page flip.
    Right in both languages: the owner asked for it, and a message's reply pull (CON-155) goes to the end side, so in Persian
    it goes left and never meets this one. Never on a message, the message box, a control, a part that scrolls sideways,
    the terminal or selected text; never at the screen's left edge, where the browser (iPhone Safari) has its own back and
