@@ -78,10 +78,11 @@ function chatBar() {
   $("#chat-prs").replaceChildren(...(home ? [] : (S.prs || []).map((p) => prPill(p, "link"))));  // CON-93
   const general = !home && isGeneral();  // CON-181: "General chat", never its folder
   const place = general ? t("generalChat") : S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
-  // CON-215: a parent session's grey line is "Main chat · Persistent" (CON-220); any other chat names its place
+  // CON-215: a main chat's grey line is "Main chat · Persistent" (CON-220); any other chat names its place
   $("#chat-project").replaceChildren(...(home ? [] : parent ? [h("span", { class: "chat-role" }, t("mainChatRole") + " · " + t("persistent"))]
     : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place)]));
-  $("#btn-gear").hidden = home || !S.project || !!PANE;
+  $("#btn-gear").hidden = home || !S.project || !!PANE || thread;  // CON-217: a thread's header has no gear
+  $("#chat-project").hidden = thread;  // CON-217: nor a line under its title (the approved design)
   // CON-216: a project's main session is always there (it is never ended, closed or archived): no ⋯ menu in its header
   $("#more-anchor").hidden = home || parent;
   $("#btn-home").hidden = home || !!PANE;
@@ -105,6 +106,7 @@ function chatBar() {
   $("#btn-list-on").hidden = !desk() || !document.body.classList.contains("list-off");  // CON-162: the hidden list column comes back
   acctChip(); modelChip(); ctxChip(); taskStrip();  // CON-151
   $(".chat-bar").hidden = home && $("#btn-list-on").hidden;
+  emptyChat();  // CON-217: a thread or a new main chat with no message yet
 }
 /** CON-98: "Limited · resets 14:30" while the account's limit is full; null when not limited (or its time passed).
     until: an ISO time, null (not known) or false (not limited). */
@@ -1186,8 +1188,16 @@ function renderHome() {
 }
 /** CON-191: the empty state stands in for the conversation until a new general chat has its first message. */
 function emptyChat() {
-  const empty = !S.cwd || (!S.sid && !S.project && !S.mainSid && !$("#messages").childElementCount);
+  const none = !$("#messages").childElementCount;
+  // CON-217: a thread with no message yet, and a project's new main chat, show their own empty state too
+  const thread = !!S.cwd && !!S.mainSid && !S.loading && none, parent = !!S.cwd && !S.sid && !!S.project && !S.mainSid && none;
+  const empty = !S.cwd || thread || parent || (!S.sid && !S.project && !S.mainSid && none);
   $("#home").hidden = !empty; $("#messages").hidden = empty;
+  if (!empty) return;
+  const me = thread ? (S.threads || []).find((x) => x.sid === S.sid) : null;
+  $("#home .chat-empty h1").textContent = thread ? S.title || me?.title || "" : parent ? t("parentHome", { name: S.project }) : t("roomToThink");
+  $("#home .chat-empty h1").dir = thread || parent ? "auto" : "";
+  $("#home .chat-empty .note").textContent = t(thread ? "threadHint" : parent ? "parentHint" : "generalHint");
 }
 new MutationObserver(emptyChat).observe($("#messages"), { childList: true });
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
@@ -1223,7 +1233,8 @@ async function openSession(s) {
   renderPicks();
   if (s.id) {
     try {
-      const hist = await api("/api/history?sid=" + encodeURIComponent(s.id));
+      S.loading = true;  // CON-217: no empty state while the history comes
+      const hist = await api("/api/history?sid=" + encodeURIComponent(s.id)).finally(() => { S.loading = false; });
       for (const it of hist.items) {
         if (it.kind === "user") {
           const report = String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
