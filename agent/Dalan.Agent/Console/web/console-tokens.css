@@ -21,6 +21,10 @@
   --console-focus: 2px;
   --console-space-xs: 4px;
   --console-space-sm: 12px;
+  /* CON-201: the phone's bottom bar: 8px over the edge with no home bar; with one (iPhone) it goes into the inset and
+     keeps 12px of it, enough to clear the home indicator. The test sets --console-home-bar to a phone's inset. */
+  --console-home-bar: env(safe-area-inset-bottom, 0px);
+  --console-tabs-under: max(var(--space-s), calc(var(--console-home-bar) - var(--console-space-sm)));
   --console-radius-full: 999px;
   --console-photo-progress: rgb(0 0 0 / .5);
   --console-photo-remove: rgb(0 0 0 / .6);

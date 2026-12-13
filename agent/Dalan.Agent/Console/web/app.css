@@ -136,7 +136,7 @@ dialog.modal::backdrop { background: var(--console-scrim); }
 dialog.modal form { display: flex; flex-direction: column; gap: var(--console-size-20); }
 
 /* ---- toasts: bottom corner at the end side ---- */
-.toasts { position: fixed; inset-block-end: calc(var(--console-size-76) + env(safe-area-inset-bottom)); inset-inline-end: var(--space-m); z-index: var(--console-layer-toast); display: flex; flex-direction: column; gap: var(--space-s); pointer-events: none; }
+.toasts { position: fixed; inset-block-end: calc(var(--console-size-76) + var(--console-tabs-under) - var(--space-s));  /* above the bar (CON-201) */ inset-inline-end: var(--space-m); z-index: var(--console-layer-toast); display: flex; flex-direction: column; gap: var(--space-s); pointer-events: none; }
 .toast { display: flex; align-items: center; gap: var(--space-s); max-width: min(var(--console-size-360), calc(100vw - var(--console-size-32))); padding: var(--console-size-10) var(--console-size-14); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow); font-size: var(--console-text-14); pointer-events: auto; cursor: pointer; }
 .toast::before { content: ""; flex: none; width: var(--space-s); height: var(--space-s); border-radius: 50%; background: var(--ok); }
 .toast.error::before { background: var(--bad); }
@@ -670,7 +670,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 /* ---- bottom tabs ---- */
 /* CON-188: on a phone the navigation is a floating pill like the approved design: rounded, a soft line and shadow,
    see-through with a blur; it stays in the page flow, so it never covers the message box */
-.tabs { display: flex; gap: var(--console-space-xs); inline-size: min(23.75rem, calc(100% - 2.25rem)); margin: var(--console-space-xs) auto max(var(--console-space-sm), env(safe-area-inset-bottom));
+.tabs { display: flex; gap: var(--console-space-xs); inline-size: min(23.75rem, calc(100% - 2.25rem)); margin: var(--console-space-xs) auto var(--console-tabs-under);  /* CON-201 */
   padding: var(--console-space-xs); border: var(--console-border) solid color-mix(in srgb, var(--text) 12%, var(--line)); border-radius: 1.2rem;
   background: color-mix(in srgb, var(--surface-2) 85%, transparent); backdrop-filter: blur(1rem); box-shadow: var(--nav-shadow); }
 .tabs button { flex: 1; flex-direction: column; justify-content: center; align-items: center; gap: var(--console-focus); min-height: 3.05rem; padding: var(--console-size-5) 0; border: 0; border-radius: 0.8rem; background: transparent; font-size: var(--console-text-12); color: var(--muted); }  /* even padding: icon and name centred top to bottom */
