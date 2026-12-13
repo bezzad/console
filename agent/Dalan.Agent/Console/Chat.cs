@@ -1012,15 +1012,15 @@ sealed partial class Chat : Hub
     }
 
     /// <summary>Go on with the session on another account: its Claude restarts on it (--resume), and a turn the usage
-    /// limit stopped goes on by itself. While Claude answers, the switch waits for the end of the turn.</summary>
+    /// limit stopped goes on by itself. While Claude answers, the switch waits for the end of the turn. By "thread_start"
+    /// (CON-224): a thread about to start or go on takes its main chat's account, plainly (no compact, carry or resume).</summary>
     public void SwitchAccount(string name, string by = "owner")
     {
         var (before, sidBefore, tid) = (Account, Sid, ThreadId ?? Threads.OfSid(Sid));
         if (tid != null && by == "owner" && name != Account) Threads.PickedByHand(tid);  // CON-224: a pick by hand is kept
         SwitchAccountNow(name, by);
-        if (Account == before) return;
-        if (tid != null && by == "parent") Threads.Followed(tid, Account);  // CON-224: the card's badge and one toast
-        else if (tid == null && by != "parent" && !Closed) Threads.FollowAccount(this, sidBefore);  // CON-224: the threads follow, one by one
+        // CON-224: never a switch of the threads now; one a usage limit paused may go on, on the new account
+        if (Account != before && tid == null && sidBefore != null && !Closed) Threads.ParentSwitched(sidBefore, Account);
     }
 
     void SwitchAccountNow(string name, string by)
@@ -1032,9 +1032,10 @@ sealed partial class Chat : Hub
             if (name == Account) { nextAccount = null; Emit(State()); return; }
             if (Busy && codex == null) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
             var c = Cfg.Load();
-            var carry = Engine == "claude" && Sid != null && (c.SwitchCarry == "text" || (c.SwitchCarry == "auto" && limited));
+            var plain = by == "thread_start";  // CON-224: the thread's task is its next turn: nothing is sent before it
+            var carry = !plain && Engine == "claude" && Sid != null && (c.SwitchCarry == "text" || (c.SwitchCarry == "auto" && limited));
             // CON-100: first a compact on the old account, while its cache is warm; the switch follows its answer
-            if (!carry && c.CompactBeforeSwitch && Compact("switch")) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
+            if (!plain && !carry && c.CompactBeforeSwitch && Compact("switch")) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
             if (carry && Carry(name, by)) return;
             DenyAll("account switch", "switch");
             var running = Running;
@@ -1042,7 +1043,7 @@ sealed partial class Chat : Hub
             Audit.Write("account_switch", ("sid", Sid), ("old", Account), ("new", name), ("by", by), ("resumed", limited));
             Account = name;
             Sessions.SetAccount(Sid, name);
-            var resume = limited && Engine == "claude";
+            var resume = !plain && limited && Engine == "claude";
             (limited, limitedUntil, lastTurn) = (false, null, 0);  // CON-100: the new account's cache is not warm
             if (Sid != null) Resume.Clear(Sid);  // CON-228: the owner moved it to another account (and it goes on there)
             if (Engine == "claude" && (running || resume))

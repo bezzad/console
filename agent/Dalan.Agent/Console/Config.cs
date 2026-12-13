@@ -101,7 +101,6 @@ sealed class Cfg(JsonObject raw)
         ["custom_plugins"] = new JsonArray(), // CON-185: the owner's own plugins (remote MCP, local MCP, Claude plugin)
         ["custom_on"] = new JsonObject(),     // CON-185: project → the custom plugins on in its first folder
         ["threads"] = true,                // CON-232: threads run at the same time (off: one after another)
-        ["thread_follow_gap"] = 2,         // CON-224: seconds between two threads that follow their main chat's account switch
         ["resume_tick"] = 60,              // CON-228: seconds between two looks at what a usage limit paused
         ["resume_delay"] = 60,             // CON-226: seconds after the last window resets before work goes on
         ["resume_backoff"] = 60,           // CON-226: first wait after a try that did not work (doubles, at most 15 minutes)
@@ -195,7 +194,6 @@ sealed class Cfg(JsonObject raw)
     public long InstallTimeout => Math.Clamp(Raw.Long("install_timeout", 600), 10, 7200);
     /// <summary>CON-232: threads run at the same time (up to `thread_max`); off, one after another. The key `threads` keeps its saved value: an old `false` now means one by one, never "no threads".</summary>
     public bool ParallelThreads => Raw.Bool("threads", true);
-    public double ThreadFollowGap => Math.Clamp(Raw.Long("thread_follow_gap", 2), 0, 3600);
     public int ResumeTick => (int)Math.Clamp(Raw.Long("resume_tick", 60), 1, 3600);
     public int ResumeDelay => (int)Math.Clamp(Raw.Long("resume_delay", 60), 0, 3600);
     public int ResumeBackoff => (int)Math.Clamp(Raw.Long("resume_backoff", 60), 1, 3600);

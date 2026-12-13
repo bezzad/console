@@ -276,6 +276,7 @@ static partial class Threads
     /// <summary>Give a started task to its thread: a new chat for a new thread, else its chat or its session opened again.</summary>
     static void Launch(Cfg cfg, string id, JsonObject k)
     {
+        SyncAccount(id);  // CON-224: on its main chat's account from this turn on
         var t = Get(id);
         if (t == null) return;
         var resume = k.Bool("resume");
@@ -360,10 +361,13 @@ static partial class Threads
                 .Select(kv =>
                 {
                     var t = (JsonObject)kv.Value!;
-                    return new ResumeItem("thread", kv.Key, t.Str("project"), AccountOf(t), Time(t.Str("until")), Time(t.Str("resume_next")),
+                    return new ResumeItem("thread", kv.Key, t.Str("project"), NextAccountOf(t), Time(t.Str("until")), Time(t.Str("resume_next")),
                         t.Long("resume_tries"), t.Long("resume_unknown"), t.Bool("resume_held"), t.Str("resume_window"));
                 }).ToList();
     }
+
+    /// <summary>The account a paused thread goes on with (CON-224): its main chat's, else its own.</summary>
+    static string NextAccountOf(JsonObject t) => Target(t) is { Length: > 0 } a ? a : AccountOf(t);
 
     /// <summary>The account a thread runs on: its session's, else the one it will open on.</summary>
     static string AccountOf(JsonObject t) => t.Str("sid") is { Length: > 0 } s && Sessions.AccountOf(s) is { Length: > 0 } a ? a : t.Str("account", "pc");
@@ -637,50 +641,56 @@ static partial class Threads
         return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadSlots} thread{(Cfg.Load().ThreadSlots == 1 ? "" : "s")} at once):\n{string.Join("\n", lines)}";
     }
 
-    // ---- CON-224: the threads follow their main chat's account switch -------------------------------------------------
-    /// <summary>The owner picked this thread's account by hand: a switch of the main chat leaves it alone.</summary>
+    // ---- CON-224: a thread takes its main chat's account only when it starts or goes on ------------------------------
+    /// <summary>The owner picked this thread's account by hand: it keeps it, whatever its main chat runs on.</summary>
     public static void PickedByHand(string id) => Save(id, t => t["account_hand"] = true);
 
-    /// <summary>The main chat (`oldSid` before a carry) switched to its account now: every thread not picked by hand follows, one at a
-    /// time, `thread_follow_gap` seconds apart, and stops when the new account is at its limit. An idle thread switches at
-    /// once; a working one, or one with a question or permission open, after its turn (its chat waits for it).</summary>
-    public static void FollowAccount(Chat parent, string? oldSid)
+    /// <summary>The account a thread should run on now: its own when picked by hand, else its main chat's current one (the
+    /// open chat's, else the one its session last ran on). Null when the main chat's account is not known.</summary>
+    static string? Target(JsonObject t)
     {
-        var target = parent.Account;
-        List<string> ids;
-        lock (Gate) ids = Doc.Where(kv => kv.Value.Str("parent") is { Length: > 0 } p && (p == oldSid || p == parent.Sid) && !kv.Value.Bool("account_hand"))
-            .OrderBy(kv => kv.Value.Num("created")).Select(kv => kv.Key).ToList();
-        if (ids.Count == 0) return;
-        new Thread(() =>
-        {
-            foreach (var id in ids)
-            {
-                if (parent.Closed || parent.Account != target || ShuttingDown) return;
-                if (Usage.FullResetOf(target) != null) { Audit.Write("thread_account_stopped", ("parent", parent.Sid), ("account", target), ("why", "limit")); return; }
-                if (Get(id) is not { } t || t.Bool("account_hand")) continue;
-                var tsid = t.Str("sid");
-                if (tsid.Length > 0 && Sessions.AccountOf(tsid) == target) continue;
-                Save(id, x => x["account"] = target);  // a thread that has not started yet opens on it
-                if (tsid.Length > 0)
-                {
-                    if (Live(id, tsid) is { } chat) chat.SwitchAccount(target, "parent");
-                    else
-                    {
-                        Audit.Write("account_switch", ("sid", tsid), ("old", Sessions.AccountOf(tsid)), ("new", target), ("by", "parent"));
-                        Sessions.SetAccount(tsid, target);
-                        Followed(id, target);
-                    }
-                }
-                Thread.Sleep((int)(Cfg.Load().ThreadFollowGap * 1000));
-            }
-        }) { IsBackground = true, Name = "thread-follow" }.Start();
+        if (t.Bool("account_hand") || t.Str("parent") is not { Length: > 0 } p) return null;
+        var latest = Sessions.Latest(p);
+        return Chat.OpenOf(latest)?.Account ?? Sessions.AccountOf(latest) ?? Sessions.AccountOf(p);
     }
 
-    /// <summary>A thread is on the main chat's account now: its card shows it and the main chat's page says it once.</summary>
-    public static void Followed(string id, string account)
+    /// <summary>CON-224: just before a thread starts or goes on, it moves to its main chat's account when it is on another
+    /// one; nothing when they match. No compact, carry, toast or message on the way: the task that follows is its next turn.</summary>
+    static void SyncAccount(string id)
     {
-        Changed(id);
-        if (Get(id) is { } t) Chat.Notice(t.Str("parent"), new JsonObject { ["t"] = "thread_account", ["id"] = id, ["title"] = t.Str("title"), ["account"] = account });
+        if (Get(id) is not { } t || Target(t) is not { Length: > 0 } target) return;
+        var sid = t.Str("sid");
+        if (sid.Length == 0)
+        {
+            if (t.Str("account", "pc") != target) Save(id, x => x["account"] = target);  // a new thread opens on it
+            return;
+        }
+        if (Live(id, sid) is { } chat) { chat.SwitchAccount(target, "thread_start"); return; }
+        sid = Sessions.Latest(sid);
+        if (Sessions.AccountOf(sid) is { } old && old == target) return;
+        Audit.Write("account_switch", ("sid", sid), ("old", Sessions.AccountOf(sid)), ("new", target), ("by", "thread_start"));
+        Sessions.SetAccount(sid, target);  // it reopens on it (CON-32)
+    }
+
+    /// <summary>CON-224, CON-226: the main chat `sid` moved to `account`. No thread is switched now. A thread a usage limit
+    /// paused that will go on there is looked at again at the next pass of the resume scheduler, on the new account.</summary>
+    public static void ParentSwitched(string sid, string account)
+    {
+        var woke = new List<string>();
+        lock (Gate)
+            foreach (var (id, node) in Doc.ToList())
+                if (node is JsonObject t && t.Str("state") == "limited" && !t.Bool("account_hand") && TasksOf(t).Any(k => k.Str("state") == "running")
+                    && t.Str("parent") is { Length: > 0 } p && (p == sid || Sessions.Latest(p) == sid) && AccountOf(t) != account)
+                {
+                    Save(id, x => { x.Remove("until"); x.Remove("resume_unknown"); x.Remove("resume_held"); x.Remove("resume_window"); x["resume_next"] = Iso(DateTimeOffset.Now); });
+                    woke.Add(id);
+                }
+        foreach (var id in woke)
+        {
+            Audit.Write("thread_resume_parent_switch", ("id", id), ("account", account));
+            Changed(id);
+        }
+        if (woke.Count > 0) Resume.Poke();
     }
 
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
