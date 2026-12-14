@@ -750,6 +750,15 @@ static partial class Threads
         return ids.Any(id => Item(id)?.Str("state") is "starting" or "working" or "waiting");
     }
 
+    /// <summary>CON-269: does a thread of this project work now?</summary>
+    public static bool WorkingIn(Cfg cfg, string project)
+    {
+        List<(string Id, string Cwd, string Project)> all;
+        lock (Gate) all = Doc.Select(kv => (kv.Key, kv.Value.Str("cwd"), kv.Value.Str("project"))).ToList();
+        return all.Any(x => (x.Project == project || cfg.ProjectOf(x.Cwd, x.Project.Length > 0 ? x.Project : null)?.Name == project)
+            && Item(x.Id)?.Str("state") is "starting" or "working" or "waiting");
+    }
+
     /// <summary>CON-135: the threads of a main session, one line each (title, state, the start of its result), for a
     /// compact's summary or a carried chat; "" when it has none.</summary>
     public static string Brief(string parent)

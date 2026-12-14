@@ -159,6 +159,7 @@ static class Plugins
                 {
                     ["id"] = t.Str("id"), ["url"] = t.Str("url"), ["group"] = t.Str("group", "code"), ["on"] = On(cfg, t, pr),
                     ["job"] = JobOf($"project:{pr.Name}:{t.Str("id")}"),
+                    ["actions"] = ActionsOf(cfg, t, pr), ["options"] = OptionsOf(cfg, t, pr),  // CON-268, CON-269
                 }).ToArray()),
                 ["custom"] = new JsonArray(CustomPlugins.All(cfg).Select(c => (JsonNode)new JsonObject  // CON-185
                 {
@@ -232,13 +233,72 @@ static class Plugins
     /// ours): the one on the PC is used then.</summary>
     static JsonArray Try(JsonArray get, string bin) => bin.Length > 0 && Bin(bin) != null ? J.Arr(get.Select(x => x.Text()).Prepend("@try")) : get;
 
-    static readonly Dictionary<string, long> Due = new();  // CON-115: project → when its index runs (ms); 0 while it runs with nothing new
+    /// <summary>CON-268: a tool's own buttons in Settings, each with its job; only while it is on. One table for every
+    /// tool: a tool kind adds its line here and the page draws it with no change.</summary>
+    static JsonArray ActionsOf(Cfg cfg, JsonObject t, Project pr) => t.Bool("reindex") && On(cfg, t, pr)
+        ? new JsonArray(new JsonObject { ["id"] = "reindex", ["job"] = JobOf("reindex:" + pr.Name) })
+        : new JsonArray();
 
-    /// <summary>CON-115: a turn that changed files ended: index its project again, once, `reindex_delay` seconds after the last one.</summary>
+    /// <summary>CON-269: a tool's own switches for one project; only while it is on.</summary>
+    static JsonArray OptionsOf(Cfg cfg, JsonObject t, Project pr) => t.Bool("reindex") && On(cfg, t, pr)
+        ? new JsonArray(new JsonObject { ["id"] = "auto_reindex", ["on"] = !cfg.Raw.Strings("reindex_auto_off").Contains(pr.Name) })
+        : new JsonArray();
+
+    static (Project?, JsonObject?) ToolOf(Cfg cfg, string name, string id) =>
+        (cfg.Projects().FirstOrDefault(x => x.Name == name), cfg.Raw.A("project_tools").OfType<JsonObject>().FirstOrDefault(x => x.Str("id") == id));
+
+    /// <summary>CON-268: run a tool's button on a project: "" or why not.</summary>
+    public static string Action(Cfg cfg, string name, string id, string action, string user)
+    {
+        var (pr, t) = ToolOf(cfg, name, id);
+        if (pr == null || t == null || !ActionsOf(cfg, t, pr).Any(a => a!.Str("id") == action)) return "no such project, tool or action";
+        if (Bin(t.Str("bin")) is not { } bin) return $"{t.Str("bin")} is not on this PC: install it in Settings → Plugins first";
+        Audit.Write("project_action", ("user", user), ("project", name), ("tool", id), ("action", action));
+        return ReindexNow(cfg, pr, bin) ? "" : "it is running already";
+    }
+
+    /// <summary>CON-269: a tool's switch on a project: "" or why not.</summary>
+    public static string Option(Cfg cfg, string name, string id, string option, bool on, string user)
+    {
+        var (pr, t) = ToolOf(cfg, name, id);
+        if (pr == null || t == null || !OptionsOf(cfg, t, pr).Any(o => o!.Str("id") == option)) return "no such project, tool or option";
+        Cfg.Set(c =>
+        {
+            var off = c.Strings("reindex_auto_off").Where(x => x != name).ToList();
+            if (!on) off.Add(name);
+            c["reindex_auto_off"] = J.Arr(off);
+        });
+        Audit.Write("project_option", ("user", user), ("project", name), ("tool", id), ("option", option), ("on", on));
+        return "";
+    }
+
+    /// <summary>CON-268: one index run of a project, never two at once: false when one runs already.</summary>
+    static bool ReindexNow(Cfg cfg, Project pr, string bin)
+    {
+        var key = "reindex:" + pr.Name;
+        var job = new Job(key);
+        lock (Jobs)
+        {
+            if (Jobs.TryGetValue(key, out var old) && old.State == "running") return false;
+            Jobs[key] = job;
+        }
+        new Thread(() => Run(cfg, job, key, pr.Folders[0], IndexSteps(pr, bin))) { IsBackground = true, Name = "reindex" }.Start();
+        return true;
+    }
+
+    static List<JsonArray> IndexSteps(Project pr, string bin) =>
+        pr.Folders.Select(f => Cmd(bin, "cli", "index_repository", J.Dump(new JsonObject { ["repo_path"] = f }))).ToList();
+
+    static readonly Dictionary<string, long> Due = new();
+    const int Poll = 2000;  // ms between looks while a thread works or an index run is busy  // CON-115: project → when its index runs (ms); 0 while it runs with nothing new
+
+    /// <summary>CON-115: a turn that changed files ended: index its project again, once, `reindex_delay` seconds after the
+    /// last one. CON-269: only while the project's "Auto reindex" is on, and only once no thread of it works.</summary>
     public static void AfterTurn(Cfg cfg, string cwd, string? project)
     {
         cfg = Cfg.Load();  // the chat's copy is older than a toggle
-        if (!cfg.Reindex || cfg.ProjectOf(cwd, project) is not { } pr || cfg.Raw.Strings("reindex_off").Contains(pr.Name)) return;
+        if (!cfg.Reindex || cfg.ProjectOf(cwd, project) is not { } pr || cfg.Raw.Strings("reindex_off").Contains(pr.Name)
+            || cfg.Raw.Strings("reindex_auto_off").Contains(pr.Name)) return;
         var bin = cfg.Raw.A("project_tools").OfType<JsonObject>().FirstOrDefault(x => x.Bool("reindex"))?.Str("bin") is { Length: > 0 } b ? b : "codebase-memory-mcp";
         if (Bin(bin) == null) return;
         lock (Due)
@@ -257,11 +317,17 @@ static class Plugins
             long wait;
             lock (Due) wait = Due[pr.Name] - Environment.TickCount64;
             if (wait > 0) { Thread.Sleep((int)Math.Min(wait, int.MaxValue)); continue; }
-            lock (Due) Due[pr.Name] = 0;
+            if (Threads.WorkingIn(cfg, pr.Name)) { Thread.Sleep(Poll); continue; }  // CON-269: after the project's threads
             var key = "reindex:" + pr.Name;
             var job = new Job(key);
-            lock (Jobs) Jobs[key] = job;
-            Run(cfg, job, key, pr.Folders[0], pr.Folders.Select(f => Cmd(bin, "cli", "index_repository", J.Dump(new JsonObject { ["repo_path"] = f }))).ToList());
+            lock (Jobs)
+            {
+                if (Jobs.TryGetValue(key, out var old) && old.State == "running") job = null!;  // CON-268: a run from the button
+                else Jobs[key] = job;
+            }
+            if (job == null) { Thread.Sleep(Poll); continue; }
+            lock (Due) Due[pr.Name] = 0;
+            Run(cfg, job, key, pr.Folders[0], IndexSteps(pr, bin));
             lock (Due)
                 if (Due[pr.Name] == 0) { Due.Remove(pr.Name); return; }  // else a turn ended meanwhile: once more
         }

@@ -98,6 +98,7 @@ sealed class Cfg(JsonObject raw)
         ["reindex"] = true,                // CON-115: codebase-memory indexes a project again after a turn that changed files
         ["reindex_delay"] = 30,            // CON-115: seconds after the last such turn
         ["reindex_off"] = new JsonArray(), // CON-115: projects that turned it off
+        ["reindex_auto_off"] = new JsonArray(), // CON-269: projects whose codebase-memory indexes only from its Reindex button
         ["custom_plugins"] = new JsonArray(), // CON-185: the owner's own plugins (remote MCP, local MCP, Claude plugin)
         ["custom_on"] = new JsonObject(),     // CON-185: project → the custom plugins on in its first folder
         ["threads"] = true,                // CON-232: threads run at the same time (off: one after another)
@@ -324,6 +325,7 @@ static class Policy
 /// picked for it, its main session, its threads and its open chats. "" when done, else why not.</summary>
 static class ProjectRename
 {
+    static readonly string[] ReindexLists = ["reindex_off", "reindex_auto_off"];
     public static string Run(Cfg cfg, string from, string to)
     {
         to = to.Trim();
@@ -342,6 +344,8 @@ static class ProjectRename
             if (mains[from] is { } main) { mains.Remove(from); mains[to] = main.DeepClone(); }
             foreach (var (_, t) in d.O("threads")) if (t is JsonObject th && th.Str("project") == from) th["project"] = to;
             if (d.O("config")["custom_on"] is JsonObject con && con[from] is { } list) { con.Remove(from); con[to] = list.DeepClone(); }  // CON-185
+            foreach (var k in ReindexLists)  // CON-115, CON-269
+                if (d.O("config")[k] is JsonArray names) d.O("config")[k] = J.Arr(names.Select(x => x.Text() == from ? to : x.Text()));
         });
         Chat.Renamed(from, to);
         Audit.Write("project_renamed", ("from", from), ("to", to));

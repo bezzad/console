@@ -405,11 +405,14 @@ async function loadPlugins() {
   const was = S.pluginJobs || {}, now = {};
   S.plugins.plugins ||= []; S.plugins.projects ||= [];
   const jobs = [...S.plugins.plugins.map((p) => ["plugin:" + p.id, pluginName(p.id), "", p.job]),
-    ...S.plugins.projects.flatMap((pr) => pr.tools.map((x) => [`project:${pr.name}:${x.id}`, pluginName(x.id), pr.name, x.job, x.on]))];
-  for (const [key, name, project, job, on] of jobs) {  // a job that ended since the last look: say how
+    ...S.plugins.projects.flatMap((pr) => pr.tools.map((x) => [`project:${pr.name}:${x.id}`, pluginName(x.id), pr.name, x.job, x.on])),
+    ...S.plugins.projects.flatMap((pr) => pr.tools.flatMap((x) => (x.actions || []).map((a) => [`action:${pr.name}:${x.id}:${a.id}`, pluginName(x.id), pr.name, a.job, x.on, a.id])))];
+  for (const [key, name, project, job, on, action] of jobs) {  // a job that ended since the last look: say how
     if (!job) continue;
     now[key] = job.state;
-    if (was[key] === "running" && job.state !== "running")
+    if (was[key] === "running" && job.state !== "running" && action)  // CON-268
+      toast(t((job.state === "ok" ? "actionDone_" : "actionFailed_") + action, { name, project }) + (job.state === "ok" ? "" : " " + jobWhy(job)), job.state === "ok" ? "ok" : "error");
+    else if (was[key] === "running" && job.state !== "running")
       toast(job.state === "ok" ? t(project ? (on ? "toolDone" : "toolOffDone") : "installDone", { name, project })
         : t(project ? "toolFailed" : "installFailed", { name, project }) + " " + jobWhy(job), job.state === "ok" ? "ok" : "error");
   }
@@ -514,6 +517,26 @@ async function toolSwitch(sw, project, id, name, data) {
   if (!sw.checked && !await askOff(name, project, data)) { sw.checked = true; return; }
   startJob("/api/projects/tool", { project, tool: id, on: sw.checked });
 }
+/* CON-268, CON-269: a tool's own buttons and switches, as the agent lists them (Plugins.ActionsOf, OptionsOf): one
+   small button per action, busy while its job runs, and one switch row per option; the words are action_<id>,
+   actionBusy_<id>, option_<id> and optionNote_<id>, so a new one needs only its texts. */
+function actionButton(a, project, tool) {
+  const busy = a.job?.state === "running";
+  return button({ class: "small plugin-action" + (busy ? " busy" : ""), "data-action": a.id, disabled: busy, "aria-busy": busy ? "true" : null,
+    onclick: () => startJob("/api/projects/tool/action", { project, tool, action: a.id }) }, t((busy ? "actionBusy_" : "action_") + a.id));
+}
+function pluginOptions(tool, project) {
+  if (!tool.options?.length) return null;
+  return h("div", { class: "plugin-options" }, ...tool.options.map((o) => {
+    const box = h("input", { type: "checkbox", role: "switch", class: "switch", "data-option": o.id, onchange: async () => {
+      try { await api("/api/projects/tool/option", { project, tool: tool.id, option: o.id, on: box.checked }); toast(t("saved")); }
+      catch (e) { box.checked = !box.checked; toast(e.message, "error"); }
+      loadPlugins();
+    } });
+    box.checked = !!o.on;
+    return h("label", { class: "plugin-option" }, h("span", { class: "set-label" }, t("option_" + o.id), h("small", { class: "note" }, t("optionNote_" + o.id))), box);
+  }));
+}
 let pluginProject = "";  // CON-184: the project the Plugins page shows
 /** CON-184: the Plugins page as the approved design: a project picker and its count, then one card per built-in plugin with
     the project's switch (the same toggle as the project's own row, CON-103) and, for a tool that installs on this PC, Install. */
@@ -547,9 +570,11 @@ function renderPlugins() {
         h("span", { class: "plugin-name" }, h("b", { dir: "ltr" }, pluginName(id)), kind && h("small", { class: "note" }, kind)),
         sw && h("label", { class: "check" }, sw)),
       text !== "plugin_" + id.replace(/-/g, "_") && h("p", { class: "note plugin-text" }, text), jobOut(job),
+      tool && pluginOptions(tool, pr.name), ...(tool?.actions || []).map((a) => jobOut(a.job)),
       h("div", { class: "plugin-tools" },
         h("span", { class: "plugin-status" + (on ? " ok" : " note") }, t(status)),
         h("span", { class: "plugin-acts" },
+          ...(tool?.actions || []).map((a) => actionButton(a, pr.name, id)),
           (p?.url || tool?.url) && h("a", { class: "button small", href: p?.url || tool.url, target: "_blank", rel: "noopener noreferrer" }, t("github")),
           p && !p.installed && (p.can_install
             ? button({ class: "small primary install" + (busy ? " busy" : ""), disabled: busy, onclick: () => startJob("/api/plugins/install", { id }) }, t(busy ? "installing" : "install"))
@@ -581,14 +606,18 @@ function projectTools(name) {
   const chip = (x) => {
     const busy = x.job?.state === "running";
     return button({ class: "chip tool-chip" + (busy ? " busy" : ""), role: "switch", "aria-checked": String(!!x.on), "aria-busy": busy ? "true" : null,
-      "data-tool": x.id, dir: "ltr", disabled: busy, title: x.url || null, onclick: () => startJob("/api/projects/tool", { project: name, tool: x.id, on: !x.on }) },
+      "data-tool": x.id, dir: "ltr", disabled: busy, title: x.url || null, onclick: async () => {  // CON-270: off asks as on the Plugins page
+        if (x.on && !await askOff(pluginName(x.id), name, OFF_DATA[x.id] !== undefined ? x.id.replace(/-/g, "_") : "plugin")) return;
+        startJob("/api/projects/tool", { project: name, tool: x.id, on: !x.on });
+      } },
     h("span", { class: "tool-mark", "aria-hidden": "true" }, x.on ? "✓" : ""), h("span", { class: "tool-name" }, pluginName(x.id)));
   };
   const groups = ["design", "code"].map((g) => [g, pr.tools.filter((x) => (x.group === "design" ? "design" : "code") === g)]).filter(([, l]) => l.length);
   const d = h("details", { class: "project-tools", open: toolsOpen.has(name) || null },
     h("summary", {}, h("span", { class: "tools-sum" }, t("pluginsOn", { n: L.num(on), m: L.num(pr.tools.length) })), icon("down", 16)),
     ...groups.flatMap(([g, l]) => [h("span", { class: "field-label" }, t("group_" + g)), h("div", { class: "tool-grid" }, ...l.map(chip))]),
-    ...pr.tools.map((x) => jobOut(x.job)));
+    ...pr.tools.map((x) => jobOut(x.job)),
+    h("div", { class: "tools-foot" }, button({ class: "small manage-plugins", onclick: () => { pluginProject = name; openSetPage("plugins"); } }, icon("box", 16), t("managePlugins"))));
   d.addEventListener("toggle", () => d.open ? toolsOpen.add(name) : toolsOpen.delete(name));
   return d;
 }

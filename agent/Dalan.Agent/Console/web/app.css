@@ -1108,6 +1108,12 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .plugin-mark { display: grid; place-items: center; flex: none; inline-size: var(--control); block-size: var(--control); border-radius: var(--radius-m); background: var(--brand-soft); color: var(--brand); }
 .plugin-name { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; }
 .plugin-text { margin: 0; overflow-wrap: anywhere; line-height: 1.7; }
+/* CON-269: a tool's own switches: the words at the start, the switch at the end, on one centre line */
+.plugin-options { display: flex; flex-direction: column; gap: var(--console-space-xs); }
+.plugin-option { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); min-inline-size: 0; cursor: pointer; }
+.plugin-option .set-label { display: flex; flex-direction: column; min-inline-size: 0; overflow-wrap: anywhere; }
+.plugin-option .switch { flex: none; }
+.tools-foot { display: flex; justify-content: flex-end; margin-block-start: var(--console-space-xs); }  /* CON-270 */
 .plugin-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
 /* CON-184: the project picker and its count above the cards; the card's status at the start of its foot, actions at the end */
 .plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); }

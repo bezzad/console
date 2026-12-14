@@ -441,6 +441,13 @@ static partial class Api
                 case "/api/projects/tool":  // CON-103: a project's tool on or off in its first folder
                     OkOr(r, Plugins.Project(cfg, data.Str("project"), data.Str("tool"), data["on"] is JsonValue ov && ov.TryGetValue(out bool want) ? want : null, r.User));
                     return;
+                case "/api/projects/tool/action":  // CON-268: {project, tool, action}: a tool's own button
+                    OkOr(r, Plugins.Action(cfg, data.Str("project"), data.Str("tool"), data.Str("action"), r.User));
+                    return;
+                case "/api/projects/tool/option":  // CON-269: {project, tool, option, on}: a tool's own switch
+                    if (data["on"] is not JsonValue onv || !onv.TryGetValue(out bool onb)) { r.Error(400, "on is true or false"); return; }
+                    OkOr(r, Plugins.Option(cfg, data.Str("project"), data.Str("tool"), data.Str("option"), onb, r.User));
+                    return;
                 case "/api/close":
                     Chat.Open().FirstOrDefault(c => c.Sid == data.Str("sid"))?.Close("closed by owner");
                     Term.Get(data.Str("term"))?.Kill();
