@@ -198,7 +198,7 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .banner { padding: var(--space-s) var(--space-m); border-bottom: var(--console-border) solid var(--line); background: color-mix(in srgb, var(--warn) 18%, var(--surface)); font-size: var(--console-text-13); }
 .banner.error { background: color-mix(in srgb, var(--bad) 20%, var(--surface)); }
 
-main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+main { flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; }  /* CON-275: clip, not a scroller: no focus() or scrollIntoView() can move the views under the menus */
 .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .page { display: flex; flex-direction: column; gap: var(--space-m); width: 100%; padding: var(--space-m) var(--space-m) var(--console-size-24); }
 .cols { display: flex; flex-direction: column; gap: var(--space-m); }
@@ -1882,8 +1882,11 @@ dialog.modal.ps-dialog form { flex-direction: row; }
 /* CON-168: on a computer Settings is the approved design's sidebar (like the projects column: plain rows, the picked one
    tinted) beside one centred page that starts with its heading */
 @media (min-width: 50em) {
-  #view-settings.set-wide .page { max-inline-size: none; min-block-size: 100%; margin: 0; padding: 0; grid-template-columns: var(--ws-list-w) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 0; row-gap: 0; }
-  #view-settings.set-wide #set-home { align-self: start; position: sticky; inset-block-start: 0; block-size: calc(100dvh - var(--console-topbar-h)); overflow-y: auto; gap: .8rem; padding: 1.1rem .65rem; border-inline-end: var(--console-border) solid var(--line); background: var(--surface); }
+  /* CON-275: the page grows with its section (a flex item would shrink to the view and leave the sticky menu no room),
+     and the menu is the view's visible height (container units count a banner or a taller header) */
+  #view-settings.set-wide { container-type: size; }
+  #view-settings.set-wide .page { flex: none; max-inline-size: none; min-block-size: 100%; margin: 0; padding: 0; grid-template-columns: var(--ws-list-w) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 0; row-gap: 0; }
+  #view-settings.set-wide #set-home { align-self: start; position: sticky; inset-block-start: 0; block-size: 100cqb; overflow-y: auto; gap: .8rem; padding: 1.1rem .65rem; border-inline-end: var(--console-border) solid var(--line); background: var(--surface); }
   #view-settings.set-wide #set-home .set-menu-title { min-block-size: 2.8rem; padding-inline: .6rem; font-size: 1.1rem; font-weight: 650; }
   #view-settings.set-wide #set-home .set-list { gap: .2rem; border: 0; border-radius: 0; background: transparent; overflow: visible; }
   #view-settings.set-wide #set-home .set-list > * + * { border-block-start: 0; }
