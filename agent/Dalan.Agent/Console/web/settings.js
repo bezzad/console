@@ -478,7 +478,7 @@ function customForm(pr) {
 function customCard(p, pr) {
   const st = pr?.custom?.find((x) => x.id === p.id), on = !!st?.on, busy = st?.job?.state === "running";
   const sw = pr && h("input", { type: "checkbox", role: "switch", class: "switch", "data-key": "plugin:" + p.id, disabled: busy,
-    "aria-label": t("enableFor", { name: p.name, project: pr.name }), onchange: () => startJob("/api/projects/tool", { project: pr.name, tool: p.id, on: sw.checked }) });
+    "aria-label": t("enableFor", { name: p.name, project: pr.name }), onchange: () => toolSwitch(sw, pr.name, p.id, p.name, p.kind === "claude" ? "plugin" : "mcp") });
   if (sw) sw.checked = on;
   const source = p.kind === "remote" ? p.url : p.kind === "local" ? [p.command, ...(p.args || [])].join(" ") : `${p.plugin} · ${p.source}`;
   return h("article", { class: "plugin-card custom-plugin", "data-custom-plugin": p.id },
@@ -498,6 +498,21 @@ function customCard(p, pr) {
           try { await api("/api/plugins/custom/remove", { id: p.id }); toast(t("cpRemoved")); } catch (e) { toast(e.message, "error"); }
           loadPlugins();
         } }, t("remove")))));
+}
+/* CON-267: turning a plugin off asks first in Dalan's own box and says what happens to its data, as the agent's off steps
+   (Plugins.cs, CustomPlugins.cs) do it: a Claude plugin is only turned off in the project's local settings; OpenSpec deletes
+   its skills and commands but keeps openspec/; RTK cuts its lines from CLAUDE.md and deletes RTK.md; Codebase Memory stops
+   refreshing the index and keeps it; an MCP server leaves the project's local settings and its saved setup stays.
+   The button is red when something is deleted; Cancel leaves the plugin on. */
+const OFF_DATA = { openspec: true, rtk: true, "codebase-memory": false };  // id: whether turning it off deletes files
+async function askOff(name, project, data) {
+  const danger = OFF_DATA[data.replace(/_/g, "-")] === true;
+  return (await dialog([h("p", { class: "off-ask" }, t("offAsk", { name, project })), h("p", { class: "note off-data" }, t("offData_" + data))],
+    [{ value: "", label: t("cancel") }, { value: "ok", label: t("offBtn"), cls: danger ? "danger" : "primary" }])) === "ok";
+}
+async function toolSwitch(sw, project, id, name, data) {
+  if (!sw.checked && !await askOff(name, project, data)) { sw.checked = true; return; }
+  startJob("/api/projects/tool", { project, tool: id, on: sw.checked });
 }
 let pluginProject = "";  // CON-184: the project the Plugins page shows
 /** CON-184: the Plugins page as the approved design: a project picker and its count, then one card per built-in plugin with
@@ -521,7 +536,7 @@ function renderPlugins() {
     const busy = job?.state === "running", installed = p ? p.installed : null, on = !!tool?.on;
     const sw = tool && h("input", { type: "checkbox", role: "switch", class: "switch", "data-key": "plugin:" + id, disabled: busy,
       "aria-label": t("enableFor", { name: pluginName(id), project: pr.name }),
-      onchange: () => startJob("/api/projects/tool", { project: pr.name, tool: id, on: sw.checked }) });
+      onchange: () => toolSwitch(sw, pr.name, id, pluginName(id), OFF_DATA[id] ? id.replace(/-/g, "_") : "plugin") });
     if (sw) sw.checked = on;
     const status = tool ? (on ? "enabledHere" : installed === false ? "installFirst" : "notEnabledHere") : installed ? "installedPc" : "installFirst";
     const kind = [PLUGIN_TAG[id] ? t("tag_" + PLUGIN_TAG[id]) : null, installed === true ? t("installedPc") : installed === false ? t("available") : null].filter(Boolean).join(" · ");
@@ -540,12 +555,14 @@ function renderPlugins() {
             ? button({ class: "small primary install" + (busy ? " busy" : ""), disabled: busy, onclick: () => startJob("/api/plugins/install", { id }) }, t(busy ? "installing" : "install"))
             : h("small", { class: "note" }, t("unixOnly"))))));
   };
+  // CON-266: the toolbar as the approved design: the project at the start, the count and Add custom plugin at the end, one
+  // centre line; on a phone the project takes its own row and the count and the button share the next one, edge to edge
   el.replaceChildren(pageHead(t("plugins")),
     h("div", { class: "plugin-toolbar" }, h("span", { class: "plugin-project" }, pick),
-      h("span", { class: "plugin-acts" }, pr && h("span", { class: "status-pill" }, t("nEnabled", { n: L.num(enabled) })),
+      h("span", { class: "plugin-head-acts" }, pr && h("span", { class: "status-pill" }, t("nEnabled", { n: L.num(enabled) })),
         data && button({ type: "button", id: "btn-add-plugin", "data-icon": "plus", "aria-expanded": String(!!pluginForm), disabled: !!pluginForm || null,
           onclick: () => { pluginForm = { kind: "remote", auth: "none", enable: true }; renderPlugins(); $("#cp-name")?.focus(); } }, t("cpAdd")))),
-    h("p", { class: "note" }, t("pluginsNote")),
+    h("p", { class: "note plugin-intro" }, t("pluginsNote")),
     !data ? h("p", { class: "note" }, t("reading")) : h("div", {},
       !pr && h("p", { class: "note" }, t("pluginsNoProject")),
       pluginForm && customForm(pr),

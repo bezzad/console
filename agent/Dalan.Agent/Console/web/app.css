@@ -1105,13 +1105,23 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .plugin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-m); }
 .plugin-card { display: flex; flex-direction: column; gap: var(--space-s); min-inline-size: 0; padding: var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
 .plugin-top { display: flex; align-items: center; gap: var(--space-s); }
-.plugin-mark { display: grid; place-items: center; flex: none; inline-size: var(--control); block-size: var(--control); border-radius: var(--radius-m); background: var(--surface-2); color: var(--brand); }
+.plugin-mark { display: grid; place-items: center; flex: none; inline-size: var(--control); block-size: var(--control); border-radius: var(--radius-m); background: var(--brand-soft); color: var(--brand); }
 .plugin-name { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; }
-.plugin-text { margin: 0; overflow-wrap: anywhere; }
+.plugin-text { margin: 0; overflow-wrap: anywhere; line-height: 1.7; }
 .plugin-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
 /* CON-184: the project picker and its count above the cards; the card's status at the start of its foot, actions at the end */
 .plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); }
 .plugin-toolbar select { max-inline-size: 100%; }
+/* CON-266: one centre line, the cards' edges; on a phone the project is its own row, the count at the start and the button at
+   the end of the next one (logical properties only, so RTL mirrors LTR) */
+.plugin-project { display: flex; align-items: center; min-inline-size: 0; }
+.plugin-head-acts { display: flex; align-items: center; gap: var(--space-s); }
+.plugin-intro { margin: 0; }
+@media (max-width: 37.5em) {
+  .plugin-project, .plugin-head-acts { flex: 1 1 100%; }
+  .plugin-project select { inline-size: 100%; }
+  .plugin-head-acts { justify-content: space-between; }
+}
 .plugin-status { font-size: var(--text-small); }
 .plugin-status.ok { color: var(--brand); }
 .plugin-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); margin-inline-start: auto; }
