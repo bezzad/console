@@ -477,7 +477,26 @@ static partial class Sessions
             if (child != null) part.Add(new JsonObject { ["kind"] = "carried", ["account"] = Store.Doc.O("session_accounts").Str(child) });
             items.InsertRange(0, part);
         }
+        var cleared = items.FindLastIndex(i => i.Str("kind") == "summary");  // CON-272: nothing from before a clear
+        if (cleared > 0) items.RemoveRange(0, cleared);
         return new JsonArray(items.TakeLast(limit).ToArray<JsonNode?>());
+    }
+
+    /// <summary>CON-272: the session was summarized and cleared at this time (unix seconds): its first compact after it
+    /// starts the visible chat again.</summary>
+    public static void SetCleared(string sid, double at) => Store.Update(d => ((JsonObject)d["session_clears"]!)[sid] = at);
+
+    /// <summary>CON-274: the summary item of a cleared session (Claude's three lists), or empty lists when not found.</summary>
+    public static JsonObject ClearSummary(string sid) =>
+        Items(sid).FirstOrDefault(i => i.Str("kind") == "summary") ?? SummaryItem("", Now);
+
+    /// <summary>CON-274: Claude's three lists from its compact summary's &lt;owner-summary&gt; block.</summary>
+    static JsonObject SummaryItem(string text, double at)
+    {
+        var block = Regex.Matches(text, "<owner-summary>(.*?)</owner-summary>", RegexOptions.Singleline).LastOrDefault()?.Groups[1].Value ?? "";
+        JsonArray List(string tag) => new(Regex.Match(block, $"<{tag}>(.*?)</{tag}>", RegexOptions.Singleline).Groups[1].Value
+            .Split('\n').Select(l => l.Trim().TrimStart('-', '*', '•').Trim()).Where(l => l.Length > 0).Select(l => (JsonNode?)JsonValue.Create(Cut(l, 400))).Take(20).ToArray());
+        return new JsonObject { ["kind"] = "summary", ["open"] = List("open"), ["decisions"] = List("decisions"), ["questions"] = List("questions"), ["at"] = at > 0 ? at : null };
     }
 
     static List<JsonObject> Items(string sid)
@@ -487,14 +506,33 @@ static partial class Sessions
         if (p == null) return items;
         var no = -1;
         var turn = new Turn();
+        var clearAt = Store.Doc.O("session_clears").Num(sid);  // CON-272
+        JsonObject? summary = null;
         foreach (var line in File.ReadLines(p, Encoding.UTF8))
         {
             no++;
-            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta") || o.Bool("isCompactSummary")) continue;
+            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
+            if (o.Bool("isCompactSummary"))  // CON-99: never a message; CON-274: the cleared chat's lists come from it
+            {
+                if (summary != null && summary["filled"] == null)
+                {
+                    var lists = SummaryItem(TextOf(o.O("message")["content"]), summary.Num("at"));
+                    foreach (var k in new[] { "open", "decisions", "questions" }) summary[k] = lists[k]!.DeepClone();
+                    summary["filled"] = true;
+                }
+                continue;
+            }
             var type = o.Str("type");
             if (type == "cost-state") { turn.Cost(o); continue; }  // CON-130
             var content = o.O("message")["content"];
             var from = items.Count;
+            if (type == "system" && o.Str("subtype") == "compact_boundary" && summary == null && clearAt > 0 && When(o.Str("timestamp")) >= clearAt - 2)
+            {
+                items.Clear();  // CON-272: the clear: the chat starts again with its summary
+                turn = new Turn();
+                items.Add(summary = SummaryItem("", When(o.Str("timestamp"))));
+                continue;
+            }
             if (type == "system" && o.Str("subtype") == "compact_boundary")  // CON-99
             {
                 var m = o.O("compactMetadata");
@@ -553,6 +591,7 @@ static partial class Sessions
             else if (type == "assistant") turn.Answer(o);
         }
         turn.End(items, items.Count, false);
+        summary?.Remove("filled");
         return items;
     }
 

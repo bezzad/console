@@ -74,6 +74,7 @@ const ICONS = {
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   // CON-123, CON-124: a thread (a worker of the main session): a line that branches off
+  sweep: '<path d="M4 6h10M4 11h7M4 16h5"/><path d="m14.5 19.5 6-6M17 12l-3.5 3.5 2.5 2.5L19.5 14.5"/><path d="M18 3v3M16.5 4.5h3"/>',
   threads: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 9c0 3 3 3 6 3h4"/>',
   // CON-107, CON-108: a session card's states and its pull requests, line icons
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',

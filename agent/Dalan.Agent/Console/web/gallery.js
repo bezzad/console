@@ -47,6 +47,11 @@ function renderGallery() {
         { id: "g2", state: "queued", title: label("Pick the colours", "انتخاب رنگ‌ها") }], document.documentElement.dir || "ltr"),
       h("div", { class: "msg assistant", dir: "auto" }, label("The docs need one more change.", "مستندات یک تغییر دیگر می‌خواهد.")),
       refGroup("followup", [{ id: "g3", state: "done", title: label("Update the docs", "به‌روزرسانی مستندات") }], document.documentElement.dir || "ltr"))),
+    // CON-272, CON-274: the Summarize and clear button (idle and busy) and the summary block of a cleared chat
+    card(label("Summarize and clear", "خلاصه و پاک‌سازی"), h("div", { class: "gallery-controls gallery-clear" },
+      button({ class: "ctx-btn clear-btn", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "false" }, icon("sweep")),
+      button({ class: "ctx-btn clear-btn waiting", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "true", "aria-disabled": "true" }, icon("sweep"))),
+      demoSummary(label)),
     // CON-132: Claude's question form, with the same factory as a chat
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
@@ -82,4 +87,17 @@ function demoSessions(label) {
     [{ ...base, id: "g5", title: label("Review Ubuntu setup", "مرور نصب سرویس اوبونتو"), busy: true, last_activity: now - 3 * 3600, origin: "unknown",
       provider: "ollama", ai_model: "gemma4", project: "EasyKala" }, { picking: true, picked: true }],
   ];
+}
+
+/** CON-274: a synthetic summary block: three threads (done with its PR and version, working, waiting) and Claude's lists. */
+function demoSummary(label) {
+  const el = h("section", { class: "chat-summary", "aria-label": t("sumTitle") });
+  el._item = { at: Date.now() / 1000, open: [label("Finish the bottom padding of the menu bar", "تمام کردن پدینگ پایین نوار منو")],
+    decisions: [label("Keep the green send button", "دکمه‌ی ارسال سبز بماند")], questions: [label("Should the summary fold after 30 lines?", "خلاصه بعد از ۳۰ خط تا شود؟")] };
+  el._threads = [
+    { id: "gs1", state: "done", title: label("Fix the bottom padding of the console's main menu bar", "اصلاح پدینگ پایین نوار منوی اصلی کنسول"), prs: [{ n: 547, state: "merged" }], summary: "Released v2.134.0.", created: 1 },
+    { id: "gs2", state: "working", title: label("New plugins page", "صفحه‌ی جدید افزونه‌ها"), prs: [{ n: 552, state: "open" }], created: 2 },
+    { id: "gs3", state: "question", title: label("Pick the summary icon", "انتخاب آیکن خلاصه"), created: 3 }];
+  fillSummary(el);
+  return el;
 }

@@ -253,12 +253,12 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; 
 
 @media (max-width: 30em) { .acct-chip .usage-num { display: none; } }
 /* CON-95: a pick waits for the console with a moving skeleton (as CLI-53) */
-.acct-chip.waiting, .send.waiting { position: relative; overflow: hidden; }
-.acct-chip.waiting::after, .send.waiting::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+.acct-chip.waiting, .send.waiting, .clear-btn.waiting { position: relative; overflow: hidden; }
+.acct-chip.waiting::after, .send.waiting::after, .clear-btn.waiting::after { content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 22%, transparent), transparent);
   transform: translateX(-100%); animation: acct-wait 1.1s ease-in-out infinite; }
 @keyframes acct-wait { to { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .acct-chip.waiting::after, .send.waiting::after { animation: none; transform: none; background: color-mix(in srgb, currentColor 14%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .acct-chip.waiting::after, .send.waiting::after, .clear-btn.waiting::after { animation: none; transform: none; background: color-mix(in srgb, currentColor 14%, transparent); } }
 .acct-chip[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
 .session-panel {
   position: static; flex: 0 1 auto; min-block-size: 0; align-self: flex-start; margin: var(--space-s) var(--space-m);
@@ -505,6 +505,31 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .ctx-btn { flex: none; width: var(--ctx-btn); height: var(--ctx-btn); min-height: var(--ctx-btn); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--brand); }
 .ctx-btn:hover, .ctx-btn[aria-expanded="true"] { background: var(--surface-3); }
 .ctx-btn.warn { color: var(--warn); } .ctx-btn.bad { color: var(--bad); }
+/* CON-272: Summarize and clear, the ring's round neighbour of the same size; busy with the moving skeleton (as CON-113) */
+.ctx-btn.clear-btn { color: var(--muted); }
+.ctx-btn.clear-btn:hover { color: var(--text); }
+.clear-btn .icon { width: var(--console-size-18); height: var(--console-size-18); }
+.clear-btn[aria-disabled="true"]:not(.waiting) { opacity: .5; cursor: default; }
+/* CON-274: the summary block at the top of a cleared chat: muted, a block of its own, never a bubble */
+.chat-summary { display: grid; gap: var(--console-space-sm); margin-block-end: var(--console-space-sm); padding: var(--console-space-sm);
+  border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface-2); color: var(--muted); font-size: var(--console-text-13); }
+.chat-summary .sum-title { display: flex; align-items: center; gap: var(--console-size-5); margin: 0; color: var(--text); font-size: var(--console-text-14); font-weight: 600; }
+.chat-summary .sum-title time { margin-inline-start: auto; color: var(--muted); font-size: var(--console-text-12); font-weight: 400; }
+.chat-summary ul { margin: 0; padding: 0; list-style: none; }
+.sum-threads { display: grid; gap: var(--console-size-2); }
+.sum-thread.button { display: flex; align-items: center; gap: var(--console-size-7); inline-size: 100%; min-block-size: var(--console-size-32); padding-block: var(--console-size-4);
+  padding-inline: var(--console-size-5); border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text); font-size: var(--console-text-13); font-weight: 400; text-align: start; }
+.sum-thread.button:hover { background: var(--surface-3); }
+.sum-thread .sum-icon { display: inline-flex; flex: none; }
+.sum-thread .sum-name { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sum-thread .sum-end { display: inline-flex; flex: none; align-items: center; gap: var(--console-size-7); color: var(--muted); font-size: var(--console-text-12); }
+.sum-state.done { color: var(--ok); } .sum-state.working { color: var(--brand); } .sum-state.waiting { color: var(--warn); }
+.sum-fold > summary { display: flex; align-items: center; gap: var(--console-size-5); min-block-size: var(--console-size-32); cursor: pointer; list-style: none; }
+.sum-fold > summary::-webkit-details-marker { display: none; }
+.sum-fold[open] > summary .icon { transform: rotate(180deg); }
+.sum-list h3 { margin: 0 0 var(--console-size-4); color: var(--text); font-size: var(--console-text-13); font-weight: 600; }
+.sum-list li { position: relative; padding-inline-start: var(--console-size-14); }
+.sum-list li::before { content: "•"; position: absolute; inset-inline-start: var(--console-size-4); }
 .ctx-ring { width: var(--ctx-ring); height: var(--ctx-ring); transform: rotate(-90deg); }
 .ctx-ring circle { fill: none; stroke-width: 2.8; }
 .ctx-ring .track { stroke: var(--line); }

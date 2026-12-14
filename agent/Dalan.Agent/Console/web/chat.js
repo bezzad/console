@@ -340,6 +340,7 @@ function drawThreads() {
   $("#threads-anchor").hidden = !inChat() || !list.length || !!S.mainSid;  // CON-149: not inside a thread
   if ($("#threads-anchor").hidden) popThreads(false);
   fillRefs();  // CON-148: the cards under the messages that name the threads
+  $$("#messages .chat-summary").forEach(fillSummary);  // CON-274: its thread lines follow the threads
   threadSteps();  // CON-161
   chatBar();
   if (!$("#threads-pop").hidden) popThreads(true);
@@ -885,7 +886,7 @@ function ctxOf() {
 function ctxChip() {
   const a = $("#ctx-anchor"), b = $("#btn-ctx"), c = S.cwd && usesAccount() ? S.ctx : null;
   a.hidden = !S.cwd || !usesAccount();
-  if (a.hidden) { popCtx(false); return; }
+  if (a.hidden) { popCtx(false); clearButton(); return; }
   const pct = c?.used && c.max ? Math.min(100, Math.round(c.used * 100 / c.max)) : 0;
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 32 32"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "ctx-ring");
@@ -895,6 +896,75 @@ function ctxChip() {
   b.title = `${t("ctxWindow")}: ${c?.used ? t("ctxUsedPct", { n: L.num(pct) }) : t("ctxUnknown")}`;
   b.setAttribute("aria-label", b.title);
   if (!$("#ctx-pop").hidden) fillCtx();
+  clearButton();
+}
+/* ---- CON-272..CON-274: Summarize and clear: the chat's visible text and context become one summary, same session ---- */
+function clearButton() {
+  const b = $("#btn-clear");
+  b.hidden = $("#ctx-anchor").hidden || !S.sid || S.engine !== "claude" || isLocal(S.liveModel || S.model);
+  b.classList.toggle("waiting", !!S.clearing);
+  b.setAttribute("aria-busy", S.clearing ? "true" : "false");
+  b.setAttribute("aria-disabled", S.busy || S.clearing ? "true" : "false");
+}
+$("#btn-clear").onclick = async () => {
+  if (S.clearing) return;
+  if (S.busy) { toast(t("clearBusy"), "info"); return; }
+  if (!await ask(t("clearAsk"), t("clearOk"))) return;
+  S.clearing = true; clearButton();  // busy at once; the console's events confirm it
+  send({ t: "clear" });
+};
+function clearEvent(ev) {
+  if (ev.state === "start") {
+    S.clearing = true;
+    S.clearEl ||= add("", "note compact clearing");
+    S.clearEl.replaceChildren(icon("sweep", 13), " " + t("clearing"));
+  } else if (ev.state === "done") {
+    Object.assign(S, { clearing: false, clearEl: null, compactEl: null, stream: null, tools: {}, perms: {}, lastAt: 0 });
+    $("#messages").replaceChildren();
+    addSummary(ev.summary || {});
+    toast(t("cleared"), "ok");
+  } else {
+    S.clearing = false; S.clearEl?.remove(); S.clearEl = null;
+    note("⚠ " + t("clearFailed"), true);
+  }
+  chatBar();
+}
+/** The summary block at the top of a cleared chat: the console's one line per thread, then Claude's three lists. */
+function addSummary(it) {
+  const box = $("#messages"); $(".empty", box)?.remove();
+  const el = h("section", { class: "chat-summary", "aria-label": t("sumTitle") });
+  el._item = it; box.prepend(el);
+  fillSummary(el);
+  if (it.at) S.lastAt = Math.max(S.lastAt || 0, it.at);
+  return el;
+}
+const SUM_MAX = 30;
+/** A thread's state in the summary: done, working, waiting or stopped. */
+const sumState = (th) => ({ resolved: "done", running: "working", queued: "working", blocked: "working", waiting: "waiting" })[groupOf(th)] || "stopped";
+/** Page digits in a version or a number, never grouped (PR 1234, v2.134.0). */
+const digits = (s) => L.lang === "fa" ? String(s).replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]) : String(s);
+function sumLine(th) {
+  const g = groupOf(th), state = sumState(th), pr = (th.prs || []).at(-1);
+  const ver = String(th.summary || "").match(/\bv\d+\.\d+\.\d+\b/g)?.at(-1);
+  const meta = [pr ? "PR " + digits(pr.n) : "", ver ? digits(ver) : ""].filter(Boolean).join(" · ");
+  return h("li", {}, button({ class: "sum-thread", "data-thread": th.id, onclick: () => openThread(th.id) },
+    h("span", { class: "sum-icon status-" + g }, icon(GROUP_ICON[g], 15)),
+    h("span", { class: "sum-name", dir: "auto" }, th.title),
+    h("span", { class: "sum-end" }, meta ? h("bdi", { class: "sum-meta", dir: "ltr" }, meta) : null, h("span", { class: "sum-state " + state }, t("sum_" + state)))));
+}
+function fillSummary(el) {
+  const it = el._item || {}, list = (el._threads || S.threads || []).slice().sort((a, b) => (a.created || 0) - (b.created || 0));
+  const over = Math.max(0, list.length - SUM_MAX), fold = list.filter((th) => sumState(th) === "done").slice(0, over);
+  const shown = list.filter((th) => !fold.includes(th));
+  const lists = [["open", "sumOpen"], ["decisions", "sumDecisions"], ["questions", "sumQuestions"]].filter(([k]) => it[k]?.length)
+    .map(([k, label]) => h("div", { class: "sum-list" }, h("h3", {}, t(label)), h("ul", {}, ...it[k].map((x) => h("li", { dir: "auto" }, x)))));
+  el.replaceChildren(
+    h("h2", { class: "sum-title" }, icon("sweep", 15), h("span", {}, t("sumTitle")), it.at ? h("time", {}, hourOf(it.at)) : null),
+    ...(fold.length ? [h("details", { class: "sum-fold" }, h("summary", {}, icon("down", 14), h("span", {}, t("sumOlder", { n: L.num(fold.length) }))),
+      h("ul", { class: "sum-threads" }, ...fold.map(sumLine)))] : []),
+    ...(shown.length ? [h("ul", { class: "sum-threads" }, ...shown.map(sumLine))] : []),
+    ...lists,
+    ...(!list.length && !lists.length ? [h("p", { class: "note" }, t("sumEmpty"))] : []));
 }
 function fillCtx() {
   const c = S.ctx, pct = c?.used && c.max ? Math.min(100, Math.round(c.used * 100 / c.max)) : null;
@@ -1139,6 +1209,7 @@ function streamText(ev) {
 }
 /** CON-99: the compact's line (CON-221: the prototype's line database icon, never a button-like glyph): "Compacting the chat…" while it works, then the tokens before and after, in place. */
 function compactLine(ev) {
+  if (ev.why === "clear") return;  // CON-272: the clear has its own line
   const how = ev.why ? t("why_" + ev.why) : t("how_" + (ev.trigger === "auto" ? "auto" : "manual"));
   if (ev.state === "start") { S.compactEl ||= add("", "note compact"); S.compactEl.replaceChildren(icon("database", 13), " " + t("compacting")); return; }
   const el = S.compactEl || add("", "note compact"); S.compactEl = null;
@@ -1162,6 +1233,10 @@ function onEvent(ev) {
       if (ev.engine && (ev.engine !== S.engine || ev.model !== S.model || ev.effort !== S.effort || (ev.mode && ev.mode !== S.mode))) {
         S.engine = ev.engine; if (ev.mode) S.mode = ev.mode; renderPicks(); }
       if (ev.codex_account) S.codexAccount = ev.codex_account;
+      if ("clearing" in ev) {  // CON-272, CON-273: also after a reload while it runs
+        S.clearing = !!ev.clearing; queuedFrom(ev.queued || []);
+        if (S.clearing && !S.clearEl) clearEvent({ state: "start" });
+      }
       if ("limited" in ev) { S.limited = !!ev.limited; S.limitedUntil = ev.limited_until || null; limitTimer(); }  // CON-98
       if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       else switchAnswered(ev);
@@ -1169,7 +1244,7 @@ function onEvent(ev) {
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); loadThreads();
       if (S.pending) S.pending.key = ev.sid;
       if (S.project) readMains(); } break;  // CON-200: the PC may have made it the project's main session
-    case "user": { const el = addUser(ev.text, ev.images, ev.from); stamp(el, ev.at);
+    case "user": { queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from); stamp(el, ev.at);
       if (ev.from === "console") threadRefs([reportedTitle(ev.text)].filter(Boolean), true, el, "");  // CON-148: the thread's result
       $("#messages").scrollTop = 1e9; break; }
     case "ack": acked(ev); break;  // CON-113
@@ -1188,6 +1263,7 @@ function onEvent(ev) {
     case "result": addResult(ev); break;
     case "ctx": S.ctx = { used: ev.used, max: ev.max }; chatBar(); break;
     case "compact": compactLine(ev); break;  // CON-99
+    case "clear": clearEvent(ev); break;  // CON-272
     case "title": S.title = ev.title; if (S.sid) store.set("last", { id: S.sid, cwd: S.cwd, title: S.title }); chatBar(); toast(t("renamed"), "ok"); break;  // CON-136
     case "notice": note("⚠ " + ev.text, true); break;  // CON-138: a limit or error notice, never Claude's answer
     case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
@@ -1208,7 +1284,8 @@ function onEvent(ev) {
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
     case "exit": S.busy = false; chatBar(); if (ev.code) add(`${esc(t("exited", { code: ev.code }))}<pre dir="ltr">${esc(ev.stderr || "")}</pre>`, "note bad"); break;
     case "closed": note(t("closedHere")); S.closing = true; break;
-    case "error": if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
+    case "error": if (S.queued) { S.queued = null; sendButton(); }  // CON-273: a waiting message that could not go stays in the box
+      if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
       if (ev.locked && S.sid) lockBox(ev); else note("⚠ " + ev.text, true); break;
   }
 }
@@ -1282,7 +1359,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -1297,7 +1374,7 @@ async function openSession(s) {
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null,
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null,
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   const own = !s.id && (S.st?.projects || []).find((p) => p.name === s.project)?.main_model;  // CON-168: the project's own model
@@ -1327,6 +1404,7 @@ async function openSession(s) {
         else if (it.kind === "done") { spend(it); add(doneLine(it), "note turn-line"); }  // CON-130: the same line as a live turn
         else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
         else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
+        else if (it.kind === "summary") addSummary(it);  // CON-274
       }
       $("#messages").scrollTop = 1e9;  // CON-191: no "Session continues" line, as the approved design (m235 C8)
       putBack(s, hist.items);
@@ -1539,13 +1617,28 @@ function stopPending() {
 }
 function sendButton() {
   const b = $("#btn-send");
-  b.classList.toggle("waiting", !!S.pending); b.setAttribute("aria-busy", S.pending ? "true" : "false");
+  const on = !!(S.pending || S.queued);  // CON-273: a message that waits for the summary keeps it busy too
+  b.classList.toggle("waiting", on); b.setAttribute("aria-busy", on ? "true" : "false");
+}
+/** CON-273: the console keeps a message sent while the chat is summarized: its text stays in the box until it goes. */
+function queuedFrom(list) {
+  if (!list.length) return;  // sent: its own user event frees the box (queuedSent)
+  if (!S.queued) S.queued = { text: list.at(-1), typed: input.value };
+  sendButton();
+}
+function queuedSent(text) {
+  const q = S.queued; if (!q || text !== q.text) return;
+  S.queued = null;
+  if (input.value === q.typed) { input.value = ""; input.oninput(); }
+  store.set("unsent", null);
+  sendButton();
 }
 /** The console's answer: taken clears what was sent (not what was typed since); refused keeps it, its error says why. */
 function acked(ev) {
   const p = S.pending; if (!p || ev.id !== p.id) return;
   stopPending();
   if (!ev.ok) return;
+  if (ev.queued) { S.queued = { text: p.text, typed: p.typed }; sendButton(); return; }  // CON-273: it goes after the summary
   if (input.value === p.typed) { input.value = ""; input.oninput(); }
   S.files = S.files.filter((f) => !p.files.includes(f)); renderAttach();
   store.set("unsent", null);

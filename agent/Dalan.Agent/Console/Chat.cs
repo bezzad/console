@@ -136,6 +136,9 @@ sealed partial class Chat : Hub
     string? parent;        // CON-101: the session this new one carries on, until it has its own id
     bool carrying;         // CON-101: the carried text's turn: compact after it when still big
     bool noticed;          // CON-138: this turn ended on a limit or error notice, already shown
+    double clearAt;        // CON-272: when Summarize and clear started (0: not clearing)
+    bool clearDone;        // CON-272: its compact boundary came
+    readonly List<(string Text, List<string> Images)> afterClear = new();  // CON-273: the owner's messages that wait for it
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
 
     Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
@@ -167,7 +170,8 @@ sealed partial class Chat : Hub
     public JsonObject State(bool? busy = null)
     {
         var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount,
-            ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null, ["real_model"] = realModel };
+            ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null, ["real_model"] = realModel,
+            ["clearing"] = clearAt > 0, ["queued"] = new JsonArray(afterClear.Select(q => (JsonNode?)JsonValue.Create(q.Text)).ToArray()) };  // CON-272, CON-273
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         foreach (var (k, v) in nextSetup ?? []) o[k] = v?.DeepClone();  // CON-104: the setup the next message uses
         return o;
@@ -399,6 +403,7 @@ sealed partial class Chat : Hub
             string err;
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
             Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
+            if (clearAt > 0) ClearEnded();  // CON-272: failed; the waiting messages still go (CON-273)
             if (ThreadId != null && threadTurn) { threadTurn = false; Threads.Note(ThreadId, "failed", err); }
         }
     }
@@ -429,6 +434,11 @@ sealed partial class Chat : Hub
                 var m = o.O("compact_metadata");
                 var post = m.Long("post_tokens");
                 compacted = true;
+                if (clearAt > 0 && Sid != null)  // CON-272: the clear's compact is done: the chat starts again from here
+                {
+                    clearDone = true;
+                    Sessions.SetCleared(Sid, clearAt);
+                }
                 if (post > 0)
                 {
                     ctx[0] = post;
@@ -585,6 +595,7 @@ sealed partial class Chat : Hub
         edited = false;
         ThreadTurnEnded(isError);
         MainTurnEnded();
+        if (clearAt > 0) ClearEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
         else if (nextAccount != null)
         {
@@ -852,6 +863,19 @@ sealed partial class Chat : Hub
                     {
                         if (id.Length > 0 && sends.TryGetValue(id, out var was)) { Emit(Ack(id, was)); break; }
                         var said = msg.Str("text").Trim();
+                        if (clearAt > 0 && said.Length + msg.A("images").Count > 0)  // CON-273: it waits for the summary, then goes
+                        {
+                            afterClear.Add((said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList()));
+                            if (id.Length > 0)
+                            {
+                                sends[id] = true;
+                                sendOrder.Enqueue(id);
+                                if (sendOrder.Count > 200) sends.Remove(sendOrder.Dequeue());
+                                Emit(new JsonObject { ["t"] = "ack", ["id"] = id, ["ok"] = true, ["queued"] = true });
+                            }
+                            Emit(State());
+                            break;
+                        }
                         // CON-152: the project chat the owner writes in is the project's main session, without a question
                         if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
                             Threads.SetMain(Project, me, "opened");
@@ -876,6 +900,7 @@ sealed partial class Chat : Hub
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
                 case "interrupt": InterruptNow("owner"); break;
+                case "clear": Clear(); break;  // CON-272
                 case "codex_account":  // CON-64: this chat only, from its next Codex message; the default stays
                 {
                     var cn = msg.Str("name");
@@ -1078,6 +1103,47 @@ sealed partial class Chat : Hub
     string CompactText() => orchestrator && Sid != null && Threads.Brief(Sid) is { Length: > 0 } b
         ? $"/compact {LeaveOut} Keep in the summary every thread of this session, with its title, state and result; a related task goes to the same title.\n" + b
         : "/compact " + LeaveOut;
+
+    // ---- CON-272..CON-274: Summarize and clear --------------------------------------------------------------------
+    /// <summary>A /compact that keeps the threads and ends with the owner's three lists; the chat then starts again from
+    /// its summary, in the same session.</summary>
+    void Clear()
+    {
+        var why = Closed ? "closed" : Busy || clearAt > 0 ? "busy" : Engine != "claude" || Model.StartsWith(Accounts.Local) ? "engine" : Sid == null ? "new" : IsLimited ? "limited" : null;
+        if (why == null && !Running)
+            try { Start(); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { why = "start"; }
+        if (why != null) { Emit(new JsonObject { ["t"] = "clear", ["state"] = "failed", ["why"] = why }); return; }
+        (clearAt, clearDone, compacted, compactWhy, Busy) = (Sessions.Now, false, true, "clear", true);
+        Audit.Write("clear", ("sid", Sid), ("account", Account), ("tokens", ctx[0]));
+        Emit(new JsonObject { ["t"] = "clear", ["state"] = "start" });
+        Emit(State(true));
+        if (!Write(UserMessage(ClearText(), []))) { Busy = false; ClearEnded(); }
+    }
+
+    string ClearText() => CompactText() + "\n" + ClearAsk;
+
+    const string ClearAsk = "The owner clears the chat screen after this compact: the summary is all that stays. Leave out long discussions, " +
+        "images, \"thread done\" notices and the owner's permanent rules (they are in memory). At the very end of the summary add this block, " +
+        "in the language the owner writes in, each list a few short lines, empty when there is nothing:\n" +
+        "<owner-summary>\n<open>\n- open or waiting tasks\n</open>\n<decisions>\n- owner decisions that still apply\n</decisions>\n" +
+        "<questions>\n- questions to the owner still unanswered\n</questions>\n</owner-summary>";
+
+    /// <summary>The clear ended (done or failed): the page hears it, then the owner's waiting messages go (CON-273).</summary>
+    void ClearEnded()
+    {
+        var ok = clearDone && Sid != null;
+        (clearAt, clearDone) = (0, false);
+        if (compactWhy == "clear") compactWhy = null;
+        Audit.Write("cleared", ("sid", Sid), ("ok", ok));
+        Emit(ok ? new JsonObject { ["t"] = "clear", ["state"] = "done", ["summary"] = Sessions.ClearSummary(Sid!) }
+                : new JsonObject { ["t"] = "clear", ["state"] = "failed", ["why"] = "compact" });
+        var waiting = afterClear.ToList();
+        afterClear.Clear();
+        Emit(State());
+        foreach (var (text, images) in waiting)
+            if (!Send(text, images)) Emit(new JsonObject { ["t"] = "error", ["text"] = "a waiting message was not sent: send it again" });
+    }
 
     /// <summary>CON-138: usage-limit and error notices are not part of the work.</summary>
     const string LeaveOut = "Leave out usage-limit, rate-limit and error notices: they are not part of the work.";
