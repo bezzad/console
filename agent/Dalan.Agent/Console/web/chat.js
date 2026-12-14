@@ -11,7 +11,7 @@ const WS = matchMedia("(min-width: 56.3125em)"), desk = () => WS.matches && !PAN
 /** The list is on the screen: its own view, or the column beside the chat on a desktop. */
 const listOn = (v) => S.view === v || (S.view === "chat" && desk() && S.list === v);
 /** The threads column: a wide screen, the chat of a project whose parent has threads, not hidden by the owner. */
-const threadsCol = () => WIDE.matches && !PANE && inChat() && !!(S.threads || []).length && !store.get("ws.threadsOff", false);
+const threadsCol = () => WIDE.matches && !PANE && inChat() && !!shownThreads().length && !store.get("ws.threadsOff", false);
 const chatQuery = (extra) => ({ sid: S.sid || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
 
 function modelLabel(m) {
@@ -75,8 +75,10 @@ function chatBar() {
   $("#chat-title").title = home ? "" : [S.title, S.project, isGeneral() ? "" : S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-mark").hidden = home || thread;
   $("#chat-mark").replaceChildren(...(home || thread ? [] : [S.project ? projectIcon(S.project, 20) : h("span", { class: "proj-icon chat-mark-plain" }, icon("chat", 19))]));
-  // CON-93, CON-222: a pull request is its thread's: a main chat with threads shows none (they show on the thread cards)
-  $("#chat-prs").replaceChildren(...(home || (!thread && (S.threads || []).length) ? [] : (S.prs || []).map((p) => prPill(p, "link"))));
+  // CON-93, CON-222: a pull request is its thread's: a main chat with threads shows none (they show on the thread cards);
+  // CON-258: a thread's own sit on the line above its message box, never in its header
+  const ownPrs = thread || !!PANE;
+  $("#chat-prs").replaceChildren(...(home || ownPrs || (S.threads || []).length ? [] : (S.prs || []).map((p) => prPill(p, "link"))));
   const general = !home && isGeneral();  // CON-181: "General chat", never its folder
   const place = general ? t("generalChat") : S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
   // CON-254: a main chat has no grey line: its state dot sits on the name's line, after the name; any other chat names its place
@@ -95,7 +97,7 @@ function chatBar() {
   st.hidden = home || thread;  // CON-149: inside a thread its one state is the badge
   if (parent) $("#chat-title").after(st); else if (st.parentElement !== $(".chat-sub")) $(".chat-sub").prepend(st);  // CON-254
   $(".chat-head").classList.toggle("main-chat", parent);
-  $(".chat-sub").hidden = parent && !$("#chat-prs").childElementCount;
+  $(".chat-sub").hidden = (parent || ownPrs) && !$("#chat-prs").childElementCount;  // CON-258: a thread's title alone, on the bar's middle
   $("#chat-thread-state").hidden = !me;
   $("#chat-thread-state").className = "thread-badge" + (me ? " " + me.state : "");
   $("#chat-thread-state").replaceChildren(...(me ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));
@@ -297,8 +299,31 @@ async function loadThreads() {
   } catch { return; }
   drawThreads();
 }
+/* ---- CON-259: a stopped thread with nothing left to do leaves the threads panel: its pull requests are all merged or closed,
+   its checklist is all done, or it has no stopped or failed task that Continue could take on. A stopped thread with real
+   work left stays under Stopped (folded at first) until "Close all stopped" closes it: its chat is closed on the console
+   and this browser keeps it out of the panel until it changes again (a new task brings it back). ---- */
+const ENDED_PR = ["merged", "closed"];
+function threadOver(th) {
+  if (groupOf(th) !== "stopped") return false;
+  const shut = store.get("thclosed", {})[th.id];
+  if (shut != null && (th.updated || th.created || 0) <= shut) return true;
+  const prs = th.prs || [], steps = th.steps || [];
+  if (prs.length && prs.every((p) => ENDED_PR.includes(p.state))) return true;
+  if (steps.length && steps.every((x) => x.state === "done")) return true;
+  return !(th.tasks || []).some((k) => k.state === "stopped" || k.state === "failed");
+}
+const shownThreads = () => (S.threads || []).filter((th) => !threadOver(th));
+async function closeStopped(list) {
+  const shut = store.get("thclosed", {});
+  for (const th of list) shut[th.id] = th.updated || th.created || 0;
+  store.set("thclosed", shut);
+  drawThreads();
+  toast(t("stoppedClosed", { n: L.num(list.length) }), "ok");
+  for (const th of list) api("/api/threads/control", { sid: S.mainSid || S.sid, title: th.title, action: "close" }).catch(() => {});  // frees its chat; its history stays
+}
 function drawThreads() {
-  const list = S.threads || [];
+  const list = shownThreads();
   // CON-216: the header has no threads button; its anchor only holds the threads panel, opened by the chip above the box
   $("#threads-anchor").hidden = !inChat() || !list.length || !!S.mainSid;  // CON-149: not inside a thread
   if ($("#threads-anchor").hidden) popThreads(false);
@@ -314,7 +339,7 @@ function drawThreadsCol() {
   col.hidden = !on; document.body.classList.toggle("ws-threads", on);
   $("#task-strip .task-chip")?.setAttribute("aria-expanded", String(on || !$("#threads-pop").hidden));
   if (!on) { col.replaceChildren(); return; }
-  const list = S.threads || [], keep = col.querySelector(".threads-body")?.scrollTop || 0;
+  const list = shownThreads(), keep = col.querySelector(".threads-body")?.scrollTop || 0;
   const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, ...filteredThreads(list));
   col.replaceChildren(wsHandle("threads"),
     h("div", { class: "panel-head" }, h("h2", { id: "threads-col-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
@@ -400,11 +425,12 @@ function threadsList(list) {
   return GROUPS.map(([g, states]) => {
     const group = list.filter((th) => states.includes(th.state)).sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0));
     if (!group.length) return null;
-    const open = !store.get("thgrp." + g, false);
+    const open = !store.get("thgrp." + g, g === "stopped");  // CON-259: Stopped is folded at first
     return h("section", { class: "thread-group", "data-group": g },
       button({ class: "thread-group-toggle", "aria-expanded": String(open), onclick: (e) => { e.stopPropagation(); store.set("thgrp." + g, open); drawThreads(); } },
         h("span", { class: "status-dot status-" + g }), h("span", { class: "group-title" }, t("grp_" + g)), h("span", { class: "group-number" }, L.num(group.length)), icon("down", 13)),
-      ...(open ? group.map(threadCard) : []));
+      ...(open ? group.map(threadCard) : []),
+      open && g === "stopped" ? button({ class: "small thread-close-all", onclick: (e) => { e.stopPropagation(); closeStopped(group); } }, icon("x", 14), h("span", {}, t("closeAllStopped"))) : null);
   });
 }
 /** CON-161: at the top of a thread's own chat: its checklist, where it starts and ends, done of all and the percent. */
@@ -574,7 +600,7 @@ function popThreads(open) {
   document.body.classList.toggle("threads-page", open && !WS.matches);
   if (!open) return;
   popAcct(false); popUsage(false); popModel(false); popCtx(false); popMore(false);
-  const list = S.threads || [], page = !WS.matches;
+  const list = shownThreads(), page = !WS.matches;
   if (page) {  // CON-163: on a phone the threads are a page of their own (the approved prototype), between the header and the tabs
     const top = $(".top").getBoundingClientRect().bottom, tabs = $(".tabs").getBoundingClientRect();
     pop.style.setProperty("--threads-top", Math.round(top) + "px");
@@ -628,7 +654,14 @@ function taskControls(r) {
 }
 /** CON-151: above the main session's box while work is not done: the running task, "+N", and an "N threads" chip. */
 function taskStrip() {
-  const el = $("#task-strip"), list = !S.mainSid && inChat() ? S.threads || [] : [];
+  const el = $("#task-strip");
+  if (inChat() && (S.mainSid || PANE)) {  // CON-258: a thread: its own pull requests, where its main chat has the threads line
+    const prs = S.prs || [];
+    el.hidden = !prs.length;
+    el.replaceChildren(...(prs.length ? [h("div", { class: "task-prs" }, ...prs.map((p) => prPill(p, "link")))] : []));
+    return;
+  }
+  const list = inChat() ? shownThreads() : [];
   const open = taskRows(list).filter((r) => r.state !== "done" && r.state !== "cancelled");
   // CON-216: the chip is the one way to the threads and shows while the parent has any thread; CON-247: its number is
   // only the threads at work or waiting their turn (the panel still lists them all), none when every one has ended

@@ -176,7 +176,7 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .top { display: flex; align-items: center; gap: var(--space-s); min-block-size: calc(env(safe-area-inset-top) + var(--console-topbar-h)); padding: calc(env(safe-area-inset-top) + var(--console-size-10)) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
 @media (display-mode: standalone) { .top { padding-top: calc(env(safe-area-inset-top) + var(--console-size-22)); } }  /* iPhone app: iOS blurs a strip under the status bar; the header starts below it */
 /* CON-160: the brand "Dalan Console v2" of the approved design: the C mark in the accent, then the name, always left to right */
-.brand { display: flex; align-items: center; gap: var(--console-size-7); flex: 1; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--console-font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
+.brand { display: inline-flex; align-items: center; gap: var(--console-size-7); flex: 0 1 auto; inline-size: fit-content; max-inline-size: 100%; margin-inline-end: auto; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--console-font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
 .brand-mark { inline-size: var(--console-size-34); block-size: var(--console-size-34); flex: none; perspective: var(--console-size-300); }
 /* CON-189: the C mark turns over to Dalan's gate when pointed at or focused (the approved prototype's brand.js) */
 .brand-turn { position: relative; display: block; inline-size: 100%; block-size: 100%; transform-style: preserve-3d; }
@@ -188,6 +188,8 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .brand-tile { fill: var(--brand-soft); stroke: var(--brand-line); stroke-width: 2; }
 .brand-c { fill: none; stroke: var(--brand); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
 .brand strong { font-weight: 650; }  /* CON-189: not the browser's bolder 900 */
+/* CON-256: the logo and the app's name are the only part of the header that hovers, turns the logo and opens the chat:
+   as wide as its words (the header reads left to right in both languages), the rest of the bar is empty */
 .brand-product, .brand .build { color: var(--muted); font-size: var(--console-text-13); font-weight: 400; letter-spacing: 0; }
 .brand .build { font-family: var(--console-font); overflow: hidden; text-overflow: ellipsis; }
 .top-setup { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); color: var(--muted); }
@@ -1215,6 +1217,7 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .thread-group:last-child { margin-block-end: 0; }
 .thread-group > .button.thread-group-toggle { justify-content: flex-start; gap: var(--console-space-xs); inline-size: 100%; min-block-size: 0; padding: var(--thread-group-pad); border: 0; background: transparent; color: var(--muted); font-size: var(--console-text-12); font-weight: 550; text-align: start; }
 .thread-group-toggle .group-title { flex: 1; }
+.thread-group > .button.thread-close-all { justify-self: start; gap: var(--console-space-xs); }  /* CON-259 */
 .thread-group-toggle .group-number { opacity: .7; }
 .thread-group-toggle .icon { inline-size: var(--console-size-14); block-size: var(--console-size-14); transition: transform .15s ease; }
 .thread-group-toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
@@ -1273,7 +1276,10 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .task-strip[hidden] { display: none; }
 .task-strip .button.task-line { flex: 1; min-inline-size: 0; overflow: hidden; justify-content: flex-start; gap: var(--space-s); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--thread-ref-bg); font-weight: normal; }
 .task-strip .button.task-chip { flex: none; gap: var(--console-space-xs); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border-radius: var(--console-radius-full); font-size: var(--console-text-13); }
-.task-strip .button.task-chip:only-child { margin-inline-start: auto; }  /* CON-216: no open thread: the chip alone, at the end */
+.task-strip .button.task-chip:only-child { margin-inline-start: auto; }
+/* CON-258: inside a thread the line above the box holds the thread's own pull requests (none in its header) */
+.task-strip .task-prs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); min-inline-size: 0; }
+.task-strip .task-prs .pr-badge { min-block-size: var(--task-chip-h); }  /* CON-216: no open thread: the chip alone, at the end */
 .task-strip .button.task-chip[aria-expanded="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
 
 /* CON-152: the project's one main session: a small badge in its card's state row */

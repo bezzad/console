@@ -216,8 +216,10 @@
   --code-radius: 11px; --code-head-h: 38px; --code-head-pad: 6px 10px; --code-pad: 14px 15px; --code-text: .82rem;
   --code-copy-pad: 5px 9px; --code-copy-radius: 7px;
 }
+/* CON-257: a thread's pane (html.pane, the same page framed beside its main session, CON-153) is narrow but sits on a
+   computer: it keeps its main session's header and message box sizes, so both boxes share their edges */
 @media (max-width: 56.25em) {
-  :root {
+  :root:not(.pane) {
     --head-h: 74px; --head-pad: 12px 17px; --head-gap: 10px; --head-mark: 36px; --head-actions-gap: 0px; --head-toggle-pad: 6px;
     --composer-zone-pad: 8px 13px 10px; --composer-radius: 14px; --composer-text-pad: 13px 13px 2px; --composer-text-min: 58px;
     --composer-text-max: min(175px, 25dvh); --composer-text: 1rem; --composer-tools-h: 46px; --composer-tools-pad: 4px 9px 9px;
