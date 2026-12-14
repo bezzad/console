@@ -804,7 +804,7 @@ async function renderMemory() {
     budget,
     section(t(ed ? "editRule" : "newRule"), "mem-new", form),
     section(t("codebaseIndex"), "mem-index",
-      h("div", { class: "set-row mem-index-row" }, icon("database"),
+      h("div", { class: "set-row set-stack mem-index-row" }, icon("database"),
         h("span", { class: "set-label" }, t("codebaseSearch"), h("small", { class: "note" }, t("codebaseNote"))),
         button({ class: "small", onclick: () => openSetPage("plugins") }, t("openPlugins")))));
   drawIcons(el);
@@ -815,7 +815,7 @@ function renderConsoleCard() {
   // CON-177: the approved design: a hero card (icon, name, Ready), then Installation and Maintenance as boxes of rows
   const fact = (ic, label, note, value, mono) => h("div", { class: "set-row set-way" }, icon(ic),
     h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("code", { class: "set-code" + (mono ? " mono" : ""), dir: "ltr" }, value));
-  const act = (ic, label, note, ...ctl) => h("div", { class: "set-row set-way" }, icon(ic),
+  const act = (ic, label, note, ...ctl) => h("div", { class: "set-row set-way set-stack" }, icon(ic),  // CON-255: the button under the words
     h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("span", { class: "set-ctl" }, ...ctl));
   $("#card-console").replaceChildren(...[pageHead(t("consoleCard")),
     h("div", { class: "con-hero" }, h("span", { class: "con-hero-icon" }, icon("terminal", 32)),
@@ -1014,8 +1014,9 @@ function setRow(iconName, label, value, onclick, { valueId, note, ...props } = {
   return button({ class: "set-row", onclick, ...props }, icon(iconName),
     h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("span", { class: "set-value", dir: "auto", id: valueId }, value || ""), icon("next", 18));
 }
-/** A row with a control of its own at the end (a number with its unit, a choice): its icon, its name, one grey line. */
-const setField = (iconName, label, note, control) => h("div", { class: "set-row set-control" }, icon(iconName),
+/** A row with a control of its own at the end (a number with its unit, a choice): its icon, its name, one grey line.
+ *  A button goes under the words (CON-255). */
+const setField = (iconName, label, note, control) => h("div", { class: "set-row set-control" + (control?.tagName === "BUTTON" ? " set-stack" : "") }, icon(iconName),
   h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), control);
 /** An on/off row: its icon, its name with one short line under it, the switch at the end. */
 function setSwitch(iconName, name, label, note, on, onchange) {

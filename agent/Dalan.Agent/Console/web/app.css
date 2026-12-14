@@ -797,9 +797,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
   .mem-rules { padding-inline: 1rem; }
   .mem-form { padding: 1rem; }
   .mem-rule .button.small { min-block-size: 2.5rem; }
-  .mem-index-row { padding: 1rem; flex-wrap: wrap; }
-  .mem-index-row .set-label { flex-basis: calc(100% - 3rem); }
-  .mem-index-row > .button { margin-inline-start: auto; }
+  .mem-index-row { padding: 1rem; }
 }
 /* CON-74: ⚙︎ Models: a part per engine, a row per model with its switch at the end */
 .model-part { display: flex; flex-direction: column; gap: var(--space-s); padding-block-start: var(--console-space-sm); border-top: var(--console-border) solid var(--line); }
@@ -1887,7 +1885,21 @@ dialog.modal.ps-dialog form { flex-direction: row; }
 .set-code { flex: none; max-inline-size: 55%; overflow-wrap: anywhere; padding: .35rem .5rem; border-radius: var(--radius-s); background: var(--surface-2); color: var(--muted); font-size: var(--console-text-12); }
 .set-ctl { flex: none; display: inline-flex; align-items: center; gap: var(--space-s); max-inline-size: 55%; }
 @media (max-width: 47.5rem) { .con-hero { flex-wrap: wrap; } .set-box > .set-row.set-way { flex-wrap: wrap; } .set-code, .set-ctl { max-inline-size: 100%; } }
-.set-row.set-way:has(> .set-ctl) { align-items: center; }
+/* CON-255: a row whose words share the line with an action button puts the button under the words, at the start side and
+   as wide as its words, so a long note never turns into a thin column and a busy button never squeezes it. On a phone
+   (under 600px) every row with a control does the same; a switch (.set-toggle) stays beside its name. */
+.set-row.set-stack { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.set-row.set-stack > :not(.icon, .set-label) { grid-column: 2; justify-self: start; max-inline-size: 100%; min-inline-size: 0; }
+.set-row.set-stack .set-ctl > * { min-inline-size: 0; max-inline-size: 100%; }
+.set-row.set-stack select { max-inline-size: 100%; }
+@media (max-width: 37.5rem) {
+  .set-row.set-control { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .set-row.set-control > :not(.icon, .set-label) { grid-column: 2; justify-self: start; max-inline-size: 100%; min-inline-size: 0; }
+  .set-row.set-control select { max-inline-size: 100%; }
+}
+/* the button keeps one line while it shows a step (CON-53), so its height never changes */
+.update-btn { white-space: nowrap; }
+.update-btn .update-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 #card-console .set-box > * + * { border-block-start: var(--console-border) solid var(--line); }
 /* CON-182: the header rings' panel as the approved design: the account, its two windows, then two actions */
 #usage-pop .usage-meters { display: grid; gap: var(--space-m); padding: var(--space-s) var(--console-space-xs) var(--space-m); }
