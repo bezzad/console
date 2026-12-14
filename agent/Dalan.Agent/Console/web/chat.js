@@ -1244,16 +1244,18 @@ function onEvent(ev) {
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); loadThreads();
       if (S.pending) S.pending.key = ev.sid;
       if (S.project) readMains(); } break;  // CON-200: the PC may have made it the project's main session
-    case "user": { queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from); stamp(el, ev.at);
+    case "user": { if (ev.qid && $$(".msg.user").some((x) => x.dataset.qid === ev.qid)) break;  // CON-277: a held message, seen already
+      queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
       if (ev.from === "console") threadRefs([reportedTitle(ev.text)].filter(Boolean), true, el, "");  // CON-148: the thread's result
       $("#messages").scrollTop = 1e9; break; }
     case "ack": acked(ev); break;  // CON-113
+    case "unqueued": heldDone(ev); break;  // CON-277
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
     case "assistant": { const handed = (ev.threads || []).map(String);
       if (!ev.text) { S.stream?._head?.remove(); S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
       const el = !ev.text ? null : S.stream || add("", "msg assistant");
-      if (el) { el.innerHTML = md(ev.text); S.stream = null; stamp(el, ev.at); }  // CON-77: in place
+      if (el) { el.innerHTML = md(ev.text); el._raw = ev.text; S.stream = null; stamp(el, ev.at); }  // CON-77: in place
       if (handed.length) threadRefs(handed, false, el, ev.text);  // CON-148: its threads under it (their states come as thread events)
       break; }
     case "ended": S.closing = true;
@@ -1395,6 +1397,7 @@ async function openSession(s) {
         }
         else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
           const text = unmark(it.text), el = text ? add(md(text), "msg assistant") : null;
+          if (el) el._raw = text;
           stamp(el, it.at);
           threadRefs(handedTitles(it.text), false, el, text);
         }
@@ -1473,7 +1476,7 @@ async function shrink(file) {
 function addUser(text, images, from) {
   if (from === "console") return add(`<b>${esc(t("fromConsole"))}</b><div dir="ltr">${esc(text || "")}</div>`, "msg user console-note");  // CON-94
   const { quote, body } = splitQuote(text || "");
-  const el = add(esc(body), "msg user");
+  const el = add(esc(body), "msg user"); el._raw = body;  // CON-276: its own words, for Copy as Markdown
   if (quote) el.prepend(quoteBlock(quote));  // CON-155: the message it answers, on top
   if (images?.length) el.append(h("div", { class: text ? "photos" : "photos alone" }, ...images.map((src) => photo(src))));
   return el;
@@ -1491,7 +1494,7 @@ const quoteBlock = (q) => h("blockquote", { class: "reply-quote", dir: textDir(q
 /** The words of a message as one short line: its own text, without its quote, code or line breaks. */
 function excerpt(el) {
   const copy = el.cloneNode(true);
-  copy.querySelectorAll(".reply-quote, .photos, .time, button, .copy").forEach((x) => x.remove());
+  copy.querySelectorAll(".reply-quote, .photos, .time, button, .copy, .msg-tools, .msg-wait").forEach((x) => x.remove());
   const words = copy.textContent.replace(/\s+/g, " ").trim();
   return words.length > 120 ? words.slice(0, 119) + "…" : words;
 }
@@ -1543,6 +1546,135 @@ const withReply = (text) => S.reply ? `> ${S.reply.who}: ${S.reply.text}\n\n${te
     getSelection()?.removeAllRanges(); replyTo(el);
   });
 })();
+
+/* ---- CON-276: a message's actions with a mouse, like Claude Desktop. Hovering a message shows a small toolbar at its top
+   end corner (Reply, Copy, More); a right click, or More, opens the menu: Reply, Copy message, Copy as Markdown, then
+   Delete (red, after a line). A touch screen never shows them: it keeps the pull to reply (CON-155) and its own long
+   press. The toolbar is one row, so a reactions button can go first later. CON-277: Delete. ---- */
+const MSG_SEL = ".msg.user:not(.console-note), .msg.assistant";
+const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
+/** The words of a message as the reader sees them (line breaks kept), without its quote, photos or controls. */
+function plainText(el) {
+  const c = el.cloneNode(true);
+  c.querySelectorAll(".msg-tools, .msg-wait, .reply-quote, .photos, button, .reply-glyph").forEach((x) => x.remove());
+  const box = h("div", { class: "msg-measure", "aria-hidden": "true" }, c);
+  document.body.append(box);
+  const text = c.innerText.replace(/\n{3,}/g, "\n\n").trim();
+  box.remove();
+  return text;
+}
+async function copyMsg(el, markdown) {
+  const text = markdown ? (el._raw ?? plainText(el)) : plainText(el);
+  if (text && await copyText(text)) toast(t("copied")); else toast(t("copyFailed"), "error");
+}
+const msgTools = h("div", { class: "msg-tools", role: "toolbar" });
+/** Its buttons are made when it shows, so they speak the page's language now. */
+const toolButtons = () => [
+  iconButton("reply", t("replyMsg"), () => { const el = msgTools._el; hideTools(); if (el) replyTo(el); }),
+  iconButton("copy", t("copyMsg"), () => msgTools._el && copyMsg(msgTools._el, false)),
+  iconButton("more", t("moreActions"), (e) => { const b = e.currentTarget.getBoundingClientRect(), rtl = document.documentElement.dir === "rtl";
+    openMsgMenu(msgTools._el, { x: rtl ? b.left : b.right, y: b.bottom + 4, end: true }, true); }, "msg-more")];
+function showTools(el) {
+  if (msgTools._el === el && msgTools.isConnected) return;
+  hideTools(); if (msgTools._el) return;
+  msgTools.setAttribute("aria-label", t("msgActions")); msgTools.replaceChildren(...toolButtons());
+  msgTools._el = el; el.classList.add("has-tools"); el.append(msgTools);
+}
+function hideTools() {
+  if (!msgMenu.hidden) return;  // the menu is open for this message
+  msgTools._el?.classList.remove("has-tools"); msgTools.remove(); msgTools._el = null;
+}
+const msgMenu = h("div", { class: "popover msg-menu", role: "menu", "aria-label": t("msgActions"), hidden: true });
+document.body.append(msgMenu);
+const menuItem = (name, label, run, cls = "") => button({ class: "selection-row " + cls, role: "menuitem", tabindex: "-1",
+  onclick: () => { const el = msgMenu._el; closeMsgMenu(); if (el) run(el); } }, icon(name, 16), label);
+/** The menu at a point (the mouse, or under More); inside the screen. focus: the first item takes the focus (keyboard, More). */
+function openMsgMenu(el, at, focus) {
+  if (!el) return;
+  msgMenu._el = el; msgMenu._back = document.activeElement;
+  msgMenu.replaceChildren(
+    menuItem("reply", t("replyMsg"), replyTo),
+    menuItem("copy", t("copyMsg"), (m) => copyMsg(m, false)),
+    menuItem("code", t("copyMd"), (m) => copyMsg(m, true)),
+    h("div", { class: "menu-sep", role: "separator" }),
+    menuItem("trash", t("deleteMsg"), deleteMsg, "danger"));
+  msgMenu.hidden = false;
+  const r = msgMenu.getBoundingClientRect(), rtl = document.documentElement.dir === "rtl", m = 8;
+  let x = at.end ? (rtl ? at.x : at.x - r.width) : (rtl ? at.x - r.width : at.x);
+  let y = at.y + r.height > innerHeight - m ? at.y - r.height - (at.end ? 40 : 0) : at.y;
+  x = Math.max(m, Math.min(x, innerWidth - r.width - m)); y = Math.max(m, Math.min(y, innerHeight - r.height - m));
+  msgMenu.style.left = x + "px"; msgMenu.style.top = y + "px";
+  if (focus) msgMenu.querySelector("button")?.focus();
+}
+function closeMsgMenu(back) {
+  if (msgMenu.hidden) return;
+  msgMenu.hidden = true; msgMenu._el = null;
+  if (back && msgMenu._back?.isConnected) msgMenu._back.focus();
+}
+msgMenu.addEventListener("keydown", (e) => {
+  const items = [...msgMenu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus(); }
+  else if (e.key === "Tab") closeMsgMenu(false);
+});
+document.addEventListener("pointerdown", (e) => { if (!msgMenu.contains(e.target) && !e.target.closest?.(".msg-tools")) closeMsgMenu(false); }, true);
+addEventListener("resize", () => closeMsgMenu(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !msgMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeMsgMenu(true); } }, true);
+(function messageActions() {
+  const box = $("#messages"); let pointer = "mouse";
+  box.addEventListener("scroll", () => closeMsgMenu(false), { passive: true });
+  document.addEventListener("pointerdown", (e) => { pointer = e.pointerType; }, true);
+  box.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse" || !finePointer.matches) return;
+    const el = e.target.closest(MSG_SEL);
+    if (el && !el.classList.contains("pulling")) showTools(el); else if (!e.target.closest(".msg-tools")) hideTools();
+  });
+  box.addEventListener("pointerleave", () => hideTools());
+  box.addEventListener("contextmenu", (e) => {
+    const el = e.target.closest(MSG_SEL);
+    if (!el || pointer === "touch" || pointer === "pen") return;  // a touch screen keeps its own long press
+    if (e.target.closest("a, input, textarea, img, video") || String(getSelection() || "").trim()) return;  // a link or a selection: the browser's own menu
+    e.preventDefault(); if (finePointer.matches) showTools(el);
+    const b = el.getBoundingClientRect(), key = !e.clientX && !e.clientY;  // the menu key: at the message, the focus in the menu
+    openMsgMenu(el, key ? { x: document.documentElement.dir === "rtl" ? b.right - 16 : b.left + 16, y: b.top + 16 } : { x: e.clientX, y: e.clientY }, key);
+  });
+})();
+/* ---- CON-277: Delete. A message held while the account is at its limit (it has not run) leaves the queue: Claude never gets
+   it. One that already ran is only taken out of this chat, in this browser; the session's history keeps it. Both ask first. ---- */
+function markHeld(el, qid) {
+  el.dataset.qid = qid; el.classList.add("held");
+  el.append(h("div", { class: "msg-wait" }, icon("clock", 13), h("span", {}, t("heldWait"))));
+}
+function heldDone(ev) {
+  const el = $$(".msg.user").find((x) => x.dataset.qid === ev.qid); if (!el) return;
+  if (ev.removed) { dropMsg(el); toast(t("msgDeleted")); return; }
+  el.classList.remove("held"); el.querySelector(".msg-wait")?.remove(); delete el.dataset.qid;
+  if ("removed" in ev) toast(t("heldAlreadySent"), "info");  // it went before the delete arrived
+  else if (!ev.sent) el.append(h("div", { class: "msg-wait bad" }, t("heldNotSent")));
+}
+const hiddenKey = () => S.sid ? "hidden." + S.sid : "";
+function msgKey(el) {
+  const raw = String(el._raw ?? el.textContent); let n = 0;
+  for (let i = 0; i < raw.length; i++) n = (n * 31 + raw.charCodeAt(i)) | 0;
+  return `${msgRole(el)}:${el.dataset.at || ""}:${(n >>> 0).toString(36)}`;
+}
+const hiddenHere = (el) => !!hiddenKey() && msgRole(el) !== "" && store.get(hiddenKey(), []).includes(msgKey(el));
+/** Take a message out of the page; its turn's heading moves to the next message of the same turn, or goes with it. */
+function dropMsg(el) {
+  if (msgTools._el === el) { closeMsgMenu(false); hideTools(); }
+  const head = el._head, next = el.nextElementSibling;
+  if (head) { if (next && msgRole(next) === msgRole(el) && !next._head) next._head = head; else head.remove(); }
+  el.remove();
+}
+async function deleteMsg(el) {
+  if (el.classList.contains("held") && el.dataset.qid) {
+    if (await ask(t("deleteHeldAsk"), t("deleteMsg"), true)) send({ t: "unqueue", id: el.dataset.qid });  // the answer (unqueued) removes it
+    return;
+  }
+  if (!await ask(t("deleteSeenAsk"), t("deleteMsg"), true)) return;
+  const k = hiddenKey();
+  if (k && el.dataset.at) store.set(k, [...store.get(k, []), msgKey(el)].slice(-500));
+  dropMsg(el); toast(t("msgHidden"));
+}
 
 async function upload(file) {
   const f = { name: file.name || "paste.png", busy: true, pct: 0 }; S.files.push(f); renderAttach();
@@ -1668,6 +1800,8 @@ const dayOf = (at) => new Date(at * 1000).toDateString();
 function stamp(el, at) {
   if (!el) return;
   if (!at) return;
+  el.dataset.at = at;
+  if (hiddenHere(el)) { dropMsg(el); return; }  // CON-277: deleted from this chat in this browser
   el.title = new Date(at * 1000).toLocaleString(timeLang(), { dateStyle: "full", timeStyle: "short" });
   if (el._head) el._head.querySelector("time").textContent = hourOf(at);
   if (!S.lastAt || dayOf(at) !== dayOf(S.lastAt)) (el._head || el).before(h("div", { class: "time-sep", role: "separator" }, h("span", {}, dayName(at))));

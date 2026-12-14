@@ -2110,3 +2110,31 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .model-text { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--console-size-2); }
 .model-text b { font-size: var(--console-text-14); font-weight: 550; overflow-wrap: anywhere; }
 .model-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); }
+
+/* CON-276: a message's actions with a mouse (like Claude Desktop): a small raised toolbar at the message's top end corner while
+   the mouse is over it, its icon buttons one size on one centre line; the menu (right click, or More) is a small popover at the
+   mouse, Delete in --danger after a line. Never on a touch screen (the script shows them only for a fine pointer). */
+.msg.has-tools { position: relative; }
+.msg-tools { position: absolute; inset-block-start: calc(-1 * var(--console-size-18)); inset-inline-end: var(--space-s); z-index: 1; display: flex; align-items: center; gap: var(--console-size-2);
+  padding: var(--console-size-2); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow); white-space: normal; }
+.msg-tools .icon-btn { inline-size: var(--console-size-28); block-size: var(--console-size-28); min-block-size: var(--console-size-28); border: 0; border-radius: var(--radius-s); }
+.msg-tools .icon-btn:hover, .msg-tools .icon-btn:focus-visible { background: var(--surface-2); color: var(--text); }
+.msg-tools .icon { inline-size: var(--console-size-15); block-size: var(--console-size-15); }
+[dir="rtl"] .msg-tools .icon-reply { transform: scaleX(-1); }
+.msg-menu { position: fixed; inset-inline-start: auto; inset-block-start: auto; inline-size: auto; min-inline-size: var(--console-size-180); max-inline-size: calc(100vw - var(--console-size-32));
+  gap: var(--console-size-2); padding: var(--console-space-xs); z-index: var(--console-layer-toast); }
+.msg-menu[hidden] { display: none; }
+.msg-menu .button.selection-row { justify-content: flex-start; gap: var(--space-s); min-block-size: var(--control-s); block-size: var(--control-s); padding-inline: var(--space-s);
+  border-color: transparent; background: transparent; color: var(--text); font-size: var(--console-text-14); font-weight: 400; }
+.msg-menu .button.selection-row:hover, .msg-menu .button.selection-row:focus-visible { background: var(--surface-2); }
+.msg-menu .button.danger, .msg-menu .button.danger:hover { color: var(--danger); }
+.msg-menu .menu-sep { block-size: var(--console-border); margin-block: var(--console-size-2); background: var(--line); }
+[dir="rtl"] .msg-menu .icon-reply { transform: scaleX(-1); }
+.msg-measure { position: fixed; inset-block-start: 0; inset-inline-start: -200vw; inline-size: var(--console-size-640); pointer-events: none; }  /* off screen, not hidden: innerText needs it drawn */
+/* CON-277: a message held while the account is at its limit: a muted line with a clock under its words */
+.msg-wait { display: flex; align-items: center; gap: var(--console-space-xs); margin-block-start: var(--console-space-xs); font-size: var(--console-text-12); color: var(--muted); white-space: normal; }
+.msg-wait.bad { color: var(--bad); }
+.msg.user.held { border-style: dashed; }
+.gallery-messages { padding: var(--space-l) 0 0; overflow: visible; }
+.gallery-messages > * { margin-inline: 0; }
+.gallery-messages .msg-menu { position: static; align-self: flex-start; }

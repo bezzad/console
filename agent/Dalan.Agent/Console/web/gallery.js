@@ -55,6 +55,8 @@ function renderGallery() {
     // CON-132: Claude's question form, with the same factory as a chat
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
+    // CON-276, CON-277: a message's toolbar and menu (the same factories as a chat; still here), and a held message
+    card(label("Message actions", "کارهای پیام"), demoMessageActions(label)),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
     // CON-191: the chat list's one label over its cards, as the approved design
     card(label("Chat list", "فهرست گفت‌وگوها"), h("div", { class: "gallery-sessions gallery-sections sessions" },
@@ -87,6 +89,19 @@ function demoSessions(label) {
     [{ ...base, id: "g5", title: label("Review Ubuntu setup", "مرور نصب سرویس اوبونتو"), busy: true, last_activity: now - 3 * 3600, origin: "unknown",
       provider: "ollama", ai_model: "gemma4", project: "EasyKala" }, { picking: true, picked: true }],
   ];
+}
+
+/** CON-276, CON-277: the hover toolbar on a message, its menu, and a message held while the account is at its limit. */
+function demoMessageActions(label) {
+  const said = h("div", { class: "msg assistant has-tools", dir: "auto" }, label("The tests pass now.", "تست‌ها اکنون پاس شدند."),
+    h("div", { class: "msg-tools", role: "toolbar", "aria-label": t("msgActions") }, ...toolButtons()));
+  const held = h("div", { class: "msg user", dir: "auto" }, label("Run the release after this.", "بعد از این انتشار را اجرا کن."));
+  markHeld(held, "gallery");
+  const menu = h("div", { class: "popover msg-menu gallery-menu", role: "menu", "aria-label": t("msgActions") },
+    ...[["reply", "replyMsg"], ["copy", "copyMsg"], ["code", "copyMd"]].map(([i, k]) => button({ class: "selection-row", role: "menuitem" }, icon(i, 16), t(k))),
+    h("div", { class: "menu-sep", role: "separator" }),
+    button({ class: "selection-row danger", role: "menuitem" }, icon("trash", 16), t("deleteMsg")));
+  return h("div", { class: "gallery-messages messages" }, said, held, menu);
 }
 
 /** CON-274: a synthetic summary block: three threads (done with its PR and version, working, waiting) and Claude's lists. */

@@ -79,7 +79,9 @@ class Hub
 /// <summary>One session driven by `claude -p --input-format stream-json --output-format stream-json
 /// --permission-prompt-tool stdio`: one long-lived process, its stream turned into small page events; every permission
 /// request goes through the folder policy, then to the owner (✅/❌ on the page). Codex turns use `codex exec --json`.</summary>
+#pragma warning disable CA1001 // the held-message timer is disposed in Close(), which ends every chat
 sealed partial class Chat : Hub
+#pragma warning restore CA1001
 {
     public static readonly Dictionary<string, Chat> All = new();
     static readonly HashSet<Chat> Live = new();  // CON-134: every open chat, also one that has no session id yet
@@ -140,6 +142,10 @@ sealed partial class Chat : Hub
     bool clearDone;        // CON-272: its compact boundary came
     readonly List<(string Text, List<string> Images)> afterClear = new();  // CON-273: the owner's messages that wait for it
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
+    // CON-277: the owner's messages sent while the account is at its limit: held here, sent when it resets (or the chat moves
+    // to another account); until then the owner may delete one, and Claude never gets it
+    readonly List<(string Id, string Text, List<string> Links)> held = new();
+    Timer? release;
 
     Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
     {
@@ -160,6 +166,7 @@ sealed partial class Chat : Hub
     }
 
     public bool HasPending { get { lock (Gate) return pending.Count > 0; } }
+    bool HasHeld { get { lock (Gate) return held.Count > 0; } }
 
     JsonObject SetupJson() => new() { ["engine"] = Engine, ["model"] = Model, ["effort"] = Effort, ["mode"] = Mode, ["project"] = Project };
 
@@ -268,6 +275,7 @@ sealed partial class Chat : Hub
     /// <summary>A turn ended: what the console waited to say goes now, as one message.</summary>
     void FlushTells()
     {
+        ReleaseHeld();  // CON-277
         if (tells.Count == 0 || Busy || Closed) return;
         var text = string.Join("\n\n", tells);
         tells.Clear();
@@ -618,7 +626,7 @@ sealed partial class Chat : Hub
             {
                 ["t"] = "permission", ["id"] = kv.Key, ["tool"] = kv.Value.Str("tool"), ["summary"] = Sessions.ShortInput(kv.Value["input"]),
                 ["input"] = Audit.Scrub(kv.Value["input"]),
-            }).Concat(remembers.Select(kv => RememberEvent(kv.Key, kv.Value))).ToList();
+            }).Concat(remembers.Select(kv => RememberEvent(kv.Key, kv.Value))).Concat(held.Select(m => HeldEvent(m.Id, m.Text, m.Links))).ToList();
     }
 
     // ---- CON-34: a rule an engine proposes waits for the owner; only their answer saves it -------------------------------
@@ -879,7 +887,8 @@ sealed partial class Chat : Hub
                         // CON-152: the project chat the owner writes in is the project's main session, without a question
                         if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
                             Threads.SetMain(Project, me, "opened");
-                        var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Send(said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList());
+                        var links = msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList();
+                        var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Hold(id, said, links) || Send(said, links);
                         // CON-112: only the owner's own message, once it is taken, brings an archived session back
                         if (ok && Sid is { } back && Sessions.Archived().Contains(back))
                         {
@@ -901,6 +910,14 @@ sealed partial class Chat : Hub
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
                 case "interrupt": InterruptNow("owner"); break;
                 case "clear": Clear(); break;  // CON-272
+                case "unqueue":  // CON-277: the owner deletes a held message: it is never sent
+                {
+                    var qid = msg.Str("id");
+                    var gone = qid.Length > 0 && held.RemoveAll(m => m.Id == qid) > 0;
+                    Audit.Write("prompt_unqueued", ("sid", Sid), ("id", qid), ("removed", gone));
+                    Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = qid, ["removed"] = gone });
+                    break;
+                }
                 case "codex_account":  // CON-64: this chat only, from its next Codex message; the default stays
                 {
                     var cn = msg.Str("name");
@@ -918,7 +935,7 @@ sealed partial class Chat : Hub
     }
 
     /// <summary>A message to the AI; true when it was taken (sent now, or read mid-answer), false when refused.</summary>
-    bool Send(string text, List<string> links, string? from = null, bool quiet = false)
+    bool Send(string text, List<string> links, string? from = null, bool quiet = false, bool show = true)
     {
         // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
         var photos = links.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
@@ -940,7 +957,7 @@ sealed partial class Chat : Hub
             // like the CLI: Claude reads a message sent mid-answer at its next step, in the same turn
             Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true), ("photos", pics.Count));
             if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + said };
-            Emit(shown);
+            if (show) Emit(shown);
             Sessions.SetModel(Sid, Chosen);  // CON-141: never back over a pick that waits for the next message
             return true;
         }
@@ -956,7 +973,7 @@ sealed partial class Chat : Hub
             (threadTurn, asked, lastReply) = (true, false, "");
             Threads.Note(ThreadId, "working");
         }
-        if (!quiet) Emit(shown);
+        if (!quiet && show) Emit(shown);
         Emit(State(true));
         var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + text;  // CON-135
         if (Engine == "codex" && Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33: Codex hears it once, and again after a change
@@ -980,6 +997,54 @@ sealed partial class Chat : Hub
             }
         }
         return Taken(Write(UserMessage(prompt, pics)));
+    }
+
+    /// <summary>CON-277: the account is at its limit with a known reset: the owner's message waits for it instead of running
+    /// (and failing) now. True when it is held; it goes by itself once the limit resets (<see cref="ReleaseHeld"/>).</summary>
+    bool Hold(string id, string text, List<string> links)
+    {
+        if (!IsLimited || !DateTimeOffset.TryParse(limitedUntil, out var at) || (text.Length == 0 && links.Count == 0)) return false;
+        if (id.Length == 0) id = "q" + Guid.NewGuid().ToString("N")[..12];
+        held.Add((id, text, links));
+        Emit(HeldEvent(id, text, links));
+        Audit.Write("prompt_held", ("sid", Sid), ("id", id), ("until", limitedUntil));
+        Wake(at);
+        return true;
+    }
+
+    static JsonObject HeldEvent(string id, string text, List<string> links)
+    {
+        var o = new JsonObject { ["t"] = "user", ["text"] = text, ["qid"] = id, ["queued"] = true };
+        if (links.Count > 0) o["images"] = J.Arr(links);
+        return o;
+    }
+
+    void Wake(DateTimeOffset at)
+    {
+        var wait = at - DateTimeOffset.Now;
+        release?.Dispose();
+        release = new Timer(_ => ReleaseHeld(), null, (wait > TimeSpan.Zero ? wait : TimeSpan.Zero) + TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>CON-277: the limit is over (its reset time came, or another account took the chat): the held messages go, in order.</summary>
+    void ReleaseHeld()
+    {
+        lock (Gate)
+        {
+            if (Closed || held.Count == 0) return;
+            if (IsLimited && DateTimeOffset.TryParse(limitedUntil, out var at))
+            {
+                Wake(at);  // a new limit came: wait for its reset (with no reset time known, they go now and the turn says why)
+                return;
+            }
+            var all = held.ToList();
+            held.Clear();
+            foreach (var m in all)
+            {
+                var ok = Send(m.Text, m.Links, show: false);
+                Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = m.Id, ["sent"] = ok });
+            }
+        }
     }
 
     static JsonObject Ack(string id, bool ok) => new() { ["t"] = "ack", ["id"] = id, ["ok"] = ok };
@@ -1078,6 +1143,7 @@ sealed partial class Chat : Hub
             }
             else Emit(State(false));
             if (resume) Send(ResumeText, []);
+            ReleaseHeld();  // CON-277: the new account has room
         }
     }
 
@@ -1400,6 +1466,9 @@ sealed partial class Chat : Hub
             DenyAll("The web console closed this session.", "close");
             if (codex != null) try { codex.Kill(true); } catch (InvalidOperationException) { }
             Stop();
+            release?.Dispose();
+            if (held.Count > 0) Audit.Write("prompt_held_dropped", ("sid", Sid), ("count", held.Count), ("why", why));  // CON-277
+            held.Clear();
         }
         lock (Live) Live.Remove(this);
         if (Sid != null)
@@ -1504,7 +1573,7 @@ sealed partial class Chat : Hub
             Thread.Sleep(60000);
             List<Chat> live;
             lock (Live) live = Live.ToList();
-            foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending, c.Seen, c.lastTurn, Sessions.Now, IdleClose))) c.Close("idle");
+            foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending || c.HasHeld, c.Seen, c.lastTurn, Sessions.Now, IdleClose))) c.Close("idle");
             Term.Reap();
         }
     }
