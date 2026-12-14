@@ -1330,6 +1330,13 @@ sealed partial class Chat : Hub
         argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
         argv.InsertRange(1, CodexAccounts.Env(psi.Environment, CodexAccount));  // CON-62: a named account runs in its own folder
+        var home = psi.Environment.TryGetValue("CODEX_HOME", out var h) && h is { Length: > 0 } ? h : CodexAccounts.PcHome;
+        if (CodexAccounts.DeadGateway(home) is { } gw)  // CON-278: a local gateway that is off: straight to OpenAI this turn
+        {
+            argv.InsertRange(1, ["-c", "model_provider=\"openai\""]);
+            Audit.Write("codex_gateway_off", ("sid", Sid), ("gateway", gw));
+            Emit(new JsonObject { ["t"] = "notice", ["kind"] = "info", ["text"] = $"Codex: the gateway {gw} in config.toml does not answer; this message goes straight to OpenAI." });
+        }
         Accounts.CodexEnv(psi.Environment, codexFile);  // CON-81
         var run = Proc.Resolve([codexFile, .. argv]);  // CON-84
         psi.FileName = run[0];
@@ -1348,6 +1355,23 @@ sealed partial class Chat : Hub
         new Thread(() => { try { CodexRead(p, Sessions.Now, files); } finally { DeleteAll(files); } }) { IsBackground = true, Name = "codex" }.Start();
         return true;
     }
+
+    /// <summary>CON-280: a Codex failure in a few plain words: a request that never reached its address says which
+    /// address; anything else as Codex said it.</summary>
+    internal static string CodexShort(string m)
+    {
+        var url = CodexUrl().Match(m);
+        if (m.Contains("stream disconnected", StringComparison.OrdinalIgnoreCase) || m.Contains("error sending request", StringComparison.OrdinalIgnoreCase))
+            return url.Success ? $"cannot reach {url.Groups[1].Value} (is it running?)" : "the connection to the model broke";
+        return m.Trim();
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\(?(?:url \()?(https?://[^/\s)]+)")]
+    private static partial System.Text.RegularExpressions.Regex CodexUrl();
+
+    /// <summary>A line of Codex's own log on stderr (time, level, module), not a message for the owner.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(TRACE|DEBUG|INFO|WARN|ERROR)\s+[a-z_]+(::[a-z_]+)*:")]
+    private static partial System.Text.RegularExpressions.Regex CodexLogLine();
 
     /// <summary>A photo as a file only this user reads, for one Codex turn; deleted when the turn ends.</summary>
     static string TempPhoto(string mime, byte[] data)
@@ -1369,6 +1393,7 @@ sealed partial class Chat : Hub
     {
         var errTask = p.StandardError.ReadToEndAsync();
         var reply = "";
+        string? failed = null;
         string? line;
         while ((line = p.StandardOutput.ReadLine()) != null)
         {
@@ -1419,14 +1444,20 @@ sealed partial class Chat : Hub
                 Emit(new JsonObject { ["t"] = "activity", ["what"] = "thinking" });
             else if (t == "turn.failed" || (t == "error" && !o.Str("message").StartsWith("Reconnecting")))
             {
+                // CON-280: one short line per failure (turn.failed repeats the error before it), then the turn ends
                 var m = o.O("error").Str("message") is { Length: > 0 } em ? em : o.Str("message") is { Length: > 0 } om ? om : "failed";
-                Emit(new JsonObject { ["t"] = "error", ["text"] = $"Codex: {Cut(m, 400)}" });
+                var said = $"Codex: {Cut(CodexShort(m), 400)}";
+                if (said != failed) Emit(new JsonObject { ["t"] = "error", ["text"] = said });
+                failed = said;
+                if (t == "turn.failed") try { p.Kill(true); } catch (InvalidOperationException) { }
             }
         }
         p.WaitForExit();
         DeleteAll(files);  // before "done": the turn is over, so are its photos
         var code = p.ExitCode;
-        var err = errTask.Wait(2000) ? errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(4) : [];
+        // CON-280: a failure already shown is not shown again; else Codex's last own line, never its log lines
+        IEnumerable<string> err = failed != null || !errTask.Wait(2000) ? [] : errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim()).Where(l => l.Length > 0 && !CodexLogLine().IsMatch(l)).TakeLast(1).Select(l => Cut(CodexShort(l), 400));
         lock (Gate)
         {
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
@@ -1434,11 +1465,11 @@ sealed partial class Chat : Hub
             Busy = false;
             lastTurn = Sessions.Now;  // CON-135: the reaper counts from the last turn
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
-            Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 ? string.Join("\n", err) : null });
+            Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0 || failed != null, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 || failed != null ? string.Join("\n", err) : null, ["shown"] = failed != null });
             Emit(State(false));
             if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115
             edited = false;
-            ThreadTurnEnded(code != 0);
+            ThreadTurnEnded(code != 0 || failed != null);
             FlushTells();  // CON-94
         }
         p.Dispose();

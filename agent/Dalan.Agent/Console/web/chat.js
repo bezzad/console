@@ -1267,7 +1267,7 @@ function onEvent(ev) {
     case "compact": compactLine(ev); break;  // CON-99
     case "clear": clearEvent(ev); break;  // CON-272
     case "title": S.title = ev.title; if (S.sid) store.set("last", { id: S.sid, cwd: S.cwd, title: S.title }); chatBar(); toast(t("renamed"), "ok"); break;  // CON-136
-    case "notice": note("⚠ " + ev.text, true); break;  // CON-138: a limit or error notice, never Claude's answer
+    case "notice": ev.kind === "info" ? note("ℹ " + ev.text) : note("⚠ " + ev.text, true); break;  // CON-138; CON-278: an info notice is not red
     case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
       note("↪ " + t("carried", { name: acctLabel(ev.account), n: L.num(ev.chars) })); break;
     case "permission": addPerm(ev); break;
@@ -1280,7 +1280,7 @@ function onEvent(ev) {
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
       if (!ev.error) { spend(ev); if (!$("#ctx-pop").hidden) fillCtx(); }
-      add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : doneLine(ev), "note" + (ev.error ? " bad" : ""));  // CON-114: the hour it ended
+      if (!(ev.error && ev.shown)) add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : doneLine(ev), "note" + (ev.error ? " bad" : ""));  // CON-114; CON-280: a failure shown once
       loadUsage(false); break;
     case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;

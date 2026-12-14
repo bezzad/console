@@ -11,7 +11,9 @@ namespace Dalan.WebConsole;
 static partial class CodexAccounts
 {
     public const string PC = Accounts.PC;
-    static readonly string[] Own = ["auth.json", "auth.json.lock", "auth.lock"];  // never linked: the account's own sign-in
+    // never linked: the account's own sign-in, and its models list (CON-279: it carries the account and the Codex version
+    // that wrote it; a cache of another Codex version or account stops `codex exec` from reading it)
+    static readonly string[] Own = ["auth.json", "auth.json.lock", "auth.lock", "models_cache.json"];
 
     [GeneratedRegex(@"\x1b\[[0-9;]*m")]
     private static partial Regex Ansi();
@@ -90,6 +92,9 @@ static partial class CodexAccounts
     /// Codex file is shared too. Before every run.</summary>
     static void Link(string home)
     {
+        var cache = Path.Combine(home, "models_cache.json");  // CON-279: a link from an older console goes
+        if (new FileInfo(cache).LinkTarget != null) try { File.Delete(cache); } catch (IOException) { }
+
         if (!Directory.Exists(PcHome)) return;
         foreach (var src in Directory.EnumerateFileSystemEntries(PcHome))
         {
@@ -133,6 +138,37 @@ static partial class CodexAccounts
         Link(home);
         env["CODEX_HOME"] = home;
         return ["-c", "cli_auth_credentials_store=\"file\""];
+    }
+
+    /// <summary>CON-278: the model provider of the Codex folder (its config.toml) when it is a local gateway on this PC
+    /// (a loopback base_url, for example a cost proxy on 127.0.0.1:8787) that does not answer now: "name (host:port)".
+    /// Null when Codex's own provider is used or the gateway answers.</summary>
+    public static string? DeadGateway(string home, int ms = 400)
+    {
+        string text;
+        try { text = File.ReadAllText(Path.Combine(home, "config.toml")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        string? provider = null, table = null, url = null;
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith('[')) { table = line.Trim('[', ']', ' '); continue; }
+            var eq = line.IndexOf('=');
+            if (line.StartsWith('#') || eq < 0) continue;
+            var (k, v) = (line[..eq].Trim(), line[(eq + 1)..].Trim());
+            var hash = v.StartsWith('"') ? v.IndexOf('"', 1) : -1;
+            v = hash > 0 ? v[1..hash] : v.Split('#')[0].Trim().Trim('"');
+            if (table == null && k == "model_provider") provider = v;
+            else if (provider != null && table == $"model_providers.{provider}" && k == "base_url") url = v;
+        }
+        if (provider == null || url == null || !Uri.TryCreate(url, UriKind.Absolute, out var u) || !u.IsLoopback) return null;
+        try
+        {
+            using var tcp = new System.Net.Sockets.TcpClient();
+            if (tcp.ConnectAsync(u.Host, u.Port).Wait(ms) && tcp.Connected) return null;
+        }
+        catch (Exception e) when (e is AggregateException or System.Net.Sockets.SocketException) { }
+        return $"{provider} ({u.Host}:{u.Port})";
     }
 
     static ProcessStartInfo LoginPsi(Cfg cfg, string home, params string[] args)
