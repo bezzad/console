@@ -33,7 +33,15 @@ a { color: inherit; text-decoration: none; }
 .icon .fill { fill: currentColor; stroke: none; }
 .note { font-size: var(--text-small); color: var(--muted); }
 .bad { color: var(--bad); }
-#app { position: fixed; inset: 0; display: flex; flex-direction: column; }  /* not 100dvh; an iPhone home-screen app gets the whole screen from screenFill() in app.js (CON-201) */
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; }  /* not 100dvh: the layout viewport, never past it */
+/* CON-201: an iPhone home-screen app (black-translucent, viewport-fit=cover) opens with a layout viewport the status bar
+   shorter than the screen (WebKit bugs 254868, 301994). Nothing is painted under that viewport, so a layout from
+   screen.height is cut off. A root of 100vh (the full screen there) makes iOS grow the viewport to the screen within a
+   second; #app follows it. Until then the band shows the root's colour, so it takes the bar's colour. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body { height: 100vh; }
+  html { background: color-mix(in srgb, var(--surface-2) 85%, var(--bg)); }
+}
 /* scrollers keep their scrollbar on the right in both directions (Dalan's scroller) */
 .scroll { overflow-y: auto; overscroll-behavior: contain; direction: ltr; }
 .scroll > * { direction: rtl; }
@@ -142,6 +150,10 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 
 /* ---- dialog: the page's own question box ---- */
 dialog.modal { width: min(var(--console-size-400), calc(100vw - var(--console-size-32))); padding: var(--console-size-24); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+/* CON-252: every dialog stays inside the safe area: under the status bar (and the blur iOS draws under it in the
+   home-screen app), above the home bar and the phone's bottom bar; a tall one scrolls inside */
+dialog.modal { inset-block: var(--safe-top) var(--console-dialog-end); max-block-size: var(--console-dialog-room); }
+@media (display-mode: standalone) { :root { --safe-top: calc(env(safe-area-inset-top) + var(--space-m)); } }
 dialog.modal::backdrop { background: var(--console-scrim); }
 dialog.modal form { display: flex; flex-direction: column; gap: var(--console-size-20); }
 
@@ -409,7 +421,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 .tool.ask > .ask-list, .tool.ask > .ask-out { padding: var(--space-s) var(--console-size-10); border-top: var(--console-border) solid var(--line); }
 .tool.ask .ask-list { padding-inline-start: var(--console-size-28); }
 .ask-out .ask-list { padding-block: var(--console-space-xs) 0; }
-dialog.ask-sheet { width: min(var(--console-size-640), calc(100vw - var(--console-size-32))); max-height: calc(100dvh - var(--console-size-32)); overflow: auto; }
+dialog.ask-sheet { width: min(var(--console-size-640), calc(100vw - var(--console-size-32))); max-height: var(--console-dialog-room); overflow: auto; }
 .ask-q { display: flex; flex-direction: column; gap: var(--space-s); min-width: 0; margin: 0; padding: 0; border: 0; }
 .ask-q legend { display: flex; flex-direction: column; align-items: flex-start; gap: var(--console-space-xs); padding: 0; margin-block-end: var(--space-s); font-weight: 600; overflow-wrap: anywhere; }
 .ask-head { display: inline-flex; align-items: center; min-height: var(--console-size-24); padding: 0 var(--console-size-10); border-radius: var(--console-radius-full); background: var(--brand-soft); color: var(--brand); font: 600 var(--text-small)/1.2 var(--console-font); }
@@ -511,7 +523,7 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .msg.user .photos { display: flex; flex-wrap: wrap; gap: var(--field-gap); margin-top: var(--field-gap); white-space: normal; }
 .msg.user .photos.alone { margin-top: 0; }
 dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw - var(--console-size-32))); padding: var(--console-space-sm); }
-.photo-large { display: block; max-width: 100%; max-height: calc(100dvh - var(--console-size-140)); margin: 0 auto; object-fit: contain; border-radius: var(--radius-s); }
+.photo-large { display: block; max-width: 100%; max-height: calc(var(--console-dialog-room) - var(--console-size-140)); margin: 0 auto; object-fit: contain; border-radius: var(--radius-s); }
 .drop { outline: var(--console-focus) dashed var(--brand); outline-offset: calc(-1 * var(--field-gap)); }
 
 /* ---- Terminal tab (dark in both themes, like Dalan's code blocks) ---- */
@@ -1455,7 +1467,7 @@ html.pane .top, html.pane nav.tabs { display: none; }
 .projects .project-item > .button.icon-btn:hover { background: var(--surface-3); }
 
 /* ---- CON-168: a project's settings as the approved design (its project-settings.css, on the console's tokens) ---- */
-dialog.modal.ps-dialog { inline-size: min(72rem, calc(100vw - 2.6667rem)); block-size: min(52rem, calc(100dvh - 3.2rem)); max-block-size: calc(100dvh - 3.2rem); max-inline-size: none; padding: 0; overflow: hidden; border-radius: 1.2rem; background: var(--surface); }
+dialog.modal.ps-dialog { inline-size: min(72rem, calc(100vw - 2.6667rem)); block-size: min(52rem, var(--console-dialog-room)); max-block-size: var(--console-dialog-room); max-inline-size: none; padding: 0; overflow: hidden; border-radius: 1.2rem; background: var(--surface); }
 
 .ps-modal {
   display: grid;
@@ -1790,10 +1802,10 @@ button.ps-memory-file:hover { background: var(--surface-2); }
 .ps-usage-kind .icon { display: block; }
 .ps-modal .ps-help, .ps-modal .ps-page-title, .ps-modal h4, .ps-modal h5 { overflow-wrap: anywhere; }
 @media (max-width: 43.75em) {
-  dialog.modal.ps-dialog { inline-size: calc(100vw - 1.6rem); block-size: calc(100dvh - 2.1333rem); max-block-size: calc(100dvh - 2.1333rem); border-radius: 0.9333rem; }
+  dialog.modal.ps-dialog { inline-size: calc(100vw - 1.6rem); block-size: var(--console-dialog-room); max-block-size: var(--console-dialog-room); border-radius: 0.9333rem; }
   .ps-source-shortcut { flex-wrap: wrap; }
 }
-@media (max-height: 34.375em) { dialog.modal.ps-dialog { block-size: calc(100dvh - 1.3333rem); max-block-size: calc(100dvh - 1.3333rem); } }
+@media (max-height: 34.375em) { dialog.modal.ps-dialog { block-size: var(--console-dialog-room); max-block-size: var(--console-dialog-room); } }
 
 /* ---- CON-168: the settings page heading as the approved design: the page's icon in a tile, its title, one line under it;
    on a phone "‹ Settings" goes back on its own row above it ---- */
@@ -1879,7 +1891,7 @@ dialog.modal.ps-dialog form { flex-direction: row; }
   font-family: var(--mono); font-size: var(--console-text-12); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 
 /* CON-190: New project, as the approved design (a dialog of its own, the project settings' fields) */
-dialog.modal.np-dialog { inline-size: min(48rem, calc(100vw - 2.1333rem)); max-block-size: calc(100dvh - 2.1333rem); padding: var(--console-size-24); overflow: auto; }
+dialog.modal.np-dialog { inline-size: min(48rem, calc(100vw - 2.1333rem)); max-block-size: var(--console-dialog-room); padding: var(--console-size-24); overflow: auto; }
 dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .np-form .ps-field { margin: 0; }
 .np-form .ps-textarea { min-block-size: 5.3333rem; resize: vertical; }

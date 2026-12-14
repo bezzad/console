@@ -180,26 +180,22 @@ function fitKeyboard(height = vv?.height, top = vv?.offsetTop, width = vv?.width
   if (width !== fullW) { fullW = width; fullH = 0; }  // turned: measure the full height again
   fullH = Math.max(fullH, height);
   // only while the owner types: a phone browser's own bars (Samsung Internet, Chrome) also make the view shorter
-  const open = fullH - height > 120 && typing(), app = $("#app"), fill = open ? 0 : screenFill();
+  const open = fullH - height > 120 && typing(), app = $("#app");
   document.body.classList.toggle("kb", open);
-  app.style.height = open ? height + "px" : fill ? fill + "px" : ""; app.style.top = open ? top + "px" : ""; app.style.bottom = open || fill ? "auto" : "";
+  app.style.height = open ? height + "px" : ""; app.style.top = open ? top + "px" : ""; app.style.bottom = open ? "auto" : "";
   const box = $("#input"); if (box && box.value) box.oninput();  // a long text: the box shrinks so it stays above the keyboard
   if (!open && scrollY) scrollTo(0, 0);  // iOS may leave the page scrolled after the keyboard closes
-}
-/* CON-201: an iPhone home-screen app (black-translucent status bar, viewport-fit=cover) gets a viewport the status bar's
-   height shorter than the screen (a WebKit bug), so #app (fixed, inset 0) ended above the bottom edge and left an empty
-   band under the tabs. There the app takes the whole screen. Only iOS has navigator.standalone; a window smaller than the
-   screen (an iPad split view) and Android keep the viewport. The arguments: for the browser tests. */
-function screenFill(app = navigator.standalone === true, sw = screen.width, sh = screen.height, w = innerWidth, h = innerHeight) {
-  if (!app) return 0;
-  const wide = w > h, fullW = wide ? Math.max(sw, sh) : Math.min(sw, sh), fullH = wide ? Math.min(sw, sh) : Math.max(sw, sh);
-  if (Math.abs(fullW - w) > 1) return 0;
-  const gap = fullH - h;
-  return gap > 0 && gap <= 100 ? fullH : 0;
 }
 function typing(e = document.activeElement) {
   return !!e && (e.isContentEditable || e.matches("textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit], [type=file])"));
 }
+/* CON-252: the phone's bottom bar's height, so a dialog never covers it (0 while the navigation is the side dock) */
+function tabsRoom(nav = $("nav.tabs")) {
+  const r = nav?.getBoundingClientRect(), bar = !!r && r.height > 0 && r.width >= innerWidth - 1 && r.bottom >= innerHeight - 1;
+  document.documentElement.style.setProperty("--console-tabs-h", (bar ? r.height : 0) + "px");
+}
+if (window.ResizeObserver && $("nav.tabs")) new ResizeObserver(() => tabsRoom()).observe($("nav.tabs"), { box: "border-box" });
+addEventListener("resize", () => tabsRoom());
 addEventListener("focusout", () => setTimeout(() => fitKeyboard()));  // a field let go: the tabs come back even if the view stays short
 addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("scroll", () => fitKeyboard()); fitKeyboard();
 

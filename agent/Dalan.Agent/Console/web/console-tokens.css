@@ -24,6 +24,12 @@
   /* CON-201: the iPhone's home-bar inset under the phone's bottom bar (padding inside the bar, so its background reaches
      the edge). The browser tests set --console-home-bar to a phone's inset. */
   --console-home-bar: env(safe-area-inset-bottom, 0px);
+  /* CON-252: the screen's top inset (status bar, notch; CLI-128), 16px more in the iPhone home-screen app (app.css), and
+     the room a dialog keeps clear at the bottom: the phone's bottom bar (--console-tabs-h, measured in app.js) or the
+     home bar. Every dialog.modal sits between them. The browser tests set --safe-top to a phone's inset. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --console-dialog-end: max(var(--console-home-bar), var(--console-tabs-h, 0px));
+  --console-dialog-room: calc(100dvh - var(--safe-top) - var(--console-dialog-end) - 2 * var(--console-space-sm));
   --console-radius-full: 999px;
   --console-photo-progress: rgb(0 0 0 / .5);
   --console-photo-remove: rgb(0 0 0 / .6);
