@@ -148,31 +148,42 @@ const chatChoice = () => onCodex() ? S.codexAccount : isLocal(S.model) ? S.model
 /* CON-97: in a Codex chat the menu lists the Claude accounts too, as "claude:<name>": a tap brings the chat back to Claude */
 const isClaudeRow = (m) => String(m || "").startsWith("claude:");
 const claudeName = (m) => m.slice(7);
-/** The rows of a menu: the accounts (This PC only while it is the one in use), then the local models; in a Codex chat,
-    its Codex accounts, then the Claude accounts. */
+/* CON-271: in a Claude chat the menu lists the Codex accounts too, as "codex:<name>": a tap moves the chat to Codex */
+const isCodexRow = (m) => String(m || "").startsWith("codex:");
+const codexName = (m) => m.slice(6);
+/** The Codex accounts a Claude chat can move to: Codex on in ⚙︎ Models; This PC only while it is the chat's Codex account. */
+function codexRows() {
+  const m = S.st?.models;
+  return m && enginesOn(m).includes("codex")
+    ? (S.st?.codex_accounts || []).map((a) => a.name).filter((n) => n !== "pc" || n === S.codexAccount).map((n) => "codex:" + n) : [];
+}
+/** The rows of a menu: the accounts (This PC only while it is the one in use), then the local models, then (in a chat)
+    the Codex accounts; in a Codex chat, its Codex accounts, then the Claude accounts. */
 function menuItems(scope, cur) {
   const codex = scope === "chat" && onCodex();
   const accounts = ((codex ? S.st?.codex_accounts : S.st?.accounts) || []).map((a) => a.name).filter((n) => n !== "pc" || n === cur);
   const back = codex && S.st?.models && enginesOn(S.st.models).includes("claude")
     ? (S.st?.accounts || []).map((a) => a.name).filter((n) => n !== "pc" || n === S.account).map((n) => "claude:" + n) : [];
-  return [...accounts, ...back, ...(codex ? [] : localModels())];
+  return [...accounts, ...back, ...(codex ? [] : localModels()), ...(scope === "chat" && !codex ? codexRows() : [])];
 }
 const choiceLabel = (scope, name) => isLocal(name) ? localName(name) : isClaudeRow(name) ? acctLabel(claudeName(name))
-  : scope === "chat" && onCodex() ? codexLabel(name) : acctLabel(name);
+  : isCodexRow(name) ? codexLabel(codexName(name)) : scope === "chat" && onCodex() ? codexLabel(name) : acctLabel(name);
 /** The menu itself: a title with Manage accounts, one small row per choice (CON-69), then (in the header) Token history. */
 function accountMenu(scope) {
   const codex = scope === "chat" && onCodex(), cur = scope === "app" ? appChoice() : chatChoice();
   const row = (name) => {
-    const selected = name === cur, local = isLocal(name);
+    const selected = name === cur, local = isLocal(name), gpt = isCodexRow(name);
     const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: (e) => { e.stopPropagation(); pickChoice(scope, name); } },
-      h("span", { class: "radio", "aria-hidden": "true" }), local ? icon("monitor", 16) : null,
+      h("span", { class: "radio", "aria-hidden": "true" }), local ? icon("monitor", 16) : gpt ? icon("code", 16) : null,
       h("span", { class: "acct-label", dir: "auto" }, choiceLabel(scope, name)), selected ? h("span", { class: "acct-active" }, t("active")) : null);
     const claude = isClaudeRow(name), acct = claude ? claudeName(name) : name;
+    const ready = !gpt || (S.st?.codex_accounts || []).find((a) => a.name === codexName(name))?.ready !== false;
     const below = local ? h("small", { class: "note" }, t("localNote"))
+      : gpt ? h("small", { class: "note" }, ready ? t("codexRowNote") : `Codex · ${t("codexNoSignIn")}`)  // CON-271: no usage data for Codex
       : codex && !claude ? null : h("div", { class: "account-windows", "data-account": acct }, ...usageParts(acct, true));
-    return h("div", { class: "account-option" + (local ? " local" : ""), "data-choice": name, onclick: () => pickChoice(scope, name) }, choose, below);
+    return h("div", { class: "account-option" + (local ? " local" : gpt ? " codex" : ""), "data-choice": name, onclick: () => pickChoice(scope, name) }, choose, below);
   };
-  const items = menuItems(scope, cur), locals = items.filter(isLocal), claudes = items.filter(isClaudeRow);
+  const items = menuItems(scope, cur), locals = items.filter(isLocal), claudes = items.filter(isClaudeRow), gpts = items.filter(isCodexRow);
   const title = codex ? "codexAccount" : scope === "app" ? "defaultAccount" : "sessionAccount";
   const note = codex ? t("codexPopNote") : scope === "app" ? t("defaultPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew");
   // CON-157: a non-modal panel: the title with the chosen account under it and Close, the rows, then its two actions
@@ -181,9 +192,10 @@ function accountMenu(scope) {
       h("div", { class: "pop-title" }, h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
         h("small", { class: "note", dir: "auto" }, choiceLabel(scope, cur))),
       iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close")),
-    h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x)).map(row),
+    h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x) && !isCodexRow(x)).map(row),
       claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
-      locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)),
+      locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row),
+      gpts.length ? h("div", { class: "menu-group" }, t("codexGroup")) : null, ...gpts.map(row)),
     h("div", { class: "pop-actions" },
       scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
       button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
@@ -219,9 +231,9 @@ function acctChip() {
     return;
   }
   if (!$("#usage-pop").hidden) popUsage(false);
-  const cur = chatChoice(), wait = !!S.switching && !onCodex();
+  const moving = !!S.switching?.codex, cur = moving ? codexName(S.switching.name) : chatChoice(), wait = !!S.switching && (moving || !onCodex());
   b.setAttribute("aria-controls", "acct-pop");
-  if (onCodex()) {
+  if (onCodex() || moving) {  // CON-271: a move to Codex waits on the picked Codex account
     const label = codexLabel(cur);
     b.className = "button usage-btn";
     b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, label));
@@ -701,6 +713,7 @@ function pickChoice(scope, name) {
   if (scope === "app") { pickDefault(name); return; }  // the header: new sessions only (CON-75)
   if (onCodex() && isClaudeRow(name)) { backToClaude(claudeName(name)); return; }
   if (onCodex()) { pickCodexAccount(name); return; }
+  if (isCodexRow(name)) { toCodex(codexName(name)); return; }
   // CON-75: the chip changes this chat only (or the new one being drafted), never the app's default in the header
   if (isLocal(name)) {
     if (name === S.model) return;
@@ -717,6 +730,21 @@ function backToClaude(name) {
   S.liveEffort = null;
   chatModel(S.chatCloud || cloudDefault());
   pickAccount(name);
+}
+/** CON-271: a Claude chat moves to Codex on the picked account (Codex's default model); the console carries the chat so
+    far to Codex (CON-63). An open chat waits for the console's state (CON-95); a new one only keeps the pick. */
+function toCodex(name) {
+  if (S.busy) { toast(t("stopFirst"), "error"); return; }
+  if (!isLocal(S.model)) S.chatCloud = S.model;  // Back to Claude returns to this model
+  if (!S.cwd) {
+    S.engine = "codex"; S.codexAccount = name; S.liveEffort = null;
+    chatModel(prefs.get("model.codex", "default"));
+    toast(t("codexSet", { name: codexLabel(name) }), "info");
+    return;
+  }
+  stopSwitch();
+  S.switching = { name: "codex:" + name, codex: true, tries: 0 };
+  sendSwitch();
 }
 /** The Claude model the app's default runs on when its choice is a local model. */
 const cloudDefault = () => { const m = prefs.get("model.claude", "default"); return isLocal(m) ? prefs.get("model.cloud", "default") : m; };
@@ -758,11 +786,14 @@ function pickAccount(name) {
 function sendSwitch() {
   const sw = S.switching; if (!sw) return;
   sw.tries++;
-  send({ t: "account", name: sw.name });
+  if (sw.codex) {  // CON-271: the Codex account first, then the engine; the state that says both answers it
+    send({ t: "codex_account", name: codexName(sw.name) });
+    send({ t: "config", engine: "codex", model: prefs.get("model.codex", "default"), effort: prefs.get("effort.codex", "default"), mode: S.mode });
+  } else send({ t: "account", name: sw.name });
   clearTimeout(sw.timer);
   sw.timer = setTimeout(() => {
     if (S.switching !== sw) return;
-    if (sw.tries >= 2) { stopSwitch(); toast(t("acctNoAnswer", { name: acctLabel(sw.name) }), "error"); return; }
+    if (sw.tries >= 2) { stopSwitch(); toast(t("acctNoAnswer", { name: switchLabel(sw) }), "error"); return; }
     toast(t("acctResend"), "info");
     if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
     connectChat(chatQuery(), false);  // a fresh stream; send() keeps the pick until it is open
@@ -775,9 +806,14 @@ function stopSwitch() {
   clearTimeout(S.switching.timer); S.switching = null;
   acctChip();
 }
-/** CON-95: a state that answers the pick: switched now, or after this answer. */
+const switchLabel = (sw) => sw.codex ? codexLabel(codexName(sw.name)) : acctLabel(sw.name);
+/** CON-95: a state that answers the pick: switched now, or after this answer (CON-271: a move to Codex, only now). */
 function switchAnswered(ev) {
   const sw = S.switching; if (!sw) return false;
+  if (sw.codex) {
+    if (ev.engine === "codex" && ev.codex_account === codexName(sw.name)) { stopSwitch(); toast(t("acctSwitched", { name: switchLabel(sw) })); }
+    return false;
+  }
   if (ev.account === sw.name) { stopSwitch(); toast(t("acctSwitched", { name: acctLabel(sw.name) })); return true; }
   if (ev.next_account === sw.name) { stopSwitch(); toast(t("acctAfter", { name: acctLabel(sw.name) }), "info"); return false; }
   return false;

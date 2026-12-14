@@ -309,7 +309,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 .thread-state.failed, .thread-state.limited { color: var(--bad); }
 .thread-state.blocked { color: var(--warn); }  /* CON-144: waits for a prerequisite */
 .acct-menu .menu-group { margin-block-start: var(--console-space-xs); padding-inline-start: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); font-weight: 600; }
-.account-option.local > .note { font-size: var(--console-text-12); }
+.account-option.local > .note, .account-option.codex > .note { font-size: var(--console-text-12); }
 .acct-menu { display: grid; gap: var(--console-space-xs); }
 .account-option {
   min-inline-size: 0; display: grid; gap: var(--console-space-xs); cursor: pointer;
