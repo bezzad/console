@@ -1292,10 +1292,10 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .task-strip[hidden] { display: none; }
 .task-strip .button.task-line { flex: 1; min-inline-size: 0; overflow: hidden; justify-content: flex-start; gap: var(--space-s); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--thread-ref-bg); font-weight: normal; }
 .task-strip .button.task-chip { flex: none; gap: var(--console-space-xs); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border-radius: var(--console-radius-full); font-size: var(--console-text-13); }
-.task-strip .button.task-chip:only-child { margin-inline-start: auto; }
+.task-strip .button.task-chip:only-child { margin-inline-start: auto; }  /* CON-216: no open thread: the chip alone, at the end */
 /* CON-258: inside a thread the line above the box holds the thread's own pull requests (none in its header) */
 .task-strip .task-prs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); min-inline-size: 0; }
-.task-strip .task-prs .pr-badge { min-block-size: var(--task-chip-h); }  /* CON-216: no open thread: the chip alone, at the end */
+.task-strip .task-prs .pr-badge { min-block-size: var(--task-chip-h); }
 .task-strip .button.task-chip[aria-expanded="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
 
 /* CON-152: the project's one main session: a small badge in its card's state row */
