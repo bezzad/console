@@ -79,9 +79,8 @@ function chatBar() {
   $("#chat-prs").replaceChildren(...(home || (!thread && (S.threads || []).length) ? [] : (S.prs || []).map((p) => prPill(p, "link"))));
   const general = !home && isGeneral();  // CON-181: "General chat", never its folder
   const place = general ? t("generalChat") : S.project || (S.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
-  // CON-215: a main chat's grey line is "Main chat · Persistent" (CON-220); any other chat names its place
-  $("#chat-project").replaceChildren(...(home ? [] : parent ? [h("span", { class: "chat-role" }, t("mainChatRole") + " · " + t("persistent"))]
-    : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place)]));
+  // CON-254: a main chat has no grey line: its state dot sits on the name's line, after the name; any other chat names its place
+  $("#chat-project").replaceChildren(...(home || parent ? [] : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place)]));
   $("#btn-gear").hidden = home || !S.project || !!PANE || thread;  // CON-217: a thread's header has no gear
   $("#chat-project").hidden = thread;  // CON-217: nor a line under its title (the approved design)
   // CON-216: a project's main session is always there (it is never ended, closed or archived): no ⋯ menu in its header
@@ -94,6 +93,9 @@ function chatBar() {
   if ($("#more-anchor").hidden) popMore(false);
   const st = $("#chat-state"), me = thread ? (S.threads || []).find((x) => x.sid === S.sid) : null;
   st.hidden = home || thread;  // CON-149: inside a thread its one state is the badge
+  if (parent) $("#chat-title").after(st); else if (st.parentElement !== $(".chat-sub")) $(".chat-sub").prepend(st);  // CON-254
+  $(".chat-head").classList.toggle("main-chat", parent);
+  $(".chat-sub").hidden = parent && !$("#chat-prs").childElementCount;
   $("#chat-thread-state").hidden = !me;
   $("#chat-thread-state").className = "thread-badge" + (me ? " " + me.state : "");
   $("#chat-thread-state").replaceChildren(...(me ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));

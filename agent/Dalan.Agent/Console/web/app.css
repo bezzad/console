@@ -224,7 +224,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .chat-project { display: flex; min-inline-size: 0; overflow: hidden; white-space: nowrap; }
 .chat-project:empty { display: none; }
 .chat-project .proj-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-.chat-project .chat-role { flex: none; }
+/* CON-254: a project's main chat: the name and its state dot on one line, centred on the project's tile; no grey line */
+.chat-head.main-chat > .chat-title { flex: 0 1 auto; max-inline-size: calc(100% - var(--space-s) - var(--console-size-10)); }
+.chat-sub[hidden] { display: none; }
 .chat-state { position: relative; flex: none; inline-size: var(--space-s); block-size: var(--space-s); border-radius: 50%; background: var(--muted); }
 .chat-state.ok, .chat-state.busy { background: var(--brand); }
 .chat-state.think { background: var(--think); }
