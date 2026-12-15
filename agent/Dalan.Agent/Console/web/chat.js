@@ -682,7 +682,8 @@ function taskStrip() {
     return;
   }
   const list = inChat() ? shownThreads() : [];
-  const open = taskRows(list).filter((r) => r.state !== "done" && r.state !== "cancelled");
+  // CON-289: only a thread still at work has a line; every thread ended, the chip stays alone
+  const open = taskRows(list).filter((r) => threadWorking(r.th) && r.state !== "done" && r.state !== "cancelled");
   // CON-216: the chip is the one way to the threads and shows while the parent has any thread; CON-247: its number is
   // only the threads at work or waiting their turn (the panel still lists them all), none when every one has ended
   el.hidden = !list.length;
@@ -697,8 +698,10 @@ function taskStrip() {
   };
   const first = open[0], rest = open.length - 1, working = list.filter(threadWorking).length;
   el.replaceChildren(...[
-    first ? button({ class: "task-line", onclick: pop, "aria-label": t("threads") }, taskMark(first.state),
-      h("span", { class: "task-title", dir: "auto" }, first.th.title), rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null) : null,
+    // CON-289: the line opens its own thread; the chip opens the list
+    first ? button({ class: "task-line", onclick: (e) => { e.stopPropagation(); openThread(first.th.id); }, "aria-label": t("openThread") + ": " + first.th.title },
+      taskMark(first.state), h("span", { class: "task-title", dir: "auto" }, first.th.title),
+      rest ? h("small", { class: "task-note" }, t("tasksMore", { n: L.num(rest) })) : null, h("span", { class: "task-go", "aria-hidden": "true" }, icon("next", 14))) : null,
     button({ class: "task-chip", onclick: pop, "aria-controls": "threads-pop", "aria-expanded": String(!$("#threads-pop").hidden || threadsCol()) },
       icon("threads", 14), h("span", {}, working ? t(working === 1 ? "threadsChipOne" : "threadsChip", { n: L.num(working) }) : t("threads")))].filter(Boolean));  // replaceChildren would write "null"
 }

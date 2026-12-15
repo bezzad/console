@@ -1314,9 +1314,12 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .steps-head[aria-expanded="false"] > .icon:last-child { transform: rotate(-90deg); }
 :dir(rtl) .steps-head[aria-expanded="false"] > .icon:last-child { transform: rotate(90deg); }
 .steps-card .step-meter { margin-block-start: 0; }
-.task-strip { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-m) 0; min-inline-size: 0; }
+/* CON-289: inside the composer zone, so as wide as the message box; logical properties only, so RTL mirrors it */
+.task-strip { display: flex; align-items: center; gap: var(--space-s); margin-block-end: var(--space-s); min-inline-size: 0; }
 .task-strip[hidden] { display: none; }
 .task-strip .button.task-line { flex: 1; min-inline-size: 0; overflow: hidden; justify-content: flex-start; gap: var(--space-s); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--console-radius-full); background: var(--thread-ref-bg); font-weight: normal; }
+.task-strip .task-line .task-go { display: grid; place-items: center; flex: none; margin-inline-start: auto; color: var(--muted); }
+:dir(rtl) .task-strip .task-line .task-go svg { transform: scaleX(-1); }
 .task-strip .button.task-chip { flex: none; gap: var(--console-space-xs); min-block-size: var(--task-chip-h); padding: 0 var(--space-s); border-radius: var(--console-radius-full); font-size: var(--console-text-13); }
 .task-strip .button.task-chip:only-child { margin-inline-start: auto; }  /* CON-216: no open thread: the chip alone, at the end */
 /* CON-258: inside a thread the line above the box holds the thread's own pull requests (none in its header) */
