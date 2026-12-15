@@ -1591,7 +1591,16 @@ function showTools(el) {
   if (msgTools._el === el && msgTools.isConnected) return;
   hideTools(); if (msgTools._el) return;
   msgTools.setAttribute("aria-label", t("msgActions")); msgTools.replaceChildren(...toolButtons(el));
-  msgTools._el = el; el.classList.add("has-tools"); el.append(msgTools);
+  msgTools._el = el; el.classList.add("has-tools"); el.append(msgTools); placeTools();
+}
+/** CON-288: the toolbar sits over the message, never on its words: above its top edge; when the list's top would cut it (the
+ * first message), under its bottom edge; only when neither edge is in view, at the visible top inside it. */
+function placeTools() {
+  const el = msgTools._el, box = el?.closest(".messages"); if (!el || !box) return;
+  const b = box.getBoundingClientRect(), r = el.getBoundingClientRect(), tall = msgTools.offsetHeight;
+  const where = r.top - tall >= b.top ? "above" : r.bottom + tall <= b.bottom ? "below" : "inside";
+  msgTools.dataset.at = where;
+  msgTools.style.insetBlockStart = where === "inside" ? `${Math.max(0, b.top - r.top) + 4}px` : "";
 }
 function hideTools() {
   if (!msgMenu.hidden) return;  // the menu is open for this message
@@ -1638,7 +1647,7 @@ addEventListener("resize", () => closeMsgMenu(false));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !msgMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeMsgMenu(true); } }, true);
 (function messageActions() {
   const box = $("#messages"); let pointer = "mouse";
-  box.addEventListener("scroll", () => closeMsgMenu(false), { passive: true });
+  box.addEventListener("scroll", () => { closeMsgMenu(false); placeTools(); }, { passive: true });
   document.addEventListener("pointerdown", (e) => { pointer = e.pointerType; }, true);
   box.addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse" || !finePointer.matches) return;
