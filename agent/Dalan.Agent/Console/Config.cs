@@ -56,6 +56,8 @@ sealed class Cfg(JsonObject raw)
         ["projects"] = new JsonArray(),
         ["claude"] = "claude",
         ["codex"] = "codex",
+        ["claude_installer"] = Installers.ClaudeUrl,  // CON-282: the official installer the Install button runs
+        ["codex_installer"] = Installers.CodexUrl,
         ["default_account"] = Accounts.PC,
         ["default_codex_account"] = Accounts.PC,  // CON-64: the Codex account of new Codex chats
         ["shell_enabled"] = true,          // CON-19: the 🐚 Shell; ⚙︎ Settings or `dalan console shell off` turns it off

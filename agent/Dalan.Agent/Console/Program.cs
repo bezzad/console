@@ -38,6 +38,7 @@ public static class ConsoleCommand
           prs [on | off | interval N]
           plugins [set JSON | tools JSON]   the plugins Settings suggest (CON-102), a project's buttons (CON-103)
                                      the pull requests the console watches (CON-92); on/off; seconds between checks (60)
+          programs | installer claude|codex URL   Claude Code and Codex here; their official installer (CON-281, CON-282)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
                                      with my passkey" (it can add no header: local agent + forwarded host + passkey check)
@@ -236,6 +237,14 @@ public static class ConsoleCommand
                 Say($"{key}: {list.Count}");
                 return 0;
             }
+            case "programs" when args.Length == 0:  // CON-281
+                foreach (var (id, p) in Installers.Json(cfg))
+                    Say($"{id,-7} {(p.Bool("found") ? $"{p.Str("version")} {p.Str("path")}" : "missing")}  installer: {p.Str("command")}");
+                return 0;
+            case "installer" when args.Length == 2 && Installers.Ids.Contains(args[0]) && Installers.ValidUrl(args[1]):  // CON-282
+                SetCfg(args[0] + "_installer", args[1], c => c[args[0] + "_installer"] = args[1]);
+                Say($"{args[0]} installer {args[1]}");
+                return 0;
             case "prs" when args.Length == 0:  // CON-92
                 foreach (var line in PrWatch.Lines()) Say(line);
                 Say(cfg.PrWatch ? $"watching every {cfg.PrWatchInterval} s" : "off");

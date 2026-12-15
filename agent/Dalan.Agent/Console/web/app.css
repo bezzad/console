@@ -2138,3 +2138,16 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .gallery-messages { padding: var(--space-l) 0 0; overflow: visible; }
 .gallery-messages > * { margin-inline: 0; }
 .gallery-messages .msg-menu { position: static; align-self: flex-start; }
+/* CON-281..CON-284: Claude Code and Codex on this PC. Found: one row (mark, name, version and path, Update). Missing: a
+   note box with the line its official installer runs, Install and the download page, on one centre line at the end */
+.program-list { display: flex; flex-direction: column; gap: var(--space-s); }
+.program-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); min-inline-size: 0; padding: var(--space-s) var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
+.program-mark { display: grid; place-items: center; flex: none; inline-size: var(--console-size-32); block-size: var(--console-size-32); border-radius: var(--radius-m); background: var(--brand-soft); color: var(--brand); }
+.program-name { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; overflow-wrap: anywhere; }
+.program-box { display: flex; flex-direction: column; gap: var(--space-s); min-inline-size: 0; padding: var(--space-m); border: var(--console-border) solid var(--line); border-inline-start: var(--console-size-3) solid var(--warn); border-radius: var(--radius-l); background: var(--surface); text-align: start; }
+.program-box p { margin: 0; }
+.program-title { display: flex; align-items: center; gap: var(--space-s); }
+.program-cmd { display: block; padding: var(--space-s); border-radius: var(--radius-m); background: var(--surface-2); font-family: var(--mono); font-size: var(--console-text-13); overflow-x: auto; white-space: pre; }
+.program-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--console-space-xs); }
+.program-acts > .button, .program-row > .button { box-sizing: border-box; block-size: var(--console-size-32); }
+.home > .home-programs { inline-size: 100%; max-inline-size: var(--console-size-640); margin-inline: auto; }

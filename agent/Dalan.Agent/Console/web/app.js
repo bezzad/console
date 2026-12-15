@@ -222,4 +222,5 @@ codeCopy($("#messages"));
   S.setPage = setPageOf();
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);
+  loadPrograms();  // CON-281: the home page offers Claude Code when it is not on this PC
 })();

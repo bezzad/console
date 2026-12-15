@@ -39,7 +39,14 @@ function renderGallery() {
     button({ disabled: true }, label("Unavailable", "در دسترس نیست")),
     iconButton("cog", label("Settings", "تنظیمات")));
   const status = h("div", { class: "gallery-controls" }, ...pills);
+  // CON-281..CON-284: a missing program's install box and a found one's row, from the same factory as AI accounts
+  const was = S.programs;
+  S.programs = { claude: { found: false, can_install: true, command: "curl -fsSL https://claude.ai/install.sh | bash", page: "https://code.claude.com/docs/en/setup", job: null },
+    codex: { found: true, path: "/home/me/.local/bin/codex", version: "0.150.0", can_install: true, page: "https://learn.chatgpt.com/docs/codex/cli", job: null } };
+  const programs = h("div", { class: "program-list" }, programCard("claude"), programCard("codex"));
+  S.programs = was;
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser),
+    card(label("Programs", "برنامه‌ها"), programs),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into two threads.", "کار را به دو ترد دادم.")),

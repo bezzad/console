@@ -197,6 +197,7 @@ static partial class Api
             }
             case "/api/memory": r.Reply(200, MemoryJson(cfg)); return;
             case "/api/plugins": r.Reply(200, Plugins.Json(cfg)); return;  // CON-102, CON-103
+            case "/api/programs": r.Reply(200, Installers.Json(cfg)); return;  // CON-281
             case "/api/codex-accounts/login": r.Reply(200, CodexAccounts.LoginJson(r.Q1("name"))); return;  // CON-63: the sign-in's state
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
             case "/api/projects/usage":  // CON-168: a project's sessions and threads with their tokens
@@ -426,6 +427,9 @@ static partial class Api
                     r.Reply(200, MemoryJson(cfg));
                     return;
                 }
+                case "/api/programs/install":  // CON-282, CON-284: {id: claude|codex, update?}
+                    OkOr(r, Installers.Install(cfg, data.Str("id"), data.Bool("update"), r.User));
+                    return;
                 case "/api/plugins/install":  // CON-102: the plugin's own installer
                     OkOr(r, Plugins.Install(cfg, data.Str("id"), r.User));
                     return;

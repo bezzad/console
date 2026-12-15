@@ -196,10 +196,15 @@ function accountForms() {
     const codex = add.elements.provider.value === "codex", viaKey = add.elements.way.value === "key";
     keyField.hidden = codex; keyField.querySelector("input").required = !codex;
     way.hidden = !codex; codexKey.hidden = !codex || !viaKey; add.elements.key.required = codex && viaKey;
+
+    drawPrograms();  // CON-283: the picked provider's program, when it is not on this PC
   };
   const add = h("form", { class: "add-form acct-form", hidden: true, onsubmit: async (e) => {
     e.preventDefault();
     const f = add.elements, codex = f.provider.value === "codex", name = f.name.value.trim();
+    if (S.programs?.[f.provider.value]?.found === false) {  // CON-283: install it first; the form goes on after it
+      toast(t("programFirst", { name: PROGRAM_NAME[f.provider.value] }), "error"); add.querySelector(".program-install")?.focus(); return;
+    }
     const btn = add.querySelector("button[type=submit]"); btn.disabled = true;
     try {
       if (!codex) {
@@ -219,7 +224,7 @@ function accountForms() {
       field(t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "personal" })),
       field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
       h("div", { class: "span-2" }, field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))),
-      field(t("provider"), provider), way, keyField, codexKey),
+      field(t("provider"), provider), h("div", { class: "span-2", id: "acct-form-program", hidden: true }), way, keyField, codexKey),
     h("div", { class: "actions" },
       button({ type: "submit", class: "primary" }, t("add")),
       button({ type: "button", onclick: () => { add.hidden = true; } }, t("cancel"))));
@@ -285,11 +290,13 @@ function renderAccounts() {
     pageHead(t("accounts"), "accounts-title"),
     h("div", { class: "acct-toolbar" }, h("span", { class: "tag-grey" }, t("accountsDefaultsTag")),
       button({ type: "button", "data-icon": "plus", class: "add-account", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) { edit.hidden = true; add.elements.name.focus(); } } }, t("addAccount"))),
+    h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
     accts.length > 1 || codexAccts.length ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))),
     add, edit, login,
     h("div", { class: "set-foot-note" }, icon("gauge", 16), h("p", {}, t("accountsFoot")))].filter(Boolean));
   drawIcons(el);
+  drawPrograms();
 }
 async function setDefault(name) {
   try {
@@ -333,6 +340,72 @@ function showLogin(name, r) {
   };
   login.timer = setTimeout(poll, 3000);
   renderAccounts();
+}
+/* ---- CON-281..CON-284: Claude Code and Codex on this PC: found with its version and Update, else a box with its official
+   installer (the exact line it runs, Install on a press, the official download page); an add form waits for it and goes on ---- */
+const PROGRAM_NAME = { claude: "Claude Code", codex: "Codex" };
+let programPoll = null, programAfter = null;  // programAfter: the program the add form waits for (CON-283)
+const programJobs = new Set();  // the programs whose install or update this page started and still watches
+async function loadPrograms() {
+  let got; try { got = await api("/api/programs"); } catch { return; }
+  const was = S.programs || {};
+  S.programs = got;
+  let changed = false;
+  for (const id of Object.keys(got)) {
+    const p = got[id], job = p.job, name = PROGRAM_NAME[id] || id;
+    if (!programJobs.has(id) || !job || job.state === "running") continue;  // a fast job may end before the first look
+    programJobs.delete(id);
+    changed = true;
+    if (job.state !== "ok") { toast(t("programFailed", { name }) + " " + jobWhy(job), "error"); continue; }
+    if (!p.found) { toast(t("programLost", { name }), "error"); continue; }
+    toast(t(was[id]?.found ? "programUpdated" : "programReady", { name, version: p.version || "" }), "ok");
+    if (programAfter === id) { programAfter = null; const add = accountForms().add; if (!add.hidden && add.checkValidity()) add.requestSubmit(); }
+  }
+  if (changed) { try { S.st = await api("/api/state"); } catch {} renderAccounts(); chatBar(); }  // codex_installed and the pickers
+  drawPrograms();
+  clearTimeout(programPoll);
+  if (Object.values(got).some((p) => p.job?.state === "running")) programPoll = setTimeout(loadPrograms, 1500);
+}
+async function startProgram(id, update) {
+  try { await api("/api/programs/install", { id, update }); } catch (e) { toast(e.message, "error"); return; }
+  programJobs.add(id);
+  loadPrograms();
+}
+/** One program: a row (name, version and path, Update) when found; else the box that installs it (CON-282, CON-283). */
+function programCard(id, inForm) {
+  const p = S.programs?.[id]; if (!p) return null;
+  const name = PROGRAM_NAME[id], job = p.job, busy = job?.state === "running";
+  const page = h("a", { class: "button small out", href: p.page, target: "_blank", rel: "noopener noreferrer" }, t("downloadPage"));
+  if (p.found) return h("div", { class: "program-row", "data-program": id },
+    h("span", { class: "program-mark" }, icon(id === "codex" ? "code" : "bot", 18)),
+    h("span", { class: "program-name" }, h("b", { dir: "ltr" }, name), h("small", { class: "note", dir: "ltr" }, [p.version, p.path].filter(Boolean).join(" · "))),
+    jobOut(job),
+    p.can_install && button({ class: "small program-update" + (busy ? " busy" : ""), disabled: busy, "aria-busy": busy ? "true" : null, onclick: () => startProgram(id, true) },
+      t(busy ? "programUpdating" : "programUpdate")));
+  return h("div", { class: "program-box", role: "group", "aria-label": t("programMissing", { name }), "data-program": id },
+    h("p", { class: "program-title" }, icon("download", 18), h("b", {}, t("programMissing", { name }))),
+    h("p", { class: "note" }, t(p.can_install ? "programInstallNote" : "programBlocked_" + (p.blocked || "windows"))),
+    p.can_install && h("code", { class: "program-cmd", dir: "ltr" }, p.command),
+    jobOut(job),
+    h("div", { class: "program-acts" },
+      p.can_install && button({ type: "button", class: "small primary program-install" + (busy ? " busy" : ""), disabled: busy, "aria-busy": busy ? "true" : null,
+        onclick: () => { if (inForm) programAfter = id; startProgram(id, false); } }, t(busy ? "installing" : "install")),
+      page));
+}
+/** The places that show the programs: the home page (Claude only, when missing), the Accounts page and its add form. */
+function drawPrograms() {
+  const home = $("#home-programs");
+  if (home) { const c = S.programs?.claude?.found === false ? programCard("claude") : null; home.replaceChildren(...[c].filter(Boolean)); home.hidden = !c; drawIcons(home); }
+  const list = $("#acct-programs");
+  if (list) {
+    const parts = ["claude", "codex"].filter((id) => S.programs?.[id] && (id === "claude" || S.programs[id].found)).map((id) => programCard(id));
+    list.replaceChildren(...parts); list.hidden = !parts.length; drawIcons(list);
+  }
+  const slot = $("#acct-form-program");
+  if (slot) {
+    const id = accountForms().add.elements.provider.value, c = S.programs?.[id]?.found === false ? programCard(id, true) : null;
+    slot.replaceChildren(...[c].filter(Boolean)); slot.hidden = !c; drawIcons(slot);
+  }
 }
 /** Codex accounts are shown when Codex is installed or an account was added. */
 function codexThere() { return !!(S.st.models?.codex_installed || S.st.codex_accounts?.length > 1); }
@@ -1358,5 +1431,5 @@ function renderSettings() {
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderModelsCard(); renderAccounts(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
   renderGeneral(); renderDevices(); renderLook(); renderLanguage(); renderHistory();
-  renderSetHome(); drawSetPage(); loadPlugins();
+  renderSetHome(); drawSetPage(); loadPlugins(); loadPrograms();
 }
