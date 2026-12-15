@@ -43,6 +43,26 @@ static partial class CodexAccounts
         return res;
     }
 
+    /// <summary>CON-290: the GPT models the signed-in Codex accounts offer: each one's own models_cache.json (what Codex last
+    /// read from OpenAI for that sign-in), the listed ones only, in Codex's order, each once.</summary>
+    public static List<string> Offered()
+    {
+        var res = new List<string>();
+        foreach (var a in List().Where(a => a.Bool("ready")))
+        {
+            var home = a.Str("name") == PC ? PcHome : Home(a.Str("name"));
+            string text;
+            try { text = File.ReadAllText(Path.Combine(home, "models_cache.json")); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var m in J.Obj(text).A("models"))
+                if (m.Str("visibility") == "list" && m.Str("slug") is var s && ModelName().IsMatch(s) && !res.Contains(s)) res.Add(s);
+        }
+        return res;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")]
+    private static partial System.Text.RegularExpressions.Regex ModelName();
+
     public static bool Exists(string? name) => name == PC || (name != null && Store.Doc.O("codex_accounts").ContainsKey(name));
 
     /// <summary>The Codex account of new chats: the saved one when it still exists, else pc.</summary>

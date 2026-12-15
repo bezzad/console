@@ -176,7 +176,7 @@ static partial class Accounts
     {
         var local = LocalModels(cfg);
         var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(local).ToList();
-        var codex = DefaultCodex.Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();
+        var codex = DefaultCodex.Concat(CodexAccounts.Offered()).Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();  // CON-290
         var enginesOff = cfg.Raw.Strings("engines_off").Where(Engines.Contains).ToList();
         var off = cfg.Raw.O("models_off");
         List<string> Off(string engine) => off.Strings(engine).Where(m => m != "default").Distinct().ToList();
@@ -192,6 +192,18 @@ static partial class Accounts
             ["efforts"] = new JsonObject { ["claude"] = J.Arr(ClaudeEfforts), ["codex"] = J.Arr(CodexEfforts) },
             ["codex_installed"] = Proc.Which(cfg.Codex) != null,
         };
+    }
+
+    /// <summary>CON-291: the engine a model runs on: a Claude or local model on Claude, a GPT (Codex) model on Codex; the
+    /// default, or a name neither knows, keeps the engine asked for.</summary>
+    public static string EngineOf(Cfg cfg, string model, string engine)
+    {
+        if (model is "" or "default") return engine;
+        if (model.StartsWith(Local, StringComparison.Ordinal) || model.StartsWith("claude", StringComparison.Ordinal)
+            || ClaudeModels.Contains(model) || cfg.Raw.Strings("claude_models").Contains(model)) return "claude";
+        if (model.StartsWith("gpt-", StringComparison.Ordinal) || model.StartsWith("codex-", StringComparison.Ordinal)
+            || cfg.Raw.Strings("codex_models").Contains(model) || CodexAccounts.Offered().Contains(model)) return "codex";
+        return engine;
     }
 
     static List<string> LocalModels(Cfg cfg)

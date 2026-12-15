@@ -38,7 +38,8 @@ function shortModel(m) {
   if (!m || m === "default") return t("defaultModel");
   if (m.startsWith("ollama:")) return m.slice(7);
   const x = m.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?(\[1m\])?$/);
-  return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? "." + x[3] : ""}${x[4] ? " 1M" : ""}` : modelLabel(m);
+  if (x) return `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? "." + x[3] : ""}${x[4] ? " 1M" : ""}`;
+  return /^gpt-/.test(m) ? "GPT-" + m.slice(4) : modelLabel(m);  // CON-290: gpt-6.2-sol is "GPT-6.2-sol"
 }
 const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
 /* CON-64: on Codex the chip is the chat's Codex account */
@@ -251,8 +252,10 @@ function acctChip() {
   b.setAttribute("aria-busy", String(wait));
 }
 /* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
-/** The models the chat's engine offers (the local ones are in the account menu, CON-75). */
-const chatModels = () => (S.st?.models?.[S.engine] || ["default"]).filter((m) => !isLocal(m));
+/** The models an engine offers (the local ones are in the account menu, CON-75). */
+const engineModels = (e) => (S.st?.models?.[e] || ["default"]).filter((m) => !isLocal(m));
+/** CON-290: the engines whose models the menu lists: every engine that is on, and always the chat's own. */
+const menuEngines = () => ["claude", "codex"].filter((e) => e === S.engine || (S.st?.models && enginesOn(S.st.models).includes(e)));
 function modelChip() {
   const b = $("#chat-model");
   $("#model-anchor").hidden = !S.st?.models;
@@ -260,7 +263,7 @@ function modelChip() {
   // CON-133: "default" is Claude's own pick; once Claude says which model it runs, the chip shows that one
   const real = S.model === "default" && S.cwd && S.realModel ? S.realModel : null;
   const name = real ? shortModel(real) : shortModel(S.model);
-  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : "bot", 16), h("span", { class: "acct-label", dir: "auto" }, name), icon("down", 13));
+  b.replaceChildren(icon(isLocal(S.model) ? "monitor" : onCodex() ? "code" : "bot", 16), h("span", { class: "acct-label", dir: "auto" }, name), icon("down", 13));
   b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${real ? `${t("defaultModel")} · ${name}` : name}`;
   b.setAttribute("aria-label", b.title);
 }
@@ -271,13 +274,15 @@ function popModel(open) {
   if (!open) return;
   popAcct(false); popUsage(false); popThreads(false); popCtx(false); popMore(false);
   // CON-215: as the approved design: "Engine & model", a group per engine with its icon, readable names, a check on the
-  // chosen one, then Manage models. The chat's engine, and on Claude the local models (picked as in the account menu, CON-75).
-  const row = (m, local) => {
-    const on = local ? m === S.model : m === S.model && !isLocal(S.model);
-    const sub = m === "default" && S.cwd && S.realModel ? shortModel(S.realModel) : null;  // CON-133: what the default runs
-    return button({ class: "selection-row model-option" + (on ? " selected" : ""), "data-model": m, "aria-pressed": String(on), title: local ? localName(m) : m,
-      onclick: (e) => { e.stopPropagation(); if (local) pickChoice("chat", m); else pickModel(m); } },
-      icon(local ? "monitor" : onCodex() ? "code" : "bot", 16),
+  // chosen one, then Manage models. CON-290: every engine that is on (Claude, then Codex's GPT models), and on Claude the
+  // local models (picked as in the account menu, CON-75). CON-291: a model of the other engine moves the chat to it.
+  const row = (m, kind) => {
+    const local = kind === "local";
+    const on = local ? m === S.model : kind === S.engine && m === S.model && !isLocal(S.model);
+    const sub = kind === S.engine && m === "default" && S.cwd && S.realModel ? shortModel(S.realModel) : null;  // CON-133: what the default runs
+    return button({ class: "selection-row model-option" + (on ? " selected" : ""), "data-model": m, "data-engine": local ? "claude" : kind, "aria-pressed": String(on), title: local ? localName(m) : m,
+      onclick: (e) => { e.stopPropagation(); if (local) pickChoice("chat", m); else pickEngineModel(kind, m); } },
+      icon(local ? "monitor" : kind === "codex" ? "code" : "bot", 16),
       h("span", { class: "acct-label row-copy", dir: "ltr" }, local ? localName(m) : shortModel(m), sub ? h("small", { class: "note" }, sub) : null),
       on ? icon("check", 16) : null);
   };
@@ -285,8 +290,8 @@ function popModel(open) {
     h("div", { class: "model-engine-title" }, icon(ic, 14), h("span", {}, name)), ...items);
   const locals = onCodex() ? [] : localModels();
   pop.replaceChildren(...[h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "model-menu-title" }, t("engineModel"))),
-    group(ENGINE_NAME[S.engine] || S.engine, onCodex() ? "code" : "bot", chatModels().map((m) => row(m, false))),
-    locals.length ? group(t("localModels"), "monitor", locals.map((m) => row(m, true))) : null,
+    ...menuEngines().map((e) => group(ENGINE_NAME[e], e === "codex" ? "code" : "bot", engineModels(e).map((m) => row(m, e)))),
+    locals.length ? group(t("localModels"), "monitor", locals.map((m) => row(m, "local"))) : null,
     button({ class: "model-manage", onclick: (e) => { e.stopPropagation(); closeSessionPanels(); S.setPage = "models"; setFromList = false; show("settings"); } },
       icon("cog", 16), h("span", {}, t("manageModels")))].filter(Boolean));  // replaceChildren would write "null"
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
@@ -298,6 +303,18 @@ function pickModel(m) {
   if (isLocal(S.model)) S.chatCloud = null;
   chatModel(m);
   toast(t(S.cwd && S.busy ? "modelNext" : "modelSet", { name: shortModel(m) }), "info");
+}
+/** CON-291: the model decides the engine: a GPT model moves a Claude chat to Codex on its Codex account, a Claude model
+    brings a Codex chat back to Claude on its Claude account. */
+function pickEngineModel(engine, m) {
+  if (engine === S.engine) { pickModel(m); return; }
+  closeSessionPanels();
+  $("#chat-model").focus({ preventScroll: true });
+  if (engine === "codex") { toCodex(S.codexAccount || S.st?.default_codex_account || "pc", m); return; }
+  if (S.busy) { toast(t("stopFirst"), "error"); return; }
+  S.chatCloud = m;  // backToClaude runs this model
+  backToClaude(S.account);
+  toast(t("modelSet", { name: shortModel(m) }), "info");
 }
 $("#chat-model").onclick = (e) => { e.stopPropagation(); popModel($("#model-pop").hidden); };
 $("#model-pop").onclick = (e) => e.stopPropagation();
@@ -744,17 +761,17 @@ function backToClaude(name) {
 }
 /** CON-271: a Claude chat moves to Codex on the picked account (Codex's default model); the console carries the chat so
     far to Codex (CON-63). An open chat waits for the console's state (CON-95); a new one only keeps the pick. */
-function toCodex(name) {
+function toCodex(name, model) {
   if (S.busy) { toast(t("stopFirst"), "error"); return; }
   if (!isLocal(S.model)) S.chatCloud = S.model;  // Back to Claude returns to this model
   if (!S.cwd) {
     S.engine = "codex"; S.codexAccount = name; S.liveEffort = null;
-    chatModel(prefs.get("model.codex", "default"));
+    chatModel(model || prefs.get("model.codex", "default"));
     toast(t("codexSet", { name: codexLabel(name) }), "info");
     return;
   }
   stopSwitch();
-  S.switching = { name: "codex:" + name, codex: true, tries: 0 };
+  S.switching = { name: "codex:" + name, codex: true, model, tries: 0 };
   sendSwitch();
 }
 /** The Claude model the app's default runs on when its choice is a local model. */
@@ -799,7 +816,7 @@ function sendSwitch() {
   sw.tries++;
   if (sw.codex) {  // CON-271: the Codex account first, then the engine; the state that says both answers it
     send({ t: "codex_account", name: codexName(sw.name) });
-    send({ t: "config", engine: "codex", model: prefs.get("model.codex", "default"), effort: prefs.get("effort.codex", "default"), mode: S.mode });
+    send({ t: "config", engine: "codex", model: sw.model || prefs.get("model.codex", "default"), effort: prefs.get("effort.codex", "default"), mode: S.mode });
   } else send({ t: "account", name: sw.name });
   clearTimeout(sw.timer);
   sw.timer = setTimeout(() => {

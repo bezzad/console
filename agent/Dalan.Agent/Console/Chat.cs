@@ -1087,6 +1087,7 @@ sealed partial class Chat : Hub
     {
         var engine = msg.Str("engine") is "claude" or "codex" ? msg.Str("engine") : Engine;
         var model = msg.Str("model") is { Length: > 0 } m ? m : Model;
+        engine = Accounts.EngineOf(cfg, model, engine);  // CON-291: the picked model decides the engine
         var effort = msg.Str("effort") is { Length: > 0 } e ? e : Effort;
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
         if (Busy)
@@ -1370,8 +1371,10 @@ sealed partial class Chat : Hub
     internal static string CodexShort(string m)
     {
         var url = CodexUrl().Match(m);
-        if (m.Contains("stream disconnected", StringComparison.OrdinalIgnoreCase) || m.Contains("error sending request", StringComparison.OrdinalIgnoreCase))
-            return url.Success ? $"cannot reach {url.Groups[1].Value} (is it running?)" : "the connection to the model broke";
+        if (m.Contains("stream disconnected", StringComparison.OrdinalIgnoreCase) || m.Contains("error sending request", StringComparison.OrdinalIgnoreCase)
+            || m.Contains("waiting for network", StringComparison.OrdinalIgnoreCase))
+            // CON-292: no address in the error: the server never answered: the network of this PC is the likely cause
+            return url.Success ? $"cannot reach {url.Groups[1].Value} (is it running?)" : "cannot reach the model's server: check this PC's network, DNS, proxy or VPN";
         return m.Trim();
     }
 
@@ -1575,7 +1578,9 @@ sealed partial class Chat : Hub
         }
         project = cfg.ProjectOf(cwd, project)?.Name;
         if (!Modes.Contains(setup.Str("mode"))) setup["mode"] = cfg.MainMode;  // CON-251: opened by the console itself: the PC's permissions
-        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, setup.Str("engine") is { Length: > 0 } e ? e : "claude", setup.Str("model") is { Length: > 0 } m ? m : "default",
+        // CON-291: the model decides the engine (a project's GPT thread model runs on Codex, on the thread's Codex account)
+        var model0 = setup.Str("model") is { Length: > 0 } m ? m : "default";
+        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude"), model0,
             setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
             { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread
         if (sid != null) lock (All) All[sid] = c;
