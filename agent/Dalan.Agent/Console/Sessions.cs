@@ -341,6 +341,7 @@ static partial class Sessions
         foreach (var d in new[] { p[..^".jsonl".Length], Path.Combine(Paths.Claude, "file-history", sid) })
             if (Directory.Exists(d) && new DirectoryInfo(d).LinkTarget == null) Directory.Delete(d, true);
         if (Archived().Contains(sid)) SetArchived(sid, false);
+        Reactions.Forget(sid);  // CON-285
         return "";
     }
 

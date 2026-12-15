@@ -98,17 +98,23 @@ function demoSessions(label) {
   ];
 }
 
-/** CON-276, CON-277: the hover toolbar on a message, its menu, and a message held while the account is at its limit. */
+/** CON-276, CON-277: the hover toolbar on a message, its menu, and a message held while the account is at its limit.
+ * CON-285, CON-286: the quick reactions in one row, the owner's chips under an answer and Claude's under the owner's message. */
 function demoMessageActions(label) {
-  const said = h("div", { class: "msg assistant has-tools", dir: "auto" }, label("The tests pass now.", "تست‌ها اکنون پاس شدند."),
-    h("div", { class: "msg-tools", role: "toolbar", "aria-label": t("msgActions") }, ...toolButtons()));
+  const said = h("div", { class: "msg assistant has-tools", dir: "auto" }, label("The tests pass now.", "تست‌ها اکنون پاس شدند."));
+  said.append(h("div", { class: "msg-tools", role: "toolbar", "aria-label": t("msgActions") }, ...toolButtons(said)));
+  drawReactions(said, ["👍", "🎉"]);
+  const asked = h("div", { class: "msg user", dir: "auto" }, label("Check the tests, please.", "لطفاً تست‌ها را بررسی کن."));
+  asked._aiReact = "👀"; drawReactions(asked);
+  const picks = h("div", { class: "popover msg-menu react-row gallery-menu", role: "menu", "aria-label": t("addReaction") },
+    ...QUICK_REACTIONS.map((e) => button({ class: "react-pick", role: "menuitemcheckbox", "aria-checked": String(e === "👍"), title: e, "aria-label": e }, e)));
   const held = h("div", { class: "msg user", dir: "auto" }, label("Run the release after this.", "بعد از این انتشار را اجرا کن."));
   markHeld(held, "gallery");
   const menu = h("div", { class: "popover msg-menu gallery-menu", role: "menu", "aria-label": t("msgActions") },
     ...[["reply", "replyMsg"], ["copy", "copyMsg"], ["code", "copyMd"]].map(([i, k]) => button({ class: "selection-row", role: "menuitem" }, icon(i, 16), t(k))),
     h("div", { class: "menu-sep", role: "separator" }),
     button({ class: "selection-row danger", role: "menuitem" }, icon("trash", 16), t("deleteMsg")));
-  return h("div", { class: "gallery-messages messages" }, said, held, menu);
+  return h("div", { class: "gallery-messages messages" }, asked, said, picks, held, menu);
 }
 
 /** CON-274: a synthetic summary block: three threads (done with its PR and version, working, waiting) and Claude's lists. */

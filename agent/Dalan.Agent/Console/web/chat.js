@@ -24,8 +24,15 @@ function acctLabel(name) {  // the account's label (often the email), else the i
   if (name === "pc") return t("thisPc");
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
-const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(/^[ \t]*\[\[console:(thread|control)\]\][^\n]*$/gm, "")
-  .replace(/\s*\[\[console:(end|archive|question)\]\]\s*/g, "\n").trim();  // the engines' markers (CON-122, CON-125: threads)
+const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(REACT_MARK, "").replace(/^[ \t]*\[\[console:(thread|control)\]\][^\n]*$/gm, "")
+  .replace(/\s*\[\[console:(end|archive|question)\]\]\s*/g, "\n").trim();  // the engines' markers (CON-122, CON-125: threads; CON-286: react)
+/* CON-285, CON-286: emoji reactions; Claude's own is a marker in its answer, [[console:react 👍]] */
+const QUICK_REACTIONS = ["👍", "❤️", "🎉", "👀", "🚀", "🙏"];
+const REACT_MARK = /[ \t]*\[\[console:react[ \t]*([^\]\r\n]{0,16})\]\]/g;
+/** One of the quick picks (a heart with or without its variation selector), else null. */
+const quickReaction = (e) => { const k = String(e || "").trim().replace(/\uFE0F/g, ""); return k ? QUICK_REACTIONS.find((q) => q.replace(/\uFE0F/g, "") === k) || null : null; };
+/** The reaction an answer's raw text gives the owner's last message (the last valid marker), else null. */
+const reactionIn = (raw) => [...String(raw || "").matchAll(REACT_MARK)].map((m) => quickReaction(m[1])).filter(Boolean).pop() || null;
 /** CON-120: a model's short name: claude-opus-5-5 is "Opus 5.5"; the default and local models by their own words. */
 function shortModel(m) {
   if (!m || m === "default") return t("defaultModel");
@@ -1255,7 +1262,8 @@ function onEvent(ev) {
     case "assistant": { const handed = (ev.threads || []).map(String);
       if (!ev.text) { S.stream?._head?.remove(); S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
       const el = !ev.text ? null : S.stream || add("", "msg assistant");
-      if (el) { el.innerHTML = md(ev.text); el._raw = ev.text; S.stream = null; stamp(el, ev.at); }  // CON-77: in place
+      if (el) { el.innerHTML = md(ev.text); el._raw = ev.text; S.stream = null; stamp(el, ev.at); drawReactions(el); }  // CON-77: in place
+      aiReact(quickReaction(ev.react), el);  // CON-286
       if (handed.length) threadRefs(handed, false, el, ev.text);  // CON-148: its threads under it (their states come as thread events)
       break; }
     case "ended": S.closing = true;
@@ -1361,7 +1369,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
@@ -1376,7 +1384,7 @@ async function openSession(s) {
   if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null,
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   const own = !s.id && (S.st?.projects || []).find((p) => p.name === s.project)?.main_model;  // CON-168: the project's own model
@@ -1389,6 +1397,7 @@ async function openSession(s) {
     try {
       S.loading = true;  // CON-217: no empty state while the history comes
       const hist = await api("/api/history?sid=" + encodeURIComponent(s.id)).finally(() => { S.loading = false; });
+      S.reactions = hist.reactions || {};  // CON-285
       for (const it of hist.items) {
         if (it.kind === "user") {
           const report = String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
@@ -1399,6 +1408,8 @@ async function openSession(s) {
           const text = unmark(it.text), el = text ? add(md(text), "msg assistant") : null;
           if (el) el._raw = text;
           stamp(el, it.at);
+          if (el?.isConnected) drawReactions(el);  // CON-285
+          aiReact(reactionIn(it.text), el?.isConnected ? el : null);  // CON-286
           threadRefs(handedTitles(it.text), false, el, text);
         }
         else if (it.kind === "tool") addTool(it);
@@ -1494,7 +1505,7 @@ const quoteBlock = (q) => h("blockquote", { class: "reply-quote", dir: textDir(q
 /** The words of a message as one short line: its own text, without its quote, code or line breaks. */
 function excerpt(el) {
   const copy = el.cloneNode(true);
-  copy.querySelectorAll(".reply-quote, .photos, .time, button, .copy, .msg-tools, .msg-wait").forEach((x) => x.remove());
+  copy.querySelectorAll(".reply-quote, .photos, .time, button, .copy, .msg-tools, .msg-wait, .reactions").forEach((x) => x.remove());
   const words = copy.textContent.replace(/\s+/g, " ").trim();
   return words.length > 120 ? words.slice(0, 119) + "…" : words;
 }
@@ -1556,7 +1567,7 @@ const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
 /** The words of a message as the reader sees them (line breaks kept), without its quote, photos or controls. */
 function plainText(el) {
   const c = el.cloneNode(true);
-  c.querySelectorAll(".msg-tools, .msg-wait, .reply-quote, .photos, button, .reply-glyph").forEach((x) => x.remove());
+  c.querySelectorAll(".msg-tools, .msg-wait, .reactions, .reply-quote, .photos, button, .reply-glyph").forEach((x) => x.remove());
   const box = h("div", { class: "msg-measure", "aria-hidden": "true" }, c);
   document.body.append(box);
   const text = c.innerText.replace(/\n{3,}/g, "\n\n").trim();
@@ -1569,7 +1580,9 @@ async function copyMsg(el, markdown) {
 }
 const msgTools = h("div", { class: "msg-tools", role: "toolbar" });
 /** Its buttons are made when it shows, so they speak the page's language now. */
-const toolButtons = () => [
+const toolButtons = (el) => [
+  ...(msgRole(el) === "assistant" ? [iconButton("smile", t("addReaction"), (e) => { const b = e.currentTarget.getBoundingClientRect(), rtl = document.documentElement.dir === "rtl";
+    openMsgMenu(msgTools._el, { x: rtl ? b.left : b.right, y: b.bottom + 4, end: true }, true, "react"); }, "msg-react")] : []),
   iconButton("reply", t("replyMsg"), () => { const el = msgTools._el; hideTools(); if (el) replyTo(el); }),
   iconButton("copy", t("copyMsg"), () => msgTools._el && copyMsg(msgTools._el, false)),
   iconButton("more", t("moreActions"), (e) => { const b = e.currentTarget.getBoundingClientRect(), rtl = document.documentElement.dir === "rtl";
@@ -1577,7 +1590,7 @@ const toolButtons = () => [
 function showTools(el) {
   if (msgTools._el === el && msgTools.isConnected) return;
   hideTools(); if (msgTools._el) return;
-  msgTools.setAttribute("aria-label", t("msgActions")); msgTools.replaceChildren(...toolButtons());
+  msgTools.setAttribute("aria-label", t("msgActions")); msgTools.replaceChildren(...toolButtons(el));
   msgTools._el = el; el.classList.add("has-tools"); el.append(msgTools);
 }
 function hideTools() {
@@ -1589,10 +1602,13 @@ document.body.append(msgMenu);
 const menuItem = (name, label, run, cls = "") => button({ class: "selection-row " + cls, role: "menuitem", tabindex: "-1",
   onclick: () => { const el = msgMenu._el; closeMsgMenu(); if (el) run(el); } }, icon(name, 16), label);
 /** The menu at a point (the mouse, or under More); inside the screen. focus: the first item takes the focus (keyboard, More). */
-function openMsgMenu(el, at, focus) {
+function openMsgMenu(el, at, focus, kind = "menu") {
   if (!el) return;
   msgMenu._el = el; msgMenu._back = document.activeElement;
-  msgMenu.replaceChildren(
+  msgMenu.classList.toggle("react-row", kind === "react");  // CON-285: the quick picks, one row
+  msgMenu.setAttribute("aria-label", t(kind === "react" ? "addReaction" : "msgActions"));
+  if (kind === "react") msgMenu.replaceChildren(...reactPicks(el));
+  else msgMenu.replaceChildren(
     menuItem("reply", t("replyMsg"), replyTo),
     menuItem("copy", t("copyMsg"), (m) => copyMsg(m, false)),
     menuItem("code", t("copyMd"), (m) => copyMsg(m, true)),
@@ -1613,7 +1629,8 @@ function closeMsgMenu(back) {
 }
 msgMenu.addEventListener("keydown", (e) => {
   const items = [...msgMenu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus(); }
+  const next = { ArrowDown: 1, ArrowUp: -1, ArrowRight: document.documentElement.dir === "rtl" ? -1 : 1, ArrowLeft: document.documentElement.dir === "rtl" ? 1 : -1 }[e.key];
+  if (next && (msgMenu.classList.contains("react-row") || e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); items[(i + next + items.length) % items.length]?.focus(); }
   else if (e.key === "Tab") closeMsgMenu(false);
 });
 document.addEventListener("pointerdown", (e) => { if (!msgMenu.contains(e.target) && !e.target.closest?.(".msg-tools")) closeMsgMenu(false); }, true);
@@ -1652,11 +1669,12 @@ function heldDone(ev) {
   else if (!ev.sent) el.append(h("div", { class: "msg-wait bad" }, t("heldNotSent")));
 }
 const hiddenKey = () => S.sid ? "hidden." + S.sid : "";
-function msgKey(el) {
-  const raw = String(el._raw ?? el.textContent); let n = 0;
+function hash36(text) {
+  const raw = String(text); let n = 0;
   for (let i = 0; i < raw.length; i++) n = (n * 31 + raw.charCodeAt(i)) | 0;
-  return `${msgRole(el)}:${el.dataset.at || ""}:${(n >>> 0).toString(36)}`;
+  return (n >>> 0).toString(36);
 }
+function msgKey(el) { return `${msgRole(el)}:${el.dataset.at || ""}:${hash36(el._raw ?? el.textContent)}`; }
 const hiddenHere = (el) => !!hiddenKey() && msgRole(el) !== "" && store.get(hiddenKey(), []).includes(msgKey(el));
 /** Take a message out of the page; its turn's heading moves to the next message of the same turn, or goes with it. */
 function dropMsg(el) {
@@ -1674,6 +1692,40 @@ async function deleteMsg(el) {
   const k = hiddenKey();
   if (k && el.dataset.at) store.set(k, [...store.get(k, []), msgKey(el)].slice(-500));
   dropMsg(el); toast(t("msgHidden"));
+}
+/* ---- CON-285: the owner reacts to an answer: the smiley in its toolbar opens the quick picks in one row; a pick is a chip
+   under the answer, and a click on the chip (or the same pick again) takes it back. Kept with the session on the PC
+   ("react" on the chat's stream; the history brings them back), keyed by a short hash of the answer's text.
+   CON-286: Claude's reaction on the owner's last message comes in its answer (ev.react, or the marker in the history). ---- */
+const reactKey = (el) => "a-" + hash36(unmark(el._raw ?? ""));
+const mineOn = (el) => (S.reactions || {})[reactKey(el)] || [];
+function reactPicks(el) {
+  const on = mineOn(el);
+  return QUICK_REACTIONS.map((e) => button({ class: "react-pick", role: "menuitemcheckbox", tabindex: "-1", "aria-checked": String(on.includes(e)), title: e, "aria-label": e,
+    onclick: () => { closeMsgMenu(true); hideTools(); react(el, e, !on.includes(e)); } }, e));
+}
+function react(el, emoji, on) {
+  const k = reactKey(el), list = (S.reactions ||= {})[k] || [];
+  S.reactions[k] = on ? [...list.filter((x) => x !== emoji), emoji] : list.filter((x) => x !== emoji);
+  if (!S.reactions[k].length) delete S.reactions[k];
+  send({ t: "react", key: k, emoji, on });
+  drawReactions(el);
+}
+/** The chips under a message: Claude's one (on the owner's message), then the owner's (on an answer, each a button that takes it back). */
+function drawReactions(el, mine = msgRole(el) === "assistant" ? mineOn(el) : []) {
+  if (!el) return;
+  el.querySelector(":scope > .reactions")?.remove();
+  const chips = [
+    ...(el._aiReact ? [h("span", { class: "react-chip ai", role: "img", title: t("aiReacted", { e: el._aiReact }), "aria-label": t("aiReacted", { e: el._aiReact }) }, el._aiReact)] : []),
+    ...mine.map((e) => button({ class: "react-chip mine", "aria-pressed": "true", title: t("removeReaction", { e }), "aria-label": t("removeReaction", { e }), onclick: () => react(el, e, false) }, e))];
+  if (chips.length) el.append(h("div", { class: "reactions" }, ...chips));
+}
+/** CON-286: Claude reacted: the chip goes under the owner's last message before this answer (or the last one, live). */
+function aiReact(emoji, before) {
+  if (!emoji) return;
+  const users = $$("#messages .msg.user:not(.console-note)").filter((u) => !before || (u.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const u = users.pop(); if (!u) return;
+  u._aiReact = emoji; drawReactions(u);
 }
 
 async function upload(file) {

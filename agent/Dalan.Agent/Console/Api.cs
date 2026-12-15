@@ -221,7 +221,7 @@ static partial class Api
                 Chat? open;
                 lock (Chat.All) Chat.All.TryGetValue(s.Str("id"), out open);
                 var mark = open?.Mark();
-                var reply = new JsonObject { ["session"] = s, ["items"] = Sessions.History(s.Str("id")) };
+                var reply = new JsonObject { ["session"] = s, ["items"] = Sessions.History(s.Str("id")), ["reactions"] = Reactions.ForSession(s.Str("id")) };
                 if (mark is (long seq, string run))
                 {
                     reply["seq"] = seq;

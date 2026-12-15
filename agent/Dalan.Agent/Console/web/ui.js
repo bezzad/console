@@ -77,6 +77,7 @@ const ICONS = {
   sweep: '<path d="M4 6h10M4 11h7M4 16h5"/><path d="m14.5 19.5 6-6M17 12l-3.5 3.5 2.5 2.5L19.5 14.5"/><path d="M18 3v3M16.5 4.5h3"/>',
   threads: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 9c0 3 3 3 6 3h4"/>',
   // CON-107, CON-108: a session card's states and its pull requests, line icons
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9.5h.01M15 9.5h.01"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   play: '<path d="m8 4 12 8-12 8z"/>',
   pulse: '<path d="M22 12h-4l-3 8-6-16-3 8H2"/>',

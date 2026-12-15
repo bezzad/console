@@ -2151,3 +2151,18 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .program-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--console-space-xs); }
 .program-acts > .button, .program-row > .button { box-sizing: border-box; block-size: var(--console-size-32); }
 .home > .home-programs { inline-size: 100%; max-inline-size: var(--console-size-640); margin-inline: auto; }
+/* CON-285, CON-286: reactions. The quick picks are one row in the message popover (32px emoji buttons, the picked one on
+   --brand-soft); the chips sit under the message's words on one centre line: the owner's are buttons (--brand border on
+   --brand-soft) that take the reaction back, Claude's is a plain --surface-2 chip. */
+.msg-menu.react-row { flex-direction: row; align-items: center; min-inline-size: 0; }
+.msg-menu .react-pick { inline-size: var(--console-size-32); block-size: var(--console-size-32); min-block-size: var(--console-size-32); padding: 0; border: 0;
+  border-radius: var(--radius-s); background: transparent; font-size: var(--console-text-20); line-height: 1; }
+.msg-menu .react-pick:hover, .msg-menu .react-pick:focus-visible { background: var(--surface-2); }
+.msg-menu .react-pick[aria-checked="true"] { background: var(--brand-soft); }
+.reactions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-size-4); margin-block-start: var(--console-space-xs); white-space: normal; }
+.react-chip { display: inline-flex; align-items: center; justify-content: center; inline-size: var(--console-size-32); block-size: var(--console-size-24);
+  min-block-size: var(--console-size-24); padding: 0; border: var(--console-border) solid var(--line); border-radius: var(--radius-xl);
+  background: var(--surface-2); font-size: var(--console-text-14); line-height: 1; }
+button.react-chip.mine { border-color: var(--brand); background: var(--brand-soft); color: var(--text); }
+button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background: var(--surface-2); }
+.gallery-messages .msg-menu.react-row { align-self: flex-start; }

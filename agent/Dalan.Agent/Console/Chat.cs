@@ -92,12 +92,17 @@ sealed partial class Chat : Hub
         "it, use [[console:archive]] instead. The console then ends the session after your reply. Never use these " +
         "markers otherwise.\n\nThe console watches every GitHub pull request link you print and tells you in a new message when " +
         "its CI passes or fails, or when it is merged or closed. After you open or push to a pull request, you need not wait for " +
-        "its CI: end your turn and say you wait for it.";
+        "its CI: end your turn and say you wait for it.\n\nYou may react to the user's last message with one emoji: put " +
+        "[[console:react 👍]] anywhere in your answer (only 👍 ❤️ 🎉 👀 🚀 🙏). The console shows it under their message. Use it rarely.";
     const string ResumeText = "The account was switched (the last one hit its usage limit). Continue where you stopped.";
     static readonly Dictionary<string, long> Windows = new();  // model -> its context window, from the last result
 
     [GeneratedRegex(@"\s*\[\[console:(end|archive)\]\]\s*")]
     private static partial Regex EndMark();
+
+    // CON-286: Claude reacts to the owner's last message with [[console:react 👍]]; the page shows the chip, never the marker
+    [GeneratedRegex(@"[ \t]*\[\[console:react[ \t]*([^\]\r\n]{0,16})\]\]")]
+    private static partial Regex ReactMark();
 
     readonly Cfg cfg;
     public readonly string Cwd, Who;
@@ -498,6 +503,9 @@ sealed partial class Chat : Hub
                         foreach (Match m in EndMark().Matches(text))
                             endAfter = endAfter == "archive" || m.Groups[1].Value == "archive" ? "archive" : "end";
                         text = EndMark().Replace(text, "\n").Trim();
+                        string? react = null;  // CON-286: the last valid one wins; the marker never shows
+                        foreach (Match m in ReactMark().Matches(text)) react = Reactions.Of(m.Groups[1].Value) ?? react;
+                        text = ReactMark().Replace(text, "").Trim();
                         (text, var proposed) = Memory.Take(text);
                         Threads.Orders orders = new([], []);
                         if (orchestrator && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-122, CON-145, CON-152
@@ -512,8 +520,8 @@ sealed partial class Chat : Hub
                         }
                         if (text.Length > 0) lastReply = text;
                         PrWatch.Scan(cfg, Sid, text);  // CON-92
-                        if (text.Length > 0 || orders.Hands.Count > 0)
-                            Emit(new JsonObject { ["t"] = "assistant", ["text"] = text,
+                        if (text.Length > 0 || orders.Hands.Count > 0 || react != null)
+                            Emit(new JsonObject { ["t"] = "assistant", ["text"] = text, ["react"] = react,
                                 ["threads"] = orders.Hands.Count > 0 ? new JsonArray(orders.Hands.Select(h => (JsonNode?)h.Title).ToArray()) : null });  // CON-143: the cards under it
                         foreach (var rule in proposed) Propose(rule, "claude");  // the card after the reply
                         if (orders.Any) ThreadPool.QueueUserWorkItem(_ => Threads.Hand(cfg, this, orders));  // never under this chat's lock
@@ -910,6 +918,7 @@ sealed partial class Chat : Hub
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
                 case "interrupt": InterruptNow("owner"); break;
                 case "clear": Clear(); break;  // CON-272
+                case "react": Reactions.Set(Sid, msg.Str("key"), msg.Str("emoji"), msg.Bool("on")); break;  // CON-285
                 case "unqueue":  // CON-277: the owner deletes a held message: it is never sent
                 {
                     var qid = msg.Str("id");
