@@ -1296,6 +1296,7 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .step-list { list-style: none; margin: 0; padding: 0; display: grid; inline-size: 100%; }
 .step-row { display: flex; align-items: flex-start; gap: var(--space-s); min-block-size: var(--step-row-h); padding-block: var(--console-space-xs); font-size: var(--console-text-13); line-height: 1.45; }
 .step-row .task-mark { margin-block-start: var(--console-size-2-5); }
+.step-row .task-mark.queued { border-style: solid; }  /* CON-287: a step not started is an empty circle */
 .step-text { min-inline-size: 0; overflow-wrap: anywhere; }
 .step-row.done .step-text { color: var(--muted); text-decoration: line-through; }
 .step-row.running .step-text { font-weight: 550; }
