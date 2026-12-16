@@ -62,29 +62,52 @@ async function clipboardNow() {
 function refit() { try { S.fit.fit(); } catch {} }
 function sendSize() { if (S.term && S.tws && S.tws.readyState === 1) S.tws.send(JSON.stringify({ t: "resize", cols: S.term.cols, rows: S.term.rows })); }
 function touchScroll(term) {
-  /* A finger drag up/down scrolls the terminal (xterm.js does little on a phone). The normal screen scrolls its history;
-     a full-screen app (alternate screen: vim, less, Codex's TUI) gets mouse-wheel events, which it reads as scrolling.
-     A short tap still focuses the terminal and opens the keyboard. A flick keeps going a little (momentum). */
-  const el = $("#term"); let y = 0, rest = 0, moved = false, v = 0, last = 0, fling = 0;
+  /* CON-298: a finger drag moves the terminal as far as the finger moves, like a page, and a flick keeps going at the
+     finger's speed, slowing down by itself (momentum). The normal screen scrolls its history one row for each row's
+     height the finger moves (the rest waits for the next move); a full-screen app (alternate screen: vim, less, Codex's
+     TUI) gets one mouse-wheel line per row moved. Every move is cancelled from the first one, so iOS never takes the
+     gesture for the page (before, a drag's first 8 px were left to WebKit, which then kept the rest: about one line per
+     drag), and the flick's speed is the last 100 ms of the drag, not one event. A short tap still focuses the terminal
+     and opens the keyboard; a new touch stops a flick. */
+  const el = $("#term"); let y = 0, rest = 0, moved = false, v = 0, samples = [], fling = 0;
   const rowH = () => (el.querySelector(".xterm-rows")?.firstElementChild?.getBoundingClientRect().height) || 16;
-  const scroll = (px) => {
-    rest += px; const n = Math.trunc(rest / rowH()); if (!n) return; rest -= n * rowH();
-    if (term.buffer.active.type === "normal") term.scrollLines(n);
-    else el.querySelector(".xterm-screen")?.dispatchEvent(new WheelEvent("wheel", { deltaY: n, deltaMode: 1, bubbles: true, cancelable: true }));
+  const scroll = (px) => {  // false at an end: a flick stops there. Rows are drawn whole, so the rest waits for the next move.
+    rest += px; const n = Math.trunc(rest / rowH()); if (!n) return true; rest -= n * rowH();
+    if (term.buffer.active.type === "normal") { const before = term.buffer.active.viewportY; term.scrollLines(n); return term.buffer.active.viewportY !== before; }
+    const screen = el.querySelector(".xterm-screen");  // one wheel line each: a mouse-mode app reads one notch per event
+    for (let i = 0; i < Math.abs(n); i++) screen?.dispatchEvent(new WheelEvent("wheel", { deltaY: Math.sign(n), deltaMode: 1, bubbles: true, cancelable: true }));
+    return true;
   };
-  el.addEventListener("touchstart", (e) => { if (e.touches.length !== 1) return; cancelAnimationFrame(fling); y = e.touches[0].clientY; rest = 0; moved = false; v = 0; last = e.timeStamp; }, { passive: true });
+  const stop = () => { cancelAnimationFrame(fling); fling = 0; };
+  el.addEventListener("touchstart", (e) => {
+    stop(); moved = false;
+    if (e.touches.length !== 1) return;
+    y = e.touches[0].clientY; rest = 0; samples = [{ y, t: e.timeStamp }];
+  }, { passive: true, capture: true });
   el.addEventListener("touchmove", (e) => {
     if (e.touches.length !== 1) return;
+    if (e.cancelable) e.preventDefault();  // the terminal owns this drag from its first pixel (touch-action: none too)
+    e.stopPropagation();  // xterm's own touch scroll would move it a second time
     const ny = e.touches[0].clientY, dy = y - ny;
-    if (!moved && Math.abs(dy) < 8) return;
-    moved = true; e.preventDefault(); e.stopPropagation();
-    v = dy / Math.max(1, e.timeStamp - last); last = e.timeStamp; y = ny; scroll(dy);
+    if (!moved && Math.abs(dy) < 6) return;  // a tap's small shake is not a drag
+    moved = true; y = ny; scroll(dy);
+    samples.push({ y: ny, t: e.timeStamp }); while (samples.length > 2 && e.timeStamp - samples[0].t > 100) samples.shift();
   }, { passive: false, capture: true });
   el.addEventListener("touchend", (e) => {
-    if (!moved) return; e.preventDefault();
-    const step = () => { if (Math.abs(v) < 0.05) return; scroll(v * 16); v *= 0.92; fling = requestAnimationFrame(step); };
+    if (!moved) return; e.preventDefault(); moved = false;
+    const a = samples[0], b = samples[samples.length - 1], dt = b.t - a.t;
+    v = dt > 0 && e.timeStamp - b.t < 100 ? (a.y - b.y) / dt : 0;  // px per ms over the last 100 ms; a held finger: none
+    if (Math.abs(v) < 0.05 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let prev = performance.now();
+    const step = (now) => {
+      const ms = Math.min(50, Math.max(1, now - prev)); prev = now;
+      if (!scroll(v * ms)) return;
+      v *= Math.exp(-ms / 325);  // the page's own friction: about a third of a second
+      if (Math.abs(v) > 0.02) fling = requestAnimationFrame(step);
+    };
     fling = requestAnimationFrame(step);
   }, { capture: true });
+  el.addEventListener("touchcancel", () => { moved = false; }, { capture: true });
 }
 /* CON-71: tabs like a Linux terminal: one per shell open on the PC, + opens a new one, × closes one. The page watches
    only the shown tab; the others live on on the PC and replay their screen when shown again. */
