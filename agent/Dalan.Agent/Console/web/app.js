@@ -183,7 +183,7 @@ function fitKeyboard(height = vv?.height, top = vv?.offsetTop, width = vv?.width
   const open = fullH - height > 120 && typing(), app = $("#app");
   document.body.classList.toggle("kb", open);
   app.style.height = open ? height + "px" : ""; app.style.top = open ? top + "px" : ""; app.style.bottom = open ? "auto" : "";
-  const box = $("#input"); if (box && box.value) box.oninput();  // a long text: the box shrinks so it stays above the keyboard
+  $("#input")?.oninput?.();  // the box shrinks so it stays above the keyboard, even empty with a photo (CON-293)
   if (!open && scrollY) scrollTo(0, 0);  // iOS may leave the page scrolled after the keyboard closes
 }
 function typing(e = document.activeElement) {

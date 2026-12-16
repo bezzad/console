@@ -1456,11 +1456,41 @@ async function openSession(s) {
 /* ---- the message box and attachments ---- */
 const input = $("#input");
 /* CON-49: the box grows with its text up to 40% of what is visible, and only 25% while the phone keyboard is open (iOS keeps
-   innerHeight full under the keyboard, so a long text pushed the box under it) */
+   innerHeight full under the keyboard, so a long text pushed the box under it).
+   CON-293: with the keyboard open it also never takes more than the room really left above it (the header, a photo tile,
+   the reply bar and the tools stay), at least one line; past that it scrolls inside, and the caret's line stays in sight. */
 input.oninput = () => {
-  const seen = window.visualViewport?.height || innerHeight, part = document.body.classList.contains("kb") ? 0.25 : 0.4;
-  input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, Math.round(seen * part)) + "px";
+  const kb = document.body.classList.contains("kb"), seen = window.visualViewport?.height || innerHeight;
+  input.style.height = "auto"; input.style.minHeight = "";
+  let cap = Math.round(seen * (kb ? 0.25 : 0.4));
+  const view = input.closest(".view"), zone = input.closest(".composer-zone");
+  const log = zone && [...zone.parentElement.querySelectorAll(":scope > .scroll")].find((el) => el.getClientRects().length);
+  if (kb && view && log) {  // the chat (or home) may shrink to nothing; the rest of the message area keeps its size
+    const cs = getComputedStyle(input), line = parseFloat(cs.lineHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const ls = getComputedStyle(log), logMin = parseFloat(ls.paddingTop) + parseFloat(ls.paddingBottom);  // a log never shrinks past its padding
+    const room = view.getBoundingClientRect().bottom - log.getBoundingClientRect().top - logMin - (zone.offsetHeight - input.offsetHeight);
+    cap = Math.max(Math.ceil(line), Math.min(cap, Math.floor(room)));
+    if (cap < parseFloat(cs.minHeight)) input.style.minHeight = cap + "px";
+  }
+  input.style.height = Math.min(input.scrollHeight, cap) + "px";
+  caretInSight();
 };
+/** CON-293: scroll the box so the caret's line is inside it (setting the height above resets the box's scroll). */
+function caretInSight() {
+  const end = input.selectionEnd ?? input.value.length;
+  if (input.scrollHeight <= input.clientHeight + 1) return;
+  if (end >= input.value.length) { input.scrollTop = input.scrollHeight; return; }
+  const cs = getComputedStyle(input), copy = document.createElement("div"), mark = document.createElement("span");
+  for (const k of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "direction"]) copy.style[k] = cs[k];
+  const pad = parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd);
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", insetBlockStart: "0", insetInlineStart: "0", inlineSize: input.clientWidth - pad + "px",
+    whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  copy.textContent = input.value.slice(0, end); mark.textContent = "\u200b"; copy.append(mark); document.body.append(copy);
+  const y = mark.offsetTop + parseFloat(cs.paddingTop), lineH = parseFloat(cs.lineHeight) || mark.offsetHeight; copy.remove();
+  const bottom = y + lineH + parseFloat(cs.paddingBottom);
+  if (y - parseFloat(cs.paddingTop) < input.scrollTop) input.scrollTop = y - parseFloat(cs.paddingTop);
+  else if (bottom > input.scrollTop + input.clientHeight) input.scrollTop = bottom - input.clientHeight;
+}
 input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
 function renderAttach() {
   const box = $("#attach"); box.hidden = !S.files.length;
@@ -1472,6 +1502,7 @@ function renderAttach() {
         f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : null, drop);
     return f.el = h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name, drop);
   }));
+  input.oninput();  // CON-293: a photo tile takes room, so the box fits again
 }
 /** An upload's percent, in the page's digits. */
 const pctText = (n) => new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB", { style: "percent" }).format((n || 0) / 100);
