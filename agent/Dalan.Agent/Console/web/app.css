@@ -1926,7 +1926,7 @@ dialog.modal.ps-dialog form { flex-direction: row; }
   #view-settings.set-wide #set-home .set-menu-title { min-block-size: 2.8rem; padding-inline: .6rem; font-size: 1.1rem; font-weight: 650; }
   #view-settings.set-wide #set-home .set-list { gap: .2rem; border: 0; border-radius: 0; background: transparent; overflow: visible; }
   #view-settings.set-wide #set-home .set-list > * + * { border-block-start: 0; }
-  #view-settings.set-wide #set-home .set-row { gap: .75rem; min-block-size: 3rem; padding: .5rem .75rem; border-radius: .65rem; color: var(--muted); font-size: .95rem; }
+  #view-settings.set-wide #set-home .set-row { gap: .75rem; min-block-size: 3rem; padding: .5rem .75rem; border-radius: var(--radius-m); color: var(--muted); font-size: .95rem; }
   #view-settings.set-wide #set-home .set-row:hover { background: var(--surface-2); color: var(--text); }
   #view-settings.set-wide #set-home .set-row[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
   #view-settings.set-wide #set-home .set-row > .icon { inline-size: 1.15rem; block-size: 1.15rem; }
@@ -2093,6 +2093,13 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
   #set-home .set-list > * + * { border-block-start: 0; }
   #set-home .set-row { min-block-size: var(--console-size-58); padding-inline: var(--console-size-2); box-shadow: inset 0 calc(-1 * var(--console-border)) var(--line); font-size: var(--console-text-16); }  /* CON-253: a line drawn inside, not a border, so the words stay in the middle */
   #set-home .set-row.danger { box-shadow: none; }
+  /* CON-308: the highlight is the computer's rounded block, a little inside the row so its line stays whole; never the row, square */
+  #set-home .set-row { position: relative; isolation: isolate; -webkit-tap-highlight-color: transparent; }
+  #set-home .set-row::before { content: ""; position: absolute; z-index: -1; inset-block: var(--console-size-4); inset-inline: calc(-1 * var(--space-s)); border-radius: var(--radius-m); pointer-events: none; }
+  #set-home .set-row:is(:hover, :active, :focus-visible, [aria-current="page"]) { background: transparent; outline: 0; }
+  #set-home button.set-row:is(:hover, :active)::before { background: var(--surface-2); }
+  #set-home .set-row[aria-current="page"]::before { background: var(--brand-soft); }
+  #set-home .set-row:focus-visible::before { outline: var(--console-focus) solid var(--brand); }
   #set-home .set-value { display: none; }
   .set-back { flex: none; inline-size: calc(100% + 2 * var(--space-m)); margin-inline: calc(-1 * var(--space-m)); padding-inline: var(--space-m); }
 }
