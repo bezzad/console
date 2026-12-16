@@ -66,6 +66,12 @@ sealed class Cfg(JsonObject raw)
         ["shell"] = DefaultShell(),        // CON-84: Windows: PowerShell
         ["upload_mb"] = 20,
         ["image_mb"] = 5,                  // CON-54: a photo up to this goes to Claude inside the message, kept only in memory
+        ["upload_chunk_kb"] = 256,         // CON-304: an upload goes up in pieces of this size
+        ["upload_tries"] = 5,              // CON-304: a failed piece is tried this many times in a row
+        ["upload_backoff"] = 1,            // CON-304: seconds before the first new try, doubled each time
+        ["upload_wait"] = 90,              // CON-304: seconds one piece may take
+        ["upload_keep"] = 600,             // CON-304: seconds an unfinished upload is kept in memory
+        ["account_order"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-303
         ["deny_rules"] = J.Arr(["Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.gnupg/**)", "Edit(~/.gnupg/**)",
                                 "Read(~/.claude/.credentials.json)", "Edit(~/.claude/settings.json)"]),  // + the console folder (DenyRules)
         ["claude_models"] = new JsonArray(),
@@ -172,6 +178,21 @@ sealed class Cfg(JsonObject raw)
         : OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash";
     public long UploadMb => Raw.Long("upload_mb", 20);
     public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
+    public int UploadChunkKb => (int)Math.Clamp(Raw.Long("upload_chunk_kb", 256), 16, 8192);  // CON-304
+    public int UploadTries => (int)Math.Clamp(Raw.Long("upload_tries", 5), 1, 50);
+    public int UploadBackoff => (int)Math.Clamp(Raw.Long("upload_backoff", 1), 0, 600);
+    public int UploadWait => (int)Math.Clamp(Raw.Long("upload_wait", 90), 5, 3600);
+    public int UploadKeep => (int)Math.Clamp(Raw.Long("upload_keep", 600), 30, 86400);
+    /// <summary>CON-303: the owner's order of each engine's accounts (names; a missing one is ignored by the page).</summary>
+    public JsonObject AccountOrder()
+    {
+        var o = Raw["account_order"] as JsonObject;
+        return new JsonObject
+        {
+            ["claude"] = (o?["claude"] as JsonArray)?.DeepClone() ?? new JsonArray(),
+            ["codex"] = (o?["codex"] as JsonArray)?.DeepClone() ?? new JsonArray(),
+        };
+    }
     public int SwitchWait => (int)Math.Clamp(Raw.Long("switch_wait", 5), 1, 120);
     public int SendWait => (int)Math.Clamp(Raw.Long("send_wait", 10), 2, 120);
     public int TimeGap => (int)Math.Clamp(Raw.Long("time_gap", 10), 1, 1440);

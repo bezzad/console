@@ -20,11 +20,11 @@ function renderGallery() {
     onclick: () => setPopover(open, panel, panel.hidden),
   }, icon("down", 16), label("Choose account", "انتخاب اکانت"));
   const panel = h("div", { id: "gallery-popover", class: "popover", hidden: true });
-  const accounts = ["This PC", "Demo account"];
+  const accounts = ["Work account", "Demo account"];
   const rows = accounts.map((name, i) => button({
     class: "selection-row", "aria-pressed": String(i === 0),
     onclick: () => rows.forEach((row, index) => row.setAttribute("aria-pressed", String(index === i))),
-  }, icon(i === 0 ? "monitor" : "user", 16), i === 0 ? label(name, "همین رایانه") : label(name, "اکانت آزمایشی")));
+  }, icon("user", 16), i === 0 ? label(name, "حساب کاری") : label(name, "حساب آزمایشی")));
   panel.append(...rows);
   const chooser = h("div", { class: "gallery-actions" }, open, panel);
   chooser.addEventListener("keydown", (e) => {

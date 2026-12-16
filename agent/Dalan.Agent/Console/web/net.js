@@ -73,23 +73,47 @@ function socket(path, q) {
 }
 
 /** /api/upload: {image} for a photo kept in memory (CON-54), else {path} of the saved file. progress(0..1) while it
-    goes up; after 90 s it stops with an error, never a tile that waits forever. */
-const UPLOAD_LIMIT_MS = 90000;
-function putFile(file, progress) {
+    goes up. CON-304: in pieces of upload.chunk_kb with an id and offset; a failed piece (network, 5xx, upload.wait
+    seconds without an answer) is tried again after upload.backoff seconds, doubled, at most upload.tries times in a row;
+    on 409 the console says the offset it has and the upload goes on from there. */
+const uploadCfg = () => ({ chunk: 256, tries: 5, backoff: 1, wait: 90, ...(S.st?.upload || {}) });
+class UploadError extends Error { constructor(msg, final) { super(msg); this.final = final; } }
+function putPiece(file, q, body, onProgress, waitMs) {
   return new Promise((ok, fail) => {
     const x = new XMLHttpRequest();
-    const limit = setTimeout(() => { x.abort(); fail(new Error(t("uploadSlow"))); }, UPLOAD_LIMIT_MS);
-    x.open("POST", "api/upload?name=" + encodeURIComponent(file.name || "paste.png"));
+    const limit = setTimeout(() => { x.abort(); fail(new UploadError(t("uploadSlow"), false)); }, waitMs);
+    x.open("POST", "api/upload?name=" + encodeURIComponent(file.name || "paste.png") + q);
     x.setRequestHeader("X-CSRF", S.st?.csrf || "");
-    x.upload.onprogress = (e) => { if (e.lengthComputable) progress?.(e.loaded / e.total); };
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded); };
     x.onload = () => {
       clearTimeout(limit);
       let d; try { d = JSON.parse(x.responseText); } catch { d = { error: "HTTP " + x.status }; }
-      if (x.status >= 200 && x.status < 300) ok(d); else fail(new Error(d.error || "HTTP " + x.status));
+      if (x.status >= 200 && x.status < 300 || x.status === 409) ok({ status: x.status, d });
+      else fail(new UploadError(d.error || "HTTP " + x.status, x.status < 500 && x.status !== 408 && x.status !== 429));
     };
-    x.onerror = () => { clearTimeout(limit); fail(new Error(t("uploadFailed"))); };
-    x.send(file);
+    x.onerror = () => { clearTimeout(limit); fail(new UploadError(t("uploadFailed"), false)); };
+    x.send(body);
   });
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const uploadId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+async function putFile(file, progress) {
+  const c = uploadCfg(), size = file.size, step = Math.max(1, c.chunk) * 1024, id = uploadId();
+  let at = 0, fails = 0;
+  for (;;) {
+    const end = Math.min(size, at + step), base = at;
+    let r;
+    try { r = await putPiece(file, `&id=${id}&offset=${at}&total=${size}`, file.slice(at, end), (n) => progress?.((base + n) / size), c.wait * 1000); }
+    catch (e) {
+      if (e.final || ++fails >= c.tries) throw e;
+      await pause(c.backoff * 1000 * 2 ** (fails - 1));
+      continue;
+    }
+    fails = 0;
+    if (r.status === 409) { at = Math.max(0, Math.min(size, Number(r.d.offset) || 0)); progress?.(at / size); continue; }
+    if (r.d.offset == null) { progress?.(1); return r.d; }  // the last piece: {image} or {path}
+    at = r.d.offset; progress?.(at / size);
+  }
 }
 /** A pasted image has no real name: give it one. */
 const pasteName = (x, i = 0) => x.name && x.name !== "image.png" ? x

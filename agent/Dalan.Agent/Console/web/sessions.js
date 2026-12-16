@@ -16,7 +16,7 @@ function modelName(m) {
 }
 /** CON-175: the card's last line: the session's own account, then when it was last used. */
 function accountLine(s) {
-  const acct = s.provider === "ollama" ? t("localAcct") : s.ai_account ? (s.ai_account === "pc" ? t("thisPc") : s.ai_account) : "";
+  const acct = s.provider === "ollama" ? t("localAcct") : s.ai_account ? (s.ai_account === "pc" ? (s.provider === "codex" ? "Codex" : "Claude") : s.ai_account) : "";
   const title = s.provider === "ollama" ? t("aiAccount") + ": " + t("localAcct") : s.ai_account ? t("aiAccount") + ": " + (s.provider === "claude" ? acctLabel(s.ai_account) : s.ai_account) : t("lastActivity");
   return h("span", { class: "sess-time", title }, acct ? h("bdi", { dir: "auto" }, acct) : null, acct ? " · " : null, h("span", {}, L.ago(s.last_activity)));
 }

@@ -555,6 +555,8 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .attach .tile .photo { border: 0; border-radius: 0; }
 .attach .tile .pct { position: absolute; inset: 0; display: grid; place-items: center; background: var(--console-photo-progress); color: var(--console-on-photo); font-size: var(--console-text-13); font-weight: 600; font-variant-numeric: tabular-nums; }
 .attach .tile .icon-btn.tiny { position: absolute; inset-block-start: var(--console-size-3); inset-inline-end: var(--console-size-3); border-radius: 50%; background: var(--console-photo-remove); color: var(--console-on-photo); }
+.attach .upload-failed { flex: 1 1 100%; display: flex; align-items: center; gap: var(--console-space-xs); margin: 0; font-size: var(--console-text-13); }  /* CON-304 */
+.attach .upload-failed .icon-btn.tiny { margin-inline-start: auto; }
 /* CON-54: photos in a bubble and in the box; a tap opens one large */
 .photo { display: inline-flex; min-height: 0; padding: 0; border: var(--console-border) solid var(--line); border-radius: var(--radius-s); background: var(--surface-2); overflow: hidden; cursor: zoom-in; }
 .photo img { display: block; width: auto; max-width: min(var(--console-size-240), 100%); max-height: var(--console-size-240); object-fit: cover; }
@@ -2177,3 +2179,19 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 button.react-chip.mine { border-color: var(--brand); background: var(--brand-soft); color: var(--text); }
 button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background: var(--surface-2); }
 .gallery-messages .msg-menu.react-row { align-self: flex-start; }
+
+/* CON-303: the six-dot grip that orders the accounts (AI accounts cards and the account menu rows); drag or ↑ ↓ */
+.button.grip {
+  flex: none; display: inline-grid; place-items: center; inline-size: var(--console-size-20); min-inline-size: 0; block-size: var(--control-s); min-block-size: var(--control-s); padding: 0; margin: 0;
+  border: 0; border-radius: var(--radius-s); background: transparent; color: var(--muted); box-shadow: none; cursor: grab;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.grip .icon { fill: currentColor; stroke: none; }
+.button.grip:hover { color: var(--text); background: var(--surface-2); }
+.grip:focus-visible { outline: var(--console-focus) solid var(--focus, var(--brand)); outline-offset: var(--console-size-2); }
+.sorting, .sorting * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.sorting .dragging { position: relative; z-index: 2; box-shadow: var(--shadow-popover); }
+.account-option.has-grip { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--console-space-xs); }
+.account-option.has-grip > .grip { grid-row: 1 / span 2; align-self: start; }
+.account-option.has-grip > :not(.grip) { grid-column: 2; }
+.acct-card.has-grip .acct-pick { gap: var(--console-space-xs); }

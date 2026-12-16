@@ -181,7 +181,8 @@ function renderModelsCard() {
   drawIcons(el);
 }
 
-/* ---- AI accounts (CON-239 to CON-242, the approved prototype): Claude, Codex and This PC cards in one grid; a card's pick is
+/* ---- AI accounts (CON-239 to CON-242, the approved prototype): Claude and Codex cards in one grid, never "pc" (CON-302),
+   in the owner's order with a grip each (CON-303); a card's pick is
    the default of new conversations for its provider; the add and edit forms are cards under the grid ---- */
 /* The forms are built once and only re-attached: the usage refresh redraws the card every 20 s, and a rebuilt form lost
    its text and closed under the owner's fingers. */
@@ -250,8 +251,9 @@ function accountForms() {
 }
 function renderAccounts() {
   const el = $("#card-accounts"); if (!el) return;
-  const accts = S.st.accounts, def = S.st.default_account || "pc";
-  const codexAccts = codexThere() ? (S.st.codex_accounts || []) : [], codexDef = S.st.default_codex_account || "pc";
+  const byName = (list, engine) => ordered(engine, list).map((n) => list.find((a) => a.name === n));
+  const accts = byName(S.st.accounts || [], "claude"), def = S.st.default_account || "pc";
+  const codexAccts = codexThere() ? byName(S.st.codex_accounts || [], "codex") : [], codexDef = S.st.default_codex_account || "pc";
   const { add, edit, login } = accountForms();
   const openEdit = (provider, a) => {
     edit.dataset.name = a.name; edit.dataset.provider = provider; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
@@ -261,15 +263,16 @@ function renderAccounts() {
   const row = (provider, a) => {
     const codex = provider === "codex", mine = codex ? codexDef : def, on = a.name === mine;
     const usage = codex && a.ready === false ? [] : usageParts(a.name, false, provider), bars = usage.length > 1;  // CON-301
-    const detail = a.name === "pc" ? t(codex ? "codexPcNote" : "thisPcNote")
-      : [a.label && a.label !== a.name ? a.name : "", a.note, a.added, codex && !a.ready ? t("codexNoSignIn") : ""].filter(Boolean).join(" · ");
+    const detail = [a.label && a.label !== a.name ? a.name : "", a.note, a.added, codex && !a.ready ? t("codexNoSignIn") : ""].filter(Boolean).join(" · ");
     const full = (usedOf(a.name, "five_hour", provider) ?? 0) >= 100 || (usedOf(a.name, "seven_day", provider) ?? 0) >= 100;
     const pname = codex ? "Codex" : "Claude";
-    return h("article", { class: "acct-card" + (on ? " on" : ""), "data-account": a.name, "data-provider": provider },
-      h("label", { class: "acct-pick" },
-        h("span", { class: "acct-mark" }, icon(a.name === "pc" ? "monitor" : codex ? "code" : "bot", 22)),
+    const moves = (codex ? codexAccts : accts).length > 1;  // CON-303
+    return h("article", { class: "acct-card" + (on ? " on" : "") + (moves ? " has-grip" : ""), "data-account": a.name, "data-provider": provider, "data-key": a.name, "data-sort": provider },
+      h("label", { class: "acct-pick", for: `acct-${provider}-${a.name}` },  // for: the grip is a button, never the label's control
+        moves ? grip(t("moveAccount", { name: codex ? codexLabel(a.name) : acctLabel(a.name) })) : null,
+        h("span", { class: "acct-mark" }, icon(codex ? "code" : "bot", 22)),
         h("span", { class: "acct-name" }, h("b", { dir: "auto" }, codex ? codexLabel(a.name) : acctLabel(a.name)), h("small", { class: "note", dir: "ltr" }, `${pname} · ${a.name}`)),
-        h("input", { type: "radio", name: codex ? "default-codex" : "default-account", value: a.name, checked: on, "aria-label": t("useForNew", { provider: pname, name: codex ? codexLabel(a.name) : acctLabel(a.name) }),
+        h("input", { type: "radio", id: `acct-${provider}-${a.name}`, name: codex ? "default-codex" : "default-account", value: a.name, checked: on, "aria-label": t("useForNew", { provider: pname, name: codex ? codexLabel(a.name) : acctLabel(a.name) }),
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
@@ -277,7 +280,7 @@ function renderAccounts() {
       full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
       h("div", { class: "acct-tools" },
         on ? h("span", { class: "badge" }, t("providerDefault", { provider: pname })) : null,
-        a.name === "pc" ? h("span", { class: "note" }, t("systemAccount")) : [
+        [
           button({ class: "small edit-account", onclick: () => openEdit(provider, a) }, icon("edit", 14), t("edit")),
           button({ class: "small", onclick: async () => {
             if (!await ask(t(codex ? "removeCodexAsk" : "removeAccountAsk", { name: codex ? codexLabel(a.name) : acctLabel(a.name) }), t("remove"), true)) return;
@@ -293,8 +296,8 @@ function renderAccounts() {
     h("div", { class: "acct-toolbar" }, h("span", { class: "tag-grey" }, t("accountsDefaultsTag")),
       button({ type: "button", "data-icon": "plus", class: "add-account", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) { edit.hidden = true; add.elements.name.focus(); } } }, t("addAccount"))),
     h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
-    accts.length > 1 || codexAccts.length ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
-    h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))),
+    accts.length || codexAccts.length ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
+    sortable(h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))), saveOrder),
     add, edit, login,
     h("div", { class: "set-foot-note" }, icon("gauge", 16), h("p", {}, t("accountsFoot")))].filter(Boolean));
   drawIcons(el);

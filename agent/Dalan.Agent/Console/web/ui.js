@@ -41,6 +41,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  grip: '<circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/>',
   pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   reply: '<path d="m9 17-5-5 5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
   exit: '<path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9"/>',
@@ -180,6 +181,56 @@ function setPopover(trigger, panel, open) {
 /** A button with an icon only: its name is the tooltip and the screen reader's label. */
 function iconButton(name, label, onclick, cls = "") {
   return button({ class: "icon-btn " + cls, title: label, "aria-label": label, onclick }, icon(name));
+}
+/** CON-303: a six-dot grip that moves its item among the items of its group inside `list`: the descendants with
+ * `data-key` and the same `data-sort` (one engine's accounts). Holding and moving it (mouse, touch, pen; works in a grid
+ * too) drags the item; ↑ and ↓ (← → as well) move it one place. moved(group, keys, key) gets the group's new order after
+ * a drop or a key; the caller saves it and draws again. The grip never picks its item. */
+function grip(label) {
+  return button({ class: "grip", title: label, "aria-label": label, "aria-roledescription": t("gripRole"),
+    "aria-description": t("gripHint") }, icon("grip", 16));
+}
+function sortable(list, moved) {
+  const group = (item) => $$(`[data-key][data-sort="${item.dataset.sort}"]`, list);
+  const keys = (item) => group(item).map((x) => x.dataset.key);
+  list.addEventListener("click", (e) => { if (e.target.closest?.(".grip")) { e.preventDefault(); e.stopPropagation(); } }, true);
+  list.addEventListener("keydown", (e) => {
+    const g = e.target.closest?.(".grip"), up = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!g || !up) return;
+    e.preventDefault(); e.stopPropagation();
+    const item = g.closest("[data-key]"), ks = keys(item), i = ks.indexOf(item.dataset.key), j = i + up;
+    if (j < 0 || j >= ks.length) return;
+    ks.splice(j, 0, ks.splice(i, 1)[0]);
+    moved(item.dataset.sort, ks, item.dataset.key);
+  }, true);
+  list.addEventListener("pointerdown", (e) => {
+    const g = e.target.closest?.(".grip"); if (!g || e.button > 0) return;
+    const item = g.closest("[data-key]"); if (!item) return;
+    e.preventDefault(); e.stopPropagation();
+    const start = keys(item).join("\n"), id = e.pointerId;
+    item.classList.add("dragging"); list.classList.add("sorting");
+    const centre = (x) => { const r = x.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    // on the window, not the grip: moving the item in the page ends a pointer capture
+    const move = (ev) => {
+      if (ev.pointerId !== id) return;
+      ev.preventDefault();
+      item.style.transform = "";
+      const all = group(item), dist = (x) => { const [cx, cy] = centre(x); return Math.hypot(ev.clientX - cx, ev.clientY - cy); };
+      const near = all.reduce((a, x) => dist(x) < dist(a) ? x : a, item);
+      if (near !== item) { if (all.indexOf(near) > all.indexOf(item)) near.after(item); else near.before(item); }
+      const [cx, cy] = centre(item);
+      item.style.transform = `translate(${Math.round(ev.clientX - cx)}px, ${Math.round(ev.clientY - cy)}px)`;
+    };
+    const end = (ev) => {
+      if (ev.pointerId !== id) return;
+      removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end);
+      item.classList.remove("dragging"); list.classList.remove("sorting"); item.style.transform = "";
+      const ks = keys(item);
+      if (ks.join("\n") !== start) moved(item.dataset.sort, ks, item.dataset.key); else item.querySelector(".grip")?.focus({ preventScroll: true });
+    };
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+  });
+  return list;
 }
 /** CON-165: a list's filters as the prototype's segments: one pressed button of a row; pick(id) draws the list again.
  * items: [id, label, html id?]. */

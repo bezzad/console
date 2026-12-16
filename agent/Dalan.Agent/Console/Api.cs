@@ -547,6 +547,19 @@ static partial class Api
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
             changed["default_codex_account"] = name;  // CON-64: new Codex chats only
         }
+        if (data.ContainsKey("account_order"))  // CON-303: one list of account names per engine
+        {
+            if (data["account_order"] is not JsonObject ao) { r.Error(400, "account_order: {claude: [...], codex: [...]}"); return; }
+            var order = Cfg.Load().AccountOrder();
+            foreach (var (engine, list) in ao)
+            {
+                if (engine is not ("claude" or "codex") || list is not JsonArray names || names.Count > 200
+                    || names.Any(n => n is not JsonValue v || !v.TryGetValue(out string? name) || !Accounts.ValidName(name)))
+                { r.Error(400, "account_order: claude or codex, each a list of account names"); return; }
+                order[engine] = new JsonArray(names.Select(n => n!.ToString()).Distinct().Select(n => (JsonNode?)n).ToArray());
+            }
+            changed["account_order"] = order;
+        }
         if (!ModelSettings(r, data, changed)) return;  // CON-74
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
@@ -597,28 +610,48 @@ static partial class Api
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,32}$")]
     private static partial Regex ShellName();
 
-    /// <summary>📎 a file, photo or pasted image as the raw body: kept 7 days in the uploads folder for Claude to read.</summary>
+    /// <summary>📎 a file, photo or pasted image as the raw body: kept 7 days in the uploads folder for Claude to read.
+    /// CON-304: with `id`, `offset` and `total` the body is one piece of it (see <see cref="Piece"/>).</summary>
     static void Upload(Request r)
     {
         var n = r.ContentLength;
         var mb = r.Cfg.UploadMb;
-        if (n <= 0 || n > mb * 1024 * 1024) { r.Error(413, $"empty, or bigger than {mb} MB"); return; }
         var name = Unsafe().Replace(Path.GetFileName(r.Q1("name") is { Length: > 0 } q ? q : "file"), "_");
         name = (name.Length > 80 ? name[^80..] : name).TrimStart('.');
         if (name.Length == 0) name = "file";
+        if (r.Q1("id").Length > 0) { Piece(r, name); return; }
+        if (n <= 0 || n > mb * 1024 * 1024) { r.Error(413, $"empty, or bigger than {mb} MB"); return; }
         byte[]? small = null;
         if (n <= r.Cfg.ImageMb * 1024 * 1024)  // CON-54: a photo stays in memory and goes to Claude inside the message
         {
             var ms = new MemoryStream();
             if (!r.CopyBody(ms, n)) { r.Error(400, "upload cut short"); return; }
             small = ms.ToArray();
-            if (Images.Sniff(small) is { } mime)
-            {
-                Audit.Write("upload", ("user", r.User), ("name", name), ("size", n), ("image", true));
-                r.Reply(200, new JsonObject { ["image"] = Images.Keep(mime, small), ["name"] = name, ["size"] = n });
-                return;
-            }
+            if (Photo(r, name, small)) return;
         }
+        var (path, f) = NewUpload(name);
+        bool whole;
+        using (f)
+        {
+            if (small != null) f.Write(small);
+            whole = small != null || r.CopyBody(f, n);
+        }
+        if (!whole) { File.Delete(path); r.Error(400, "upload cut short"); return; }
+        Saved(r, path, name, n);
+    }
+
+    /// <summary>CON-54: a small photo is kept in memory and answered with its link; false when it is not a photo.</summary>
+    static bool Photo(Request r, string name, byte[] data)
+    {
+        if (data.Length > r.Cfg.ImageMb * 1024 * 1024 || Images.Sniff(data) is not { } mime) return false;
+        Audit.Write("upload", ("user", r.User), ("name", name), ("size", data.Length), ("image", true));
+        r.Reply(200, new JsonObject { ["image"] = Images.Keep(mime, data), ["name"] = name, ["size"] = data.Length });
+        return true;
+    }
+
+    /// <summary>A new file in the uploads folder (the ones older than 7 days go first), only the user can read it.</summary>
+    static (string Path, FileStream File) NewUpload(string name)
+    {
         var dir = Paths.Dir(Paths.Uploads);
         foreach (var old in Directory.EnumerateFiles(dir))
         {
@@ -628,16 +661,68 @@ static partial class Api
         var path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-{name}");
         var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        bool whole;
-        using (var f = new FileStream(path, opts))
-        {
-            if (small != null) f.Write(small);
-            whole = small != null || r.CopyBody(f, n);
-        }
-        if (!whole) { File.Delete(path); r.Error(400, "upload cut short"); return; }
+        return (path, new FileStream(path, opts));
+    }
+
+    static void Saved(Request r, string path, string name, long n)
+    {
         Audit.Write("upload", ("user", r.User), ("name", name), ("size", n));
         r.Reply(200, new JsonObject { ["path"] = path, ["name"] = name, ["size"] = n });
     }
+
+    sealed class Part { public required MemoryStream Data; public long Total; public DateTime At; }
+    /// <summary>CON-304: the unfinished uploads, by id, only in memory.</summary>
+    static readonly Dictionary<string, Part> Parts = new();
+
+    /// <summary>CON-304: one piece of an upload. It is added only whole and only at the offset the console has; any other
+    /// offset is answered 409 with that offset, so the page goes on from the last byte the console really has. The last
+    /// piece answers like a whole upload.</summary>
+    static void Piece(Request r, string name)
+    {
+        var n = r.ContentLength;
+        var max = r.Cfg.UploadMb * 1024 * 1024;
+        var id = r.Q1("id");
+        var offset = long.TryParse(r.Q1("offset"), out var o) ? o : -1;
+        var total = long.TryParse(r.Q1("total"), out var tl) ? tl : 0;
+        if (!UploadId().IsMatch(id) || total <= 0 || total > max || offset < 0 || n <= 0 || offset + n > total)
+        {
+            if (n > 0 && n <= max) r.CopyBody(System.IO.Stream.Null, n);  // CON-199: read the body before the answer
+            r.Error(total > max ? 413 : 400, total > max ? $"bigger than {r.Cfg.UploadMb} MB" : "id, offset and total: a piece inside its upload");
+            return;
+        }
+        var piece = new MemoryStream();
+        if (!r.CopyBody(piece, n)) { r.Error(400, "upload cut short"); return; }  // a piece cut short never counts
+        Part? done = null;
+        long have;
+        lock (Parts)
+        {
+            var keep = TimeSpan.FromSeconds(r.Cfg.UploadKeep);
+            foreach (var old in Parts.Where(kv => DateTime.UtcNow - kv.Value.At > keep).Select(kv => kv.Key).ToList()) Parts.Remove(old);
+            if (!Parts.TryGetValue(id, out var part) || part.Total != total)
+            {
+                part = new Part { Data = new MemoryStream(), Total = total };
+                if (offset == 0) Parts[id] = part;
+            }
+            have = part.Data.Length;
+            if (offset == have)
+            {
+                piece.Position = 0; piece.CopyTo(part.Data);
+                part.At = DateTime.UtcNow;
+                have = part.Data.Length;
+                if (have == total) { Parts.Remove(id); done = part; }
+            }
+            else { r.Reply(409, new JsonObject { ["error"] = "another offset", ["offset"] = have }); return; }
+        }
+        if (done == null) { r.Reply(200, new JsonObject { ["offset"] = have }); return; }
+        var all = done.Data.ToArray();
+        if (Photo(r, name, all)) return;
+        var (path, f) = NewUpload(name);
+        using (f) f.Write(all);
+        Saved(r, path, name, all.Length);
+    }
+
+    [GeneratedRegex(@"^[a-f0-9]{16,64}$")]
+    private static partial Regex UploadId();
 
     /// <summary>CON-35: ⚙︎ Restart: everything is read again from the store; inside the agent the process also exits
     /// (code 3) and the launcher or the service starts it again, closing the open chats (they resume when opened).</summary>
@@ -673,6 +758,11 @@ static partial class Api
             ["working"] = Idle.Work(),  // CON-134: what keeps an automatic update from restarting now ("" when nothing)
             ["switch_wait"] = cfg.SwitchWait,
             ["send_wait"] = cfg.SendWait,
+            ["account_order"] = cfg.AccountOrder(),  // CON-303
+            ["upload"] = new JsonObject  // CON-304
+            {
+                ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait,
+            },
             ["time_gap"] = cfg.TimeGap,
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122
             {

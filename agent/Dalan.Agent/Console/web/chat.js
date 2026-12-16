@@ -20,8 +20,8 @@ function modelLabel(m) {
   return m.replace(/^claude-/, "");
 }
 const effortLabel = (e) => e === "default" ? t("default") : e;
-function acctLabel(name) {  // the account's label (often the email), else the id; "pc" is this PC's own sign-in
-  if (name === "pc") return t("thisPc");
+function acctLabel(name) {  // the account's label (often the email), else the id; "pc" (the machine's own sign-in) is the engine (CON-302)
+  if (name === "pc") return "Claude";
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
 const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(REACT_MARK, "").replace(/^[ \t]*\[\[console:(thread|control)\]\][^\n]*$/gm, "")
@@ -44,8 +44,34 @@ function shortModel(m) {
 const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
 /* CON-64: on Codex the chip is the chat's Codex account */
 const onCodex = () => S.engine === "codex";
+/** CON-303: an engine's account names in the owner's order (account_order): names with no account are ignored, an
+    account not in the order comes last; never "pc" (CON-302). */
+function ordered(engine, list) {
+  const names = (list || []).map((a) => a.name).filter((n) => n !== "pc");
+  const order = (S.st?.account_order?.[engine] || []).filter((n, i, all) => names.includes(n) && all.indexOf(n) === i);
+  return [...order, ...names.filter((n) => !order.includes(n))];
+}
+/** CON-303: save an engine's new order at once (shared by Settings and every account menu); a refusal puts the old one
+    back. focus: the key whose grip keeps the focus after the redraw. */
+let orderSeq = 0;
+async function saveOrder(engine, names, focus) {
+  const before = S.st.account_order, seq = ++orderSeq;
+  S.st.account_order = { claude: [], codex: [], ...before, [engine]: names };
+  const redraw = () => {
+    if ($("#card-accounts")) renderAccounts();
+    if (!$("#acct-pop").hidden) popAcct(true);
+    const el = $$(`[data-sort="${engine}"][data-key]`).find((x) => x.dataset.key === focus && x.offsetParent);
+    el?.querySelector(".grip")?.focus({ preventScroll: true });
+  };
+  redraw();
+  try {
+    const r = await api("/api/settings", { account_order: { [engine]: names } });
+    if (seq === orderSeq) S.st = { ...S.st, ...r };  // a later move's answer wins, never an older one
+    toast(t("orderSaved", { n: L.num(names.indexOf(focus) + 1), of: L.num(names.length) }));
+  } catch (e) { if (seq === orderSeq) { S.st.account_order = before; redraw(); } toast(e.message, "error"); }
+}
 function codexLabel(name) {
-  if (name === "pc") return t("thisPc");
+  if (name === "pc") return "Codex";
   return (S.st?.codex_accounts || []).find((x) => x.name === name)?.label || name;
 }
 
@@ -159,19 +185,19 @@ const claudeName = (m) => m.slice(7);
 /* CON-271: in a Claude chat the menu lists the Codex accounts too, as "codex:<name>": a tap moves the chat to Codex */
 const isCodexRow = (m) => String(m || "").startsWith("codex:");
 const codexName = (m) => m.slice(6);
-/** The Codex accounts a Claude chat can move to: Codex on in ⚙︎ Models; This PC only while it is the chat's Codex account. */
+/** The Codex accounts a Claude chat can move to: Codex on in ⚙︎ Models; never "pc" (CON-302); the owner's order (CON-303). */
 function codexRows() {
   const m = S.st?.models;
   return m && enginesOn(m).includes("codex")
-    ? (S.st?.codex_accounts || []).map((a) => a.name).filter((n) => n !== "pc" || n === S.codexAccount).map((n) => "codex:" + n) : [];
+    ? ordered("codex", S.st?.codex_accounts).map((n) => "codex:" + n) : [];
 }
-/** The rows of a menu: the accounts (This PC only while it is the one in use), then the local models, then (in a chat)
+/** The rows of a menu: the accounts (never "pc", CON-302; in the owner's order, CON-303), then the local models, then (in a chat)
     the Codex accounts; in a Codex chat, its Codex accounts, then the Claude accounts. */
 function menuItems(scope, cur) {
   const codex = scope === "chat" && onCodex();
-  const accounts = ((codex ? S.st?.codex_accounts : S.st?.accounts) || []).map((a) => a.name).filter((n) => n !== "pc" || n === cur);
+  const accounts = ordered(codex ? "codex" : "claude", codex ? S.st?.codex_accounts : S.st?.accounts);
   const back = codex && S.st?.models && enginesOn(S.st.models).includes("claude")
-    ? (S.st?.accounts || []).map((a) => a.name).filter((n) => n !== "pc" || n === S.account).map((n) => "claude:" + n) : [];
+    ? ordered("claude", S.st?.accounts).map((n) => "claude:" + n) : [];
   return [...accounts, ...back, ...(codex ? [] : localModels()), ...(scope === "chat" && !codex ? codexRows() : [])];
 }
 const choiceLabel = (scope, name) => isLocal(name) ? localName(name) : isClaudeRow(name) ? acctLabel(claudeName(name))
@@ -191,8 +217,13 @@ function accountMenu(scope) {
     const below = local ? h("small", { class: "note" }, t("localNote"))
       : !ready ? h("small", { class: "note" }, `Codex · ${t("codexNoSignIn")}`)
       : h("div", { class: "account-windows", "data-provider": provider, "data-account": acct }, ...usageParts(acct, true, provider));
-    return h("div", { class: "account-option" + (local ? " local" : gpt ? " codex" : ""), "data-choice": name, onclick: () => pickChoice(scope, name) }, choose, below);
+    // CON-303: an account row has a grip when its engine shows more than one account
+    const sort = local ? null : provider, moves = !local && items.filter((x) => !isLocal(x) && rowEngine(x) === provider).length > 1;
+    return h("div", { class: "account-option" + (local ? " local" : gpt ? " codex" : "") + (moves ? " has-grip" : ""), "data-choice": name,
+      ...(sort ? { "data-key": acct, "data-sort": sort } : {}), onclick: () => pickChoice(scope, name) },
+      moves ? grip(t("moveAccount", { name: choiceLabel(scope, name) })) : null, choose, below);
   };
+  const rowEngine = (x) => isCodexRow(x) || (codex && !isClaudeRow(x)) ? "codex" : "claude";
   const items = menuItems(scope, cur), locals = items.filter(isLocal), claudes = items.filter(isClaudeRow), gpts = items.filter(isCodexRow);
   const title = codex ? "codexAccount" : scope === "app" ? "defaultAccount" : "sessionAccount";
   const note = codex ? t("codexPopNote") : scope === "app" ? t("defaultPopNote") : S.cwd ? t("acctPopNote") : t("acctPopNew");
@@ -202,10 +233,10 @@ function accountMenu(scope) {
       h("div", { class: "pop-title" }, h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
         h("small", { class: "note", dir: "auto" }, choiceLabel(scope, cur))),
       iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close")),
-    h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x) && !isCodexRow(x)).map(row),
+    sortable(h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x) && !isCodexRow(x)).map(row),
       claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
       locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row),
-      gpts.length ? h("div", { class: "menu-group" }, t("codexGroup")) : null, ...gpts.map(row)),
+      gpts.length ? h("div", { class: "menu-group" }, t("codexGroup")) : null, ...gpts.map(row)), saveOrder),
     h("div", { class: "pop-actions" },
       scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
       button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
@@ -246,7 +277,7 @@ function acctChip() {
   if (onCodex() || moving) {  // CON-271: a move to Codex waits on the picked Codex account
     const label = codexLabel(cur);
     b.className = "button usage-btn";
-    b.replaceChildren(icon(cur === "pc" ? "monitor" : "user", 16), h("span", { class: "acct-label", dir: "auto" }, label));
+    b.replaceChildren(icon("user", 16), h("span", { class: "acct-label", dir: "auto" }, label));
     b.title = `${t("codexAccount")}: ${label}`;
     b.setAttribute("aria-label", b.title);
   } else choiceButton(b, "usage-btn", wait ? S.switching.name : cur, "", t("sessionAccount"));
@@ -1535,6 +1566,8 @@ function renderAttach() {
   const box = $("#attach"); box.hidden = !S.files.length;
   box.replaceChildren(...S.files.map((f) => {
     const drop = iconButton("x", t("remove"), () => { S.files = S.files.filter((x) => x !== f); renderAttach(); }, "tiny");
+    if (f.failed)  // CON-304: out of tries: one red line names the file, nothing else
+      return f.el = h("p", { class: "note bad upload-failed", role: "alert", dir: "auto" }, t("uploadGaveUp", { name: f.name }), " ", h("bdi", {}, f.failed), drop);
     if (f.thumb || f.image)  // CON-54: a square tile with the photo itself at once, its percent while it goes up
       return f.el = h("span", { class: "tile" + (f.busy ? " busy" : "") },
         f.busy ? h("img", { src: f.thumb, alt: f.name }) : photo(f.thumb || f.image, f.name, f.image),
@@ -1832,10 +1865,15 @@ async function upload(file) {
   try {
     const s = await shrink(file);
     if (s.thumb && S.files.includes(f)) { f.thumb = s.thumb; renderAttach(); }
-    const d = await putFile(s.file, (p) => { f.pct = Math.round(p * 100); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); });
+    // CON-304: the percent never goes back while a piece is tried again
+    const d = await putFile(s.file, (p) => { f.pct = Math.max(f.pct, Math.round(p * 100)); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); });
     Object.assign(f, d.image ? { image: d.image } : { path: d.path }, { busy: false });
   }
-  catch (e) { S.files = S.files.filter((x) => x !== f); toast(`📎 ${f.name}: ${e.message}`, "error"); }
+  catch (e) {
+    if (!S.files.includes(f)) return;  // removed by the owner meanwhile
+    S.files = S.files.filter((x) => !x.failed);  // only one error line at a time
+    Object.assign(f, { busy: false, thumb: null, failed: e.message });
+  }
   renderAttach();
 }
 const uploadAll = (files) => [...files].forEach((x) => upload(x));
@@ -1855,6 +1893,7 @@ $("#composer").onsubmit = async (e) => {
   e.preventDefault(); let text = input.value.trim();
   if (S.pending) return;  // CON-113: one message at a time, until the console has it
   if (S.files.some((f) => f.busy)) { toast(t("stillUploading"), "info"); return; }
+  S.files = S.files.filter((f) => !f.failed); renderAttach();
   const files = S.files.filter((f) => f.path), images = S.files.filter((f) => f.image).map((f) => f.image);
   if (!text && !files.length && !images.length) return;
   if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
