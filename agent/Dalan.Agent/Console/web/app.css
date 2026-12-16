@@ -520,6 +520,9 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .chat-summary .sum-title { display: flex; align-items: center; gap: var(--console-size-5); margin: 0; color: var(--text); font-size: var(--console-text-14); font-weight: 600; }
 .chat-summary .sum-title time { margin-inline-start: auto; color: var(--muted); font-size: var(--console-text-12); font-weight: 400; }
 .chat-summary ul { margin: 0; padding: 0; list-style: none; }
+/* CON-309: one column that may shrink, so a long one-line title never widens the block past the screen */
+.chat-summary, .sum-threads { grid-template-columns: minmax(0, 1fr); }
+.chat-summary > *, .sum-fold > summary > span, .sum-list li { min-inline-size: 0; overflow-wrap: anywhere; }
 .sum-threads { display: grid; gap: var(--console-size-2); }
 .sum-thread.button { display: flex; align-items: center; gap: var(--console-size-7); inline-size: 100%; min-block-size: var(--console-size-32); padding-block: var(--console-size-4);
   padding-inline: var(--console-size-5); border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text); font-size: var(--console-text-13); font-weight: 400; text-align: start; }
