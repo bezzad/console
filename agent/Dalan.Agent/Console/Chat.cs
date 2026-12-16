@@ -984,6 +984,7 @@ sealed partial class Chat : Hub
         }
         if (!quiet && show) Emit(shown);
         Emit(State(true));
+        if (Engine == "claude" && !Running && Sessions.IsCodex(Sid)) LeaveCodex();  // CON-296
         var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + text;  // CON-135
         if (Engine == "codex" && Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33: Codex hears it once, and again after a change
         {
@@ -1304,7 +1305,11 @@ sealed partial class Chat : Hub
         if (engine == "codex" && CodexThread() == null && Sid != null)
             foreach (var it in Sessions.History(Sid, 40).OfType<JsonObject>().Where(i => i.Str("kind") is "user" or "assistant"))
                 lines.Add($"{(it.Str("kind") == "user" ? "User" : "Claude")}: {Cut(it.Str("text"), 1500)}");
-        foreach (var turn in turns.Skip(caughtUp.GetValueOrDefault(engine)).Where(x => x.Engine != engine))
+        var fromCodex = engine == "claude" && Sid == null && Sessions.IsCodex(parent);  // CON-296: the Codex session so far
+        if (fromCodex)
+            foreach (var it in Sessions.History(parent!, 40).OfType<JsonObject>().Where(i => i.Str("kind") is "user" or "assistant"))
+                lines.Add($"{(it.Str("kind") == "user" ? "User" : "Codex")}: {Cut(it.Str("text"), 1500)}");
+        foreach (var turn in turns.Skip(fromCodex ? turns.Count : caughtUp.GetValueOrDefault(engine)).Where(x => x.Engine != engine))
         {
             lines.Add($"User: {Cut(turn.User, 1500)}");
             lines.Add($"{(turn.Engine == "claude" ? "Claude" : "Codex")}: {Cut(turn.Reply, 3000)}");
@@ -1318,8 +1323,20 @@ sealed partial class Chat : Hub
 
     static string Cut(string s, int n) => s.Length > n ? s[..n] : s;
 
+    /// <summary>CON-296: a Codex session goes on in Claude: Claude cannot resume a Codex thread, so the chat moves to a
+    /// new Claude session that carries on the Codex one (one thread, as CON-101), with its words as context.</summary>
+    void LeaveCodex()
+    {
+        var old = Sid!;
+        lock (All) if (All.TryGetValue(old, out var me) && me == this) All.Remove(old);
+        Sessions.Release(old);
+        (Sid, Fork, parent) = (null, null, old);
+        Audit.Write("codex_to_claude", ("sid", old));
+    }
+
     string CodexKey => Sid ?? newKey;
-    string? CodexThread() => Store.Doc.O("codex_threads").Str(CodexKey) is { Length: > 0 } t ? t : null;
+    string? CodexThread() => Store.Doc.O("codex_threads").Str(CodexKey) is { Length: > 0 } t ? t
+        : Sessions.IsCodex(Sid) ? Sid : null;  // CON-296: a Codex session resumes its own thread
 
     /// <summary>One `codex exec --json` turn on this session's Codex thread. Codex asks no permissions: its sandbox
     /// (codex_sandbox) decides, with the project's other folders writable too.</summary>
@@ -1417,6 +1434,12 @@ sealed partial class Chat : Hub
             {
                 var key = CodexKey;
                 Store.Update(d => ((JsonObject)d["codex_threads"]!)[key] = o.Str("thread_id"));
+                // CON-296: a chat begun on Codex takes its thread as its session: listed, kept and resumed on Codex
+                if (Sid == null && Fork == null && Sessions.Sid().IsMatch(o.Str("thread_id")))
+                {
+                    lock (Gate) Adopt(o.Str("thread_id"));
+                    Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid });
+                }
             }
             else if (t == "item.started" && kind == "command_execution")
             {

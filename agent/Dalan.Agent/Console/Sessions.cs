@@ -88,6 +88,12 @@ static partial class Sessions
         lock (CacheGate)
         {
             if (Cache.TryGetValue(path, out var hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
+            if (IsRollout(path))  // CON-296: a Codex session
+            {
+                var r = CodexInfo(path, st);
+                Cache[path] = (st.LastWriteTimeUtc, st.Length, r);
+                return r;
+            }
             string cwd = "", first = "", title = "", lastPrompt = "", model = "", entry = "";
             double created = 0;
             string head, tail;
@@ -157,6 +163,11 @@ static partial class Sessions
             try { found.Add((File.GetLastWriteTimeUtc(p), p)); }
             catch (IOException) { }
         }
+        foreach (var p in CodexChats())  // CON-296: and the Codex sessions
+        {
+            try { found.Add((File.GetLastWriteTimeUtc(p), p)); }
+            catch (IOException) { }
+        }
         var allowed = cfg.Allowed();  // CON-181: and the general chats
         var chats = new[] { Policy.Real(Paths.Chats) };
         var picked = Store.Doc.O("session_projects");
@@ -180,26 +191,28 @@ static partial class Sessions
             JsonObject i;
             try { i = (JsonObject)Info(p).DeepClone(); }
             catch (IOException) { continue; }
+            if (i.Bool("subagent")) continue;  // CON-296: Codex's own sub-agent, not a chat
+            var codex = IsRollout(p);
             var id = i.Str("id");
             i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), allowed);
             i["project"] = cfg.ProjectOf(i.Str("cwd"), picked.Str(id))?.Name;
             i["account"] = AccountOf(id);
-            i["engine"] = live.TryGetValue(id, out var on) ? on.Engine : EngineOf(id);  // CON-97: the engine it runs on
+            i["engine"] = live.TryGetValue(id, out var on) ? on.Engine : codex ? "codex" : EngineOf(id);  // CON-97: the engine it runs on
             // CON-88: the last answer came from a local model (no Claude account): its name, else null
             i["local"] = live.TryGetValue(id, out var open)
                 ? open.Engine == "claude" && open.Model.StartsWith("ollama:", StringComparison.Ordinal) ? open.Model["ollama:".Length..] : null
-                : i.Str("model") is { Length: > 0 } lm && !lm.StartsWith("claude", StringComparison.Ordinal) ? lm : null;
+                : !codex && i.Str("model") is { Length: > 0 } lm && !lm.StartsWith("claude", StringComparison.Ordinal) ? lm : null;  // CON-296: a GPT model is not local
             // CON-107: who answers this session: provider, the model that really ran, and its own account (null when not known)
             var engine = i.Str("engine");
             var local = i.Str("local");
             i["provider"] = local.Length > 0 ? "ollama" : engine;
             i["ai_model"] = local.Length > 0 ? local
-                : engine == "codex" ? Known(on?.Engine == "codex" ? on.Model : null) ?? Known(ModelOf(id))
+                : engine == "codex" ? Known(on?.Engine == "codex" ? on.Model : null) ?? Known(ModelOf(id)) ?? (codex ? Known(i.Str("model")) : null)
                 : Known(i.Str("model")) ?? Known(on?.Engine == "claude" ? on.Model : null) ?? Known(ModelOf(id));
             i["ai_account"] = local.Length > 0 ? null : engine == "codex" ? CodexAccounts.Of(id) : AccountOf(id);
             i["busy"] = on is { Busy: true };  // CON-107: answering now
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
-            i["source"] = Sources.Of(id, i.Str("entrypoint"));  // CON-128
+            i["source"] = codex ? Sources.OfCodex(id, i.Str("originator")) : Sources.Of(id, i.Str("entrypoint"));  // CON-128
             i["archived"] = arch.Contains(id);
             i["pinned"] = pins.Contains(id);  // CON-156
             i["main"] = mains.Contains(id);  // CON-152: its project's main session
@@ -210,7 +223,7 @@ static partial class Sessions
             if (i.Bool("allowed") && !i.Bool("named")) name--;
             res.Add(i);
         }
-        foreach (var i in res) { i.Remove("first"); i.Remove("stamped"); i.Remove("custom"); }
+        foreach (var i in res) { i.Remove("first"); i.Remove("stamped"); i.Remove("custom"); i.Remove("originator"); i.Remove("subagent"); }
         return new JsonArray(res.OrderByDescending(i => i.Num("created")).ToArray<JsonNode?>());
     }
 
@@ -225,10 +238,10 @@ static partial class Sessions
         for (var (at, n) = (ParentOf(id), 0); at != null && n < 10 && at != id; at = ParentOf(at), n++)
         {
             root = at;
-            if (custom.Length == 0 && Transcript(at) is { } pp) custom = Info(pp).Str("custom");
+            if (custom.Length == 0 && FileOf(at) is { } pp) custom = Info(pp).Str("custom");
         }
         if (custom.Length > 0) { i["title"] = Cut(custom, 120); i["named"] = true; return; }
-        var r = root == id ? i : Transcript(root) is { } rp ? Info(rp) : i;
+        var r = root == id ? i : FileOf(root) is { } rp ? Info(rp) : i;
         if (r.Bool("named")) { i["title"] = r.Str("title"); i["named"] = true; return; }
         var t = Titles.Get(root);
         if (t.Length > 0) { i["title"] = t; i["named"] = true; return; }
@@ -240,7 +253,7 @@ static partial class Sessions
     /// <summary>CON-136: after a turn, a session with no title yet gets one asked for (from its first id's first message).</summary>
     public static void WantTitle(Cfg cfg, string sid)
     {
-        if (Transcript(sid) is not { } p) return;
+        if (FileOf(sid) is not { } p) return;
         var i = (JsonObject)Info(p).DeepClone();
         i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
         Named(cfg, i, true);
@@ -251,7 +264,13 @@ static partial class Sessions
     {
         name = string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (name.Length == 0) return "write the new name after it: /rename <name>";
-        if (Transcript(sid) is not { } p) return "this chat has no session yet: send a message first";
+        if (Transcript(sid) is not { } p)
+        {
+            if (Rollout(sid) == null) return "this chat has no session yet: send a message first";
+            name = Cut(name, 120);  // CON-296: a Codex session keeps its name in the console
+            Store.Update(d => ((JsonObject)d["titles"]!)[sid!] = name);
+            return "";
+        }
         name = Cut(name, 120);
         File.AppendAllText(p, J.Dump(new JsonObject { ["type"] = "custom-title", ["customTitle"] = name, ["sessionId"] = sid }) + "\n");
         return "";
@@ -335,7 +354,7 @@ static partial class Sessions
         lock (Held) if (Held.TryGetValue(sid, out var h)) return $"open in the console ({h.What}): close it first";
         var busy = LiveElsewhere(cfg, sid);
         if (busy.Length > 0) return busy;
-        var p = Transcript(sid)!;
+        var p = FileOf(sid)!;  // CON-296: a Codex session's rollout too
         File.Delete(p);
         lock (CacheGate) Cache.Remove(p);
         foreach (var d in new[] { p[..^".jsonl".Length], Path.Combine(Paths.Claude, "file-history", sid) })
@@ -351,13 +370,13 @@ static partial class Sessions
 
     public static JsonObject? Find(Cfg cfg, string? sid)
     {
-        var p = Transcript(sid);
+        var p = FileOf(sid);  // CON-296: or a Codex session
         if (p == null) return null;
         var i = (JsonObject)Info(p).DeepClone();
         i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
         i["project"] = cfg.ProjectOf(i.Str("cwd"), Store.Doc.O("session_projects").Str(sid!))?.Name;
         Named(cfg, i, false);
-        i.Remove("first");
+        i.Remove("first"); i.Remove("originator"); i.Remove("subagent");
         return i;
     }
 
@@ -404,8 +423,9 @@ static partial class Sessions
     }
 
     /// <summary>CON-97: the engine the session last ran on ("claude" or "codex"); "claude" when never set.</summary>
+    // CON-296: a session that lives only in Codex is always Codex.
     public static string EngineOf(string? sid) =>
-        sid != null && Store.Doc.O("session_engines").Str(sid) is "codex" ? "codex" : "claude";
+        sid != null && (Store.Doc.O("session_engines").Str(sid) is "codex" || IsCodex(sid)) ? "codex" : "claude";
 
     public static void SetEngine(string? sid, string engine)
     {
@@ -504,7 +524,7 @@ static partial class Sessions
     {
         var p = Transcript(sid);
         var items = new List<JsonObject>();
-        if (p == null) return items;
+        if (p == null) return Rollout(sid) is { } rp ? CodexItems(rp) : items;  // CON-296
         var no = -1;
         var turn = new Turn();
         var clearAt = Store.Doc.O("session_clears").Num(sid);  // CON-272
@@ -650,7 +670,7 @@ static partial class Sessions
     public static string PlainText(string sid, int max)
     {
         var p = Transcript(sid);
-        if (p == null) return "";
+        if (p == null) return Rollout(sid) is { } rp ? CodexText(rp, max) : "";  // CON-296
         var lines = new List<string>();
         foreach (var line in File.ReadLines(p, Encoding.UTF8))
         {
