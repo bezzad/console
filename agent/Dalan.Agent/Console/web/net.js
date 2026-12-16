@@ -1,7 +1,7 @@
 /* The page's state and its two ways to the server: JSON calls and event streams. */
 "use strict";
 const S = {
-  st: null, usage: [], sid: null, cwd: null, title: "", account: "pc", codexAccount: "pc", ws: null, lastSeq: 0,
+  st: null, usage: [], codexUsage: [], sid: null, cwd: null, title: "", account: "pc", codexAccount: "pc", ws: null, lastSeq: 0,
   engine: "claude", mode: "auto", model: "default", effort: "default", thinking: false,  // CON-142: then the PC's defaults
   busy: false, tools: {}, perms: {}, stream: null, view: "chat", term: null, tws: null, kind: "shell",
   ctrl: false, shift: false, sessions: [], files: [], sel: new Set(), selMode: false,

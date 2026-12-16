@@ -184,11 +184,13 @@ function accountMenu(scope) {
     const choose = button({ class: "selection-row", "aria-pressed": String(selected), onclick: (e) => { e.stopPropagation(); pickChoice(scope, name); } },
       h("span", { class: "radio", "aria-hidden": "true" }), local ? icon("monitor", 16) : gpt ? icon("code", 16) : null,
       h("span", { class: "acct-label", dir: "auto" }, choiceLabel(scope, name)), selected ? h("span", { class: "acct-active" }, t("active")) : null);
-    const claude = isClaudeRow(name), acct = claude ? claudeName(name) : name;
-    const ready = !gpt || (S.st?.codex_accounts || []).find((a) => a.name === codexName(name))?.ready !== false;
+    // CON-301: the row's engine and real name first ("codex:pc" and "claude:pc" are two accounts), then its own numbers
+    const claude = isClaudeRow(name), provider = gpt || (codex && !claude) ? "codex" : "claude";
+    const acct = claude ? claudeName(name) : gpt ? codexName(name) : name;
+    const ready = provider !== "codex" || (S.st?.codex_accounts || []).find((a) => a.name === acct)?.ready !== false;
     const below = local ? h("small", { class: "note" }, t("localNote"))
-      : gpt ? h("small", { class: "note" }, ready ? t("codexRowNote") : `Codex · ${t("codexNoSignIn")}`)  // CON-271: no usage data for Codex
-      : codex && !claude ? null : h("div", { class: "account-windows", "data-account": acct }, ...usageParts(acct, true));
+      : !ready ? h("small", { class: "note" }, `Codex · ${t("codexNoSignIn")}`)
+      : h("div", { class: "account-windows", "data-provider": provider, "data-account": acct }, ...usageParts(acct, true, provider));
     return h("div", { class: "account-option" + (local ? " local" : gpt ? " codex" : ""), "data-choice": name, onclick: () => pickChoice(scope, name) }, choose, below);
   };
   const items = menuItems(scope, cur), locals = items.filter(isLocal), claudes = items.filter(isClaudeRow), gpts = items.filter(isCodexRow);
@@ -742,6 +744,7 @@ function popAcct(open) {
   $("#usage-pop").hidden = true;  // the same header button: never reset its aria-expanded
   popModel(false); popThreads(false); popCtx(false); popMore(false);
   pop.replaceChildren(...accountMenu("chat"));
+  if (pop.querySelector('.account-windows[data-provider="codex"]')) loadCodexUsage(false);  // CON-301: read when it opens
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
 }
 /** A row picked in either menu. */
@@ -879,28 +882,41 @@ function healthNote() {
   if (!v || S.engine !== "claude") return "";
   return v.status === "ok" ? `Claude ${v.installed}` : v.installed ? `Claude ${v.installed}: ${v.message}` : t("claudeMissing");
 }
-/** An account's usage: its two limit meters (small ones in the account picker), or one line saying why there are none. */
-function usageParts(name, small) {
-  const u = S.usage.find((a) => a.name === name), m = small ? miniMeter : meter;
-  if (u && !u.error && (u.five_hour || u.seven_day)) return [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
+/** CON-301: an account's last numbers, by engine and name: "pc" or "work" may be a Claude and a Codex account at once. */
+const usageOf = (provider, name) => (provider === "codex" ? S.codexUsage : S.usage).find((a) => a.name === name);
+const CODEX_WHY = { not_ready: "codexNoSignIn", signed_out: "codexWhySignedOut", unsupported: "codexWhyUnsupported", no_limits: "codexWhyNoLimits",
+  timeout: "codexWhyTimeout", no_codex: "codexWhyNoCodex", failed: "codexWhyFailed" };
+/** An account's usage: its two limit meters (small ones in the account picker), or one line saying why there are none.
+    Codex's meters show what is left (CON-301). */
+function usageParts(name, small, provider = "claude") {
+  const codex = provider === "codex", u = usageOf(provider, name), m = small ? miniMeter : meter;
+  if (u && !u.error && (u.five_hour || u.seven_day)) {
+    const parts = [m(t("fiveHour"), u.five_hour, codex), m(t("weekly"), u.seven_day, codex)];
+    // a read that failed keeps the last good numbers of the same sign-in, with their time
+    if (u.stale) parts.push(h("span", { class: "note usage-stale" }, t("codexStale", { t: hourOf(Date.parse(u.at) / 1000) })));
+    return parts;
+  }
   if (!u || u.error === "…") return [h("span", { class: "note" }, t("reading"))];
+  if (codex) return [h("span", { class: "note usage-why" }, t("noUsage"), h("small", { dir: "auto" }, t(CODEX_WHY[u.error] || "codexWhyFailed")))];
   // CON-91: the reason in words, not only in a tooltip (a phone has no hover)
   const why = u.error === "no Claude login on the PC" ? t("pcNoLogin") : u.error || "";
   return [h("span", { class: "note usage-why" }, t("noUsage"), why ? h("small", { dir: "auto" }, why) : null)];
 }
-/** CON-69: a small meter: "5-hour · 28m   12%" over a thin bar; the full words in its tooltip. */
-function miniMeter(label, v) {
-  if (!Number.isFinite(v?.used)) return h("div", { class: "meter mini none" }, h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, t("usageUnavailable"))));
-  const reset = Date.parse(v.resets_at), left = Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable");
-  return h("div", { class: "meter mini " + level(v.used), title: `${label}: ${t("usedPct", { n: L.num(v.used) })}, ${left}` },
+/** CON-69: a small meter: "5-hour · 28m   12%" over a thin bar; the full words in its tooltip. CON-301: a Codex one
+    ("left") shows "96% left" and a bar of what is left. */
+function miniMeter(label, v, left = false) {
+  if (!Number.isFinite(v?.used)) return h("div", { class: "meter mini none" }, h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, noWindow(v))));
+  const reset = Date.parse(v.resets_at), when = Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable");
+  const { n, words } = shownOf(v, left);
+  return h("div", { class: "meter mini " + level(v.used) + (left ? " remain" : ""), title: `${label}: ${words}, ${when}` },
     h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label),
-      h("small", { class: "note" }, Number.isFinite(reset) ? L.left(v.resets_at) : t("resetUnavailable")), h("b", {}, L.num(v.used) + "%")),
-    h("div", { class: "meter-bar", role: "meter", "aria-valuenow": v.used, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": `${label}, ${left}` },
-      h("i", { style: `inline-size:${Math.min(100, v.used)}%` })));
+      h("small", { class: "note" }, Number.isFinite(reset) ? L.left(v.resets_at) : t("resetUnavailable")), h("b", {}, left ? words : L.num(n) + "%")),
+    h("div", { class: "meter-bar", role: "meter", "aria-valuenow": n, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuetext": words, "aria-label": `${label}, ${when}` },
+      h("i", { style: `inline-size:${n}%` })));
 }
 /** Used % of an account's limit ("five_hour" or "seven_day"), or null. */
-function usedOf(name, key) {
-  const u = S.usage.find((a) => a.name === name);
+function usedOf(name, key, provider = "claude") {
+  const u = usageOf(provider, name);
   return !u?.error && Number.isFinite(u?.[key]?.used) ? u[key].used : null;
 }
 /** CON-130: a finished turn: ✓ time · tokens · cost · hour (each part only when known); HTML of our own text. */
@@ -1039,7 +1055,7 @@ $("#btn-gear").onclick = () => openProjectSettings(S.project);  // CON-168: the 
 /** Show both account limit windows wherever the console presents usage: the header button is the app's default (CON-75). */
 function usageRing() {
   acctChip();  // CON-119: the chat's own account in a chat, else the app's default
-  for (const windows of $$(".popover .account-windows")) windows.replaceChildren(...usageParts(windows.dataset.account, true));
+  for (const w of $$(".popover .account-windows")) w.replaceChildren(...usageParts(w.dataset.account, true, w.dataset.provider));
 }
 function popUsage(open) {
   const pop = $("#usage-pop");
@@ -1087,9 +1103,22 @@ async function loadUsage(fresh) {
   if (S.view === "settings") renderAccounts();
   if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // the server is still reading
 }
+/** CON-301: the Codex accounts' quotas, read by the console from `codex app-server`, apart from Claude's; only while a
+    menu or AI accounts shows them (the console keeps them a minute, one read per account at a time). */
+async function loadCodexUsage(fresh) {
+  if (!S.st || !codexThere()) return;
+  clearTimeout(S.codexUsageTimer);
+  try { S.codexUsage = await api("/api/codex-usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); return; }
+  usageRing();
+  if (S.view === "settings") renderAccounts();
+  if (S.codexUsage.some((a) => a.error === "…")) S.codexUsageTimer = setTimeout(() => loadCodexUsage(false), 4000);  // still reading
+}
+/** True while a Codex quota is on the screen: the account menu or AI accounts. */
+const codexShown = () => !!$('.popover:not([hidden]) .account-windows[data-provider="codex"]') || !!$('#card-accounts:not([hidden]) .acct-card[data-provider="codex"]');
 // the server reads each account at most once a minute, and every answer of an open chat updates it at once
-setInterval(() => { if (!document.hidden) loadUsage(false); }, 20000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) loadUsage(false); });
+const usageTick = () => { if (document.hidden) return; loadUsage(false); if (codexShown()) loadCodexUsage(false); };
+setInterval(usageTick, 20000);
+document.addEventListener("visibilitychange", usageTick);
 
 /* ---- messages ---- */
 function add(html, cls) {

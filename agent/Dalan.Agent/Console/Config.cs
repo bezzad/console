@@ -73,6 +73,8 @@ sealed class Cfg(JsonObject raw)
         ["models_off"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-74: hidden from the pickers
         ["engines_off"] = new JsonArray(), // CON-74: claude, codex, ollama
         ["codex_sandbox"] = "workspace-write",
+        ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
+        ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)
         ["ollama"] = "",
         ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
         ["send_wait"] = 10,                // CON-113: seconds the page waits for the console to take a message before it sends it again

@@ -91,10 +91,14 @@ static partial class CodexAccounts
         if (Exists(name)) throw new ArgumentException($"there is already a Codex account {name}");
     }
 
-    static void Save(string name, string label, string note) => Store.Update(d => ((JsonObject)d["codex_accounts"]!)[name] = new JsonObject
+    static void Save(string name, string label, string note)
     {
-        ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note.Trim(), 200), ["label"] = Clean(label),
-    });
+        CodexUsage.Forget(name);  // CON-299: a new sign-in never shows an older read
+        Store.Update(d => ((JsonObject)d["codex_accounts"]!)[name] = new JsonObject
+        {
+            ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note.Trim(), 200), ["label"] = Clean(label),
+        });
+    }
 
     static string Clean(string? label) => Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80);
     static string Cut(string? s, int n) => (s ?? "").Length > n ? s![..n] : s ?? "";
@@ -133,6 +137,7 @@ static partial class CodexAccounts
     /// <summary>Delete an account's folder: a link is removed, never followed (the PC's files stay).</summary>
     static void Wipe(string name)
     {
+        CodexUsage.Forget(name);  // CON-299
         var home = Home(name);
         if (!Directory.Exists(home)) return;
         foreach (var p in Directory.EnumerateFileSystemEntries(home))

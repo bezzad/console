@@ -260,10 +260,10 @@ function renderAccounts() {
   /* one card per account: its pick (the default of its provider), note, the two limit bars, then Edit and Remove */
   const row = (provider, a) => {
     const codex = provider === "codex", mine = codex ? codexDef : def, on = a.name === mine;
-    const usage = codex ? [] : usageParts(a.name), bars = usage.length > 1;
+    const usage = codex && a.ready === false ? [] : usageParts(a.name, false, provider), bars = usage.length > 1;  // CON-301
     const detail = a.name === "pc" ? t(codex ? "codexPcNote" : "thisPcNote")
       : [a.label && a.label !== a.name ? a.name : "", a.note, a.added, codex && !a.ready ? t("codexNoSignIn") : ""].filter(Boolean).join(" · ");
-    const full = !codex && ((usedOf(a.name, "five_hour") ?? 0) >= 100 || (usedOf(a.name, "seven_day") ?? 0) >= 100);
+    const full = (usedOf(a.name, "five_hour", provider) ?? 0) >= 100 || (usedOf(a.name, "seven_day", provider) ?? 0) >= 100;
     const pname = codex ? "Codex" : "Claude";
     return h("article", { class: "acct-card" + (on ? " on" : ""), "data-account": a.name, "data-provider": provider },
       h("label", { class: "acct-pick" },
@@ -273,7 +273,7 @@ function renderAccounts() {
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
-      codex ? h("p", { class: "note acct-noquota" }, t("acctNoQuota")) : bars ? h("div", { class: "acct-meters" }, ...usage) : h("div", { class: "acct-usage" }, ...usage),
+      bars ? h("div", { class: "acct-meters" }, ...usage) : usage.length ? h("div", { class: "acct-usage" }, ...usage) : null,
       full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
       h("div", { class: "acct-tools" },
         on ? h("span", { class: "badge" }, t("providerDefault", { provider: pname })) : null,
@@ -1099,6 +1099,7 @@ function drawSetPage() {
   $("#set-home").hidden = !!p && !wide;
   for (const k in SET_PAGES) $("#card-" + k).hidden = k !== p;
   if (p === "devices" && !devList?.busy) devLoad();  // CON-179: the list is read again each time the page opens
+  if (p === "accounts") loadCodexUsage(false);  // CON-301: the Codex cards' quotas
   $("#set-back").hidden = !p || wide;
   $("#set-title").textContent = t(p ? SET_PAGES[p] : "settings");
   // the approved design's page heading: the page's icon in a tile, its title and one line on what it holds

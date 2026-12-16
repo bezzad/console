@@ -254,14 +254,23 @@ function card(title, ...parts) { return h("section", { class: "card" }, h("h2", 
 /* ---- usage: a level for colour (always beside the number in words, never colour alone) ---- */
 const level = (used) => used >= 85 ? "bad" : used >= 70 ? "warn" : "ok";
 /** A limit's bar: "42% used · resets in 2h 10m". v: {used, resets_at} or null. */
-function meter(label, v) {
-  if (!Number.isFinite(v?.used)) return h("div", { class: "meter none" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, t("usageUnavailable")));
-  const reset = Date.parse(v.resets_at);
-  return h("div", { class: "meter " + level(v.used) },
-    h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("b", {}, t("usedPct", { n: L.num(v.used) }))),
-    h("div", { class: "meter-bar", role: "meter", "aria-valuenow": v.used, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": label },
-      h("i", { style: `inline-size:${Math.min(100, v.used)}%` })),
-    h("small", { class: "note" }, v.note ?? (Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable"))));
+/** CON-301: what a window shows: Claude the percent used, Codex the percent left (100 − used, worked out only here).
+    The number, the bar, its title and its accessible value all say the same; the colour is always level(used). */
+function shownOf(v, left) {
+  const n = left ? Math.max(0, 100 - v.used) : Math.min(100, v.used);
+  return { n, words: t(left ? "leftPct" : "usedPct", { n: L.num(n) }) };
+}
+/** No numbers for a window: unavailable, or updating once its reset time has passed (never shown as full or empty). */
+const noWindow = (v) => t(v?.expired ? "refreshing" : "usageUnavailable");
+function meter(label, v, left = false) {
+  if (!Number.isFinite(v?.used)) return h("div", { class: "meter none" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, noWindow(v)));
+  const reset = Date.parse(v.resets_at), { n, words } = shownOf(v, left);
+  const when = v.note ?? (Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable"));
+  return h("div", { class: "meter " + level(v.used) + (left ? " remain" : ""), title: `${label}: ${words}, ${when}` },
+    h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("b", {}, words)),
+    h("div", { class: "meter-bar", role: "meter", "aria-valuenow": n, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuetext": words, "aria-label": label },
+      h("i", { style: `inline-size:${n}%` })),
+    h("small", { class: "note" }, when));
 }
 /** Nested usage rings (outer to inner), each its own colour by its own level: used % or null (an empty grey track). */
 function ring(values, names = []) {
