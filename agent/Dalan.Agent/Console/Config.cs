@@ -71,6 +71,7 @@ sealed class Cfg(JsonObject raw)
         ["upload_backoff"] = 1,            // CON-304: seconds before the first new try, doubled each time
         ["upload_wait"] = 90,              // CON-304: seconds one piece may take
         ["upload_keep"] = 600,             // CON-304: seconds an unfinished upload is kept in memory
+        ["upload_read_timeout"] = 30,      // CON-306: seconds the console waits for more bytes of an upload before it drops the line
         ["account_order"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-303
         ["deny_rules"] = J.Arr(["Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.gnupg/**)", "Edit(~/.gnupg/**)",
                                 "Read(~/.claude/.credentials.json)", "Edit(~/.claude/settings.json)"]),  // + the console folder (DenyRules)
@@ -182,6 +183,7 @@ sealed class Cfg(JsonObject raw)
     public int UploadTries => (int)Math.Clamp(Raw.Long("upload_tries", 5), 1, 50);
     public int UploadBackoff => (int)Math.Clamp(Raw.Long("upload_backoff", 1), 0, 600);
     public int UploadWait => (int)Math.Clamp(Raw.Long("upload_wait", 90), 5, 3600);
+    public int UploadReadTimeout => (int)Math.Clamp(Raw.Long("upload_read_timeout", 30), 1, 3600);  // CON-306
     public int UploadKeep => (int)Math.Clamp(Raw.Long("upload_keep", 600), 30, 86400);
     /// <summary>CON-303: the owner's order of each engine's accounts (names; a missing one is ignored by the page).</summary>
     public JsonObject AccountOrder()

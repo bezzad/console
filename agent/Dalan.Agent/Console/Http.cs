@@ -119,6 +119,17 @@ sealed class Request
 
     static string Dec(string s) => Uri.UnescapeDataString(s.Replace('+', ' '));
 
+    /// <summary>CON-306: copy the body, but give up when no byte comes for `seconds`: a line that dropped (a phone that
+    /// lost its network) never holds the request forever. False when it was cut short or went quiet.</summary>
+    public bool CopyBody(Stream dst, long n, int seconds)
+    {
+        var old = Socket.ReceiveTimeout;
+        Socket.ReceiveTimeout = seconds * 1000;
+        try { return CopyBody(dst, n); }
+        catch (IOException) { return false; }  // the timeout: the stream is no longer usable
+        finally { try { Socket.ReceiveTimeout = old; } catch (ObjectDisposedException) { } }
+    }
+
     /// <summary>Copy the body (Content-Length bytes) to dst; false when it was cut short.</summary>
     public bool CopyBody(Stream dst, long n)
     {
