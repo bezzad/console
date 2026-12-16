@@ -22,14 +22,20 @@ static partial class Threads
 
     public const string ControlMarker = "[[console:control]]";
 
-    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147).</summary>
+    /// <summary>CON-305: threads follow the topic and the part of the code a task changes, never the owner's message.</summary>
+    public const string TopicRule = "Make threads by topic, not by message: one thread for one topic and the part of the code it " +
+        "changes. Split a message with several tasks by topic: tasks on the same topic and code (for example two changes to the " +
+        "account settings) go to one thread, a task on another topic (for example the photo upload) to its own thread. A new task " +
+        "on the same topic and code as an existing thread, still open or done, goes to that thread: use its exact title. A " +
+        "different topic always gets a new thread with a new title.";
+
+    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147, CON-305).</summary>
     public const string Rule = "You are the main session (the orchestrator) of this project in a web console. Talk with the owner, plan " +
         "and coordinate; do not do the real work yourself (editing files, builds, tests, long commands or long research). Hand each " +
         "real task to a thread, a worker session in the same folder: put on its own line\n" + Marker +
         " {\"title\": \"<a short title>\", \"task\": \"<the whole task, with everything the thread needs to know>\", \"priority\": \"high|normal|low\", \"after\": [\"<title of a thread this task waits for>\"]}\n" +
         "priority and after are optional. The console keeps a queue: it starts the most urgent tasks whose prerequisites are done, a few " +
-        "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. A related task " +
-        "goes to the same thread: use the same title. To control a thread, put on its own line\n" + ControlMarker +
+        "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " To control a thread, put on its own line\n" + ControlMarker +
         " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
         "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (a new task opens it " +
         "again), priority changes a waiting task. Do what the owner asks of the threads with these lines. Short answers and questions you " +
