@@ -1088,6 +1088,13 @@ sealed partial class Chat : Hub
     {
         var engine = msg.Str("engine") is "claude" or "codex" ? msg.Str("engine") : Engine;
         var model = msg.Str("model") is { Length: > 0 } m ? m : Model;
+        if (model != Model && Accounts.IsOff(cfg, model))
+        {
+            // CON-297: a page that read the models before they were turned off: the chat keeps its own model
+            Emit(new JsonObject { ["t"] = "error", ["text"] = $"{model} is off in Settings › Models" });
+            (model, engine) = (Model, Engine);
+            Emit(State(false));  // and the page shows it again
+        }
         engine = Accounts.EngineOf(cfg, model, engine);  // CON-291: the picked model decides the engine
         var effort = msg.Str("effort") is { Length: > 0 } e ? e : Effort;
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
@@ -1603,6 +1610,7 @@ sealed partial class Chat : Hub
         if (!Modes.Contains(setup.Str("mode"))) setup["mode"] = cfg.MainMode;  // CON-251: opened by the console itself: the PC's permissions
         // CON-291: the model decides the engine (a project's GPT thread model runs on Codex, on the thread's Codex account)
         var model0 = setup.Str("model") is { Length: > 0 } m ? m : "default";
+        if (sid == null && Accounts.IsOff(cfg, model0)) model0 = "default";  // CON-297: a new chat or thread never starts on a model that is off
         var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude"), model0,
             setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
             { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread

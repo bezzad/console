@@ -267,11 +267,21 @@ function modelChip() {
   b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${real ? `${t("defaultModel")} · ${name}` : name}`;
   b.setAttribute("aria-label", b.title);
 }
-function popModel(open) {
+/** CON-294: the menu reads the models again from the console each time it opens, so a model turned off on another device,
+    or one the engine added since the page loaded, counts at once. */
+async function freshModels() {
+  try {
+    const st = await api("/api/state");
+    if (!S.st || !st.models || JSON.stringify(st.models) === JSON.stringify(S.st.models)) return false;
+    S.st.models = st.models; return true;
+  } catch { return false; }
+}
+function popModel(open, fresh) {
   const pop = $("#model-pop"), b = $("#chat-model");
   if (!pop || !b) return;
   setPopover(b, pop, open);
   if (!open) return;
+  if (!fresh) freshModels().then((changed) => { if (changed && !pop.hidden) { renderPicks(); popModel(true, true); } });
   popAcct(false); popUsage(false); popThreads(false); popCtx(false); popMore(false);
   // CON-215: as the approved design: "Engine & model", a group per engine with its icon, readable names, a check on the
   // chosen one, then Manage models. CON-290: every engine that is on (Claude, then Codex's GPT models), and on Claude the

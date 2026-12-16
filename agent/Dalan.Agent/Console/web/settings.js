@@ -134,7 +134,8 @@ function renderModelsCard() {
     { id: "codex", name: "Codex", list: all.codex, custom: true },
   ].filter((p) => p.id === "claude" || (p.id === "ollama" ? p.list.length > 0 : m.codex_installed));
   const offOf = (p) => off[p.store || p.id] || [];
-  const setOff = (p, ids) => ({ models_off: { ...off, [p.store || p.id]: ids } });
+  // CON-294: Claude and the local models share one store: a part's change keeps the other part's offs
+  const setOff = (p, ids) => ({ models_off: { ...off, [p.store || p.id]: [...new Set([...offOf(p).filter((x) => !p.list.includes(x)), ...ids])] } });
   const matches = (x) => !modelFilter || x.toLowerCase().includes(modelFilter.toLowerCase()) || modelLabel(x).toLowerCase().includes(modelFilter.toLowerCase());
   const part = (p) => {
     const engineOn = !enginesOff.includes(p.id), offs = offOf(p);
@@ -152,7 +153,8 @@ function renderModelsCard() {
       return h("div", { class: "model-row", "data-model": x, hidden: !matches(x) },
         h("span", { class: "model-name" }, h("bdi", {}, modelLabel(x)), x !== modelLabel(x) && h("small", { class: "mono", dir: "ltr" }, x)),
         p.custom && custom[p.id].includes(x) && iconButton("trash", t("removeModel"), () =>
-          saveModels({ [p.id + "_models"]: custom[p.id].filter((y) => y !== x), ...setOff(p, offs.filter((y) => y !== x)) }), "danger"),
+          // CON-295: a removed model stays off, so the engine offering it later never turns it on again
+          saveModels({ [p.id + "_models"]: custom[p.id].filter((y) => y !== x), ...setOff(p, [...offs.filter((y) => y !== x), x]) }), "danger"),
         h("label", { class: "check" }, box));
     };
     const input = h("input", { name: "model-" + p.id, dir: "ltr", required: true, maxlength: 80, placeholder: p.id === "codex" ? "gpt-6.2-sol" : "claude-opus-5-5", "aria-label": t("customModel") });

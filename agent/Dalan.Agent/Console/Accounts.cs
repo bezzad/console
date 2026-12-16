@@ -206,6 +206,17 @@ static partial class Accounts
         return engine;
     }
 
+    /// <summary>CON-297: a model the owner turned off in ⚙︎ Models (the model itself, or its engine); "default" never is.</summary>
+    public static bool IsOff(Cfg cfg, string model)
+    {
+        if (model is "" or "default") return false;
+        var off = cfg.Raw.O("models_off");
+        var enginesOff = cfg.Raw.Strings("engines_off");
+        if (model.StartsWith(Local, StringComparison.Ordinal)) return enginesOff.Contains("ollama") || off.Strings("claude").Contains(model);
+        var engine = EngineOf(cfg, model, "");
+        return off.Strings("claude").Contains(model) || off.Strings("codex").Contains(model) || (engine.Length > 0 && enginesOff.Contains(engine));
+    }
+
     static List<string> LocalModels(Cfg cfg)
     {
         try
