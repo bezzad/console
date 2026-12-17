@@ -601,20 +601,13 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .term-search input { flex: 1; min-width: 0; height: var(--console-size-32); border-color: var(--line); border-radius: var(--radius-s); }
 .term-note { padding: var(--field-gap) var(--space-s); background: var(--surface); }  /* only "Log in again" (CON-42), under the terminal */
 .term-note:empty { display: none; }
-.term-cmd { display: flex; align-items: flex-start; gap: var(--console-space-sm); margin: var(--field-gap) var(--space-s) var(--space-s); padding: var(--field-gap) var(--field-gap) var(--field-gap) var(--console-space-sm); border: var(--console-border) solid var(--control-line); border-radius: var(--radius-m); background: var(--surface); }
-.term-cmd:focus-within { border-color: var(--brand); }
-.term-prompt { color: var(--brand); font-family: var(--mono); font-size: var(--console-text-16); line-height: var(--console-size-32); }
-.term-cmd input { flex: 1; min-width: 0; min-height: var(--console-size-32); padding: var(--console-size-3) 0; border: 0; background: transparent; color: var(--text); font-family: var(--mono); font-size: var(--console-text-16); line-height: 1.5; outline: none; box-shadow: none; }
-/* CON-172: while the shell waits for a password the box shows dots only (a text box: no password manager offers to keep it) */
-.term-cmd input.secret { -webkit-text-security: disc; }
-@supports not (-webkit-text-security: disc) { .term-cmd input.secret { color: transparent; caret-color: var(--text); } }
-.term-cmd .term-run { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); border: 0; background: var(--brand-soft); color: var(--brand); }
 .term-status { display: flex; justify-content: space-between; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-s); border-top: var(--console-border) solid var(--line); background: var(--surface); color: var(--muted); font-size: var(--console-text-12); }
 .term-conn { display: inline-flex; align-items: center; gap: var(--field-gap); }
 .term-conn svg { width: var(--console-size-14); height: var(--console-size-14); }
 .term-conn.off { color: var(--warn); }
 @media (max-height: 34em) { .term-status { display: none; } }
 .term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--space-s) var(--space-s) var(--console-space-xs); background: var(--term-bg); color: var(--term-fg); touch-action: none; }  /* app.js scrolls it by the finger */
+.term .xterm-helper-textarea { font-size: var(--console-text-16); }  /* CON-172: 16 px, so iOS never zooms when the keyboard opens */
 .term .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--console-terminal-scroll) transparent; }
 .keys { display: grid; gap: var(--field-gap); padding: var(--field-gap) var(--space-s);  /* no safe-area band: the tabs are under it */ border-top: var(--console-border) solid var(--line); background: var(--surface); }
 .keys .kgrid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--field-gap); }  /* CON-235: twelve keys, two even rows; ↑ ↓ on the first, ← → on the second */

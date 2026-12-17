@@ -157,7 +157,7 @@ function openTerm() {
   if (S.tws) return;
   const tnote = $("#term-note");
   tnote.replaceChildren();
-  conn(false); secret(false);
+  conn(false);
   if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); return; }
   api("/api/state").then((st) => {  // shells opened on another device get their tabs too
     const add = shellNames(st.terms).filter((n) => !S.tabs.includes(n) && !S.gone.has(n));
@@ -175,7 +175,6 @@ function openTerm() {
       closing = true; term.reset(); term.write(`\x1b[33m${t("shellReauth")}\x1b[0m\r\n`);
       tnote.replaceChildren(h("a", { class: "button small primary", href: "reauth?to=shell" }, "🔑 " + t("logInAgain")));
     } else if (m.t === "error") { closing = true; term.write(`\r\n\x1b[31m${m.text}\x1b[0m\r\n`); }
-    else if (m.t === "secret") secret(m.on);
     else if (m.t === "exit") { closing = true; closeTerm(); dropTab(name); }  // `exit` in a shell closes its tab
   };
   w.onclose = () => {
@@ -185,18 +184,11 @@ function openTerm() {
 }
 $("#btn-term-new").onclick = () => addTab();
 
-/* CON-169: the card around the screen (as the approved prototype): tools, a command box, a status line */
+/* CON-169: the card around the screen (as the approved prototype): tools and a status line */
 function conn(on) { $$("#term-tabs .term-tab.on .term-dot").forEach((d) => d.classList.toggle("live", !!on)); const c = $("#term-conn"); c.classList.toggle("off", !on); c.replaceChildren(icon("monitor"), h("span", {}, on ? t("termLocal") : t("termOffline"))); }
-/* CON-172: the command box types its text into the shown shell, exactly as written, and Enter after it: the same as
-   typing in the screen. Nothing typed is kept or shown anywhere else (no history, no chips). While the shell waits for
-   a password (canonical input with echo off, told by the console) the box shows dots. */
+/* CON-172: no command box: the owner types in the screen itself, so every key goes to the shell as pressed. Nothing
+   typed is kept or shown anywhere else. */
 try { localStorage.removeItem("ac.term.hist"); } catch {}  // m215 kept typed lines here (a sudo password too): gone
-function secret(on) { $("#term-input").classList.toggle("secret", !!on); }
-$("#term-form").onsubmit = (e) => { e.preventDefault(); const i = $("#term-input"); termType(i.value + "\r"); i.value = ""; };
-$("#term-input").addEventListener("paste", (e) => {
-  const files = [...(e.clipboardData?.files || [])];
-  if (files.length) { e.preventDefault(); termFiles(files.map(pasteName)); }
-});
 $("#term-rename").onclick = async () => {
   const input = h("input", { type: "text", maxlength: 32, dir: "auto", value: tabLabel(S.tab) });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); input.closest("dialog").querySelector('button[value="ok"]').click(); } });

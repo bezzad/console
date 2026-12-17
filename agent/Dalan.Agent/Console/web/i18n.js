@@ -220,7 +220,7 @@ const TEXTS = {
     showOutsideNote: "نمایش تاریخچهٔ قفل‌شده؛ این گزینه اجازهٔ دسترسی به پوشه‌ها را نمی‌دهد.",
     // Terminal tab
     shell: "شل", newTerminal: "ترمینال جدید", closeTerminal: "بستن این ترمینال", terminalTabs: "ترمینال‌ها", paste: "چسباندن", photo: "عکس یا فایل (مسیرش تایپ می‌شود)",
-    termRename: "تغییر نام شل", termSearch: "جست‌وجو در خروجی", termFind: "یافتن در این شل…", termCopy: "کپی خروجی", termClear: "پاک‌کردن نمایش", termType: "دستوری بنویسید…", termRun: "اجرای دستور",
+    termRename: "تغییر نام شل", termSearch: "جست‌وجو در خروجی", termFind: "یافتن در این شل…", termCopy: "کپی خروجی", termClear: "پاک‌کردن نمایش",
     termRenamed: "نام شل عوض شد.", termCopied: "خروجی کپی شد.", termLines: "{n} خط", termReady: "آماده · {n} شل", termLocal: "همین کامپیوتر", termOffline: "قطع", termShellName: "نام شل",
     shellOff: "شل خاموش است: در ⚙︎ تنظیمات › برنامه روشنش کنید.",
     shellSwitch: "دسترسی به ترمینال", shellSwitchNote: "ترمینال محلی در محیط کار در دسترس باشد. باز کردنش ورود تازه می‌خواهد و هرگز با کاربر root اجرا نمی‌شود.",
@@ -520,7 +520,7 @@ const TEXTS = {
     accent: "Accent color", accentCustom: "Custom colour", accent_purple: "Purple", "accent_persian-blue": "Persian Blue", accent_blue: "Blue", "accent_persian-green": "Persian Green", accent_green: "Green", accent_saffron: "Saffron", accent_orange: "Orange", accent_red: "Red", accent_rose: "Rose", accent_copper: "Copper", accent_slate: "Slate",
     showOutsideNote: "Show locked history entries; it does not grant folder access.",
     shell: "Shell", newTerminal: "New terminal", closeTerminal: "Close this terminal", terminalTabs: "Terminals", paste: "Paste", photo: "Photo or file (its path is typed)",
-    termRename: "Rename shell", termSearch: "Search terminal output", termFind: "Find in this shell…", termCopy: "Copy terminal output", termClear: "Clear terminal display", termType: "Type a command…", termRun: "Run command",
+    termRename: "Rename shell", termSearch: "Search terminal output", termFind: "Find in this shell…", termCopy: "Copy terminal output", termClear: "Clear terminal display",
     termRenamed: "Shell renamed.", termCopied: "Terminal output copied.", termLines: "{n} lines", termReady: "Ready · {n} shells", termLocal: "This computer", termOffline: "Disconnected", termShellName: "Shell name",
     shellOff: "The shell is off: turn it on in ⚙︎ Settings › App.",
     shellSwitch: "Terminal access", shellSwitchNote: "Keep the local terminal available in the workspace. Opening it needs a fresh login; it never runs as root.",
