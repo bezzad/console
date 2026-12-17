@@ -116,7 +116,7 @@ sealed partial class Chat : Hub
     public string? Fork;  // a session busy elsewhere: the first start copies it (--fork-session) into a new id
     public string? ThreadId;  // CON-125: this chat is a thread (a worker) of a main session
     bool orchestrator;        // CON-122: this Claude was told it is the orchestrator (threads on, not a thread)
-    bool codexLead;           // CON-310: this chat's Codex was told it is the orchestrator
+    bool codexLead;           // CON-311: this chat's Codex was told it is the orchestrator
     bool threadTurn, asked;   // CON-123, CON-125: a thread's turn runs; its reply asked the owner
     string lastReply = "";
     string? realModel;        // CON-133: the model Claude says it runs (its init), e.g. for "default"
@@ -987,8 +987,8 @@ sealed partial class Chat : Hub
         Emit(State(true));
         if (Engine == "claude" && !Running && Sessions.IsCodex(Sid)) LeaveCodex();  // CON-296
         var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + text;  // CON-135
-        if (Engine == "codex") codexLead = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-310: a Codex main session leads too
-        if (Engine == "codex" && (codexLead ? Threads.Rule + "\n\n" : "") + Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33, CON-310: Codex hears it once, and again after a change
+        if (Engine == "codex") codexLead = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-311: a Codex main session leads too
+        if (Engine == "codex" && (codexLead ? Threads.Rule + "\n\n" : "") + Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33, CON-311: Codex hears it once, and again after a change
         {
             prompt = $"[Console memory and rules:]\n{m}\n[End of console memory.]\n" + prompt;
             codexMemo = m;
@@ -1471,7 +1471,7 @@ sealed partial class Chat : Hub
             {
                 (reply, var proposed) = Memory.Take(item.Str("text"));
                 Threads.Orders orders = new([], []);
-                if (codexLead && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-310: as Claude's main session (CON-122, CON-145, CON-152)
+                if (codexLead && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-311: as Claude's main session (CON-122, CON-145, CON-152)
                 {
                     (reply, orders) = Threads.Take(reply);
                     if (orders.Any && Project != null && Sid != null && Threads.MainOf(cfg, Project) == null) Threads.SetMain(Project, Sid, "first hand");
