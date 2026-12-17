@@ -1486,7 +1486,7 @@ async function openSession(s) {
   if (s.id !== S.sid) closePane();  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
-  if (S.pending?.key !== unsentKey(s)) stopPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack
+  if (S.pending && S.pending.key !== unsentKey(s)) parkPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack; CON-317: another chat keeps it for the way back
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
@@ -1526,6 +1526,7 @@ async function openSession(s) {
         else if (it.kind === "summary") addSummary(it);  // CON-274
       }
       $("#messages").scrollTop = 1e9;  // CON-191: no "Session continues" line, as the approved design (m235 C8)
+      resumeParked(s, hist.items);  // CON-317
       putBack(s, hist.items);
       // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
       if (hist.seq != null) Object.assign(S, { lastSeq: hist.seq, run: hist.run });
@@ -1534,6 +1535,7 @@ async function openSession(s) {
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
   if (s.id && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
+  if (S.pending && !S.pending.tries) sendPending();  // CON-317: the parked message goes again (same id) once the stream is open
   chatBar(); drawThreads();
   if (s.id) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
 }
@@ -1975,14 +1977,27 @@ function queuedSent(text) {
   sendButton();
 }
 /** The console's answer: taken clears what was sent (not what was typed since); refused keeps it, its error says why. */
-function acked(ev) {
-  const p = S.pending; if (!p || ev.id !== p.id) return;
-  stopPending();
+function acked(ev, parked) {
+  const p = parked || S.pending; if (!p || ev.id !== p.id) return;
+  if (!parked) stopPending();
   if (!ev.ok) return;
   if (ev.queued) { S.queued = { text: p.text, typed: p.typed }; sendButton(); return; }  // CON-273: it goes after the summary
   if (input.value === p.typed) { input.value = ""; input.oninput(); }
   S.files = S.files.filter((f) => !p.files.includes(f)); renderAttach();
   store.set("unsent", null);
+}
+/** CON-317: the owner opens another chat (a thread) before the ack: the message waits, and goes again (same id, so taken
+ * once) when its own chat opens again, unless the chat's history already shows it. */
+function parkPending() {
+  clearTimeout(S.pending.timer); S.parked = S.pending; S.pending = null; sendButton();
+}
+function resumeParked(s, items) {
+  const p = S.parked; if (!p || p.key !== unsentKey(s)) return;
+  S.parked = null;
+  if (items.filter((it) => it.kind === "user").slice(-5).some((it) => p.text ? String(it.text || "").endsWith(p.text) : it.images?.length)) {
+    acked({ id: p.id, ok: true }, p); return;  // it arrived: the box is free
+  }
+  S.pending = Object.assign(p, { tries: 0 }); sendButton();
 }
 /** Text the console never took comes back to its chat's box, unless the chat already shows it. */
 function putBack(s, items) {

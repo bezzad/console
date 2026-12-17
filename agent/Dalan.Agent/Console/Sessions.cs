@@ -520,6 +520,20 @@ static partial class Sessions
         return new JsonObject { ["kind"] = "summary", ["open"] = List("open"), ["decisions"] = List("decisions"), ["questions"] = List("questions"), ["at"] = at > 0 ? at : null };
     }
 
+    /// <summary>CON-317: the transcript's history has this message the page saw live (`t: user`): a user item said at its
+    /// time or later (a few seconds' slack) with the same text (Claude may get context before it), or a photo when it had no text.</summary>
+    internal static bool Recorded(JsonArray items, JsonObject sent)
+    {
+        var (text, at) = (sent.Str("text"), sent.Num("at"));
+        return items.OfType<JsonObject>().Any(i => i.Str("kind") == "user" && (at <= 0 || i.Num("at") <= 0 || i.Num("at") >= at - 5)
+            && (text.Length > 0 ? i.Str("text") == text || i.Str("text").EndsWith(text, StringComparison.Ordinal) : i["images"] is JsonArray));
+    }
+
+    /// <summary>CON-317: the owner's message that Claude Code read while it worked (or compacted): an attachment row of type
+    /// queued_command, its prompt a text or blocks (text, image); null for any other row.</summary>
+    static JsonNode? QueuedPrompt(JsonObject o) =>
+        o.Str("type") == "attachment" && o.O("attachment") is var a && a.Str("type") == "queued_command" ? a["prompt"] : null;
+
     static List<JsonObject> Items(string sid)
     {
         var doc = Store.Doc;
@@ -567,8 +581,9 @@ static partial class Sessions
                 var m = o.O("compactMetadata");
                 items.Add(new JsonObject { ["kind"] = "compact", ["trigger"] = m.Str("trigger"), ["pre"] = m.Long("preTokens"), ["post"] = m.Long("postTokens") });
             }
-            else if (type == "user")
+            else if (type == "user" || QueuedPrompt(o) != null)  // CON-317: a message sent while Claude works is kept as a queued_command
             {
+                if (type != "user") content = QueuedPrompt(o);
                 if (content is JsonValue cv)
                 {
                     if (!cv.Text().StartsWith('<') && !IsErrorReport(cv.Text())) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
@@ -738,7 +753,7 @@ static partial class Sessions
         if (parts.Length != 2 || !int.TryParse(parts[0], out var line) || !int.TryParse(parts[1], out var block) || line < 0 || block < 0) return null;
         if (Transcript(sid) is not { } p) return null;
         var row = File.ReadLines(p, Encoding.UTF8).Skip(line).FirstOrDefault();
-        if (row == null || J.Obj(row) is not { } o || o.Str("type") != "user" || o.O("message")["content"] is not JsonArray a || block >= a.Count) return null;
+        if (row == null || J.Obj(row) is not { } o || (o.Str("type") == "user" ? o.O("message")["content"] : QueuedPrompt(o)) is not JsonArray a || block >= a.Count) return null;
         if (a[block] is not JsonObject b || b.Str("type") != "image" || b.O("source").Str("type") != "base64") return null;
         try
         {

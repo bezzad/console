@@ -969,7 +969,7 @@ sealed partial class Chat : Hub
             // like the CLI: Claude reads a message sent mid-answer at its next step, in the same turn
             Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true), ("photos", pics.Count));
             if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + said };
-            if (show) Emit(shown);
+            if (show) { Emit(shown); Unrecorded(shown); }
             Sessions.SetModel(Sid, Chosen);  // CON-141: never back over a pick that waits for the next message
             return true;
         }
@@ -985,7 +985,7 @@ sealed partial class Chat : Hub
             (threadTurn, asked, lastReply) = (true, false, "");
             Threads.Note(ThreadId, "working");
         }
-        if (!quiet && show) Emit(shown);
+        if (!quiet && show) { Emit(shown); Unrecorded(shown); }
         Emit(State(true));
         if (Engine == "claude" && !Running && Sessions.NeedsClaudeCarry(Sid)) LeaveCodex();  // CON-296, CON-315
         var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + text;  // CON-135
@@ -1059,6 +1059,31 @@ sealed partial class Chat : Hub
                 Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = m.Id, ["sent"] = ok });
             }
         }
+    }
+
+    // ---- CON-317: the owner's message is in the history before Claude Code writes it to the transcript ---------------
+    readonly List<JsonObject> unrecorded = new();  // shown messages the transcript may not have yet (Claude writes a queued one late)
+
+    void Unrecorded(JsonObject shown)
+    {
+        if (Engine != "claude" || shown.Str("text").StartsWith('/')) return;  // a command is never a message in the transcript
+        unrecorded.Add(shown);
+        if (unrecorded.Count > 20) unrecorded.RemoveAt(0);
+    }
+
+    /// <summary>The history with the owner's messages this chat took that the transcript does not show yet, at its end;
+    /// one the transcript shows now is forgotten.</summary>
+    public JsonArray WithUnrecorded(JsonArray items)
+    {
+        lock (Gate)
+            foreach (var u in unrecorded.ToList())
+            {
+                if (Sessions.Recorded(items, u)) { unrecorded.Remove(u); continue; }
+                var it = new JsonObject { ["kind"] = "user", ["text"] = u.Str("text"), ["at"] = u["at"]?.DeepClone() };
+                if (u["images"] is JsonArray imgs) it["images"] = imgs.DeepClone();
+                items.Add((JsonNode)it);
+            }
+        return items;
     }
 
     static JsonObject Ack(string id, bool ok) => new() { ["t"] = "ack", ["id"] = id, ["ok"] = ok };
@@ -1205,6 +1230,7 @@ sealed partial class Chat : Hub
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { why = "start"; }
         if (why != null) { Emit(new JsonObject { ["t"] = "clear", ["state"] = "failed", ["why"] = why }); return; }
         (clearAt, clearDone, compacted, compactWhy, Busy) = (Sessions.Now, false, true, "clear", true);
+        unrecorded.Clear();  // CON-317: the chat starts again from the summary; nothing from before it shows
         Audit.Write("clear", ("sid", Sid), ("engine", Engine), ("account", onCodex ? CodexAccount : Account), ("tokens", ctx[0]));
         Emit(new JsonObject { ["t"] = "clear", ["state"] = "start" });
         Emit(State(true));
