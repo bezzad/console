@@ -1626,6 +1626,9 @@ sealed partial class Chat : Hub
             setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
             { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread
         if (sid != null) lock (All) All[sid] = c;
+        // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)
+        if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
+            (c.limited, c.limitedUntil) = (true, until.Length > 0 ? until : Usage.FullResetOf(account));
         Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
         if (c.Engine != "claude") { c.Emit(c.State(false)); return (c, ""); }
         try { lock (c.Gate) c.Start(); }

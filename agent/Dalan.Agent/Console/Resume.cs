@@ -136,6 +136,9 @@ static class Resume
         Audit.Write("main_paused", ("sid", sid), ("project", project), ("account", account), ("window", window), ("until", until ?? ""));
     }
 
+    /// <summary>CON-314: the kept pause of this main session: its reset time ("" when unknown), or null when none is kept.</summary>
+    public static string? PausedUntil(string sid) => Doc[sid] is JsonObject r ? r.Str("until") : null;
+
     /// <summary>CON-228: the main session went on, was ended or moved by the owner: nothing waits for it.</summary>
     public static void Clear(string sid)
     {
