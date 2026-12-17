@@ -324,13 +324,14 @@ function meter(label, v, left = false) {
     h("small", { class: "note" }, when));
 }
 /** Nested usage rings (outer to inner), each its own colour by its own level: used % or null (an empty grey track). */
-function ring(values, names = []) {
+/** values: how full each ring is; used: its used % for the colour (CON-312: a Codex ring is what is left). */
+function ring(values, names = [], used = values) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 36 36"); s.setAttribute("aria-hidden", "true");
-  s.innerHTML = values.map((used, i) => {
+  s.innerHTML = values.map((fill, i) => {
     const r = 16 - i * 5, c = `cx="18" cy="18" r="${r}" pathLength="100"`, w = names[i] ? ` data-window="${names[i]}"` : "";
-    return `<circle class="track" ${c}/>` + (used == null ? "" :
-      `<circle class="value ${level(used)}"${w} ${c} stroke-dasharray="${Math.max(0.5, Math.min(100, used))} 100"/>`);
+    return `<circle class="track" ${c}/>` + (fill == null ? "" :
+      `<circle class="value ${level(used[i])}"${w} ${c} stroke-dasharray="${Math.max(0.5, Math.min(100, fill))} 100"/>`);
   }).join("");
   return h("span", { class: "ring" }, s);
 }

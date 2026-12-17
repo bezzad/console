@@ -248,20 +248,23 @@ function accountMenu(scope) {
       button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
   ].filter(Boolean);  // replaceChildren would write "null"
 }
-/** A chip or header button: the account's usage ring and both numbers, or the local model's name. */
-function choiceButton(b, cls, name, label, prefix) {
+/** A chip or header button: the account's usage ring and both numbers, or the local model's name. A Codex account shows
+    what is left (CON-312, as CON-301), each number and ring coloured by what is used. */
+function choiceButton(b, cls, name, label, prefix, provider = "claude") {
   if (isLocal(name)) {
     b.className = "button " + cls;
     b.replaceChildren(icon("monitor", 16), h("span", { class: "acct-label", dir: "auto" }, localName(name)));
     b.title = `${prefix}: ${localName(name)} (${t("localModel")})`;
   } else {
-    const h5 = usedOf(name, "five_hour"), wk = usedOf(name, "seven_day"), pct = (v) => v == null ? "–" : L.num(v) + "%";
+    const left = provider === "codex", h5 = usedOf(name, "five_hour", provider), wk = usedOf(name, "seven_day", provider);
+    const shown = (v) => v == null ? null : left ? Math.max(0, 100 - v) : v, pct = (v) => v == null ? "–" : L.num(shown(v)) + "%";
+    const words = (v) => v == null ? "–" : left ? t("leftPct", { n: L.num(shown(v)) }) : pct(v);
     b.className = "button " + cls + " " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
     // CON-157: the outer ring is the 5 hours, the inner one the week; each number takes its own window's colour
     const num = (v, w) => h("span", { class: v == null ? null : level(v), "data-window": w }, pct(v));
-    b.replaceChildren(...[ring([h5, wk], ["five-hour", "seven-day"]), label && h("span", { class: "acct-label", dir: "auto" }, label),
+    b.replaceChildren(...[ring([shown(h5), shown(wk)], ["five-hour", "seven-day"], [h5, wk]), label && h("span", { class: "acct-label", dir: "auto" }, label),
       h("span", { class: "usage-num", dir: "ltr" }, num(h5, "five-hour"), h("span", { class: "usage-sep" }, " · "), num(wk, "seven-day"))].filter(Boolean));  // replaceChildren would write "null"  // CON-69: 5-hour · weekly
-    b.title = `${prefix}: ${acctLabel(name)}\n${t("fiveHour")} ${pct(h5)}, ${t("weekly")} ${pct(wk)}`;
+    b.title = `${prefix}: ${left ? codexLabel(name) : acctLabel(name)}\n${t("fiveHour")} ${words(h5)}, ${t("weekly")} ${words(wk)}`;
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
@@ -281,11 +284,9 @@ function acctChip() {
   const moving = !!S.switching?.codex, cur = moving ? codexName(S.switching.name) : chatChoice(), wait = !!S.switching && (moving || !onCodex());
   b.setAttribute("aria-controls", "acct-pop");
   if (onCodex() || moving) {  // CON-271: a move to Codex waits on the picked Codex account
-    const label = codexLabel(cur);
-    b.className = "button usage-btn";
-    b.replaceChildren(icon("user", 16), h("span", { class: "acct-label", dir: "auto" }, label));
-    b.title = `${t("codexAccount")}: ${label}`;
-    b.setAttribute("aria-label", b.title);
+    // CON-312: its name, then its rings and what is left, as a Claude chat shows its use; read for the header too
+    choiceButton(b, "usage-btn", cur, codexLabel(cur), t("codexAccount"), "codex");
+    if (Date.now() - (S.codexUsageAt || 0) > 60000) { S.codexUsageAt = Date.now(); loadCodexUsage(false); }
   } else choiceButton(b, "usage-btn", wait ? S.switching.name : cur, "", t("sessionAccount"));
   b.classList.toggle("waiting", wait);  // CON-95: the picked account waits for the console's state
   b.setAttribute("aria-busy", String(wait));
@@ -1154,8 +1155,8 @@ async function loadCodexUsage(fresh) {
   if (S.view === "settings") renderAccounts();
   if (S.codexUsage.some((a) => a.error === "…")) S.codexUsageTimer = setTimeout(() => loadCodexUsage(false), 4000);  // still reading
 }
-/** True while a Codex quota is on the screen: the account menu or AI accounts. */
-const codexShown = () => !!$('.popover:not([hidden]) .account-windows[data-provider="codex"]') || !!$('#card-accounts:not([hidden]) .acct-card[data-provider="codex"]');
+/** True while a Codex quota is on the screen: a Codex chat's header (CON-312), the account menu or AI accounts. */
+const codexShown = () => (chatRings() && (onCodex() || !!S.switching?.codex)) || !!$('.popover:not([hidden]) .account-windows[data-provider="codex"]') || !!$('#card-accounts:not([hidden]) .acct-card[data-provider="codex"]');
 // the server reads each account at most once a minute, and every answer of an open chat updates it at once
 const usageTick = () => { if (document.hidden) return; loadUsage(false); if (codexShown()) loadCodexUsage(false); };
 setInterval(usageTick, 20000);

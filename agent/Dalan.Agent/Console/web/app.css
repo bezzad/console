@@ -152,7 +152,7 @@ input[type="checkbox"], input[type="radio"] { width: var(--console-size-18); min
 .usage-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* CON-157: each number takes its own window's colour; the dot between them stays quiet */
 .usage-num .warn { color: var(--warn); } .usage-num .bad { color: var(--bad); font-weight: 600; } .usage-sep { color: var(--muted); }
-@media (max-width: 40em) { .usage-btn { padding-inline: var(--console-space-xs); } }
+@media (max-width: 40em) { .usage-btn { padding-inline: var(--console-space-xs); } .usage-btn .acct-label { max-inline-size: var(--console-size-62); } }  /* CON-312: a Codex name beside its numbers fits a phone */
 
 /* ---- dialog: the page's own question box ---- */
 dialog.modal { width: min(var(--console-size-400), calc(100vw - var(--console-size-32))); padding: var(--console-size-24); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
