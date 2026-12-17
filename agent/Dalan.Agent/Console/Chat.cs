@@ -145,8 +145,8 @@ sealed partial class Chat : Hub
     bool carrying;         // CON-101: the carried text's turn: compact after it when still big
     bool noticed;          // CON-138: this turn ended on a limit or error notice, already shown
     double clearAt;        // CON-272: when Summarize and clear started (0: not clearing)
-    bool clearDone;        // CON-272: its compact boundary came
-    readonly List<(string Text, List<string> Images)> afterClear = new();  // CON-273: the owner's messages that wait for it
+    bool clearDone;        // CON-272, CON-315: Claude's boundary came or the Codex summary was saved
+    readonly Queue<(string Text, List<string> Images)> afterClear = new();  // CON-273: the owner's messages that wait for it
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
     // CON-277: the owner's messages sent while the account is at its limit: held here, sent when it resets (or the chat moves
     // to another account); until then the owner may delete one, and Claude never gets it
@@ -281,6 +281,8 @@ sealed partial class Chat : Hub
     /// <summary>A turn ended: what the console waited to say goes now, as one message.</summary>
     void FlushTells()
     {
+        if (!Busy && afterClear.Count > 0) SendAfterClear();  // CON-315: Codex takes one waiting message per turn
+        if (Busy || Closed) return;
         ReleaseHeld();  // CON-277
         if (tells.Count == 0 || Busy || Closed) return;
         var text = string.Join("\n\n", tells);
@@ -882,7 +884,7 @@ sealed partial class Chat : Hub
                         var said = msg.Str("text").Trim();
                         if (clearAt > 0 && said.Length + msg.A("images").Count > 0)  // CON-273: it waits for the summary, then goes
                         {
-                            afterClear.Add((said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList()));
+                            afterClear.Enqueue((said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList()));
                             if (id.Length > 0)
                             {
                                 sends[id] = true;
@@ -985,7 +987,7 @@ sealed partial class Chat : Hub
         }
         if (!quiet && show) Emit(shown);
         Emit(State(true));
-        if (Engine == "claude" && !Running && Sessions.IsCodex(Sid)) LeaveCodex();  // CON-296
+        if (Engine == "claude" && !Running && Sessions.NeedsClaudeCarry(Sid)) LeaveCodex();  // CON-296, CON-315
         var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + text;  // CON-135
         if (Engine == "codex") codexLead = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-311: a Codex main session leads too
         if (Engine == "codex" && (codexLead ? Threads.Rule + "\n\n" : "") + Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33, CON-311: Codex hears it once, and again after a change
@@ -1191,20 +1193,23 @@ sealed partial class Chat : Hub
         : "/compact " + LeaveOut;
 
     // ---- CON-272..CON-274: Summarize and clear --------------------------------------------------------------------
-    /// <summary>A /compact that keeps the threads and ends with the owner's three lists; the chat then starts again from
-    /// its summary, in the same session.</summary>
+    /// <summary>Summarize on the selected engine, then start again from the summary in the same session.</summary>
     void Clear()
     {
-        var why = Closed ? "closed" : Busy || clearAt > 0 ? "busy" : Engine != "claude" || Model.StartsWith(Accounts.Local) ? "engine" : Sid == null ? "new" : IsLimited ? "limited" : null;
-        if (why == null && !Running)
+        if (!Closed && !Busy && nextSetup is { } next) Configure(next);  // CON-315: use the pick the page shows
+        var onCodex = Engine == "codex";
+        var why = Closed ? "closed" : Busy || clearAt > 0 ? "busy" : Model.StartsWith(Accounts.Local) ? "engine" : Sid == null ? "new" : !onCodex && IsLimited ? "limited" : null;
+        if (why == null && !onCodex && Sessions.NeedsClaudeCarry(Sid)) why = "engine";  // no Claude context until the first turn after a switch
+        if (why == null && !onCodex && !Running)
             try { Start(); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { why = "start"; }
         if (why != null) { Emit(new JsonObject { ["t"] = "clear", ["state"] = "failed", ["why"] = why }); return; }
         (clearAt, clearDone, compacted, compactWhy, Busy) = (Sessions.Now, false, true, "clear", true);
-        Audit.Write("clear", ("sid", Sid), ("account", Account), ("tokens", ctx[0]));
+        Audit.Write("clear", ("sid", Sid), ("engine", Engine), ("account", onCodex ? CodexAccount : Account), ("tokens", ctx[0]));
         Emit(new JsonObject { ["t"] = "clear", ["state"] = "start" });
         Emit(State(true));
-        if (!Write(UserMessage(ClearText(), []))) { Busy = false; ClearEnded(); }
+        if (onCodex) StartCodexSummary(Sid!);
+        else if (!Write(UserMessage(ClearText(), []))) { Busy = false; ClearEnded(); }
     }
 
     string ClearText() => CompactText() + "\n" + ClearAsk;
@@ -1224,11 +1229,17 @@ sealed partial class Chat : Hub
         Audit.Write("cleared", ("sid", Sid), ("ok", ok));
         Emit(ok ? new JsonObject { ["t"] = "clear", ["state"] = "done", ["summary"] = Sessions.ClearSummary(Sid!) }
                 : new JsonObject { ["t"] = "clear", ["state"] = "failed", ["why"] = "compact" });
-        var waiting = afterClear.ToList();
-        afterClear.Clear();
-        Emit(State());
-        foreach (var (text, images) in waiting)
-            if (!Send(text, images)) Emit(new JsonObject { ["t"] = "error", ["text"] = "a waiting message was not sent: send it again" });
+        if (afterClear.Count == 0) Emit(State());
+        else SendAfterClear();
+    }
+
+    void SendAfterClear()
+    {
+        while (!Closed && (!Busy || Engine == "claude") && afterClear.TryDequeue(out var waiting))
+        {
+            Emit(State());
+            if (!Send(waiting.Text, waiting.Images)) Emit(new JsonObject { ["t"] = "error", ["text"] = "a waiting message was not sent: send it again" });
+        }
     }
 
     /// <summary>CON-138: usage-limit and error notices are not part of the work.</summary>
@@ -1312,12 +1323,19 @@ sealed partial class Chat : Hub
     {
         var lines = new List<string>();
         if (engine == "codex" && CodexThread() == null && Sid != null)
+        {
+            if (Sessions.CodexSummary(Sid) is { Length: > 0 } summary)
+                return $"[Summary of the earlier chat]\n{summary}\n[End of context. My new message:]\n";
             foreach (var it in Sessions.History(Sid, 40).OfType<JsonObject>().Where(i => i.Str("kind") is "user" or "assistant"))
                 lines.Add($"{(it.Str("kind") == "user" ? "User" : "Claude")}: {Cut(it.Str("text"), 1500)}");
-        var fromCodex = engine == "claude" && Sid == null && Sessions.IsCodex(parent);  // CON-296: the Codex session so far
+        }
+        var fromCodex = engine == "claude" && Sid == null && Sessions.NeedsClaudeCarry(parent);  // CON-296: the Codex session so far
         if (fromCodex)
+        {
+            if (Sessions.CodexSummary(parent) is { Length: > 0 } saved) lines.Add(saved);
             foreach (var it in Sessions.History(parent!, 40).OfType<JsonObject>().Where(i => i.Str("kind") is "user" or "assistant"))
                 lines.Add($"{(it.Str("kind") == "user" ? "User" : "Codex")}: {Cut(it.Str("text"), 1500)}");
+        }
         foreach (var turn in turns.Skip(fromCodex ? turns.Count : caughtUp.GetValueOrDefault(engine)).Where(x => x.Engine != engine))
         {
             lines.Add($"User: {Cut(turn.User, 1500)}");
@@ -1345,11 +1363,10 @@ sealed partial class Chat : Hub
 
     string CodexKey => Sid ?? newKey;
     string? CodexThread() => Store.Doc.O("codex_threads").Str(CodexKey) is { Length: > 0 } t ? t
-        : Sessions.IsCodex(Sid) ? Sid : null;  // CON-296: a Codex session resumes its own thread
+        : Sessions.CodexSummary(Sid).Length == 0 && Sessions.IsCodex(Sid) ? Sid : null;  // CON-315: never resume the pre-summary thread
 
-    /// <summary>One `codex exec --json` turn on this session's Codex thread. Codex asks no permissions: its sandbox
-    /// (codex_sandbox) decides, with the project's other folders writable too.</summary>
-    bool CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
+    /// <summary>Both requests use this chat's account and model. A summary has no writable folders or saved thread.</summary>
+    ProcessStartInfo CodexStartInfo(List<string> files, bool summarize)
     {
         var codexFile = cfg.Codex;
         var psi = new ProcessStartInfo(codexFile)
@@ -1357,12 +1374,12 @@ sealed partial class Chat : Hub
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Cwd,
             StandardOutputEncoding = System.Text.Encoding.UTF8, StandardInputEncoding = new System.Text.UTF8Encoding(false),
         };
-        var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", cfg.CodexSandbox };
-        foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r]))) argv.AddRange(["--add-dir", r]);
+        var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", summarize ? "read-only" : cfg.CodexSandbox };
+        if (summarize) argv.Add("--ephemeral");
+        else foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r]))) argv.AddRange(["--add-dir", r]);
         if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
         if (Accounts.CodexEfforts.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
-        if (CodexThread() is { } th) argv.AddRange(["resume", th]);
-        var files = pics.Select(p => TempPhoto(p.Mime, p.Data)).ToList();  // CON-54: Codex takes a photo only as a file
+        if (!summarize && CodexThread() is { } th) argv.AddRange(["resume", th]);
         argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
         argv.InsertRange(1, CodexAccounts.Env(psi.Environment, CodexAccount));  // CON-62: a named account runs in its own folder
@@ -1377,6 +1394,14 @@ sealed partial class Chat : Hub
         var run = Proc.Resolve([codexFile, .. argv]);  // CON-84
         psi.FileName = run[0];
         foreach (var a in run.Skip(1)) psi.ArgumentList.Add(a);
+        return psi;
+    }
+
+    /// <summary>One `codex exec --json` turn on this session's Codex thread.</summary>
+    bool CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
+    {
+        var files = pics.Select(p => TempPhoto(p.Mime, p.Data)).ToList();  // CON-54: Codex takes a photo only as a file
+        var psi = CodexStartInfo(files, false);
         try { codex = Process.Start(psi)!; }
         catch (System.ComponentModel.Win32Exception e)
         {
@@ -1631,7 +1656,7 @@ sealed partial class Chat : Hub
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
             (c.limited, c.limitedUntil) = (true, until.Length > 0 ? until : Usage.FullResetOf(account));
         Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
-        if (c.Engine != "claude") { c.Emit(c.State(false)); return (c, ""); }
+        if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(sid)) { c.Emit(c.State(false)); return (c, ""); }
         try { lock (c.Gate) c.Start(); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
         {

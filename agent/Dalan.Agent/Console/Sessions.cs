@@ -522,6 +522,14 @@ static partial class Sessions
 
     static List<JsonObject> Items(string sid)
     {
+        var doc = Store.Doc;
+        if (doc.O("session_clears")[sid] is JsonObject saved)  // CON-315: only the summary and its new Codex thread
+        {
+            var current = new List<JsonObject> { SummaryItem(saved.Str("text"), saved.Num("at")) };
+            if (doc.O("codex_threads").Str(sid) is { Length: > 0 } next && ThreadRollout(next) is { } path)
+                current.AddRange(CodexItems(path));
+            return current;
+        }
         var p = Transcript(sid);
         var items = new List<JsonObject>();
         if (p == null) return Rollout(sid) is { } rp ? CodexItems(rp) : items;  // CON-296
@@ -695,6 +703,7 @@ static partial class Sessions
     /// At most `max` characters (its end).</summary>
     public static string PlainText(string sid, int max)
     {
+        if (CodexSummary(sid).Length > 0) return SummaryText(sid, max);
         var p = Transcript(sid);
         if (p == null) return Rollout(sid) is { } rp ? CodexText(rp, max) : "";  // CON-296
         var lines = new List<string>();

@@ -41,7 +41,7 @@ static class Sources
 
     /// <summary>The source of a Codex session file: a thread the console drove, or its `originator`.</summary>
     public static string OfCodex(string thread, string originator) =>
-        thread.Length > 0 && Store.Doc.O("codex_threads").Any(kv => kv.Value.Text() == thread) ? "console"
+        thread.Length > 0 && (Store.Doc.O("codex_threads").Any(kv => kv.Value.Text() == thread) || Sessions.CodexSummary(thread).Length > 0) ? "console"
         : originator switch
         {
             "codex-tui" or "codex_cli_rs" or "codex_cli" => "codex",

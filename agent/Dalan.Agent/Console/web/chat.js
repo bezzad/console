@@ -996,18 +996,22 @@ function ctxChip() {
 /* ---- CON-272..CON-274: Summarize and clear: the chat's visible text and context become one summary, same session ---- */
 function clearButton() {
   const b = $("#btn-clear");
-  b.hidden = $("#ctx-anchor").hidden || !S.sid || S.engine !== "claude" || isLocal(S.liveModel || S.model);
+  b.hidden = !S.cwd || !S.sid || (!onCodex() && !usesAccount()) || isLocal(S.liveModel || S.model);  // CON-315: Codex has no context ring
   b.classList.toggle("waiting", !!S.clearing);
   b.setAttribute("aria-busy", S.clearing ? "true" : "false");
   b.setAttribute("aria-disabled", S.busy || S.clearing ? "true" : "false");
 }
-$("#btn-clear").onclick = async () => {
+async function confirmClear() {
   if (S.clearing) return;
   if (S.busy) { toast(t("clearBusy"), "info"); return; }
+  const sid = S.sid;
   if (!await ask(t("clearAsk"), t("clearOk"))) return;
+  if (sid !== S.sid || S.clearing || S.busy) return;
   S.clearing = true; clearButton();  // busy at once; the console's events confirm it
   send({ t: "clear" });
-};
+  return true;
+}
+$("#btn-clear").onclick = confirmClear;
 function clearEvent(ev) {
   if (ev.state === "start") {
     S.clearing = true;
@@ -1024,7 +1028,7 @@ function clearEvent(ev) {
   }
   chatBar();
 }
-/** The summary block at the top of a cleared chat: the console's one line per thread, then Claude's three lists. */
+/** The summary block at the top of a cleared chat: the console's one line per thread, then the model's three lists. */
 function addSummary(it) {
   const box = $("#messages"); $(".empty", box)?.remove();
   const el = h("section", { class: "chat-summary", "aria-label": t("sumTitle") });
@@ -1915,6 +1919,10 @@ $("#composer").onsubmit = async (e) => {
   } else if (!S.ws || S.ws.readyState !== 1) {  // the stream dropped: reconnect now; send() keeps it until then (CON-61)
     note(t("reconnecting"));
     if (!S.ws) connectChat(chatQuery(), false);
+  }
+  if (onCodex() && S.sid && !S.reply && !images.length && text === "/compact") {  // CON-315
+    if (await confirmClear() && input.value.trim() === text) { input.value = ""; input.oninput(); }
+    return;
   }
   sendMessage(withReply(text), images);
   S.reply = null; drawReply();  // CON-155: the reply goes with this message only

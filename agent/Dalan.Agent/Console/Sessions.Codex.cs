@@ -65,6 +65,41 @@ static partial class Sessions
     /// <summary>A session that lives only in Codex (its id is a Codex thread).</summary>
     public static bool IsCodex(string? sid) => Rollout(sid) != null;
 
+    /// <summary>A Codex summary supersedes even a mixed session's old Claude transcript.</summary>
+    public static bool NeedsClaudeCarry(string? sid) => CodexSummary(sid).Length > 0 || IsCodex(sid);
+
+    // CON-315: Claude stores a boundary time. Codex stores the new context itself, since its old rollout is immutable.
+    public static string CodexSummary(string? sid) => sid == null ? "" : Store.Doc.O("session_clears").O(sid).Str("text");
+
+    public static void SetCodexSummary(string sid, string text, double at) => Store.Update(d =>
+    {
+        var clears = d.O("session_clears");
+        var threads = d.O("codex_threads");
+        var previous = clears.O(sid).Strings("previous");
+        // Keep retired rollouts under their original chat. Its own id is still used to list and open the session.
+        if (threads.Str(sid) is { Length: > 0 } old && old != sid) previous.Add(old);
+        threads.Remove(sid);
+        clears[sid] = new JsonObject { ["at"] = at, ["text"] = text, ["previous"] = J.Arr(previous) };
+    });
+
+    /// <summary>CON-315: summarize the same ordered conversation as the page, without tool I/O or a page-size cutoff.</summary>
+    public static string SummaryText(string sid, int max)
+    {
+        // Never replace a mixed chat with a summary of just its Claude part if the linked rollout is unavailable.
+        if (Store.Doc.O("codex_threads").Str(sid) is { Length: > 0 } thread && ThreadRollout(thread) == null) return "";
+        var lines = new List<string>();
+        foreach (var item in History(sid, int.MaxValue).OfType<JsonObject>())
+        {
+            var kind = item.Str("kind");
+            if (kind == "summary")
+                lines.Add(CodexSummary(sid) is { Length: > 0 } saved ? saved : J.Dump(item));
+            else if (kind is "user" or "assistant" && item.Str("text").Trim() is { Length: > 0 } text)
+                lines.Add($"{kind}: {text}");
+        }
+        var all = string.Join("\n", lines);
+        return all.Length > max ? all[^max..] : all;
+    }
+
     /// <summary>The session's file: Claude's transcript, else Codex's rollout.</summary>
     static string? FileOf(string? sid) => Transcript(sid) ?? Rollout(sid);
 
@@ -74,6 +109,7 @@ static partial class Sessions
     {
         var threads = Store.Doc.O("codex_threads");
         var under = threads.Where(kv => Sid().IsMatch(kv.Key) && kv.Value.Text() != kv.Key).Select(kv => kv.Value.Text()).ToHashSet();
+        foreach (var clear in Store.Doc.O("session_clears")) under.UnionWith(clear.Value.Strings("previous"));
         var index = RolloutIndex();
         // a chat that just began on Codex: its file is new, so the folders are read again (at most once a second)
         if (threads.Any(kv => kv.Value.Text() == kv.Key && !index.ContainsKey(kv.Key)) && Now - rolloutsAt >= 1) index = RolloutIndex(true);
