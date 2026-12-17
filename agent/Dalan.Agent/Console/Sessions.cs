@@ -613,7 +613,33 @@ static partial class Sessions
         }
         turn.End(items, items.Count, false);
         summary?.Remove("filled");
+        // CON-313: the turns this Claude session had on Codex live in Codex's rollout: shown in it, in time order
+        if (Store.Doc.O("codex_threads").Str(sid) is { Length: > 0 } th && th != sid && ThreadRollout(th) is { } rollout)
+            return InTimeOrder(items, CodexItems(rollout));
         return items;
+    }
+
+    /// <summary>CON-313: two conversations as one, turn by turn (a turn starts at the owner's message) by the time of
+    /// each turn; a turn with no time keeps the one before it, and on a tie the first conversation comes first.</summary>
+    internal static List<JsonObject> InTimeOrder(List<JsonObject> a, List<JsonObject> b)
+    {
+        static List<(double At, List<JsonObject> Items)> Turns(List<JsonObject> list)
+        {
+            var parts = new List<List<JsonObject>>();
+            foreach (var it in list)
+            {
+                if (parts.Count == 0 || it.Str("kind") == "user") parts.Add([]);
+                parts[^1].Add(it);
+            }
+            double last = 0;
+            return parts.Select(p => (last = Math.Max(last, p.Select(n => n.Num("at")).FirstOrDefault(t => t > 0)), p)).ToList();
+        }
+        var (x, y) = (Turns(a), Turns(b));
+        var all = new List<JsonObject>();
+        int i = 0, j = 0;
+        while (i < x.Count || j < y.Count)
+            all.AddRange(j >= y.Count || (i < x.Count && x[i].At <= y[j].At) ? x[i++].Items : y[j++].Items);
+        return all;
     }
 
     /// <summary>CON-130: one turn of a transcript: its time, its tokens (each answer once) and the cost Claude Code wrote.</summary>

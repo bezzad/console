@@ -1516,6 +1516,7 @@ sealed partial class Chat : Hub
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
             Busy = false;
+            Sessions.RolloutsChanged();  // CON-313: its rollout file is listed and read at once
             lastTurn = Sessions.Now;  // CON-135: the reaper counts from the last turn
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0 || failed != null, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 || failed != null ? string.Join("\n", err) : null, ["shown"] = failed != null });

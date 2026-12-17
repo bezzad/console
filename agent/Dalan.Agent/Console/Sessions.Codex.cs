@@ -55,6 +55,13 @@ static partial class Sessions
         return Store.Doc.O("codex_threads").Str(sid) == sid && RolloutIndex(true).TryGetValue(sid, out p) ? p : null;
     }
 
+    /// <summary>CON-313: a Codex turn ended, so its rollout may be new: the next look reads the folders again.</summary>
+    public static void RolloutsChanged() { lock (RolloutGate) rolloutsAt = 0; }
+
+    /// <summary>CON-313: the rollout of a Claude session's Codex thread; its file may be new, so the folders are read again.</summary>
+    static string? ThreadRollout(string th) =>
+        Rollout(th) ?? (Sid().IsMatch(th) && RolloutIndex(true).TryGetValue(th, out var p) && File.Exists(p) ? p : null);
+
     /// <summary>A session that lives only in Codex (its id is a Codex thread).</summary>
     public static bool IsCodex(string? sid) => Rollout(sid) != null;
 
