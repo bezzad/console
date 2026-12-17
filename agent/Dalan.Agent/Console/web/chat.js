@@ -47,7 +47,10 @@ const onCodex = () => S.engine === "codex";
 /** CON-303: an engine's account names in the owner's order (account_order): names with no account are ignored, an
     account not in the order comes last; never "pc" (CON-302). */
 function ordered(engine, list) {
-  const names = (list || []).map((a) => a.name).filter((n) => n !== "pc");
+  return orderedNames(engine, (list || []).map((a) => a.name).filter((n) => n !== "pc"));
+}
+/** CON-303, CON-310: names in the owner's order of their group ("claude", "codex" or "local", the local models). */
+function orderedNames(engine, names) {
   const order = (S.st?.account_order?.[engine] || []).filter((n, i, all) => names.includes(n) && all.indexOf(n) === i);
   return [...order, ...names.filter((n) => !order.includes(n))];
 }
@@ -167,10 +170,10 @@ function limitTimer() {
    session's state only this chat (CON-32). The same rows: the Claude accounts with their usage, then the local models. ---- */
 const isLocal = (m) => String(m || "").startsWith("ollama:");
 const localName = (m) => m.slice(7);
-/** The local models a chat can use: on in ⚙︎ Models (CON-74), with Claude on. */
+/** The local models a chat can use: on in ⚙︎ Models (CON-74), with Claude on; in the owner's order (CON-310). */
 function localModels() {
   const m = S.st?.models;
-  return m && enginesOn(m).includes("claude") ? (m.claude || []).filter(isLocal) : [];
+  return m && enginesOn(m).includes("claude") ? orderedNames("local", (m.claude || []).filter(isLocal)) : [];
 }
 /** The app's default: a local model, or else the default Claude account. */
 function appChoice() {
@@ -191,14 +194,15 @@ function codexRows() {
   return m && enginesOn(m).includes("codex")
     ? ordered("codex", S.st?.codex_accounts).map((n) => "codex:" + n) : [];
 }
-/** The rows of a menu: the accounts (never "pc", CON-302; in the owner's order, CON-303), then the local models, then (in a chat)
-    the Codex accounts; in a Codex chat, its Codex accounts, then the Claude accounts. */
+/** The rows of a menu: the accounts (never "pc", CON-302; in the owner's order, CON-303), then (in a chat) the Codex accounts;
+    in a Codex chat, its Codex accounts, then the Claude accounts. CON-310: the local models always come last, after every
+    online account, in a Codex chat too. */
 function menuItems(scope, cur) {
   const codex = scope === "chat" && onCodex();
   const accounts = ordered(codex ? "codex" : "claude", codex ? S.st?.codex_accounts : S.st?.accounts);
   const back = codex && S.st?.models && enginesOn(S.st.models).includes("claude")
     ? ordered("claude", S.st?.accounts).map((n) => "claude:" + n) : [];
-  return [...accounts, ...back, ...(codex ? [] : localModels()), ...(scope === "chat" && !codex ? codexRows() : [])];
+  return [...accounts, ...back, ...(scope === "chat" && !codex ? codexRows() : []), ...localModels()];
 }
 const choiceLabel = (scope, name) => isLocal(name) ? localName(name) : isClaudeRow(name) ? acctLabel(claudeName(name))
   : isCodexRow(name) ? codexLabel(codexName(name)) : scope === "chat" && onCodex() ? codexLabel(name) : acctLabel(name);
@@ -217,10 +221,12 @@ function accountMenu(scope) {
     const below = local ? h("small", { class: "note" }, t("localNote"))
       : !ready ? h("small", { class: "note" }, `Codex · ${t("codexNoSignIn")}`)
       : h("div", { class: "account-windows", "data-provider": provider, "data-account": acct }, ...usageParts(acct, true, provider));
-    // CON-303: an account row has a grip when its engine shows more than one account
-    const sort = local ? null : provider, moves = !local && items.filter((x) => !isLocal(x) && rowEngine(x) === provider).length > 1;
+    // CON-303: an account row has a grip when its engine shows more than one account; CON-310: a local model's when more
+    // than one local model shows, and it moves only among them
+    const sort = local ? "local" : provider, acctKey = local ? name : acct;
+    const moves = local ? locals.length > 1 : items.filter((x) => !isLocal(x) && rowEngine(x) === provider).length > 1;
     return h("div", { class: "account-option" + (local ? " local" : gpt ? " codex" : "") + (moves ? " has-grip" : ""), "data-choice": name,
-      ...(sort ? { "data-key": acct, "data-sort": sort } : {}), onclick: () => pickChoice(scope, name) },
+      "data-key": acctKey, "data-sort": sort, onclick: () => pickChoice(scope, name) },
       moves ? grip(t("moveAccount", { name: choiceLabel(scope, name) })) : null, choose, below);
   };
   const rowEngine = (x) => isCodexRow(x) || (codex && !isClaudeRow(x)) ? "codex" : "claude";
@@ -235,8 +241,8 @@ function accountMenu(scope) {
       iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close")),
     sortable(h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x) && !isCodexRow(x)).map(row),
       claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
-      locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row),
-      gpts.length ? h("div", { class: "menu-group" }, t("codexGroup")) : null, ...gpts.map(row)), saveOrder),
+      gpts.length ? h("div", { class: "menu-group" }, t("codexGroup")) : null, ...gpts.map(row),
+      locals.length ? h("div", { class: "menu-group" }, t("localModels")) : null, ...locals.map(row)), saveOrder),  // CON-310: last
     h("div", { class: "pop-actions" },
       scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
       button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
@@ -331,7 +337,7 @@ function popModel(open, fresh) {
   };
   const group = (name, ic, items) => h("div", { class: "model-engine-group", role: "group", "aria-label": name },
     h("div", { class: "model-engine-title" }, icon(ic, 14), h("span", {}, name)), ...items);
-  const locals = onCodex() ? [] : localModels();
+  const locals = localModels();  // CON-310: in a Codex chat too (a pick brings it back to Claude)
   pop.replaceChildren(...[h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "model-menu-title" }, t("engineModel"))),
     ...menuEngines().map((e) => group(ENGINE_NAME[e], e === "codex" ? "code" : "bot", engineModels(e).map((m) => row(m, e)))),
     locals.length ? group(t("localModels"), "monitor", locals.map((m) => row(m, "local"))) : null,
@@ -784,6 +790,10 @@ function pickChoice(scope, name) {
   $("#btn-usage").focus({ preventScroll: true });
   if (scope === "app") { pickDefault(name); return; }  // the header: new sessions only (CON-75)
   if (onCodex() && isClaudeRow(name)) { backToClaude(claudeName(name)); return; }
+  if (onCodex() && isLocal(name)) {  // CON-310: back to Claude on the local model; "back to Claude" later keeps its cloud model
+    if (S.busy) { toast(t("stopFirst"), "error"); return; }
+    const cloud = S.chatCloud; S.chatCloud = name; backToClaude(S.account); S.chatCloud = cloud; return;
+  }
   if (onCodex()) { pickCodexAccount(name); return; }
   if (isCodexRow(name)) { toCodex(codexName(name)); return; }
   // CON-75: the chip changes this chat only (or the new one being drafted), never the app's default in the header

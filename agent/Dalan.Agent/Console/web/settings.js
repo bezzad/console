@@ -103,7 +103,7 @@ function defaultModelList(m) {
   const de = on.includes(prefs.get("engine", "claude")) ? prefs.get("engine", "claude") : on[0] || "claude";
   const groups = [
     { id: "claude", name: "Claude", icon: "bot", list: (m.claude || ["default"]).filter((x) => !isLocal(x)) },
-    { id: "claude", name: t("localModels"), icon: "monitor", list: (m.claude || []).filter(isLocal), local: true },
+    { id: "claude", name: t("localModels"), icon: "monitor", list: orderedNames("local", (m.claude || []).filter(isLocal)), local: true },  // CON-310
     { id: "codex", name: "Codex", icon: "code", list: m.codex || ["default"] },
   ].filter((g) => on.includes(g.id) && g.list.length);
   const pick = (g, x) => { prefs.set("engine", g.id); prefs.set("model." + g.id, x); renderPicks(); renderModelsCard(); toast(t("saved")); };

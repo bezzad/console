@@ -547,15 +547,16 @@ static partial class Api
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
             changed["default_codex_account"] = name;  // CON-64: new Codex chats only
         }
-        if (data.ContainsKey("account_order"))  // CON-303: one list of account names per engine
+        if (data.ContainsKey("account_order"))  // CON-303: one list of account names per engine; CON-310: and of the local models
         {
             if (data["account_order"] is not JsonObject ao) { r.Error(400, "account_order: {claude: [...], codex: [...]}"); return; }
             var order = Cfg.Load().AccountOrder();
             foreach (var (engine, list) in ao)
             {
-                if (engine is not ("claude" or "codex") || list is not JsonArray names || names.Count > 200
-                    || names.Any(n => n is not JsonValue v || !v.TryGetValue(out string? name) || !Accounts.ValidName(name)))
-                { r.Error(400, "account_order: claude or codex, each a list of account names"); return; }
+                if (engine is not ("claude" or "codex" or "local") || list is not JsonArray names || names.Count > 200
+                    || names.Any(n => n is not JsonValue v || !v.TryGetValue(out string? name)
+                        || !(engine == "local" ? LocalName(name) : Accounts.ValidName(name))))
+                { r.Error(400, "account_order: claude, codex or local, each a list of account names (local: ollama: model names)"); return; }
                 order[engine] = new JsonArray(names.Select(n => n!.ToString()).Distinct().Select(n => (JsonNode?)n).ToArray());
             }
             changed["account_order"] = order;
@@ -723,6 +724,12 @@ static partial class Api
 
     [GeneratedRegex(@"^[a-f0-9]{16,64}$")]
     private static partial Regex UploadId();
+
+    /// <summary>CON-310: a local model's id in the order: "ollama:" and a model name Ollama could give.</summary>
+    static bool LocalName(string? n) => n != null && LocalModelId().IsMatch(n);
+
+    [GeneratedRegex(@"^ollama:[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$")]
+    private static partial Regex LocalModelId();
 
     /// <summary>CON-35: ⚙︎ Restart: everything is read again from the store; inside the agent the process also exits
     /// (code 3) and the launcher or the service starts it again, closing the open chats (they resume when opened).</summary>
