@@ -514,6 +514,7 @@ sealed partial class Chat : Hub
                         if (orchestrator && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-122, CON-145, CON-152
                         {
                             (text, orders) = Threads.Take(text);
+                            orders = Threads.Route(Sid, orders);  // CON-324: the cards show where each task really goes
                             if (orders.Any && Project != null && Sid != null && Threads.MainOf(cfg, Project) == null) Threads.SetMain(Project, Sid, "first hand");
                         }
                         else if (ThreadId != null)  // CON-125
@@ -1525,6 +1526,7 @@ sealed partial class Chat : Hub
                 if (codexLead && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-311: as Claude's main session (CON-122, CON-145, CON-152)
                 {
                     (reply, orders) = Threads.Take(reply);
+                    orders = Threads.Route(Sid, orders);  // CON-324
                     if (orders.Any && Project != null && Sid != null && Threads.MainOf(cfg, Project) == null) Threads.SetMain(Project, Sid, "first hand");
                 }
                 else if (ThreadId != null)  // CON-125

@@ -26,19 +26,32 @@ static partial class Threads
     public const string TopicRule = "Make threads by topic, not by message: one thread for one topic and the part of the code it " +
         "changes. Split a message with several tasks by topic: tasks on the same topic and code (for example two changes to the " +
         "account settings) go to one thread, a task on another topic (for example the photo upload) to its own thread. A new task " +
-        "on the same topic and code as an existing thread, still open or done, goes to that thread: use its exact title. A " +
+        "on the same topic and code as a thread that is still working goes to that thread: use its exact title. A " +
         "different topic always gets a new thread with a new title.";
 
-    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147, CON-305).</summary>
+    /// <summary>CON-323: only a thread at work takes a new task; an ended one never does.</summary>
+    public const string LiveRule = "Only a thread still at work (running, waiting for an answer or a permission, or queued) takes a " +
+        "new task. A thread that is done, stopped, failed, cancelled or closed never takes a new task: opening it again reads its " +
+        "whole old history (it burns tokens) and repeats its old decisions. Give the task to a new thread with a new title; when a " +
+        "title names an ended thread, the console makes a new thread and tells you its title.";
+
+    /// <summary>CON-323: how the controls are used, and what the memory line is not for.</summary>
+    public const string ControlRule = "continue is only for a stopped or failed task; on a thread that works it does nothing. A " +
+        "failed task leaves the queue only by cancel. A stopped task that will not go on: cancel it and close its thread, so the " +
+        "queue holds no task that never starts. A thread with a question waits for the owner's answer in its own chat: tell the " +
+        "owner; a new task for it only waits behind the question. The " + Memory.Marker + " line is only for the owner's own " +
+        "rules: never save these thread rules or any rule of the console with it, they are part of the console.";
+
+    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147, CON-305, CON-323).</summary>
     public const string Rule = "You are the main session (the orchestrator) of this project in a web console. Talk with the owner, plan " +
         "and coordinate; do not do the real work yourself (editing files, builds, tests, long commands or long research). Hand each " +
         "real task to a thread, a worker session in the same folder: put on its own line\n" + Marker +
         " {\"title\": \"<a short title>\", \"task\": \"<the whole task, with everything the thread needs to know>\", \"priority\": \"high|normal|low\", \"after\": [\"<title of a thread this task waits for>\"]}\n" +
         "priority and after are optional. The console keeps a queue: it starts the most urgent tasks whose prerequisites are done, a few " +
-        "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " To control a thread, put on its own line\n" + ControlMarker +
+        "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " " + LiveRule + " To control a thread, put on its own line\n" + ControlMarker +
         " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
-        "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (a new task opens it " +
-        "again), priority changes a waiting task. Do what the owner asks of the threads with these lines. Short answers and questions you " +
+        "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (its history " +
+        "stays; it takes no new task), priority changes a waiting task. " + ControlRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
         "answer yourself. A task the owner does with you step by step in the chat (for example: open Kafka and check that the message " +
         "arrives) you do yourself, talking with the owner; everything else goes to threads, and you watch them.";
 
@@ -51,7 +64,7 @@ static partial class Threads
     /// <summary>One control of a thread (CON-145).</summary>
     public sealed record ControlOrder(string Title, string Action, string Priority);
     /// <summary>Everything one answer of the main session asked of its threads.</summary>
-    public sealed record Orders(List<HandOrder> Hands, List<ControlOrder> Controls)
+    public sealed record Orders(List<HandOrder> Hands, List<ControlOrder> Controls, List<string>? Said = null)
     {
         public bool Any => Hands.Count > 0 || Controls.Count > 0;
     }
@@ -144,10 +157,44 @@ static partial class Threads
     public static void Hand(Cfg cfg, Chat main, Orders orders)
     {
         if (main.Sid is not { } parent) { main.Emit(new JsonObject { ["t"] = "error", ["text"] = "a thread needs the session's id: send the task again" }); return; }
-        var said = Queue(parent, main.Cwd, main.Project, main.Account, main.CodexAccount, orders.Hands);
+        orders = Route(parent, orders);  // CON-324: again, in case a thread ended since the answer was shown
+        var said = new List<string>(orders.Said ?? []);
+        said.AddRange(Queue(parent, main.Cwd, main.Project, main.Account, main.CodexAccount, orders.Hands));
         foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session"));
         Schedule(cfg);
         if (said.Count > 0) Chat.Tell(cfg, parent, $"{Tag} {string.Join("\n", said)}{QueueText(cfg, parent)}");
+    }
+
+    /// <summary>CON-324: a thread at work: it has a running task (also with a question, a permission or a limit) or a queued one.</summary>
+    static bool AtWork(JsonNode? t) => TasksOf(t).Any(k => k.Str("state") is "running" or "queued");
+
+    [GeneratedRegex(@"^(.+) \((\d+)\)$")]
+    private static partial Regex Numbered();
+
+    /// <summary>CON-324: an ended thread (done, stopped, failed, cancelled or closed) never takes a new task: a hand whose
+    /// title names one goes to a thread of the same name still at work (`Title (N)`), else to a new `Title (N)` with the next
+    /// free N. Each move is said, for the main session. Reads only; the queue checks it again when it saves.</summary>
+    public static Orders Route(string? parent, Orders o)
+    {
+        if (parent == null || o.Hands.Count == 0) return o;
+        var said = new List<string>(o.Said ?? []);
+        var moved = new Dictionary<string, string>();
+        foreach (var h in o.Hands)
+        {
+            if (moved.ContainsKey(h.Title) || IdOf(parent, h.Title) is not { } id || AtWork(Get(id))) continue;
+            var root = Numbered().Match(h.Title) is { Success: true } m ? m.Groups[1].Value : h.Title;
+            string Name(int n) => n == 1 ? root : $"{root} ({n})";
+            var live = Enumerable.Range(1, 99).Select(Name).LastOrDefault(x => x != h.Title && IdOf(parent, x) is { } other && AtWork(Get(other)));
+            var to = live ?? Enumerable.Range(2, 999).Select(Name).First(x => IdOf(parent, x) == null && !moved.ContainsValue(x));
+            moved[h.Title] = to;
+            said.Add(live != null
+                ? $"\"{h.Title}\" has ended and takes no new task: the task went to \"{to}\", the thread on that topic still at work."
+                : $"\"{h.Title}\" has ended (done, stopped, failed, cancelled or closed) and takes no new task: the task went to a new thread \"{to}\".");
+            Audit.Write("thread_hand_moved", ("parent", parent), ("from", h.Title), ("to", to));
+        }
+        if (moved.Count == 0) return o;
+        string R(string x) => moved.TryGetValue(x, out var n) ? n : x;
+        return o with { Hands = o.Hands.Select(h => h with { Title = R(h.Title), After = h.After.Select(R).Distinct().ToList() }).ToList(), Said = said };
     }
 
     /// <summary>CON-143, CON-144: put the hands in the store as queued tasks; a hand that names an unknown thread or makes a
@@ -556,6 +603,9 @@ static partial class Threads
                     chat = Live(id, t.Str("sid"));
                     res = $"\"{title}\" was stopped{(chat?.Busy == true ? " (its turn was interrupted)" : "")}; its history stays. Continue goes on with it.";
                     break;
+                case "continue" when run != null:  // CON-324: only a stopped or failed task goes on
+                    res = $"\"{title}\" is working: continue is only for a stopped or failed task; nothing changed.";
+                    break;
                 case "continue":
                 {
                     var k = tasks.LastOrDefault(x => x.Str("state") is "stopped" or "failed");
@@ -580,7 +630,7 @@ static partial class Threads
                         SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; });
                         Save(id, x => x["quiet"] = true);
                     }
-                    res = chat == null ? $"\"{title}\" was already closed; its history stays." : $"\"{title}\" was closed; its history stays and a new task opens it again.";
+                    res = chat == null ? $"\"{title}\" was already closed; its history stays." : $"\"{title}\" was closed; its history stays. It takes no new task: a new task on its topic gets a new thread.";
                     break;
                 case "priority" when !Priorities.Contains(priority):
                     res = $"\"{priority}\" is not a priority: use high, normal or low.";
