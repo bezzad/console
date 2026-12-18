@@ -782,9 +782,25 @@ function taskControls(r) {
   const out = [];
   if (r.state === "running") out.push(iconButton("stop", t("taskStop"), go("stop"), "task-act"));
   if (r.state === "stopped" || r.state === "failed") out.push(iconButton("next", t("taskContinue"), go("continue"), "task-act"));
+  // CON-327: a thread a limit paused, or that stopped or failed: switch its account and continue
+  if (r.th.state === "limited" || r.state === "stopped" || r.state === "failed")
+    out.push(iconButton("user", t("threadSwitchAcct"), async (e) => { e.stopPropagation(); const name = await pickThreadAccount(r.th); if (name) await go("account", { account: name })(e); }, "task-act thread-acct"));
   if (r.state === "queued" || r.state === "blocked") out.push(iconButton("bolt", t("taskPriority", { p: t("prio_" + next) }), go("priority", { priority: next }), "task-act"));
   if (["running", "queued", "blocked", "stopped", "failed"].includes(r.state)) out.push(iconButton("x", t("taskCancel"), go("cancel"), "task-act"));
   return out;
+}
+/** CON-327: the accounts of the thread's engine as radios (the one it runs on picked); the pick, or "" when cancelled. */
+async function pickThreadAccount(th) {
+  const codex = th.engine === "codex", names = ordered(codex ? "codex" : "claude", codex ? S.st?.codex_accounts : S.st?.accounts);
+  if (th.account && !names.includes(th.account)) names.unshift(th.account);
+  let picked = th.account || names[0] || "";
+  const rows = names.map((n) => button({ type: "button", class: "selection-row", role: "radio", "aria-checked": String(n === picked), "data-account": n,
+    onclick: (e) => { picked = n; e.currentTarget.parentElement.querySelectorAll(".selection-row").forEach((x) => x.setAttribute("aria-checked", String(x.dataset.account === n))); } },
+  h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "acct-label", dir: "auto" }, codex ? codexLabel(n) : acctLabel(n))));
+  const v = await dialog([h("h2", { dir: "auto" }, t("threadSwitchAcct")), h("p", { class: "note", dir: "auto" }, t("threadSwitchAcctNote", { name: th.title })),
+    h("div", { class: "acct-menu thread-acct-list", role: "radiogroup", "aria-label": t("threadSwitchAcct") }, ...rows)],
+  [{ value: "", label: t("cancel") }, { value: "ok", label: t("threadSwitchGo"), cls: "primary" }]);
+  return v === "ok" ? picked : "";
 }
 /** CON-151: above the main session's box while work is not done: the running task, "+N", and an "N threads" chip. */
 function taskStrip() {

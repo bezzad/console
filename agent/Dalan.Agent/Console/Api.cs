@@ -283,8 +283,8 @@ static partial class Api
                 {
                     var s = Sessions.Find(cfg, data.Str("sid"));
                     if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
-                    if (data.Str("action") is not ("stop" or "continue" or "cancel" or "close" or "priority")) { r.Error(400, "action: stop, continue, cancel, close or priority"); return; }
-                    var said = Threads.OwnerControl(cfg, s.Str("id"), data.Str("title"), data.Str("action"), data.Str("priority"));
+                    if (data.Str("action") is not ("stop" or "continue" or "cancel" or "close" or "priority" or "account")) { r.Error(400, "action: stop, continue, cancel, close, priority or account"); return; }
+                    var said = Threads.OwnerControl(cfg, s.Str("id"), data.Str("title"), data.Str("action"), data.Str("priority"), data.Str("account"));
                     var list = Threads.List(cfg, s.Str("id"));
                     list["said"] = said;
                     r.Reply(200, list);
