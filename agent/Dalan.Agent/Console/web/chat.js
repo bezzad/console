@@ -175,8 +175,10 @@ function localModels() {
   const m = S.st?.models;
   return m && enginesOn(m).includes("claude") ? orderedNames("local", (m.claude || []).filter(isLocal)) : [];
 }
-/** The app's default: a local model, or else the default Claude account. */
+/** The app's default: the default Codex account ("codex:<name>") when Codex is the default engine (CON-321), a local
+    model, or else the default Claude account. */
 function appChoice() {
+  if (defaultEngine() === "codex") return "codex:" + (S.st?.default_codex_account || "pc");
   const m = prefs.get("model.claude", "default");
   return isLocal(m) && localModels().includes(m) ? m : S.st?.default_account || "pc";
 }
@@ -318,7 +320,11 @@ function acctChip() {
   if (!chatRings()) {
     if (!$("#acct-pop").hidden) popAcct(false);
     b.setAttribute("aria-controls", "usage-pop"); b.setAttribute("aria-busy", "false");
-    choiceButton(b, "usage-btn", appChoice(), "", t("defaultAccount"));
+    const c = appChoice();
+    if (isCodexRow(c)) {  // CON-321: the one default is a Codex account: its name and what is left
+      choiceButton(b, "usage-btn", codexName(c), codexLabel(codexName(c)), t("defaultAccount"), "codex");
+      if (Date.now() - (S.codexUsageAt || 0) > 60000) { S.codexUsageAt = Date.now(); loadCodexUsage(false); }
+    } else choiceButton(b, "usage-btn", c, "", t("defaultAccount"));
     return;
   }
   if (!$("#usage-pop").hidden) popUsage(false);
@@ -892,7 +898,7 @@ function pickDefault(name) {
   if (isLocal(was)) prefs.set("model.claude", prefs.get("model.cloud", "default"));
   toast(t("defaultSet", { name: acctLabel(name) }));
   if (name === S.st?.default_account) { renderPicks(); return; }
-  S.st = { ...S.st, default_account: name };
+  S.st = { ...S.st, default_account: name, main_defaults: { ...S.st.main_defaults, engine: "claude" } };  // CON-321
   if (!S.cwd) S.account = name;
   renderPicks();
   api("/api/settings", { default_account: name }).then((st) => { S.st = { ...S.st, ...st }; usageRing(); }).catch((e) => toast(e.message, "error"));
@@ -1157,15 +1163,16 @@ function popUsage(open) {
     its 5-hour and 7-day windows with "% used" and the reset, then Token history and AI accounts. A local model shows its
     name, never invented limits. The default account is picked in Settings › AI accounts. */
 function usagePanel() {
-  const name = appChoice(), local = isLocal(name), u = local ? null : S.usage.find((a) => a.name === name);
+  const c = appChoice(), codex = isCodexRow(c), name = codex ? codexName(c) : c, local = isLocal(name);
+  const u = local || codex ? null : S.usage.find((a) => a.name === name);  // CON-321: a Codex default shows what is left
   const close = iconButton("x", t("close"), (e) => { e.stopPropagation(); popUsage(false); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close");
   const body = local ? [h("p", { class: "note usage-local" }, t("localNote"))]
     : u && !u.error && (u.five_hour || u.seven_day) ? [meter(t("fiveHourWindow"), u.five_hour), meter(t("sevenDayWindow"), u.seven_day)]
-      : usageParts(name, false);
+      : usageParts(name, false, codex ? "codex" : "claude");
   return [
     h("div", { class: "pop-head" },
       h("div", { class: "pop-title" }, h("h2", { id: "app-account-title", class: "card-title" }, t("usage")),
-        h("small", { class: "note", dir: "auto" }, local ? localName(name) + " · " + t("localModel") : acctLabel(name) + " · Claude")),
+        h("small", { class: "note", dir: "auto" }, local ? localName(name) + " · " + t("localModel") : codex ? codexLabel(name) + " · Codex" : acctLabel(name) + " · Claude")),
       close),
     h("div", { class: "usage-meters" }, ...body),
     h("div", { class: "pop-actions" },

@@ -70,9 +70,11 @@ static partial class CodexAccounts
 
     public static void SetDefault(string name, string by = "chat")
     {
-        if (!Exists(name) || Default(Cfg.Load()) == name) return;
-        Cfg.Set(c => c["default_codex_account"] = name);
-        Audit.Write("settings_changed", ("user", by), ("default_codex_account", name));
+        if (!Exists(name)) return;
+        var cfg = Cfg.Load();
+        if (Default(cfg) == name && cfg.Raw.Str("main_engine", "claude") == "codex") return;
+        Cfg.Set(c => { c["default_codex_account"] = name; c["main_engine"] = "codex"; });  // CON-321: the one default
+        Audit.Write("settings_changed", ("user", by), ("default_codex_account", name), ("main_engine", "codex"));
     }
 
     /// <summary>CON-64: the Codex account a session last ran on, while it still exists; else null (the default one).</summary>
@@ -372,7 +374,8 @@ static partial class CodexAccounts
         if (!Exists(name)) return false;
         Store.Update(d => ((JsonObject)d["codex_accounts"]!).Remove(name));
         Wipe(name);
-        if (Cfg.Load().Raw.Str("default_codex_account") == name) Cfg.Set(c => c["default_codex_account"] = PC);
+        // CON-321: the one default was this account: Claude's default is the one default again
+        if (Cfg.Load().Raw.Str("default_codex_account") == name) Cfg.Set(c => { c["default_codex_account"] = PC; c["main_engine"] = "claude"; });
         return true;
     }
 }

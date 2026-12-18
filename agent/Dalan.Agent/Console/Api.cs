@@ -353,6 +353,7 @@ static partial class Api
                 case "/api/codex-accounts/remove":
                 {
                     var done = CodexAccounts.Remove(data.Str("name"));
+                    r.Cfg = Cfg.Load();  // CON-321: the remove may have moved the one default back to Claude
                     Audit.Write("codex_account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", done));
                     r.Reply(200, State(r));
                     return;
@@ -551,12 +552,14 @@ static partial class Api
             var name = data["default_account"]?.ToString() ?? "";
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
             changed["default_account"] = name;  // CON-32: new sessions only; the open ones keep their own
+            changed["main_engine"] = "claude";  // CON-321: one default account for both engines
         }
         if (data.ContainsKey("default_codex_account"))
         {
             var name = data["default_codex_account"]?.ToString() ?? "";
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
             changed["default_codex_account"] = name;  // CON-64: new Codex chats only
+            changed["main_engine"] = "codex";  // CON-321: the one default is now this Codex account
         }
         if (data.ContainsKey("account_order"))  // CON-303: one list of account names per engine; CON-310: and of the local models
         {
@@ -596,7 +599,7 @@ static partial class Api
         }
         if (data.ContainsKey("main_engine") && data.Str("main_engine") is not ("claude" or "codex")) { r.Error(400, "main_engine: claude or codex"); return; }  // CON-142
         if (data.ContainsKey("main_mode") && !Chat.Modes.Contains(data.Str("main_mode"))) { r.Error(400, $"main_mode: one of {string.Join(", ", Chat.Modes)}"); return; }
-        foreach (var k in new[] { "main_engine", "main_mode" }) if (data.ContainsKey(k)) changed[k] = data.Str(k);
+        foreach (var k in new[] { "main_engine", "main_mode" }) if (data.ContainsKey(k)) changed[k] = data.Str(k);  // an explicit engine wins (CON-321)
         foreach (var k in new[] { "thread_model", "thread_effort", "main_model_claude", "main_model_codex", "main_model_cloud", "main_effort_claude", "main_effort_codex" })
         {
             if (!data.ContainsKey(k)) continue;
@@ -769,7 +772,7 @@ static partial class Api
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
             ["chats_dir"] = Cfg.ChatsDir(),  // CON-181: where a general chat (the Chat tab) runs
             ["project_mains"] = new JsonObject(Threads.Mains(cfg).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),  // CON-152
-            ["default_account"] = Accounts.Default(cfg), ["codex_accounts"] = CodexAccounts.List(), ["default_codex_account"] = CodexAccounts.Default(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
+            ["default_account"] = Accounts.Default(cfg), ["codex_accounts"] = CodexAccounts.List(), ["default_codex_account"] = CodexAccounts.Default(cfg), ["default_engine"] = Accounts.DefaultEngine(cfg), ["version"] = Health.VersionCheck(cfg), ["models"] = Accounts.Models(cfg),
             ["chats"] = new JsonArray(Chat.Open().Where(c => c.Sid != null).Select(c => (JsonNode?)new JsonObject { ["sid"] = c.Sid, ["account"] = c.Account, ["busy"] = c.Busy }).ToArray()),
             ["terms"] = J.Arr(Term.Keys()), ["home"] = Paths.Home, ["server_version"] = Version, ["server_commit"] = Commit, ["inside_agent"] = ConsoleCommand.InsideAgent,
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,

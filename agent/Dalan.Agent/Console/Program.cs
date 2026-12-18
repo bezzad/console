@@ -342,7 +342,7 @@ public static class ConsoleCommand
             case "default" when args.Length > 1:
                 if (!CodexAccounts.Exists(args[1])) throw new ArgumentException($"no Codex account {args[1]}");
                 CodexAccounts.SetDefault(args[1], "cli");
-                Say($"{args[1]} is the default Codex account");
+                Say($"{args[1]} (Codex) is the default account");  // CON-321: one default for both engines
                 return 0;
         }
         return Usage();

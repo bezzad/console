@@ -79,6 +79,15 @@ static partial class Accounts
     /// <summary>The account of new sessions: the saved one when it still exists, else pc.</summary>
     public static string Default(Cfg cfg) => cfg.Raw.Str("default_account", PC) is var n && Exists(n) ? n : PC;
 
+    /// <summary>CON-321: the engine of the one default account: the saved default engine (Claude when none was saved),
+    /// or the other one when that engine is off.</summary>
+    public static string DefaultEngine(Cfg cfg)
+    {
+        var off = cfg.Raw.Strings("engines_off");
+        var e = cfg.Raw.Str("main_engine", "claude") == "codex" ? "codex" : "claude";
+        return off.Contains(e) && !off.Contains(e == "codex" ? "claude" : "codex") ? (e == "codex" ? "claude" : "codex") : e;
+    }
+
     // ---- what a spawned Claude gets -----------------------------------------------------------------------------
     public const string Local = "ollama:";  // a model id starting with this runs on the local Ollama (no account)
     public static readonly string[] ClaudeModels = ["default", "claude-fable-5-2", "opus", "sonnet", "haiku"];

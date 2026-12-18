@@ -254,14 +254,15 @@ function renderAccounts() {
   const byName = (list, engine) => ordered(engine, list).map((n) => list.find((a) => a.name === n));
   const accts = byName(S.st.accounts || [], "claude"), def = S.st.default_account || "pc";
   const codexAccts = codexThere() ? byName(S.st.codex_accounts || [], "codex") : [], codexDef = S.st.default_codex_account || "pc";
+  const de = defaultEngine();  // CON-321: one default account for both engines
   const { add, edit, login } = accountForms();
   const openEdit = (provider, a) => {
     edit.dataset.name = a.name; edit.dataset.provider = provider; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
     edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; add.hidden = true; edit.elements.label.focus();
   };
-  /* one card per account: its pick (the default of its provider), note, the two limit bars, then Edit and Remove */
+  /* one card per account: its pick (CON-321: the one default, of either engine), note, the two limit bars, then Edit and Remove */
   const row = (provider, a) => {
-    const codex = provider === "codex", mine = codex ? codexDef : def, on = a.name === mine;
+    const codex = provider === "codex", mine = codex ? codexDef : def, on = provider === de && a.name === mine;
     const usage = codex && a.ready === false ? [] : usageParts(a.name, false, provider), bars = usage.length > 1;  // CON-301
     const detail = [a.label && a.label !== a.name ? a.name : "", a.note, a.added, codex && !a.ready ? t("codexNoSignIn") : ""].filter(Boolean).join(" · ");
     const full = (usedOf(a.name, "five_hour", provider) ?? 0) >= 100 || (usedOf(a.name, "seven_day", provider) ?? 0) >= 100;
@@ -272,14 +273,14 @@ function renderAccounts() {
         moves ? grip(t("moveAccount", { name: codex ? codexLabel(a.name) : acctLabel(a.name) })) : null,
         h("span", { class: "acct-mark" }, icon(codex ? "code" : "bot", 22)),
         h("span", { class: "acct-name" }, h("b", { dir: "auto" }, codex ? codexLabel(a.name) : acctLabel(a.name)), h("small", { class: "note", dir: "ltr" }, `${pname} · ${a.name}`)),
-        h("input", { type: "radio", id: `acct-${provider}-${a.name}`, name: codex ? "default-codex" : "default-account", value: a.name, checked: on, "aria-label": t("useForNew", { provider: pname, name: codex ? codexLabel(a.name) : acctLabel(a.name) }),
+        h("input", { type: "radio", id: `acct-${provider}-${a.name}`, name: "default-account", value: `${provider}:${a.name}`, checked: on, "aria-label": t("useForNew", { provider: pname, name: codex ? codexLabel(a.name) : acctLabel(a.name) }),
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
       bars ? h("div", { class: "acct-meters" }, ...usage) : usage.length ? h("div", { class: "acct-usage" }, ...usage) : null,
       full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
       h("div", { class: "acct-tools" },
-        on ? h("span", { class: "badge" }, t("providerDefault", { provider: pname })) : null,
+        on ? h("span", { class: "badge" }, t("defaultPill")) : null,
         [
           button({ class: "small edit-account", onclick: () => openEdit(provider, a) }, icon("edit", 14), t("edit")),
           button({ class: "small", onclick: async () => {
@@ -305,13 +306,27 @@ function renderAccounts() {
 }
 async function setDefault(name) {
   try {
-    S.st = { ...S.st, ...await api("/api/settings", { default_account: name }) };
-    if (!S.cwd) S.account = name;  // CON-32: new sessions only; an open chat keeps its own
+    const st = await api("/api/settings", { default_account: name });
+    S.st = { ...S.st, main_defaults: { ...S.st.main_defaults, engine: "claude" }, ...st };  // CON-321: the one default
+    if (!S.cwd) { S.account = name; S.engine = "claude"; }  // CON-32: new sessions only; an open chat keeps its own
     toast(t("defaultSet", { name: acctLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
-  renderAccounts(); usageRing(); chatBar();
+  afterDefault();
+}
+/** CON-321: after the one default changed: the cards, the header's rings, the new chat's setup and the menu's value. */
+function afterDefault() {
+  renderAccounts(); renderPicks(); usageRing(); chatBar();
   const v = $('#set-home .set-row[data-page="accounts"] .set-value');  // CON-158: the menu shows the default account
-  if (v) v.textContent = acctLabel(S.st.default_account || "pc");
+  if (v) v.textContent = defaultName();
+}
+/** CON-321: the engine of the one default account: the saved default engine while it is on, else the other one. */
+function defaultEngine() {
+  const on = S.st?.models ? enginesOn(S.st.models) : ["claude"], e = prefs.get("engine", "claude");
+  return on.includes(e) ? e : on[0] || "claude";
+}
+/** CON-321: the one default account's name, as the Settings menu shows it. */
+function defaultName() {
+  return defaultEngine() === "codex" ? codexLabel(S.st.default_codex_account || "pc") : acctLabel(S.st.default_account || "pc");
 }
 
 /** CON-63: the ChatGPT sign-in: the address as a button, the one-time code with a copy button; asks the server till it ends. */
@@ -416,11 +431,12 @@ function drawPrograms() {
 function codexThere() { return !!(S.st.models?.codex_installed || S.st.codex_accounts?.length > 1); }
 async function setCodexDefault(name) {
   try {
-    S.st = { ...S.st, ...await api("/api/settings", { default_codex_account: name }) };
-    if (!S.cwd) S.codexAccount = name;  // CON-64: new Codex chats only
-    toast(t("codexSet", { name: codexLabel(name) }));
+    const st = await api("/api/settings", { default_codex_account: name });
+    S.st = { ...S.st, main_defaults: { ...S.st.main_defaults, engine: "codex" }, ...st };  // CON-321: the one default
+    if (!S.cwd) { S.codexAccount = name; S.engine = "codex"; }  // CON-64: new chats only
+    toast(t("defaultSet", { name: codexLabel(name) }));
   } catch (e) { toast(e.message, "error"); }
-  renderAccounts(); chatBar();
+  afterDefault();
 }
 
 /* ---- projects: a name and its folders; a session belongs to one, starts in its first folder, reaches only its folders ---- */
@@ -1200,7 +1216,7 @@ function renderSetHome() {
       iconButton("panel-left", t("setCollapse"), () => setCollapsed(true), "set-collapse")),  // CON-236
     h("div", { class: "set-list set-menu" },
       page("general", "cog", "general", ""),
-      page("accounts", "bot", "accounts", acctLabel(st.default_account || "pc")),
+      page("accounts", "bot", "accounts", defaultName()),
       page("models", "box", "models", enginesOn(st.models).map((e) => ENGINE_NAME[e]).join(" · ")),
       page("tokens", "chart", "tokenHistory", "", { id: "btn-token-history" }),
       page("memory", "database", "memory", "", { valueId: "set-mem-n" }),
