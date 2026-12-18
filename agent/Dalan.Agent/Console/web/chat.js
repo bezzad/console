@@ -238,6 +238,7 @@ function accountMenu(scope) {
     h("div", { class: "pop-head" },
       h("div", { class: "pop-title" }, h("h2", { id: scope + "-account-title", class: "card-title", title: note }, t(title)),
         h("small", { class: "note", dir: "auto" }, choiceLabel(scope, cur))),
+      refreshButton(),  // CON-318: every account's numbers read again, beside Close
       iconButton("x", t("close"), (e) => { e.stopPropagation(); closeSessionPanels(); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close")),
     sortable(h("div", { class: "acct-menu" }, ...items.filter((x) => !isLocal(x) && !isClaudeRow(x) && !isCodexRow(x)).map(row),
       claudes.length ? h("div", { class: "menu-group" }, t("claudeAccounts")) : null, ...claudes.map(row),
@@ -247,6 +248,46 @@ function accountMenu(scope) {
       scope === "app" ? button({ type: "button", class: "small", onclick: () => { popUsage(false); openHistory(); } }, t("tokenHistory")) : null,
       button({ type: "button", class: "small", onclick: openAccounts }, t("manageAccounts"))),
   ].filter(Boolean);  // replaceChildren would write "null"
+}
+/** CON-318: the account menu's round Refresh button; busy (moving skeleton, aria-busy) while a refresh runs. */
+function refreshButton() {
+  const b = iconButton("refresh", t("refresh"), refreshUsage, "pop-refresh");
+  busyRefresh(b);
+  return b;
+}
+function busyRefresh(b) {
+  b.classList.toggle("waiting", !!S.usageRefreshing);
+  if (S.usageRefreshing) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+}
+/** Codex states the owner must fix by hand: a refresh cannot change them, so they never count as "not read". */
+const SETTLED = new Set(["not_ready", "signed_out", "unsupported", "no_limits", "no Claude login on the PC"]);
+/** A reason that means the network (or the proxy) did not answer. */
+const offline = (a) => /no answer|network/i.test(a.why || a.error || "") || ["timeout", "failed"].includes(a.why || a.error);
+/** CON-318, CON-320: every Claude and Codex account read again now (never from the console's cache), then one toast. */
+async function refreshUsage(e) {
+  e?.stopPropagation();
+  if (S.usageRefreshing) return;  // one at a time: a second press does nothing
+  S.usageRefreshing = true;
+  $$(".pop-refresh").forEach(busyRefresh);
+  try {
+    const r = await api("/api/usage/refresh", {});
+    S.usage = r.claude || S.usage;
+    S.codexUsage = r.codex || S.codexUsage;
+    const all = [...S.usage, ...S.codexUsage].filter((a) => !SETTLED.has(a.error) && a.error !== "…");
+    const bad = all.filter((a) => a.stale || a.error);
+    if (!bad.length) toast(t("usageRefreshed"), "ok");
+    else if (bad.length === all.length) toast(t(bad.every(offline) ? "usageOffline" : "usageUnread", { n: L.num(bad.length) }), "error");
+    else toast(t("usageUnread", { n: L.num(bad.length) }), "info");
+    if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // still reading: fills in soon
+    if (S.codexUsage.some((a) => a.error === "…")) { clearTimeout(S.codexUsageTimer); S.codexUsageTimer = setTimeout(() => loadCodexUsage(false), 4000); }
+  } catch (err) {
+    toast(err instanceof TypeError ? t("usageOffline") : err.message, "error");  // the console itself did not answer
+  } finally {
+    S.usageRefreshing = false;
+    $$(".pop-refresh").forEach(busyRefresh);
+    usageRing();
+    if (S.view === "settings") renderAccounts();
+  }
 }
 /** A chip or header button: the account's usage ring and both numbers, or the local model's name. A Codex account shows
     what is left (CON-312, as CON-301), each number and ring coloured by what is used. */
@@ -936,6 +977,7 @@ function usageParts(name, small, provider = "claude") {
     const parts = [m(t("fiveHour"), u.five_hour, codex), m(t("weekly"), u.seven_day, codex)];
     // a read that failed keeps the last good numbers of the same sign-in, with their time
     if (u.stale) parts.push(h("span", { class: "note usage-stale" }, t("codexStale", { t: hourOf(Date.parse(u.at) / 1000) })));
+    else if (Number.isFinite(Date.parse(u.at))) parts.push(h("span", { class: "note usage-at" }, t("usageAt", { t: hourOf(Date.parse(u.at) / 1000) })));  // CON-319
     return parts;
   }
   if (!u || u.error === "…") return [h("span", { class: "note" }, t("reading"))];

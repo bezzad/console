@@ -308,8 +308,16 @@ static partial class Api
                         ("Set-Cookie", $"{Auth.CookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"));
                     return;
                 }
+                case "/api/usage/refresh":  // CON-320: every Claude and Codex account read again now, at once
+                {
+                    var claude = Task.Run(() => Usage.All(cfg, true, Usage.Timeout(cfg) + 2));
+                    var codex = Task.Run(() => CodexUsage.All(cfg, true, (int)Math.Clamp(cfg.Raw.Long("codex_usage_timeout", 15), 3, 120) + 2));
+                    r.Reply(200, new JsonObject { ["claude"] = claude.GetAwaiter().GetResult(), ["codex"] = codex.GetAwaiter().GetResult() });
+                    return;
+                }
                 case "/api/accounts/add":
                     Accounts.Add(data.Str("name"), data.Str("token"), data.Str("note"), data.Str("label"));
+                    Usage.Forget(data.Str("name"));  // CON-319: a new token never shows an older read
                     Audit.Write("account_added", ("user", r.User), ("name", data.Str("name")));
                     r.Reply(200, State(r));
                     return;
@@ -320,6 +328,7 @@ static partial class Api
                     return;
                 case "/api/accounts/remove":
                     var ok = Accounts.Remove(data.Str("name"));
+                    Usage.Forget(data.Str("name"));
                     Audit.Write("account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", ok));
                     r.Reply(200, State(r));
                     return;
@@ -568,7 +577,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }

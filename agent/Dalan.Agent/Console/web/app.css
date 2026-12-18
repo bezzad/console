@@ -253,12 +253,12 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; 
 
 @media (max-width: 30em) { .acct-chip .usage-num { display: none; } }
 /* CON-95: a pick waits for the console with a moving skeleton (as CLI-53) */
-.acct-chip.waiting, .send.waiting, .clear-btn.waiting { position: relative; overflow: hidden; }
-.acct-chip.waiting::after, .send.waiting::after, .clear-btn.waiting::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+.acct-chip.waiting, .send.waiting, .clear-btn.waiting, .pop-refresh.waiting { position: relative; overflow: hidden; }
+.acct-chip.waiting::after, .send.waiting::after, .clear-btn.waiting::after, .pop-refresh.waiting::after { content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 22%, transparent), transparent);
   transform: translateX(-100%); animation: acct-wait 1.1s ease-in-out infinite; }
 @keyframes acct-wait { to { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .acct-chip.waiting::after, .send.waiting::after, .clear-btn.waiting::after { animation: none; transform: none; background: color-mix(in srgb, currentColor 14%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .acct-chip.waiting::after, .send.waiting::after, .clear-btn.waiting::after, .pop-refresh.waiting::after { animation: none; transform: none; background: color-mix(in srgb, currentColor 14%, transparent); } }
 .acct-chip[aria-expanded="true"] { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
 .session-panel {
   position: static; flex: 0 1 auto; min-block-size: 0; align-self: flex-start; margin: var(--space-s) var(--space-m);
@@ -276,7 +276,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; 
 /* CON-157: the account panel's head (title, the chosen account, Close) and its actions row at the foot */
 .pop-title { display: grid; gap: 0; min-width: 0; }
 .pop-title .note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); }
-:is(#acct-pop, #usage-pop) .pop-close { flex: none; width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
+:is(#acct-pop, #usage-pop) :is(.pop-close, .pop-refresh) { flex: none; width: var(--control-s); height: var(--control-s); min-height: var(--control-s); }
+#acct-pop .pop-refresh { margin-inline-start: auto; }  /* CON-318: beside Close at the end, never in the middle of the head */
 .pop-actions { display: flex; flex-wrap: wrap; gap: var(--space-s); padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
 .pop-actions .button { flex: 1 1 0; min-inline-size: 0; justify-content: center; }
 #acct-pop .pop-head, #usage-pop .pop-head, #model-pop .pop-head, #threads-pop .pop-head { align-items: center; padding-inline-start: var(--console-space-xs); }

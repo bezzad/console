@@ -37,30 +37,41 @@ static class ClaudeApi
 }
 
 /// <summary>How much of each account's 5-hour and weekly limit is used and when each resets. Kept a minute, read in
-/// parallel; every answer of an open chat updates its account at once (<see cref="Note"/>).</summary>
+/// parallel, each read ended after `usage_timeout` seconds (CON-320); every answer of an open chat updates its account at
+/// once (<see cref="Note"/>). A failed read keeps the last good numbers, marked stale with their time (CON-319).</summary>
 static class Usage
 {
     const string UsageUrl = "https://api.anthropic.com/api/oauth/usage";
     const int Ttl = 60;
     static readonly ConcurrentDictionary<string, (double At, JsonObject Data)> Cache = new();
     static readonly ConcurrentDictionary<string, Task> Reading = new();
+    static readonly ConcurrentDictionary<string, JsonObject> Good = new();  // CON-319: the last read with numbers
+
+    /// <summary>CON-320: seconds one read may take, the PC login's refresh included.</summary>
+    public static int Timeout(Cfg cfg) => (int)Math.Clamp(cfg.Raw.Long("usage_timeout", 10), 3, 120);
 
     /// <summary>CON-35: read every account's usage again.</summary>
-    public static void Forget() => Cache.Clear();
+    public static void Forget() { Cache.Clear(); Good.Clear(); }
+
+    /// <summary>CON-319: one account's numbers, when its token is new or it is gone.</summary>
+    public static void Forget(string name) { Cache.TryRemove(name, out _); Good.TryRemove(name, out _); }
 
     static JsonObject Pc(Cfg cfg)
     {
+        var limit = Timeout(cfg);
+        var start = Sessions.Now;
         var oauth = ClaudeApi.PcOauth();
         if (oauth.Str("accessToken").Length > 0 && oauth.Num("expiresAt") / 1000 < Sessions.Now + 60)
         {
             // an expired login is refreshed by the CLI itself, with no call to a model
-            Proc.Run([cfg.Claude, "auth", "status"], 30000, env => env["CLAUDE_CODE_OAUTH_TOKEN"] = "", Paths.User);
+            Proc.Run([cfg.Claude, "auth", "status"], limit * 1000, env => env["CLAUDE_CODE_OAUTH_TOKEN"] = "", Paths.User);
             oauth = ClaudeApi.PcOauth();
         }
         if (oauth.Str("accessToken").Length == 0) return new JsonObject { ["error"] = "no Claude login on the PC" };
+        var left = Math.Max(2, limit - (Sessions.Now - start));  // CON-320: the whole read stays near usage_timeout
         try
         {
-            using var c = Net.Claude(TimeSpan.FromSeconds(15));
+            using var c = Net.Claude(TimeSpan.FromSeconds(left));
             var m = new HttpRequestMessage(HttpMethod.Get, UsageUrl);
             m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauth.Str("accessToken"));
             m.Headers.Add("anthropic-beta", "oauth-2025-04-20");
@@ -86,14 +97,14 @@ static class Usage
         return new JsonObject { ["error"] = $"Claude answered {(int)r.StatusCode}" + (msg.Length > 0 ? ": " + msg : "") };
     }
 
-    static JsonObject Tokened(string token)
+    static JsonObject Tokened(string token, int timeout)
     {
         var body = new JsonObject
         {
             ["model"] = "claude-haiku-4-5", ["max_tokens"] = 1, ["system"] = ClaudeApi.System,
             ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }),
         };
-        using var r = ClaudeApi.Post(token, "/v1/messages", body, TimeSpan.FromSeconds(15));
+        using var r = ClaudeApi.Post(token, "/v1/messages", body, TimeSpan.FromSeconds(timeout));
         if (r == null) return new JsonObject { ["error"] = NoAnswer };
         var res = new JsonObject();
         foreach (var (name, key) in new[] { ("5h", "five_hour"), ("7d", "seven_day") })
@@ -111,10 +122,25 @@ static class Usage
     static void Read(Cfg cfg, string name)
     {
         JsonObject data;
-        try { data = name == Accounts.PC ? Pc(cfg) : Tokened(Accounts.Token(name)); }
+        try { data = name == Accounts.PC ? Pc(cfg) : Tokened(Accounts.Token(name), Timeout(cfg)); }
         catch (Exception e) { data = new JsonObject { ["error"] = e.GetType().Name }; }
+        if (!Accounts.Exists(name)) return;  // removed while it was read
+        if (!data.ContainsKey("error"))
+        {
+            data["at"] = Stamp();  // CON-319: when these numbers were read
+            Good[name] = data;
+        }
+        else if (Good.TryGetValue(name, out var old))
+        {
+            var stale = (JsonObject)old.DeepClone();  // CON-319: the last good numbers, with their time and why they are old
+            stale["stale"] = true;
+            stale["why"] = data.Str("error");
+            data = stale;
+        }
         Cache[name] = (Sessions.Now, data);
     }
+
+    static string Stamp() => DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz");
 
     /// <summary>An open chat's rate_limit_event {rateLimitType, utilization 0-1, resetsAt, status} updates that
     /// account's numbers (a rejected answer means the limit is full).</summary>
@@ -125,8 +151,9 @@ static class Usage
         if (key == null || (info["utilization"] == null && !rejected)) return;
         var pct = rejected ? 100 : Math.Round(info.Num("utilization") * 100);
         var at = ResetAt(info);
-        Cache.AddOrUpdate(name, _ => (0, Entry(new JsonObject(), key, pct, at)),
+        var entry = Cache.AddOrUpdate(name, _ => (0, Entry(new JsonObject(), key, pct, at)),
             (_, old) => (old.At, Entry(old.Data.ContainsKey("error") ? new JsonObject() : (JsonObject)old.Data.DeepClone(), key, pct, at)));
+        Good[name] = entry.Data;
     }
 
     /// <summary>A rate_limit_event's resetsAt (Unix seconds, or text) as ISO time, or null.</summary>
@@ -135,13 +162,13 @@ static class Usage
 
     /// <summary>CON-98: when the account's full window (100% used) resets, from the last numbers read, or null.</summary>
     public static string? FullResetOf(string name) =>
-        Cache.TryGetValue(name, out var c) ? Windows.Select(k => c.Data.O(k))
+        Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") ? Windows.Select(k => c.Data.O(k))
             .Where(w => w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)  // a passed reset is not known
             .Select(w => w.Str("resets_at")).FirstOrDefault() : null;
 
     /// <summary>CON-227: which window of the account is full now (`five_hour`, `seven_day`), from the last numbers read, or "".</summary>
     public static string FullWindowOf(string name) =>
-        Cache.TryGetValue(name, out var c) ? Windows.FirstOrDefault(k => c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
+        Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") ? Windows.FirstOrDefault(k => c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
 
     static readonly string[] Windows = ["seven_day", "five_hour"];
 
@@ -156,7 +183,7 @@ static class Usage
     /// <summary>CON-226: the capacity from one read's numbers.</summary>
     public static Capacity Judge(JsonObject data, DateTimeOffset now)
     {
-        if (data.ContainsKey("error")) return Capacity.Unknown;
+        if (data.ContainsKey("error") || data.ContainsKey("stale")) return Capacity.Unknown;  // CON-319: old numbers are not known now
         var known = 0;
         Capacity? full = null;
         foreach (var k in Windows)
@@ -184,6 +211,8 @@ static class Usage
     {
         var old = d.O(key);
         d[key] = new JsonObject { ["used"] = Math.Clamp(pct, 0, 100), ["resets_at"] = at ?? old["resets_at"]?.DeepClone() };
+        d.Remove("stale"); d.Remove("why");  // an answer of a chat: numbers of now
+        d["at"] = Stamp();
         return d;
     }
 
