@@ -117,7 +117,11 @@ static partial class Accounts
             foreach (var (k, v) in LocalEnv(cfg, model)) env[k] = v;
             env.Remove("ANTHROPIC_API_KEY");
         }
-        else env["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account);
+        else
+        {
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account);
+            ConsoleNetwork.Apply(env);
+        }
         if (!env.ContainsKey("LANG")) env["LANG"] = "C.UTF-8";
     }
 
@@ -134,6 +138,7 @@ static partial class Accounts
     {
         NoClaudeEnv(env);
         FirstOnPath(env, codex);
+        ConsoleNetwork.Apply(env);
     }
 
     /// <summary>CON-81, CON-198: the folder of a program found outside PATH goes first on its process's PATH, because an
@@ -150,6 +155,8 @@ static partial class Accounts
     {
         var others = cfg.ProjectRoots(cwd, project).Where(r => !Policy.Inside(cwd, [r])).Append(Policy.Real(Paths.Dir(Paths.Uploads)));
         var env = model.StartsWith(Local) ? LocalEnv(cfg, model) : new() { ["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account) };
+        if (!model.StartsWith(Local))
+            foreach (var (key, value) in ConsoleNetwork.Variables()) env[key] = value;
         var o = new JsonObject
         {
             ["permissions"] = new JsonObject
@@ -379,6 +386,8 @@ static class Net
 
     public static HttpClient Claude(TimeSpan timeout)
     {
+        if (ConsoleNetwork.Address is { } route)
+            return new HttpClient(new SocketsHttpHandler { Proxy = new System.Net.WebProxy(route), AllowAutoRedirect = false }) { Timeout = timeout };
         var settings = J.Obj(ReadOr(Path.Combine(Paths.Claude, "settings.json"))).O("env");
         var proxy = settings.Str("HTTPS_PROXY") is { Length: > 0 } s ? s : Environment.GetEnvironmentVariable("HTTPS_PROXY");
         var h = new SocketsHttpHandler();

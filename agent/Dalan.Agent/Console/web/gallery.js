@@ -53,7 +53,8 @@ function renderGallery() {
   const usagePills = h("div", { class: "gallery-controls gallery-usage" }, h("div", { class: "anchor" }, pill("gwork", null)),
     h("div", { class: "anchor" }, pill("gfull", limitNote(soon))));
   S.usage = had;
-  $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser),
+  $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
+    card(t("network"), h("div", { class: "gallery-controls" }, ...["green", "orange", "red"].map(networkPill))), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
     card(label("Session usage", "مصرف سشن"), usagePills),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)

@@ -1086,7 +1086,7 @@ function pageHead(title, id, ...extra) {
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
 const SET_PAGES = { general: "general", models: "models", accounts: "accounts", memory: "memory", folders: "folders", plugins: "plugins",
-  tokens: "tokenHistory", devices: "devices", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
+  tokens: "tokenHistory", devices: "devices", network: "network", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
 /* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
    one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
 const SET_WIDE = matchMedia("(min-width: 50em)");
@@ -1135,7 +1135,7 @@ function drawSetPage() {
 }
 /* each page's icon in its heading: the one of its menu row */
 const SET_ICONS = { general: "cog", models: "box", accounts: "bot", memory: "database", folders: "folder",
-  plugins: "box", tokens: "chart", devices: "monitor", appearance: "sun", language: "globe", console: "code", log: "clock" };
+  plugins: "box", tokens: "chart", devices: "monitor", network: "globe", appearance: "sun", language: "globe", console: "code", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
 const MENU_OF = { chat: "general", folders: "general", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
@@ -1222,6 +1222,7 @@ function renderSetHome() {
       page("memory", "database", "memory", "", { valueId: "set-mem-n" }),
       page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
       page("devices", "monitor", "devices", ""),
+      page("network", "globe", "network", networkLabel(network.mode), { valueId: "set-network" }),
       page("appearance", "sun", "groupLook", look ? t(look) : ""),
       page("language", "globe", "uiLanguage", L.lang === "fa" ? "فارسی" : "English"),
       page("console", "code", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : "")),
@@ -1452,6 +1453,6 @@ function renderSettings() {
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderModelsCard(); renderAccounts(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
-  renderGeneral(); renderDevices(); renderLook(); renderLanguage(); renderHistory();
+  renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory();
   renderSetHome(); drawSetPage(); loadPlugins(); loadPrograms();
 }

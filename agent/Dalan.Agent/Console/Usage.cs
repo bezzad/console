@@ -64,7 +64,7 @@ static class Usage
         if (oauth.Str("accessToken").Length > 0 && oauth.Num("expiresAt") / 1000 < Sessions.Now + 60)
         {
             // an expired login is refreshed by the CLI itself, with no call to a model
-            Proc.Run([cfg.Claude, "auth", "status"], limit * 1000, env => env["CLAUDE_CODE_OAUTH_TOKEN"] = "", Paths.User);
+            Proc.Run([cfg.Claude, "auth", "status"], limit * 1000, env => { env["CLAUDE_CODE_OAUTH_TOKEN"] = ""; ConsoleNetwork.Apply(env); }, Paths.User);
             oauth = ClaudeApi.PcOauth();
         }
         if (oauth.Str("accessToken").Length == 0) return new JsonObject { ["error"] = "no Claude login on the PC" };

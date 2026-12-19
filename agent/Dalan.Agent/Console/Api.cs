@@ -177,6 +177,7 @@ static partial class Api
         var cfg = r.Cfg;
         switch (path)
         {
+            case "/api/network": ConsoleNetwork.Handle(r); return;
             case "/api/state": r.Reply(200, State(r)); return;
             case "/api/build": r.Reply(200, new JsonObject { ["build"] = BuildId }); return;  // the page reloads on a new build
             case "/api/update": r.Reply(200, Updates.Last.Json()); return;  // CON-53: the run's step for the button
@@ -278,6 +279,7 @@ static partial class Api
                     r.Reply(200, new JsonObject { ["ok"] = true });
                     return;
                 }
+                case "/api/network": ConsoleNetwork.Handle(r, data); return;
                 case "/api/settings": Settings(r, data); return;
                 case "/api/threads/control":  // CON-145: the owner stops, continues, cancels, closes or reprioritises a thread
                 {
@@ -906,6 +908,7 @@ static partial class Api
             System.Console.Error.WriteLine($"cannot listen on {cfg.Bind}:{cfg.Port}: {e.Message}");
             return 2;
         }
+        ConsoleNetwork.Start();
         new Thread(Chat.Reaper) { IsBackground = true, Name = "reaper" }.Start();
         new Thread(Chat.Compactor) { IsBackground = true, Name = "compactor" }.Start();  // CON-100
         Updates.Serving = true;

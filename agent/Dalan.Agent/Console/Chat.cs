@@ -360,8 +360,11 @@ sealed partial class Chat : Hub
         return a;
     }
 
+    string? networkAtStart;
+
     void Start()
     {
+        networkAtStart = ConsoleNetwork.Address;
         lock (stderr) stderr.Clear();  // CON-87: a new process shows only its own errors
         // CON-198: say which part is missing, the folder or the program, never the system's bare "No such file"
         if (!Directory.Exists(Cwd)) throw new IOException($"the folder {Cwd} does not exist");
@@ -1075,6 +1078,7 @@ sealed partial class Chat : Hub
         turns.Add((Engine, said, ""));
         caughtUp[Engine] = turns.Count;
         if (Engine == "codex") return Taken(CodexTurn(prompt, pics));
+        if (Running && !Model.StartsWith(Accounts.Local) && networkAtStart != ConsoleNetwork.Address) Stop();
         if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
         if (Running && ThreadId == null && orchestrator != Threads.MayLead(cfg, Project, Sid ?? parent)) Stop();  // CON-152: it became (or stopped being) the main session: it starts again with its rules
         if (!Running)

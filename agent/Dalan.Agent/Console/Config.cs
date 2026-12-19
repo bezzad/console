@@ -80,6 +80,10 @@ sealed class Cfg(JsonObject raw)
         ["models_off"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-74: hidden from the pickers
         ["engines_off"] = new JsonArray(), // CON-74: claude, codex, ollama
         ["codex_sandbox"] = "workspace-write",
+        ["network_probe"] = "https://www.gstatic.com/generate_204",
+        ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_backoff"] = 300,
+        ["network_download_mb"] = 128, ["network_install_timeout"] = 120, ["network_confirm"] = 120,
+        ["network_reality_host"] = "www.microsoft.com", ["network_reality_port"] = 443,
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)

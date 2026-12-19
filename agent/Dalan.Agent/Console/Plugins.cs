@@ -362,10 +362,11 @@ static class Plugins
                 if (!Own(job, argv, folder)) { ok = false; break; }
                 continue;
             }
+            var engine = argv[0] is "claude" or "codex";
             var shown = "$ " + string.Join(" ", argv);
             argv[0] = argv[0] == "claude" ? cfg.Claude : Bin(argv[0]) ?? argv[0];  // a program the step before installed
             Say(job, shown);
-            if (Step(job, argv, folder, until)) continue;
+            if (Step(job, argv, folder, until, engine)) continue;
             if (optional) { Say(job, "could not get the latest version: the one on this PC is used"); lock (job.Out) job.Why = job.What = ""; continue; }
             ok = false;
             break;
@@ -516,10 +517,11 @@ static class Plugins
         }
     }
 
-    static bool Step(Job job, List<string> argv, string folder, DateTime until)
+    static bool Step(Job job, List<string> argv, string folder, DateTime until, bool engine)
     {
         var npmPrefix = NpmUserPrefix(job, argv, folder);
         var psi = Proc.Info(argv);
+        if (engine) ConsoleNetwork.Apply(psi.Environment);
         psi.WorkingDirectory = folder;
         psi.RedirectStandardOutput = psi.RedirectStandardError = true;
         psi.RedirectStandardInput = true;  // an installer that asks gets an empty answer, never a hang

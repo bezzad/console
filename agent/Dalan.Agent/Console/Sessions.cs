@@ -790,7 +790,7 @@ static partial class Sessions
         {
             if (Now - agentsAt <= 5) return agents;
             var ids = new Dictionary<string, JsonObject>();
-            if (J.Parse(Proc.Run([cfg.Claude, "agents", "--json"], 10000)) is JsonArray list)
+            if (J.Parse(Proc.Run([cfg.Claude, "agents", "--json"], 10000, ConsoleNetwork.Apply)) is JsonArray list)
                 foreach (var s in list.OfType<JsonObject>())
                     if (s.Str("sessionId").Length > 0 && s.Str("state") is not ("stopped" or "exited" or "done")) ids[s.Str("sessionId")] = s;
             (agents, agentsAt) = (ids, Now);

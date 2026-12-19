@@ -1,0 +1,179 @@
+using System.Diagnostics;
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+public static class SingBoxRelease
+{
+    public static string Asset(string os, string cpu)
+    {
+        if (os is not ("darwin" or "linux" or "windows")) throw new PlatformNotSupportedException();
+        var arch = cpu switch
+        {
+            "x64" => "amd64", "arm64" => "arm64", "arm" when os == "linux" => "armv7",
+            "x86" when os == "windows" => "386", _ => throw new PlatformNotSupportedException()
+        };
+        return os + "-" + arch + (os == "windows" ? ".zip" : ".tar.gz");
+    }
+
+    public static void Verify(ReadOnlySpan<byte> archive, string digest)
+    {
+        if (!string.Equals("sha256:" + Convert.ToHexStringLower(SHA256.HashData(archive)), digest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+    }
+}
+
+// CON-339. Only Install reaches the release network. No archive paths become local paths.
+static class SingBox
+{
+    static string FileName => OperatingSystem.IsWindows() ? "sing-box.exe" : "sing-box";
+    static string Folder => Path.Combine(Paths.Home, "network");
+    static string Local => Path.Combine(Folder, FileName);
+    public static string? Binary => File.Exists(Local) ? Local : Proc.Which(FileName);
+
+    static byte[] Read(Stream stream, long limit, CancellationToken stop)
+    {
+        using var output = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = stream.ReadAsync(buffer.AsMemory(), stop).AsTask().GetAwaiter().GetResult()) > 0)
+        {
+            if (output.Length + n > limit) throw new InvalidDataException();
+            output.Write(buffer, 0, n);
+        }
+        return output.ToArray();
+    }
+
+    static byte[] Get(HttpClient http, Uri url, long limit, CancellationToken stop)
+    {
+        for (var hop = 0; hop < 5; hop++)
+        {
+            if (url.Scheme != "https" || !url.IsDefaultPort || url.UserInfo.Length > 0 ||
+                url.Host is not ("api.github.com" or "github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com"))
+                throw new InvalidDataException();
+            using var response = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stop).GetAwaiter().GetResult();
+            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } target)
+            {
+                url = new Uri(url, target);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException();
+            using var body = response.Content.ReadAsStream(stop);
+            return Read(body, limit, stop);
+        }
+        throw new InvalidDataException();
+    }
+
+    static byte[] Extract(byte[] archive, string root, long limit, CancellationToken stop)
+    {
+        using var src = new MemoryStream(archive);
+        var entryName = root + "/" + FileName;
+        if (OperatingSystem.IsWindows())
+        {
+            using var zip = new ZipArchive(src, ZipArchiveMode.Read);
+            var entry = zip.Entries.Single(e => e.FullName == entryName);
+            if (entry.Length > limit || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000) throw new InvalidDataException();
+            using var data = entry.Open();
+            return Read(data, limit, stop);
+        }
+        using var gz = new GZipStream(src, CompressionMode.Decompress);
+        using var unpacked = new MemoryStream(Read(gz, limit, stop));
+        using var tar = new TarReader(unpacked);
+        while (tar.GetNextEntry() is { } item)
+        {
+            if (item.Name != entryName) continue;
+            if (item.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) || item.DataStream == null)
+                throw new InvalidDataException();
+            return Read(item.DataStream, limit, stop);
+        }
+        throw new InvalidDataException();
+    }
+
+    // Validate the staged executable before the atomic rename. Stop an active copy only at commit (Windows).
+    public static void Install(Cfg cfg, Action<string> commit)
+    {
+        var os = OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "darwin" :
+            OperatingSystem.IsWindows() ? "windows" : throw new PlatformNotSupportedException();
+        var suffix = SingBoxRelease.Asset(os, RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant());
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(cfg.Raw.Long("network_install_timeout", 120), 10, 900)));
+        using var http = Net.Direct(Timeout.InfiniteTimeSpan);
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Dalan-Console");
+        var limit = Math.Clamp(cfg.Raw.Long("network_download_mb", 128), 1, 512) * 1024 * 1024;
+        var release = J.Obj(Encoding.UTF8.GetString(Get(http, new Uri("https://api.github.com/repos/SagerNet/sing-box/releases/latest"), limit, stop.Token)));
+        var tag = release.Str("tag_name");
+        if (!tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) || tag != "v" + version ||
+            release.Bool("draft") || release.Bool("prerelease")) throw new InvalidDataException();
+        var name = $"sing-box-{version}-{suffix}";
+        var asset = release.A("assets").Single(a => a.Str("name") == name);
+        var archive = Get(http, new Uri($"https://github.com/SagerNet/sing-box/releases/download/{tag}/{name}"), limit, stop.Token);
+        SingBoxRelease.Verify(archive, asset.Str("digest"));
+        var bytes = Extract(archive, name[..^(os == "windows" ? 4 : 7)], limit, stop.Token);
+        var path = Path.Combine(Paths.Dir(Folder), Guid.NewGuid().ToString("N") + "-" + FileName);
+        try
+        {
+            Paths.WriteAtomic(path, bytes);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            if (Installed(path) != version.ToString()) throw new InvalidDataException();
+            commit(path);
+        }
+        finally { File.Delete(path); }
+    }
+
+    public static void Replace(string staged) => File.Move(staged, Local, true);
+
+    public static Process Start(string file, params string[] args)
+    {
+        var psi = Proc.Info([file, .. args]);
+        Accounts.NoClaudeEnv(psi.Environment);
+        psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = true;
+        psi.StandardInputEncoding = new UTF8Encoding(false);
+        var p = Process.Start(psi)!;
+        _ = p.StandardError.BaseStream.CopyToAsync(Stream.Null); // drain without logging
+        return p;
+    }
+
+    public static void Stop(Process? p)
+    {
+        if (p == null) return;
+        try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(3000); } }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        finally { p.Dispose(); }
+    }
+
+    public static string Installed(string? path = null)
+    {
+        if ((path ?? Binary) is not { } file) return "";
+        Process? p = null;
+        try
+        {
+            p = Start(file, "version");
+            p.StandardInput.Close();
+            var line = p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult();
+            if (p.WaitForExit(4000) && p.ExitCode == 0 && line?.Split(' ') is ["sing-box", "version", var v, ..]
+                && Version.TryParse(v, out var parsed)) return parsed.ToString();
+        }
+        catch (Exception) { /* unavailable or incompatible */ }
+        finally { Stop(p); }
+        return "";
+    }
+
+    public static Process Run(JsonObject config, bool check)
+    {
+        var p = Start(Binary ?? throw new InvalidDataException(), check ? "check" : "run", "-c", "stdin");
+        try
+        {
+            _ = p.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+            p.StandardInput.WriteAsync(J.Dump(config)).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            p.StandardInput.Close();
+            if (check && (!p.WaitForExit(5000) || p.ExitCode != 0)) throw new InvalidDataException();
+            return p;
+        }
+        catch { Stop(p); throw; }
+    }
+}

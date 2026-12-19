@@ -2204,3 +2204,19 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .account-option.has-grip > .grip { grid-row: 1 / span 2; align-self: start; }
 .account-option.has-grip > :not(.grip) { grid-column: 2; }
 .acct-card.has-grip .acct-pick { gap: var(--console-space-xs); }
+
+/* CON-338, CON-341. A signal on the mark leaves the header width unchanged. */
+.brand-mark:has(.net-signal) { position: relative; }
+.net-signal { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: var(--console-size-10); block-size: var(--console-size-10); border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 var(--console-border) var(--surface); }
+.net-signal.warn { background: var(--warn); }
+.net-signal.bad { background: var(--bad); }
+#network-status { align-items: start; }
+#network-status .status-pill.ok { color: var(--text); border-color: var(--ok); }
+#card-network .set-row { flex-wrap: wrap; }
+#card-network .set-row select { max-inline-size: 100%; }
+.net-details > * { border-block-start: var(--console-border) solid var(--line); }
+.net-form { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-m); gap: var(--space-s); }
+.net-form .button { justify-self: start; }
+.net-form textarea { resize: vertical; }
+.net-video { display: block; inline-size: 100%; max-block-size: 55dvh; }
+.net-key { display: block; overflow-wrap: anywhere; white-space: normal; }

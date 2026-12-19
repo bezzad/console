@@ -38,6 +38,7 @@ public static class ConsoleCommand
           prs [on | off | interval N]
           plugins [set JSON | tools JSON]   the plugins Settings suggest (CON-102), a project's buttons (CON-103)
                                      the pull requests the console watches (CON-92); on/off; seconds between checks (60)
+          network KEY VALUE          probe, interval, timeout, failures, backoff, download_mb, install_timeout, confirm, reality_host or reality_port
           programs | installer claude|codex URL   Claude Code and Codex here; their official installer (CON-281, CON-282)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
@@ -237,6 +238,9 @@ public static class ConsoleCommand
                 Say($"{key}: {list.Count}");
                 return 0;
             }
+            case "network" when args.Length == 2:
+                ConsoleNetwork.Configure(args[0], args[1]);
+                return 0;
             case "programs" when args.Length == 0:  // CON-281
                 foreach (var (id, p) in Installers.Json(cfg))
                     Say($"{id,-7} {(p.Bool("found") ? $"{p.Str("version")} {p.Str("path")}" : "missing")}  installer: {p.Str("command")}");

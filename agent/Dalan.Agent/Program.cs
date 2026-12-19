@@ -2,6 +2,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using Dalan.Agent;
 
+if (Environment.GetEnvironmentVariable("DALAN_SSH_PIPE") is { } pipe && pipe.StartsWith("dalan-ssh-", StringComparison.Ordinal))
+    return Dalan.WebConsole.NetworkSsh.AskPass(pipe);
+
 // The Dalan agent: "dalan login <key>" once, then "dalan http 3000 --name mysite".
 // CON-01: "dalan console ..." is the web console, in this same file; it reads its own arguments.
 // CON-28: "dalan console setup" also needs the agent's config and Dalan, so the agent runs it.

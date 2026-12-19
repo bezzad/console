@@ -219,6 +219,9 @@ codeCopy($("#messages"));
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
   updateResult();
+  networkPoll();
+  setInterval(networkPoll, 10000);
+  document.addEventListener("visibilitychange", networkPoll);
   let view = location.hash.slice(1).split("/")[0];
   if (view === "tokens") { location.replace("#settings/tokens"); view = "settings"; }  // CON-170: the old address
   S.setPage = setPageOf();
