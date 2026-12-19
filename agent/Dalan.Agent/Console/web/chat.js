@@ -105,10 +105,11 @@ function chatBar() {
   // the project's gear and ⋯ (New session, Archive, End)
   for (const el of [$(".chat-head"), $(".chat-actions")]) el.hidden = home;
   const lim = home ? null : limitNote(S.limited ? S.limitedUntil : false);  // CON-98
+  const onPill = !home && paneRings();  // CON-330: in the split the pill in this header carries the limit and its reset
   // CON-215: the project's main session (or the one it is about to be) is titled by its project, as the approved design
   const parent = !home && !thread && !!S.project && (S.st?.project_mains?.[S.project] === S.sid || !S.sid);
   $("#chat-title").replaceChildren(...(home ? [] : [h("span", { class: "title-text", dir: "auto" }, parent ? S.project : S.title || ""),
-    lim && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
+    lim && !onPill && h("span", { class: "title-limit", role: "status" }, lim)].filter(Boolean)));
   $("#chat-title").title = home ? "" : [S.title, S.project, isGeneral() ? "" : S.cwd].filter(Boolean).join("\n");  // the folder only on hover
   $("#chat-mark").hidden = home || thread;
   $("#chat-mark").replaceChildren(...(home || thread ? [] : [S.project ? projectIcon(S.project, 20) : h("span", { class: "proj-icon chat-mark-plain" }, icon("chat", 19))]));
@@ -135,11 +136,13 @@ function chatBar() {
   if (parent) $("#chat-title").after(st); else if (st.parentElement !== $(".chat-sub")) $(".chat-sub").prepend(st);  // CON-254
   $(".chat-head").classList.toggle("main-chat", parent);
   $(".chat-sub").hidden = (parent || ownPrs) && !$("#chat-prs").childElementCount;  // CON-258: a thread's title alone, on the bar's middle
-  $("#chat-thread-state").hidden = !me;
-  $("#chat-thread-state").className = "thread-badge" + (me ? " " + me.state : "");
-  $("#chat-thread-state").replaceChildren(...(me ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));
-  const state = lim ? lim : S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
-  st.className = "chat-state " + (lim ? "limited" : S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
+  const badge = !!me && !(onPill && me.state === "limited");  // CON-330: the pill says it, once (not even hidden words)
+  $("#chat-thread-state").hidden = !badge;
+  $("#chat-thread-state").className = "thread-badge" + (badge ? " " + me.state : "");
+  $("#chat-thread-state").replaceChildren(...(badge ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));
+  const lim2 = onPill ? null : lim;  // CON-330: on the pill, the state's words never repeat the limit
+  const state = lim2 ? lim2 : S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
+  st.className = "chat-state " + (lim2 ? "limited" : S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
   $("#chat-state-text").textContent = state;
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
   $("#btn-stop").hidden = !S.busy;
@@ -280,6 +283,7 @@ async function refreshUsage(e) {
     if (!bad.length) toast(t("usageRefreshed"), "ok");
     else if (bad.length === all.length) toast(t(bad.every(offline) ? "usageOffline" : "usageUnread", { n: L.num(bad.length) }), "error");
     else toast(t("usageUnread", { n: L.num(bad.length) }), "info");
+    shareUsage();  // CON-331: the other pane's pill shows the same fresh numbers at once
     if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // still reading: fills in soon
     if (S.codexUsage.some((a) => a.error === "…")) { clearTimeout(S.codexUsageTimer); S.codexUsageTimer = setTimeout(() => loadCodexUsage(false), 4000); }
   } catch (err) {
@@ -291,23 +295,23 @@ async function refreshUsage(e) {
     if (S.view === "settings") renderAccounts();
   }
 }
-/** A chip or header button: the account's usage ring and both numbers, or the local model's name. A Codex account shows
-    what is left (CON-312, as CON-301), each number and ring coloured by what is used. */
+/** A chip or header button: the account's usage ring and both numbers, or the local model's name. Every engine shows the
+    percent used (CON-332); a Codex account its name first (CON-312). */
 function choiceButton(b, cls, name, label, prefix, provider = "claude") {
   if (isLocal(name)) {
     b.className = "button " + cls;
     b.replaceChildren(icon("monitor", 16), h("span", { class: "acct-label", dir: "auto" }, localName(name)));
     b.title = `${prefix}: ${localName(name)} (${t("localModel")})`;
   } else {
-    const left = provider === "codex", h5 = usedOf(name, "five_hour", provider), wk = usedOf(name, "seven_day", provider);
-    const shown = (v) => v == null ? null : left ? Math.max(0, 100 - v) : v, pct = (v) => v == null ? "–" : L.num(shown(v)) + "%";
-    const words = (v) => v == null ? "–" : left ? t("leftPct", { n: L.num(shown(v)) }) : pct(v);
+    const codex = provider === "codex", h5 = usedOf(name, "five_hour", provider), wk = usedOf(name, "seven_day", provider);
+    const shown = (v) => v == null ? null : Math.max(0, Math.min(100, v)), pct = (v) => v == null ? "–" : L.num(shown(v)) + "%";
+    const words = (v) => v == null ? "–" : t("usedPct", { n: L.num(shown(v)) });
     b.className = "button " + cls + " " + (h5 == null && wk == null ? "" : level(Math.max(h5 ?? 0, wk ?? 0)));
     // CON-157: the outer ring is the 5 hours, the inner one the week; each number takes its own window's colour
     const num = (v, w) => h("span", { class: v == null ? null : level(v), "data-window": w }, pct(v));
     b.replaceChildren(...[ring([shown(h5), shown(wk)], ["five-hour", "seven-day"], [h5, wk]), label && h("span", { class: "acct-label", dir: "auto" }, label),
       h("span", { class: "usage-num", dir: "ltr" }, num(h5, "five-hour"), h("span", { class: "usage-sep" }, " · "), num(wk, "seven-day"))].filter(Boolean));  // replaceChildren would write "null"  // CON-69: 5-hour · weekly
-    b.title = `${prefix}: ${left ? codexLabel(name) : acctLabel(name)}\n${t("fiveHour")} ${words(h5)}, ${t("weekly")} ${words(wk)}`;
+    b.title = `${prefix}: ${codex ? codexLabel(name) : acctLabel(name)}\n${t("fiveHour")} ${words(h5)}, ${t("weekly")} ${words(wk)}`;
   }
   b.setAttribute("aria-label", b.title.replace("\n", " — "));
 }
@@ -317,11 +321,12 @@ function choiceButton(b, cls, name, label, prefix, provider = "claude") {
 const chatRings = () => inChat() && (S.engine === "claude" || onCodex()) && menuItems("chat", chatChoice()).length > 0;
 function acctChip() {
   const b = $("#btn-usage");
+  placeUsage();
   if (!chatRings()) {
     if (!$("#acct-pop").hidden) popAcct(false);
     b.setAttribute("aria-controls", "usage-pop"); b.setAttribute("aria-busy", "false");
     const c = appChoice();
-    if (isCodexRow(c)) {  // CON-321: the one default is a Codex account: its name and what is left
+    if (isCodexRow(c)) {  // CON-321: the one default is a Codex account: its name and what is used
       choiceButton(b, "usage-btn", codexName(c), codexLabel(codexName(c)), t("defaultAccount"), "codex");
       if (Date.now() - (S.codexUsageAt || 0) > 60000) { S.codexUsageAt = Date.now(); loadCodexUsage(false); }
     } else choiceButton(b, "usage-btn", c, "", t("defaultAccount"));
@@ -331,12 +336,40 @@ function acctChip() {
   const moving = !!S.switching?.codex, cur = moving ? codexName(S.switching.name) : chatChoice(), wait = !!S.switching && (moving || !onCodex());
   b.setAttribute("aria-controls", "acct-pop");
   if (onCodex() || moving) {  // CON-271: a move to Codex waits on the picked Codex account
-    // CON-312: its name, then its rings and what is left, as a Claude chat shows its use; read for the header too
+    // CON-312: its name, then its rings and what is used, as a Claude chat shows its use; read for the header too
     choiceButton(b, "usage-btn", cur, codexLabel(cur), t("codexAccount"), "codex");
     if (Date.now() - (S.codexUsageAt || 0) > 60000) { S.codexUsageAt = Date.now(); loadCodexUsage(false); }
   } else choiceButton(b, "usage-btn", wait ? S.switching.name : cur, "", t("sessionAccount"));
   b.classList.toggle("waiting", wait);  // CON-95: the picked account waits for the console's state
   b.setAttribute("aria-busy", String(wait));
+  limitPill(b, wait ? null : chatLimit());
+}
+/* ---- CON-329: on a computer with a thread beside its main session, the app header has no usage pill: each pane has its
+   own in its own header, of its own session's account (the main page's for the main chat, the pane's page for the thread),
+   before the project's gear. One pane (and a phone) keeps it in the app header. ---- */
+const paneRings = () => S.view === "chat" && !!S.cwd && (!!PANE || (!!S.paneSid && document.body.classList.contains("split")));
+function placeUsage() {
+  const a = $("#usage-anchor"), bar = paneRings() && !$(".chat-actions").hidden;
+  if (a.parentElement === (bar ? $(".chat-actions") : $(".top"))) return;
+  if (!$("#acct-pop").hidden || !$("#usage-pop").hidden) { popAcct(false); popUsage(false); }
+  if (bar) $(".chat-actions").insertBefore(a, $("#btn-gear")); else $(".top").append(a);
+  a.classList.toggle("in-bar", bar);
+}
+/** CON-330: the chat's own limit, from its stream (CON-98) or, in a thread, from its thread's state; null when not limited. */
+function chatLimit() {
+  if (!inChat()) return null;
+  if (S.limited) return limitNote(S.limitedUntil);
+  const me = (S.threads || []).find((x) => x.sid === S.sid && x.sid);
+  return me?.state === "limited" ? limitNote(me.limited_until || null) : null;
+}
+/** CON-330: a limited account's pill: a red border and a clock first; the words and the reset in its tooltip and name. */
+function limitPill(b, lim) {
+  b.classList.toggle("limited", !!lim);
+  b.querySelector(".usage-limit")?.remove();
+  if (!lim) return;
+  b.prepend(h("span", { class: "usage-limit", "aria-hidden": "true" }, icon("clock", 14)));
+  b.title = lim + "\n" + b.title;
+  b.setAttribute("aria-label", b.title.replaceAll("\n", " — "));
 }
 /* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
 /** The models an engine offers (the local ones are in the account menu, CON-75). */
@@ -709,6 +742,7 @@ else {
   addEventListener("message", (e) => {  // only the pane's own page, never another window
     if (e.origin !== location.origin || e.source !== $("#thread-pane iframe")?.contentWindow) return;
     if (e.data?.pane === "close") closePane();
+    else if (e.data?.usage) takeUsage(e.data);
   });
   WIDE.addEventListener("change", () => {  // narrow again: one pane, the thread in it with Back
     if (WIDE.matches || !S.paneSid) return;
@@ -717,6 +751,15 @@ else {
   });
 }
 const leavePane = () => parent.postMessage({ pane: "close" }, location.origin);
+/* CON-331: the two panes are two pages of one console: fresh usage numbers read in one go to the other (same origin only) */
+const otherPane = () => PANE ? parent : $("#thread-pane iframe")?.contentWindow;
+function shareUsage() { otherPane()?.postMessage({ usage: S.usage, codexUsage: S.codexUsage }, location.origin); }
+function takeUsage(d) {
+  if (Array.isArray(d.usage)) S.usage = d.usage;
+  if (Array.isArray(d.codexUsage)) S.codexUsage = d.codexUsage;
+  usageRing();
+}
+if (PANE) addEventListener("message", (e) => { if (e.origin === location.origin && e.source === parent && e.data?.usage) takeUsage(e.data); });
 function backToMain() {
   if (PANE) { leavePane(); return; }
   if (!S.mainSid) return;
@@ -992,11 +1035,11 @@ const usageOf = (provider, name) => (provider === "codex" ? S.codexUsage : S.usa
 const CODEX_WHY = { not_ready: "codexNoSignIn", signed_out: "codexWhySignedOut", unsupported: "codexWhyUnsupported", no_limits: "codexWhyNoLimits",
   timeout: "codexWhyTimeout", no_codex: "codexWhyNoCodex", failed: "codexWhyFailed" };
 /** An account's usage: its two limit meters (small ones in the account picker), or one line saying why there are none.
-    Codex's meters show what is left (CON-301). */
+    Every engine shows the percent used (CON-332). */
 function usageParts(name, small, provider = "claude") {
   const codex = provider === "codex", u = usageOf(provider, name), m = small ? miniMeter : meter;
   if (u && !u.error && (u.five_hour || u.seven_day)) {
-    const parts = [m(t("fiveHour"), u.five_hour, codex), m(t("weekly"), u.seven_day, codex)];
+    const parts = [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
     // a read that failed keeps the last good numbers of the same sign-in, with their time
     if (u.stale) parts.push(h("span", { class: "note usage-stale" }, t("codexStale", { t: hourOf(Date.parse(u.at) / 1000) })));
     else if (Number.isFinite(Date.parse(u.at))) parts.push(h("span", { class: "note usage-at" }, t("usageAt", { t: hourOf(Date.parse(u.at) / 1000) })));  // CON-319
@@ -1008,15 +1051,15 @@ function usageParts(name, small, provider = "claude") {
   const why = u.error === "no Claude login on the PC" ? t("pcNoLogin") : u.error || "";
   return [h("span", { class: "note usage-why" }, t("noUsage"), why ? h("small", { dir: "auto" }, why) : null)];
 }
-/** CON-69: a small meter: "5-hour · 28m   12%" over a thin bar; the full words in its tooltip. CON-301: a Codex one
-    ("left") shows "96% left" and a bar of what is left. */
-function miniMeter(label, v, left = false) {
+/** CON-69: a small meter: "5-hour · 28m   12%" over a thin bar; the full words in its tooltip; the percent used on every
+    engine (CON-332). */
+function miniMeter(label, v) {
   if (!Number.isFinite(v?.used)) return h("div", { class: "meter mini none" }, h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, noWindow(v))));
   const reset = Date.parse(v.resets_at), when = Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable");
-  const { n, words } = shownOf(v, left);
-  return h("div", { class: "meter mini " + level(v.used) + (left ? " remain" : ""), title: `${label}: ${words}, ${when}` },
+  const { n, words } = shownOf(v);
+  return h("div", { class: "meter mini " + level(v.used), title: `${label}: ${words}, ${when}` },
     h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label),
-      h("small", { class: "note" }, Number.isFinite(reset) ? L.left(v.resets_at) : t("resetUnavailable")), h("b", {}, left ? words : L.num(n) + "%")),
+      h("small", { class: "note" }, Number.isFinite(reset) ? L.left(v.resets_at) : t("resetUnavailable")), h("b", {}, L.num(n) + "%")),
     h("div", { class: "meter-bar", role: "meter", "aria-valuenow": n, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuetext": words, "aria-label": `${label}, ${when}` },
       h("i", { style: `inline-size:${n}%` })));
 }
@@ -1180,7 +1223,7 @@ function popUsage(open) {
     name, never invented limits. The default account is picked in Settings › AI accounts. */
 function usagePanel() {
   const c = appChoice(), codex = isCodexRow(c), name = codex ? codexName(c) : c, local = isLocal(name);
-  const u = local || codex ? null : S.usage.find((a) => a.name === name);  // CON-321: a Codex default shows what is left
+  const u = local || codex ? null : S.usage.find((a) => a.name === name);  // CON-321: a Codex default shows what is used
   const close = iconButton("x", t("close"), (e) => { e.stopPropagation(); popUsage(false); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close");
   const body = local ? [h("p", { class: "note usage-local" }, t("localNote"))]
     : u && !u.error && (u.five_hour || u.seven_day) ? [meter(t("fiveHourWindow"), u.five_hour), meter(t("sevenDayWindow"), u.seven_day)]

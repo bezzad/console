@@ -305,26 +305,26 @@ function card(title, ...parts) { return h("section", { class: "card" }, h("h2", 
 /* ---- usage: a level for colour (always beside the number in words, never colour alone) ---- */
 const level = (used) => used >= 85 ? "bad" : used >= 70 ? "warn" : "ok";
 /** A limit's bar: "42% used · resets in 2h 10m". v: {used, resets_at} or null. */
-/** CON-301: what a window shows: Claude the percent used, Codex the percent left (100 − used, worked out only here).
-    The number, the bar, its title and its accessible value all say the same; the colour is always level(used). */
-function shownOf(v, left) {
-  const n = left ? Math.max(0, 100 - v.used) : Math.min(100, v.used);
-  return { n, words: t(left ? "leftPct" : "usedPct", { n: L.num(n) }) };
+/** CON-332: what a window shows on every engine: the percent used, as the console gives it (Codex's own usedPercent,
+    never turned into "left" and back). The number, the bar, its title and its accessible value all say the same. */
+function shownOf(v) {
+  const n = Math.max(0, Math.min(100, v.used));
+  return { n, words: t("usedPct", { n: L.num(n) }) };
 }
 /** No numbers for a window: unavailable, or updating once its reset time has passed (never shown as full or empty). */
 const noWindow = (v) => t(v?.expired ? "refreshing" : "usageUnavailable");
-function meter(label, v, left = false) {
+function meter(label, v) {
   if (!Number.isFinite(v?.used)) return h("div", { class: "meter none" }, h("span", { class: "meter-label" }, label), h("span", { class: "note" }, noWindow(v)));
-  const reset = Date.parse(v.resets_at), { n, words } = shownOf(v, left);
+  const reset = Date.parse(v.resets_at), { n, words } = shownOf(v);
   const when = v.note ?? (Number.isFinite(reset) ? t("resetsIn", { t: L.left(v.resets_at) }) : t("resetUnavailable"));
-  return h("div", { class: "meter " + level(v.used) + (left ? " remain" : ""), title: `${label}: ${words}, ${when}` },
+  return h("div", { class: "meter " + level(v.used), title: `${label}: ${words}, ${when}` },
     h("div", { class: "meter-head" }, h("span", { class: "meter-label" }, label), h("b", {}, words)),
     h("div", { class: "meter-bar", role: "meter", "aria-valuenow": n, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuetext": words, "aria-label": label },
       h("i", { style: `inline-size:${n}%` })),
     h("small", { class: "note" }, when));
 }
 /** Nested usage rings (outer to inner), each its own colour by its own level: used % or null (an empty grey track). */
-/** values: how full each ring is; used: its used % for the colour (CON-312: a Codex ring is what is left). */
+/** values: how full each ring is; used: its used % for the colour (CON-332: both are the percent used on every engine). */
 function ring(values, names = [], used = values) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 36 36"); s.setAttribute("aria-hidden", "true");

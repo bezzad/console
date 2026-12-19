@@ -45,8 +45,17 @@ function renderGallery() {
     codex: { found: true, path: "/home/me/.local/bin/codex", version: "0.150.0", can_install: true, page: "https://learn.chatgpt.com/docs/codex/cli", job: null } };
   const programs = h("div", { class: "program-list" }, programCard("claude"), programCard("codex"));
   S.programs = was;
+  // CON-329, CON-330: the usage pill of a pane's header (the same factory as the chat), and the same pill at its limit
+  const had = S.usage, soon = new Date(Date.now() + 2 * 3600e3).toISOString();
+  S.usage = [{ name: "gwork", five_hour: { used: 34, resets_at: soon }, seven_day: { used: 61, resets_at: soon } },
+    { name: "gfull", five_hour: { used: 100, resets_at: soon }, seven_day: { used: 72, resets_at: soon } }];
+  const pill = (name, lim) => { const b = button({ type: "button" }); choiceButton(b, "usage-btn", name, "", t("sessionAccount")); limitPill(b, lim); return b; };
+  const usagePills = h("div", { class: "gallery-controls gallery-usage" }, h("div", { class: "anchor" }, pill("gwork", null)),
+    h("div", { class: "anchor" }, pill("gfull", limitNote(soon))));
+  S.usage = had;
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
+    card(label("Session usage", "مصرف سشن"), usagePills),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into two threads.", "کار را به دو ترد دادم.")),

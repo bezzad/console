@@ -206,6 +206,8 @@ async function paneStart() {
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
   openSession({ id: PANE, title: q.get("title") || "", cwd: q.get("cwd") || null, project: q.get("project") || null,
     account: q.get("account") || undefined, engine: q.get("engine") || "claude" });
+  loadUsage(false);  // CON-329: the pane's pill reads its own account's usage
+  if (codexShown()) loadCodexUsage(false);
 }
 codeCopy($("#messages"));
 (async function start() {
