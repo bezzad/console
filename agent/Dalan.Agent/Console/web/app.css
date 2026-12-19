@@ -607,7 +607,7 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .term-conn svg { width: var(--console-size-14); height: var(--console-size-14); }
 .term-conn.off { color: var(--warn); }
 @media (max-height: 34em) { .term-status { display: none; } }
-.term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--space-s) var(--space-s) var(--console-space-xs); background: var(--term-bg); color: var(--term-fg); touch-action: none; }  /* app.js scrolls it by the finger */
+.term { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; padding: var(--space-s) var(--space-s) var(--space-m); background: var(--term-bg); color: var(--term-fg); touch-action: none; }  /* app.js scrolls it by the finger; CON-322: about one empty row under the last one */
 .term .xterm-helper-textarea { font-size: var(--console-text-16); }  /* CON-172: 16 px, so iOS never zooms when the keyboard opens */
 .term .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--console-terminal-scroll) transparent; }
 .keys { display: grid; gap: var(--field-gap); padding: var(--field-gap) var(--space-s);  /* no safe-area band: the tabs are under it */ border-top: var(--console-border) solid var(--line); background: var(--surface); }

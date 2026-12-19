@@ -16,7 +16,7 @@ function ensureXterm() {
   if (S.term) return S.term;
   const term = new Terminal({ fontFamily: TERM_FONT, fontSize: innerWidth < 600 ? 12 : 14,
     cursorBlink: true, scrollback: 5000, allowProposedApi: true, theme: termTheme() });
-  const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($("#term")); S.fit = fit; S.term = term;
+  term.open($("#term")); S.term = term;
   term.onData((d) => {
     if ((S.ctrl || S.shift) && d.length === 1) {
       if (S.shift) d = d === "\r" ? "\x1b\r" : d === "\t" ? "\x1b[Z" : d.toUpperCase();
@@ -59,7 +59,17 @@ async function clipboardNow() {
   } catch {}
   try { return { images, text: await navigator.clipboard.readText() }; } catch { return null; }
 }
-function refit() { try { S.fit.fit(); } catch {} }
+/* CON-322: the size comes from #term's content box (its size minus its own padding). xterm's fit addon read #term with its
+   padding and gave the shell one row (and two columns) more than the screen holds: the last row sat under the key bar. */
+function refit() {
+  const term = S.term, el = $("#term"), cell = term?._core?._renderService?.dimensions?.css?.cell;
+  if (!cell?.width || !cell.height) return;
+  const cs = getComputedStyle(el), px = (v) => parseFloat(cs[v]) || 0;
+  const h = el.clientHeight - px("paddingTop") - px("paddingBottom");
+  const w = el.clientWidth - px("paddingLeft") - px("paddingRight") - (term._core.viewport?.scrollBarWidth || 0);
+  const cols = Math.max(2, Math.floor(w / cell.width)), rows = Math.max(1, Math.floor(h / cell.height));
+  if (cols !== term.cols || rows !== term.rows) { try { term._core._renderService.clear(); term.resize(cols, rows); } catch {} }
+}
 function sendSize() { if (S.term && S.tws && S.tws.readyState === 1) S.tws.send(JSON.stringify({ t: "resize", cols: S.term.cols, rows: S.term.rows })); }
 function touchScroll(term) {
   /* CON-298: a finger drag moves the terminal as far as the finger moves, like a page, and a flick keeps going at the
