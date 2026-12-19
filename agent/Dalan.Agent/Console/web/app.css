@@ -355,9 +355,9 @@ dialog.threads-sheet:not([open]) { display: none; }
 .chat-bar #usage-anchor { position: static; flex: none; display: flex; align-items: center; }
 .chat-bar #usage-anchor .usage-btn { height: var(--head-btn); min-height: var(--head-btn); padding-block: var(--console-size-2); }
 .chat-bar #usage-anchor .usage-btn .ring { width: var(--console-size-28); height: var(--console-size-28); }
-/* CON-330: a limited account: the pill itself says it, a red border and a clock first; the reset in its tooltip and name */
+/* CON-330, CON-336: a limited account: the pill itself says it, a red border, a clock and the reset hour first; the words in its tooltip and name */
 .usage-btn.limited { border-color: var(--bad); }
-.usage-btn .usage-limit { flex: none; display: inline-flex; color: var(--bad); }
+.usage-btn .usage-limit { flex: none; display: inline-flex; align-items: center; gap: var(--console-size-4); color: var(--bad); font-size: var(--console-text-12); font-weight: 600; white-space: nowrap; }
 /* the ⋯ menu: New session, Archive, End */
 .more-menu { inset-inline-start: auto; inset-inline-end: 0; inline-size: var(--more-pop-w); gap: var(--console-size-2); padding: var(--console-size-7); border-radius: var(--pop-radius); box-shadow: var(--shadow-popover); }
 .more-menu .menu-row { justify-content: flex-start; gap: var(--console-size-10); inline-size: 100%; min-block-size: var(--menu-row-h); padding-inline: var(--console-size-10); border: 0; border-radius: var(--radius-s); background: transparent; font-weight: 400; font-size: var(--console-text-14); }

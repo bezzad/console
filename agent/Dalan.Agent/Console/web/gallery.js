@@ -49,7 +49,7 @@ function renderGallery() {
   const had = S.usage, soon = new Date(Date.now() + 2 * 3600e3).toISOString();
   S.usage = [{ name: "gwork", five_hour: { used: 34, resets_at: soon }, seven_day: { used: 61, resets_at: soon } },
     { name: "gfull", five_hour: { used: 100, resets_at: soon }, seven_day: { used: 72, resets_at: soon } }];
-  const pill = (name, lim) => { const b = button({ type: "button" }); choiceButton(b, "usage-btn", name, "", t("sessionAccount")); limitPill(b, lim); return b; };
+  const pill = (name, lim) => { const b = button({ type: "button" }); choiceButton(b, "usage-btn", name, "", t("sessionAccount")); limitPill(b, lim, lim ? limitTime(soon) : null); return b; };
   const usagePills = h("div", { class: "gallery-controls gallery-usage" }, h("div", { class: "anchor" }, pill("gwork", null)),
     h("div", { class: "anchor" }, pill("gfull", limitNote(soon))));
   S.usage = had;

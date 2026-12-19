@@ -160,8 +160,15 @@ function limitNote(until) {
   const at = Date.parse(until || "");
   if (!Number.isFinite(at)) return t("limited");
   if (at <= Date.now()) return null;
+  return t("limitedUntil", { t: limitTime(until) });
+}
+/** CON-98, CON-336: the reset hour in page digits ("14:30"), with the weekday when it is more than 20 hours away;
+    null when not known or passed. */
+function limitTime(until) {
+  const at = Date.parse(until || "");
+  if (!Number.isFinite(at) || at <= Date.now()) return null;
   const opts = { hour: "2-digit", minute: "2-digit", ...(at - Date.now() > 20 * 3600e3 ? { weekday: "short" } : {}) };
-  return t("limitedUntil", { t: new Date(at).toLocaleTimeString(L.lang === "fa" ? "fa-IR" : "en-GB", opts) });
+  return new Date(at).toLocaleTimeString(L.lang === "fa" ? "fa-IR" : "en-GB", opts);
 }
 /** CON-98: at the reset time the dot turns back by itself. */
 function limitTimer() {
@@ -342,7 +349,7 @@ function acctChip() {
   } else choiceButton(b, "usage-btn", wait ? S.switching.name : cur, "", t("sessionAccount"));
   b.classList.toggle("waiting", wait);  // CON-95: the picked account waits for the console's state
   b.setAttribute("aria-busy", String(wait));
-  limitPill(b, wait ? null : chatLimit());
+  limitPill(b, wait ? null : chatLimit(), wait ? null : chatLimitTime());
 }
 /* ---- CON-329: on a computer with a thread beside its main session, the app header has no usage pill: each pane has its
    own in its own header, of its own session's account (the main page's for the main chat, the pane's page for the thread),
@@ -362,12 +369,20 @@ function chatLimit() {
   const me = (S.threads || []).find((x) => x.sid === S.sid && x.sid);
   return me?.state === "limited" ? limitNote(me.limited_until || null) : null;
 }
-/** CON-330: a limited account's pill: a red border and a clock first; the words and the reset in its tooltip and name. */
-function limitPill(b, lim) {
+/** CON-336: the chat's own reset hour, for its pill; null when not limited or not known. */
+function chatLimitTime() {
+  if (!inChat()) return null;
+  if (S.limited) return limitTime(S.limitedUntil);
+  const me = (S.threads || []).find((x) => x.sid === S.sid && x.sid);
+  return me?.state === "limited" ? limitTime(me.limited_until || null) : null;
+}
+/** CON-330, CON-336: a limited account's pill: a red border, a clock and the reset hour first (when known); the words
+    and the reset in its tooltip and name. */
+function limitPill(b, lim, at) {
   b.classList.toggle("limited", !!lim);
   b.querySelector(".usage-limit")?.remove();
   if (!lim) return;
-  b.prepend(h("span", { class: "usage-limit", "aria-hidden": "true" }, icon("clock", 14)));
+  b.prepend(h("span", { class: "usage-limit", "aria-hidden": "true" }, icon("clock", 14), at ? h("bdi", { class: "usage-reset" }, at) : null));
   b.title = lim + "\n" + b.title;
   b.setAttribute("aria-label", b.title.replaceAll("\n", " — "));
 }
