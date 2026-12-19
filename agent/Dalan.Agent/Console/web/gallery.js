@@ -58,9 +58,11 @@ function renderGallery() {
     card(label("Session usage", "مصرف سشن"), usagePills),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
-      h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into two threads.", "کار را به دو ترد دادم.")),
+      h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into four threads.", "کار را به چهار ترد دادم.")),
       refGroup("delegation", [{ id: "g1", state: "working", title: label("Fix the login page", "درست کردن صفحهٔ ورود") },
-        { id: "g2", state: "queued", title: label("Pick the colours", "انتخاب رنگ‌ها") }], document.documentElement.dir || "ltr"),
+        { id: "g2", state: "queued", title: label("Pick the colours", "انتخاب رنگ‌ها") },
+        { id: "g5", state: "inactive", title: label("Check the build", "بررسی ساخت") },
+        { id: "g6", state: "limited", limited_until: soon, title: label("Review tests", "مرور تست‌ها") }], document.documentElement.dir || "ltr"),
       h("div", { class: "msg assistant", dir: "auto" }, label("The docs need one more change.", "مستندات یک تغییر دیگر می‌خواهد.")),
       refGroup("followup", [{ id: "g3", state: "done", title: label("Update the docs", "به‌روزرسانی مستندات") }], document.documentElement.dir || "ltr"))),
     // CON-272, CON-274: the Summarize and clear button (idle and busy) and the summary block of a cleared chat

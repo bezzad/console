@@ -450,11 +450,11 @@ $("#chat-model").onclick = (e) => { e.stopPropagation(); popModel($("#model-pop"
 $("#model-pop").onclick = (e) => e.stopPropagation();
 
 /* ---- CON-123, CON-124: threads: a card per thread in the main chat, the list in the header, the way back ---- */
-const THREAD_ICON = { starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop", limited: "clock",
+const THREAD_ICON = { inactive: "clock", starting: "clock", working: "pulse", waiting: "lock", question: "chat-wait", done: "check", failed: "x", stopped: "stop", limited: "clock",
   queued: "clock", blocked: "lock", cancelled: "x" };  // CON-143..CON-145: the queue's own states
 /** CON-247: a thread at work or waiting its turn: running, asking, queued or held by another thread or a usage limit. */
-const threadWorking = (th) => ["starting", "working", "waiting", "question", "limited", "queued", "blocked"].includes(th.state);
-const threadBusy = (th) => ["starting", "working", "waiting"].includes(th.state);
+const threadWorking = (th) => ["starting", "working", "inactive", "waiting", "question", "limited", "queued", "blocked"].includes(th.state);
+const threadBusy = (th) => ["starting", "working", "inactive", "waiting"].includes(th.state);
 async function loadThreads() {
   const sid = S.sid;
   if (!sid) { S.threads = []; S.mainSid = null; drawThreads(); return; }
@@ -518,7 +518,7 @@ function drawThreadsCol() {
 /* ---- CON-161: the threads column as the approved prototype: one group per state (a dot, the name, the count, a fold),
    a card per thread (its state's icon, the title, the model, done steps in percent and the time, a meter, a note), and
    under it the thread's own checklist, read from its to-do list ---- */
-const GROUPS = [["running", ["starting", "working"]], ["waiting", ["waiting", "question", "limited"]], ["queued", ["queued"]],
+const GROUPS = [["running", ["working"]], ["waiting", ["waiting", "question", "limited", "inactive"]], ["queued", ["starting", "queued"]],
   ["blocked", ["blocked"]], ["stopped", ["stopped", "failed"]], ["resolved", ["done"]], ["cancelled", ["cancelled"]]];
 const GROUP_ICON = { running: "play", waiting: "chat-wait", queued: "clock", blocked: "lock", stopped: "stop", resolved: "check", cancelled: "x" };
 const groupOf = (th) => (GROUPS.find(([, states]) => states.includes(th.state)) || GROUPS[0])[0];
@@ -527,9 +527,12 @@ function stepCount(th) {
   const steps = th.steps || [], done = steps.filter((x) => x.state === "done").length;
   return { done, total: steps.length, pct: steps.length ? Math.round((done * 100) / steps.length) : 0 };
 }
-/** The thread's current task (running, else waiting, else the last), as a row for its controls (CON-145). */
+// CON-334: the task keeps its controls while its worker waits or has no recent output.
+const RESERVED = ["running", "starting", "permission", "question", "limited", "inactive"];
+const currentOf = (tasks) => tasks.find((k) => RESERVED.includes(k.state)) || tasks.find((k) => k.state === "queued" || k.state === "blocked") || tasks.at(-1);
+/** The thread's current task as a row for its controls (CON-145). */
 function currentTask(th) {
-  const tasks = th.tasks || [], k = tasks.find((x) => x.state === "running") || tasks.find((x) => x.state === "queued" || x.state === "blocked") || tasks.at(-1);
+  const k = currentOf(th.tasks || []);
   return k ? { th, k, current: true, state: k.state } : null;
 }
 /** A thin bar of the done steps. */
@@ -554,12 +557,12 @@ function stepList(th, where, limit) {
 function threadCard(th) {
   const g = groupOf(th), { total, pct } = stepCount(th), r = currentTask(th);
   const on = !!th.sid && (th.sid === S.sid || th.sid === S.paneSid);
-  const note = g === "waiting" ? h("span", { class: "dependency-note" }, t("answerResumes"))
+  const note = g === "waiting" || th.state === "starting" ? h("span", { class: "dependency-note" }, th.state === "question" ? t("answerResumes") : threadWord(th))
     : g === "blocked" && r?.k.waits_for ? h("span", { class: "dependency-note" }, icon("threads", 12), h("span", {}, t("blockedBy"), " ", h("bdi", {}, r.k.waits_for)))
     : null;
   const acts = r ? taskControls(r) : [];
   const el = h("article", { class: "thread-card" + (on ? " selected" : "") + (acts.length ? " has-acts" : ""), "data-thread": th.id, "data-group": g, "data-state": th.state },
-    button({ class: "thread-card-open", "aria-label": `${th.title}, ${t("grp_" + g)}`, "aria-current": on ? "true" : null, onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
+    button({ class: "thread-card-open", "aria-label": `${th.title}, ${threadWord(th)}`, "aria-current": on ? "true" : null, onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
       h("span", { class: "thread-card-title" }, h("span", { class: "status-" + g }, icon(GROUP_ICON[g], 17)), h("span", { class: "thread-card-name", dir: "auto" }, th.title)),
       h("span", { class: "thread-card-meta" }, h("bdi", {}, th.model ? shortModel(th.model) : t("defaultModel")),
         h("span", { class: "thread-card-when" }, ...[total ? t("pct", { n: L.num(pct) }) : "", th.updated ? L.ago(th.updated) : ""].filter(Boolean)
@@ -646,7 +649,10 @@ function handedTitles(raw) {
   return [...new Set(out)];
 }
 /** The thread a console report is about: "[Console thread] The thread "X" is done…" (CON-123). */
-const reportedTitle = (text) => /^\[Console thread\] The thread "(.+?)" (?:is done|has a question|ended its turn)/.exec(String(text || ""))?.[1] || null;
+function reportedTitles(text) {
+  const reports = /^\[Console thread\] The thread "(.+?)" (?:is done|has a question|ended its turn|failed|stopped|hit the usage limit|is waiting|has had no output)/gm;
+  return [...new Set(Array.from(String(text || "").matchAll(reports), m => m[1]))];
+}
 /** The cards under one message: titles handed by an answer (a new thread or one named before), or a result. */
 function threadRefs(titles, result, el, text) {
   if (!titles.length) return null;
@@ -793,13 +799,13 @@ function popThreads(open) {
   if (page && !was) pop.querySelector(".threads-back")?.focus({ preventScroll: true });
 }
 /* ---- CON-150, CON-151: the parent's tasks as a checklist (like a to-do card), and its folded line above the box ---- */
-const TASK_ORDER = ["done", "running", "queued", "blocked", "stopped", "failed", "cancelled"];
+const TASK_ORDER = ["done", ...RESERVED, "queued", "blocked", "stopped", "failed", "cancelled"];
 const PRIO_RANK = { high: 0, normal: 1, low: 2 };
 /** Every task of the main session's threads, one row each, in the queue's order. */
 function taskRows(list) {
   const rows = [];
   for (const th of list) {
-    const tasks = th.tasks || [], live = tasks.find((k) => k.state === "running") || tasks.find((k) => k.state === "queued" || k.state === "blocked") || tasks.at(-1);
+    const tasks = th.tasks || [], live = currentOf(tasks);
     tasks.forEach((k, n) => rows.push({ th, k, n, current: k === live, state: k.state }));
   }
   const at = (r) => TASK_ORDER.indexOf(r.state) < 0 ? TASK_ORDER.length : TASK_ORDER.indexOf(r.state);
@@ -807,7 +813,7 @@ function taskRows(list) {
 }
 /** The mark at a row's start: a tick, a turning ring, a dotted circle, a lock, or the end's icon. */
 function taskMark(state) {
-  const ic = { done: "check", blocked: "lock", stopped: "stop", failed: "x", cancelled: "x" }[state];
+  const ic = state === "queued" ? null : state === "permission" ? "lock" : THREAD_ICON[state];
   return h("span", { class: "task-mark " + state, "aria-hidden": "true" }, ...(ic ? [icon(ic, 12)] : []));
 }
 /** The owner's controls that fit a thread's current task (CON-145), as small icon buttons. */
@@ -823,13 +829,13 @@ function taskControls(r) {
   };
   const next = { high: "normal", normal: "low", low: "high" }[r.k.priority || "normal"];
   const out = [];
-  if (r.state === "running") out.push(iconButton("stop", t("taskStop"), go("stop"), "task-act"));
+  if (RESERVED.includes(r.state)) out.push(iconButton("stop", t("taskStop"), go("stop"), "task-act"));
   if (r.state === "stopped" || r.state === "failed") out.push(iconButton("next", t("taskContinue"), go("continue"), "task-act"));
   // CON-327: a thread a limit paused, or that stopped or failed: switch its account and continue
   if (r.th.state === "limited" || r.state === "stopped" || r.state === "failed")
     out.push(iconButton("user", t("threadSwitchAcct"), async (e) => { e.stopPropagation(); const name = await pickThreadAccount(r.th); if (name) await go("account", { account: name })(e); }, "task-act thread-acct"));
   if (r.state === "queued" || r.state === "blocked") out.push(iconButton("bolt", t("taskPriority", { p: t("prio_" + next) }), go("priority", { priority: next }), "task-act"));
-  if (["running", "queued", "blocked", "stopped", "failed"].includes(r.state)) out.push(iconButton("x", t("taskCancel"), go("cancel"), "task-act"));
+  if (RESERVED.includes(r.state) || ["queued", "blocked", "stopped", "failed"].includes(r.state)) out.push(iconButton("x", t("taskCancel"), go("cancel"), "task-act"));
   return out;
 }
 /** CON-327: the accounts of the thread's engine as radios (the one it runs on picked); the pick, or "" when cancelled. */
@@ -1466,7 +1472,7 @@ function onEvent(ev) {
       if (S.project) readMains(); } break;  // CON-200: the PC may have made it the project's main session
     case "user": { if (ev.qid && $$(".msg.user").some((x) => x.dataset.qid === ev.qid)) break;  // CON-277: a held message, seen already
       queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
-      if (ev.from === "console") threadRefs([reportedTitle(ev.text)].filter(Boolean), true, el, "");  // CON-148: the thread's result
+      if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
       $("#messages").scrollTop = 1e9; break; }
     case "ack": acked(ev); break;  // CON-113
     case "unqueued": heldDone(ev); break;  // CON-277
@@ -1615,7 +1621,7 @@ async function openSession(s) {
         if (it.kind === "user") {
           const report = String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
           const el = addUser(it.text, it.images, report ? "console" : undefined); stamp(el, it.at);
-          if (report) threadRefs([reportedTitle(it.text)].filter(Boolean), true, el, "");
+          if (report) threadRefs(reportedTitles(it.text), true, el, "");
         }
         else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
           const text = unmark(it.text), el = text ? add(md(text), "msg assistant") : null;

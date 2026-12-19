@@ -65,6 +65,14 @@ static class CodexUsage
         return o;
     }
 
+    /// <summary>CON-139: look up the reset of the rejecting account only. Never guess from stale numbers.</summary>
+    public static Usage.Capacity Of(Cfg cfg, string name)
+    {
+        if (!CodexAccounts.List().Any(a => a.Str("name") == name && a.Bool("ready"))) return Usage.Capacity.Unknown;
+        Read(cfg, name);
+        return Cache.TryGetValue(name, out var hit) ? Usage.Judge(hit.Data, DateTimeOffset.Now) : Usage.Capacity.Unknown;
+    }
+
     static void Read(Cfg cfg, string name)
     {
         var gen = Gen.GetValueOrDefault(name);

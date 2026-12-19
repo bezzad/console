@@ -580,7 +580,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
@@ -613,7 +613,7 @@ static partial class Api
             changed["switch_carry"] = data.Str("switch_carry");
         }
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
-        if (changed.Any(kv => kv.Key.StartsWith("resume_") || kv.Key == "projects")) Resume.Poke();  // CON-228: look again with the new numbers
+        if (changed.Any(kv => kv.Key.StartsWith("resume_") || kv.Key is "projects" or "thread_idle")) Resume.Poke();  // CON-228: look again with the new numbers
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
         r.Reply(200, State(r));
@@ -787,7 +787,7 @@ static partial class Api
             ["time_gap"] = cfg.TimeGap,
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122
             {
-                ["parallel"] = cfg.ParallelThreads, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
+                ["parallel"] = cfg.ParallelThreads, ["idle"] = cfg.ThreadIdle, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
             },
             ["main_defaults"] = cfg.MainDefaults(), ["main_saved"] = Cfg.MainSaved(),  // CON-142
             ["compact"] = new JsonObject  // CON-100, CON-101
@@ -912,9 +912,9 @@ static partial class Api
         new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
         new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
         new Thread(Sources.Loop) { IsBackground = true, Name = "sources" }.Start();  // CON-128
-        new Thread(Resume.Loop) { IsBackground = true, Name = "resume" }.Start();  // CON-228
-        ThreadPool.QueueUserWorkItem(_ => Threads.Recover(Cfg.Load()));  // CON-146: the queue goes on after a restart
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); };
+        Threads.Recover(cfg);  // CON-146, CON-333: reconcile the old queue before any new turn or resume
+        new Thread(Resume.Loop) { IsBackground = true, Name = "resume" }.Start();  // CON-228
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
         srv.Run();

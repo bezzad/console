@@ -42,6 +42,12 @@ static partial class Threads
         "owner; a new task for it only waits behind the question. The " + Memory.Marker + " line is only for the owner's own " +
         "rules: never save these thread rules or any rule of the console with it, they are part of the console.";
 
+    /// <summary>CON-334: the owner gets the last verified state, also when the worker uses another engine.</summary>
+    public const string StatusRule = "Say a thread is running only if its latest thread report or queue confirms it. " +
+        "A handoff, an old report or silence is no proof. For a stop, failure or usage limit, tell the owner immediately " +
+        "with the reason, account and reset time when known. Suggest continue for a stopped or failed task, or after " +
+        "the reset for a limit, or switching the thread's account. Say when permission, an answer or a progress check is needed.";
+
     /// <summary>CON-328: a thread removes what it made for its task.</summary>
     public const string CleanupRule = "When your task ends (done, failed or dropped), remove the git worktrees and temporary " +
         "branches you made for it.";
@@ -55,7 +61,7 @@ static partial class Threads
         "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " " + LiveRule + " To control a thread, put on its own line\n" + ControlMarker +
         " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
         "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (its history " +
-        "stays; it takes no new task), priority changes a waiting task. " + ControlRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
+        "stays; it takes no new task), priority changes a waiting task. " + ControlRule + " " + StatusRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
         "answer yourself. A task the owner does with you step by step in the chat (for example: open Kafka and check that the message " +
         "arrives) you do yourself, talking with the owner; everything else goes to threads, and you watch them.";
 
@@ -169,7 +175,7 @@ static partial class Threads
             main.Engine == "codex" && te == "codex" ? main.CodexAccount : CodexAccounts.Default(cfg), orders.Hands));
         foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session"));
         Schedule(cfg);
-        if (said.Count > 0) Chat.Tell(cfg, parent, $"{Tag} {string.Join("\n", said)}{QueueText(cfg, parent)}");
+        if (said.Count > 0) Report(cfg, parent, string.Join("\n", said));
     }
 
     /// <summary>CON-324: a thread at work: it has a running task (also with a question, a permission or a limit) or a queued one.</summary>
@@ -321,8 +327,15 @@ static partial class Threads
             {
                 if (free <= 0) break;
                 free--;
-                SaveTask(id, k.Str("id"), x => { x["state"] = "running"; x["started"] = Sessions.Now; });
-                if (!k.Bool("resume")) Save(id, x => x.Remove("steps"));  // CON-161: a new task starts a new checklist
+                Save(id, x =>
+                {
+                    var task = TasksOf(x).First(a => a.Str("id") == k.Str("id"));
+                    task["state"] = "running";
+                    task["started"] = Sessions.Now;
+                    task.Remove("reason");
+                    x["state"] = "starting";
+                    if (!k.Bool("resume")) x.Remove("steps");
+                });  // CON-161: a new task starts a new checklist
                 start.Add((id, k));
             }
         }
@@ -342,22 +355,28 @@ static partial class Threads
         var resume = k.Bool("resume");
         if (t.Str("sid").Length == 0 && Live(id, "") == null)
         {
-            Note(id, "starting");
+            Changed(id);
             new Thread(() =>
             {
                 var c = Cfg.Load();
                 var own = c.Projects().FirstOrDefault(p => p.Name == t.Str("project"))?.ThreadModel;  // CON-168: the project's own thread model
                 var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = own is { Length: > 0 } ? own : c.ThreadModel, ["effort"] = c.ThreadEffort, ["mode"] = c.ThreadMode };
-                var (chat, why) = Chat.Open(c, null, t.Str("account", "pc"), t.Str("codex_account", "pc"), t.Str("cwd"), "console", setup, false,
+                var (chat, _) = Chat.Open(c, null, t.Str("account", "pc"), t.Str("codex_account", "pc"), t.Str("cwd"), "console", setup, false,
                     t.Str("project") is { Length: > 0 } pr ? pr : null, id);
                 if (chat == null)
                 {
-                    Note(id, "failed", why);
+                    TurnEnded(c, id, "", false, true, reason: "the worker could not start");
                     return;
                 }
                 lock (Gate) Chats[id] = chat;
-                chat.Post($"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n{k.Str("task")}\n\n" +
-                          $"Do the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did. {CleanupRule}");
+                if (!TasksOf(Get(id)).Any(x => x.Str("id") == k.Str("id") && x.Str("state") == "running"))
+                {
+                    chat.Close("task stopped during launch");
+                    return;
+                }
+                if (!chat.Post($"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n{k.Str("task")}\n\n" +
+                          $"Do the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did. {CleanupRule}"))
+                    TurnEnded(c, id, "", false, true, reason: "the worker closed during launch");
             }) { IsBackground = true, Name = "thread" }.Start();
             return;
         }
@@ -366,7 +385,7 @@ static partial class Threads
         var chat = Live(id, t.Str("sid"));
         var ok = chat != null ? chat.Post(text) : t.Str("sid") is { Length: > 0 } sid && Chat.Tell(cfg, sid, text, Sessions.ModelOf(sid));
         if (ok) return;
-        Note(id, "failed", "the thread's session could not be opened");
+        TurnEnded(cfg, id, "", false, true, reason: "the thread's session could not be opened");
     }
 
     /// <summary>A thread's chat got its session id (or a new one, after a carry).</summary>
@@ -384,27 +403,37 @@ static partial class Threads
     /// its account's limit resets, "" when not known; CON-139). The card is sent again even when the kept state is the
     /// same: a run after a stop shows "working" again (CON-140). A failure ends its running task (CON-144: tasks after it
     /// stay blocked) and the queue moves on.</summary>
-    public static void Note(string id, string state, string? summary = null, string? until = null)
+    public static bool Note(string id, string state, string? summary = null, string? until = null,
+        (string Engine, string Account)? worker = null, string? reason = null)
     {
-        var ended = false;
+        bool changed;
         lock (Gate)
         {
-            if (Get(id) is not { } t) return;
-            if (t.Str("state") != state || summary != null || until != null || t.Str("until").Length > 0)
+            if (Get(id) is not { } t) return false;
+            changed = t.Str("state") != state;
+            if (changed || summary != null || until != null || t.Str("until").Length > 0 || t.Bool("quiet"))
                 Save(id, x =>
                 {
                     x["state"] = state;
+                    if (state == "working") x.Remove("quiet");
                     if (summary != null) x["summary"] = summary.Length > 400 ? summary[..400] + "…" : summary;
                     if (until != null) x["until"] = until; else x.Remove("until");
+                    if (worker is { } source)
+                    {
+                        x["limit_engine"] = source.Engine;
+                        x["limit_account"] = source.Account;
+                    }
+                    else { x.Remove("limit_engine"); x.Remove("limit_account"); }
+                    if (state is "failed" or "done" && TasksOf(x).FirstOrDefault(k => k.Str("state") == "running") is { } run)
+                    {
+                        run["state"] = state;
+                        run["ended"] = Sessions.Now;
+                        if (state == "failed") run["reason"] = reason;
+                    }
                 });
-            if (state == "failed" && TasksOf(Get(id)).FirstOrDefault(k => k.Str("state") == "running") is { } run)
-            {
-                SaveTask(id, run.Str("id"), k => { k["state"] = "failed"; k["ended"] = Sessions.Now; });
-                ended = true;
-            }
         }
         Changed(id);
-        if (ended) Schedule(Cfg.Load());
+        return changed;
     }
 
     // ---- CON-225..CON-228: automatic resume after a usage limit (the scheduler is Resume.cs) ------------------------------
@@ -429,7 +458,7 @@ static partial class Threads
     /// <summary>The account a paused thread goes on with (CON-224): its main chat's, else its own.</summary>
     static string NextAccountOf(JsonObject t) => Target(t) is { } a ? Usable(a.Engine, a.Account) : AccountOf(t);
 
-    /// <summary>The name the usage read knows: a Claude account as is; a Codex account never matches one (its usage is unknown).</summary>
+    /// <summary>Identify the provider as well as the account for the quota reader.</summary>
     static string Usable(string engine, string account) => engine == "codex" ? "codex:" + account : account;
 
     /// <summary>The account a thread runs on: its session's, else the one it will open on.</summary>
@@ -483,19 +512,30 @@ static partial class Threads
         return true;
     }
 
-    /// <summary>CON-140: a thread's chat closed: its card says it at once. A task that ran in it is stopped (CON-146) and
-    /// never run again by itself.</summary>
-    public static void Refresh(string id)
+    /// <summary>CON-333: a stop from the worker's chat or the loss of the chat itself.</summary>
+    public static void StopTask(string id, bool interrupted = false)
     {
-        var stopped = false;
+        var why = interrupted ? "the owner interrupted the turn" : "its chat closed during the turn";
         lock (Gate)
-            if (Get(id) is { } t && t.Str("state") != "limited" && TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is { } run && Live(id, t.Str("sid")) == null)
+        {
+            if (ShuttingDown || Get(id) is not { } t || t.Str("state") == "limited" ||
+                TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run ||
+                (!interrupted && Live(id, t.Str("sid")) != null)) return;
+            SaveTask(id, run.Str("id"), k =>
             {
-                SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; });
-                stopped = true;
-            }
+                k["state"] = "stopped";
+                k["ended"] = Sessions.Now;
+                k["reason"] = why;
+                if (interrupted) k["by"] = "owner";
+            });
+        }
         Changed(id);
-        if (stopped) Schedule(Cfg.Load());
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            var cfg = Cfg.Load();
+            ReportStopped(cfg, id, why);
+            Schedule(cfg);
+        });
     }
 
     /// <summary>CON-140: the thread's running chat: the one it started with, or any chat open on its session now (a new
@@ -512,16 +552,20 @@ static partial class Threads
         return chat;
     }
 
-    /// <summary>CON-123: a thread's turn ended: its state and its task's, the main session is told (with the queue,
-    /// CON-147), and the queue moves on. CON-139: a turn the usage limit stopped (`until` not null) only says so on its
-    /// card, and its task keeps its place; an error tells only a real reply (never a limit or error text). A turn the main
-    /// session or the owner stopped tells nothing more: they were told already.</summary>
-    public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string? until = null)
+    /// <summary>CON-123, CON-139, CON-333: one report per turn, outside the chat lock.</summary>
+    public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string? until = null, string? reason = null,
+        (string Engine, string Account)? worker = null)
     {
+        if (ShuttingDown || Get(id) is not { } before) return;
+        if (before.Bool("quiet"))
+        {
+            Save(id, x => x.Remove("quiet"));
+            return;  // an explicit stop or cancel already reported the result
+        }
         if (until != null)
         {
             var first = Get(id) is { } was && was.Long("resume_tries") == 0 && was.Str("state") != "limited";  // CON-327: once per pause
-            Note(id, "limited", "", until);
+            Note(id, "limited", "", until, worker);
             if (first) TellLimit(cfg, id, until);
             Audit.Write("thread_limited", ("id", id), ("until", until), ("window", Get(id) is { } g ? Usage.FullWindowOf(AccountOf(g)) : ""));  // CON-227: which window
             Schedule(cfg);  // CON-143: a paused thread holds its task, not a place: the queue goes on
@@ -534,7 +578,7 @@ static partial class Threads
             if (Nudge(cfg, id, open, total)) return;
             (asked, unfinished) = (true, true);  // told twice: it waits for the owner or the main session, like a question
         }
-        Note(id, error ? "failed" : asked ? "question" : "done", reply);
+        Note(id, error ? "failed" : asked ? "question" : "done", reply, reason: reason);
         lock (Gate)  // CON-228: it went on: the tries, wake-up and give-up of its pause are over
             if (Get(id) is { } w && ResumeKeys.Any(w.ContainsKey)) Save(id, x => { foreach (var k in ResumeKeys) x.Remove(k); });
         bool quiet;
@@ -543,38 +587,50 @@ static partial class Threads
             if (Get(id) is not { } th) return;
             quiet = th.Bool("quiet");
             if (quiet) Save(id, x => x.Remove("quiet"));
-            if (!error && !asked && TasksOf(th).FirstOrDefault(k => k.Str("state") == "running") is { } run)  // a question keeps its place
-                SaveTask(id, run.Str("id"), k => { k["state"] = "done"; k["ended"] = Sessions.Now; });
         }
-        Changed(id);
         Schedule(cfg);
-        if (quiet || Get(id) is not { } t || (error && reply.Length == 0)) return;
-        var said = reply.Length > 2000 ? reply[..2000] + "…" : reply;
-        Chat.Tell(cfg, t.Str("parent"), (error
-            ? $"{Tag} The thread \"{t.Str("title")}\" ended its turn on an error, after this reply:\n{said}"
-            : unfinished ? $"{Tag} The thread \"{t.Str("title")}\" ended its turn with {open} of {total} steps of its checklist not done. Its last reply:\n{said}"
-            : $"{Tag} The thread \"{t.Str("title")}\" {(asked ? "has a question" : "is done")}. Its last reply:\n{said}") + QueueText(cfg, t.Str("parent")));
+        if (quiet || Get(id) is not { } t) return;
+        var said = Cut(reply, 2000);
+        var result = error ? $"failed because {reason ?? "the engine ended the turn with an error"}."
+            : unfinished ? $"ended its turn with {open} of {total} steps of its checklist not done."
+            : asked ? "has a question." : "is done.";
+        Report(cfg, t.Str("parent"), $"The thread \"{t.Str("title")}\" {result}" + (said.Length > 0 ? $" Its last reply:\n{said}" : ""));
     }
 
-    /// <summary>CON-327: the main session hears at once that its thread hit the limit: one line, never the limit text. Not
-    /// while the main session is at its limit itself (it could not answer; its own resume tells it the queue).</summary>
+    // CON-327: a paused main session gets the queue on resume. Never spend another turn on a known limit.
+    static void Report(Cfg cfg, string parent, string message)
+    {
+        if (ShuttingDown || parent.Length == 0) return;
+        var latest = Sessions.Latest(parent);
+        if (Chat.OpenOf(latest) == null && Resume.PausedUntil(latest) != null) return;
+        Chat.Tell(cfg, latest, $"{Tag} {message}", withQueue: true);
+    }
+
+    static void ReportStopped(Cfg cfg, string id, string why)
+    {
+        if (Get(id) is { } t) Report(cfg, t.Str("parent"), $"The thread \"{t.Str("title")}\" stopped because {why}.");
+    }
+
+    public static void ReportWait(Cfg cfg, string id, string state, string message)
+    {
+        if (Get(id) is { } t && ActiveState(id, t) == state && TasksOf(t).Any(k => k.Str("state") == "running"))
+            Report(cfg, t.Str("parent"), $"The thread \"{t.Str("title")}\" {message}");
+    }
+
+    static string LimitOf(JsonObject t, string until)
+    {
+        var reset = DateTimeOffset.TryParse(until, out var at) ? $"resets at {at.ToLocalTime():yyyy-MM-dd HH:mm}" : "reset time unknown";
+        var engine = t.Str("limit_engine") is { Length: > 0 } e ? e : EngineOf(t);
+        var account = t.Str("limit_account") is { Length: > 0 } a ? a : OwnAccount(t);
+        return $"{(engine == "codex" ? "Codex" : "Claude")} account \"{account}\", {reset}";
+    }
+
     static void TellLimit(Cfg cfg, string id, string until)
     {
-        if (Get(id) is not { } t || t.Str("parent") is not { Length: > 0 } parent) return;
-        var latest = Sessions.Latest(parent);
-        var engine = EngineOf(t);
-        var account = OwnAccount(t);
-        if (Chat.OpenOf(latest) is { IsLimited: true } || Resume.PausedUntil(latest) != null)
-        {
-            Audit.Write("thread_limit_not_told", ("id", id), ("why", "main_limited"));
-            return;
-        }
-        var reset = DateTimeOffset.TryParse(until, out var at) ? $", which resets at {at.ToLocalTime():yyyy-MM-dd HH:mm}" : "";
-        Audit.Write("thread_limit_told", ("id", id), ("account", account), ("engine", engine));
-        Chat.Tell(cfg, parent, $"{Tag} The thread \"{t.Str("title")}\" hit the usage limit of the {(engine == "codex" ? "Codex" : "Claude")} account " +
-            $"\"{account}\"{reset}. Its task is kept: it goes on by itself after the reset when the project resumes automatically, " +
-            "or at once when the owner switches its account (from its card, or by switching this chat's account). Nothing to do for it now." +
-            QueueText(cfg, parent));
+        if (Get(id) is not { } t) return;
+        Audit.Write("thread_limit_told", ("id", id), ("account", t.Str("limit_account")), ("engine", t.Str("limit_engine")));
+        Report(cfg, t.Str("parent"), $"The thread \"{t.Str("title")}\" hit the usage limit of the {LimitOf(t, until)}. " +
+            "It is paused. Continue after reset or switch its account.");
     }
 
     /// <summary>CON-161: the thread's checklist, read from its own to-do list: Claude's TodoWrite (todos: content, status)
@@ -657,7 +713,7 @@ static partial class Threads
                     res = $"\"{title}\" was stopped{(chat?.Busy == true ? " (its turn was interrupted)" : "")}; its history stays. Continue goes on with it.";
                     break;
                 case "continue" when run != null:  // CON-324: only a stopped or failed task goes on
-                    res = $"\"{title}\" is working: continue is only for a stopped or failed task; nothing changed.";
+                    res = $"\"{title}\" is {ActiveState(id, t)}: continue is only for a stopped or failed task; nothing changed.";
                     break;
                 case "continue":
                 {
@@ -730,7 +786,7 @@ static partial class Threads
         var parent = ParentOf(sid) ?? sid;
         var res = Control(cfg, parent, title, action, priority, "owner", account);
         Schedule(cfg);
-        Chat.Tell(cfg, parent, $"{Tag} The owner, from the threads list: {res}{QueueText(cfg, parent)}");
+        Report(cfg, parent, $"The owner, from the threads list: {res}");
         return res;
     }
 
@@ -738,14 +794,30 @@ static partial class Threads
     /// the queue starts.</summary>
     public static void Recover(Cfg cfg)
     {
+        const string why = "the console restarted";
+        var stopped = new List<string>();
         lock (Gate)
             foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "running" && Get(x.Id)?.Str("state") != "limited").ToList())  // CON-228: a limit's pause survives a restart
             {
-                SaveTask(id, k.Str("id"), x => { x["state"] = "stopped"; x["ended"] = Sessions.Now; });
+                SaveTask(id, k.Str("id"), x => { x["state"] = "stopped"; x["ended"] = Sessions.Now; x["reason"] = why; });
+                stopped.Add(id);
                 Audit.Write("thread_task_stopped_by_restart", ("id", id), ("task_id", k.Str("id")));
             }
+        foreach (var id in stopped) ReportStopped(cfg, id, why);
         Schedule(cfg);
     }
+
+    // The scheduler reserves a task before process start and through waits. Only a live turn counts as work.
+    static string ActiveState(string id, JsonObject t)
+    {
+        var state = t.Str("state");
+        if (state is "limited" or "question") return state;
+        if (state is not ("working" or "waiting")) return "starting";
+        if (Live(id, t.Str("sid")) is not { WorkerAlive: true } chat) return "stopped";
+        return state == "working" && chat.Inactive ? "inactive" : state;
+    }
+
+    static string TaskState(string state) => state switch { "working" => "running", "waiting" => "permission", _ => state };
 
     /// <summary>CON-147: the main session's queue in a few lines (running, next, blocked with its reason, stopped, failed),
     /// after a blank line; "" when nothing is open.</summary>
@@ -755,13 +827,23 @@ static partial class Threads
         lock (Gate)
         {
             var mine = Doc.Where(kv => kv.Value.Str("parent") == parent)
-                .SelectMany(kv => TasksOf(kv.Value).Select(k => (Title: kv.Value.Str("title"), Task: k))).ToList();
-            foreach (var (title, k) in mine.Where(x => x.Task.Str("state") == "running"))
-                lines.Add($"- running: \"{title}\" ({k.Str("priority")})");
-            foreach (var (title, k) in mine.Where(x => x.Task.Str("state") == "queued").OrderBy(x => Rank(x.Task.Str("priority"))).ThenBy(x => x.Task.Long("seq")))
+                .SelectMany(kv => TasksOf(kv.Value).Select(k => (Id: kv.Key, Thread: (JsonObject)kv.Value!, Task: k))).ToList();
+            foreach (var (id, t, k) in mine.Where(x => x.Task.Str("state") == "running"))
+            {
+                var state = TaskState(ActiveState(id, t));
+                var detail = state == "limited" ? LimitOf(t, t.Str("until")) : k.Str("priority");
+                lines.Add($"- {state}: \"{t.Str("title")}\" ({detail})");
+            }
+            foreach (var (_, t, k) in mine.Where(x => x.Task.Str("state") == "queued").OrderBy(x => Rank(x.Task.Str("priority"))).ThenBy(x => x.Task.Long("seq")))
+            {
+                var title = t.Str("title");
                 lines.Add(WaitsFor(k) is { } w ? $"- blocked: \"{title}\" ({k.Str("priority")}), waits for \"{w}\"" : $"- next: \"{title}\" ({k.Str("priority")})");
-            foreach (var (title, k) in mine.Where(x => x.Task.Str("state") is "stopped" or "failed"))
-                lines.Add($"- {k.Str("state")}: \"{title}\"");
+            }
+            foreach (var (_, t, k) in mine.Where(x => x.Task.Str("state") is "stopped" or "failed"))
+            {
+                var reason = k.Str("reason") is { Length: > 0 } why ? why : k.Str("by");
+                lines.Add($"- {k.Str("state")}: \"{t.Str("title")}\"" + (reason.Length > 0 ? $" ({reason})" : ""));
+            }
         }
         return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadSlots} thread{(Cfg.Load().ThreadSlots == 1 ? "" : "s")} at once):\n{string.Join("\n", lines)}";
     }
@@ -876,7 +958,7 @@ static partial class Threads
     }
 
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
-    static void Changed(string id)
+    public static void Changed(string id)
     {
         if (Item(id) is not { } ev) return;
         ev["t"] = "thread";
@@ -890,12 +972,12 @@ static partial class Threads
         if (Get(id) is not { } t) return null;
         var state = t.Str("state");
         var sid = t.Str("sid");
-        if (state is "starting" or "working" or "waiting" && Live(id, sid) == null) state = state == "starting" && Sessions.Now - t.Num("created") < 60 ? state : "stopped";
         var tasks = TasksOf(t).ToList();
         var run = tasks.FirstOrDefault(k => k.Str("state") == "running");
         var waiting = tasks.FirstOrDefault(k => k.Str("state") == "queued");
-        if (run != null && state is ("done" or "queued" or "stopped" or "failed" or "cancelled")) state = "starting";
-        else if (run == null && waiting != null) state = WaitsFor(waiting) != null ? "blocked" : "queued";
+        if (run != null || state is "working" or "waiting") state = ActiveState(id, t);
+        if (run == null && state == "starting") state = "stopped";
+        if (run == null && waiting != null) state = WaitsFor(waiting) != null ? "blocked" : "queued";
         else if (run == null && tasks.LastOrDefault()?.Str("state") is ("cancelled" or "stopped" or "failed") and var last) state = last;
         return new JsonObject
         {
@@ -905,7 +987,7 @@ static partial class Threads
             ["tasks"] = new JsonArray(tasks.Select(k => (JsonNode?)new JsonObject
             {
                 ["id"] = k.Str("id"), ["task"] = Cut(k.Str("task"), 300), ["priority"] = k.Str("priority"), ["created"] = k.Long("created"),
-                ["state"] = k.Str("state") == "queued" && WaitsFor(k) != null ? "blocked" : k.Str("state"), ["waits_for"] = k.Str("state") == "queued" ? WaitsFor(k) : null,
+                ["state"] = k == run ? TaskState(state) : k.Str("state") == "queued" && WaitsFor(k) != null ? "blocked" : k.Str("state"), ["waits_for"] = k.Str("state") == "queued" ? WaitsFor(k) : null,
             }).ToArray()),
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
             ["resume_next"] = state == "limited" && t.Str("resume_next").Length > 0 && !t.Bool("resume_held") ? t.Str("resume_next") : null,  // CON-228: when the console looks again
@@ -929,7 +1011,7 @@ static partial class Threads
     {
         List<string> ids;
         lock (Gate) ids = Doc.Select(kv => kv.Key).ToList();
-        return ids.Any(id => Item(id)?.Str("state") is "starting" or "working" or "waiting");
+        return ids.Any(id => Item(id)?.Str("state") is "starting" or "working" or "waiting" or "inactive");
     }
 
     /// <summary>CON-269: does a thread of this project work now?</summary>
@@ -938,7 +1020,7 @@ static partial class Threads
         List<(string Id, string Cwd, string Project)> all;
         lock (Gate) all = Doc.Select(kv => (kv.Key, kv.Value.Str("cwd"), kv.Value.Str("project"))).ToList();
         return all.Any(x => (x.Project == project || cfg.ProjectOf(x.Cwd, x.Project.Length > 0 ? x.Project : null)?.Name == project)
-            && Item(x.Id)?.Str("state") is "starting" or "working" or "waiting");
+            && Item(x.Id)?.Str("state") is "starting" or "working" or "waiting" or "inactive");
     }
 
     /// <summary>CON-135: the threads of a main session, one line each (title, state, the start of its result), for a

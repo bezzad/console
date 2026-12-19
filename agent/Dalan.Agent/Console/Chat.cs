@@ -112,7 +112,7 @@ sealed partial class Chat : Hub
     public string CodexAccount;  // CON-64: the Codex account of this chat
     public string? Sid;
     public string Engine, Model, Effort, Mode;
-    public bool Busy, Closed;
+    public volatile bool Busy, Closed;
     public string? Fork;  // a session busy elsewhere: the first start copies it (--fork-session) into a new id
     public string? ThreadId;  // CON-125: this chat is a thread (a worker) of a main session
     bool orchestrator;        // CON-122: this Claude was told it is the orchestrator (threads on, not a thread)
@@ -122,7 +122,53 @@ sealed partial class Chat : Hub
     string? realModel;        // CON-133: the model Claude says it runs (its init), e.g. for "default"
     public string? RealModel => realModel;
     readonly Dictionary<string, JsonObject> pending = new();
-    Process? proc, codex;
+    volatile Process? proc, codex;
+    long lastOutput;  // monotonic, only for worker turns
+    volatile bool inactive;
+
+    /// <summary>CON-334: callable under the queue lock. Never take the chat lock in that order.</summary>
+    public bool WorkerAlive
+    {
+        get
+        {
+            var p = Engine == "codex" ? codex : proc;
+            try { return !Closed && Busy && p is { HasExited: false }; }
+            catch (InvalidOperationException) { return false; }  // disposed while closing
+        }
+    }
+
+    void Progress()
+    {
+        if (ThreadId is not { } id) return;
+        Interlocked.Exchange(ref lastOutput, Environment.TickCount64);
+        if (!inactive) return;
+        inactive = false;
+        Threads.Changed(id);
+    }
+
+    public bool Inactive => inactive;
+
+    /// <summary>CON-335: only an active turn can go quiet. A long command keeps its place.</summary>
+    public static void CheckSilence(Cfg cfg)
+    {
+        List<Chat> workers;
+        lock (Live) workers = Live.Where(c => c.ThreadId != null && c.Busy).ToList();
+        foreach (var c in workers)
+        {
+            if (Threads.ShuttingDown) return;
+            var id = c.ThreadId!;
+            bool quiet;
+            lock (c.Gate)
+            {
+                if (!c.threadTurn || !c.WorkerAlive || c.pending.Count > 0) continue;
+                quiet = cfg.ThreadIdle > 0 && Environment.TickCount64 - Interlocked.Read(ref c.lastOutput) >= cfg.ThreadIdle * 1000L;
+                if (quiet == c.inactive) continue;
+                c.inactive = quiet;
+            }
+            Threads.Changed(id);
+            if (quiet) Threads.ReportWait(cfg, id, "inactive", $"has had no output for at least {cfg.ThreadIdle} seconds. Check its progress.");
+        }
+    }
     string? settings;
     readonly List<string> stderr = new();
     readonly List<(string Engine, string User, string Reply)> turns = new();  // this visit, for the other engine
@@ -199,6 +245,7 @@ sealed partial class Chat : Hub
 
     // ---- CON-94: the PR watch tells the session ----------------------------------------------------------------------
     readonly List<string> tells = new();
+    bool queueDue;  // CON-334: append the current queue once, when the parent actually receives the reports
 
     /// <summary>The session's open chat gets the new list of its pull requests.</summary>
     public static void Notice(string sid, JsonObject ev)
@@ -210,7 +257,7 @@ sealed partial class Chat : Hub
 
     /// <summary>Tell a session something from the console: now when idle, after its turn when busy; a session with no
     /// open chat is opened on its own account. False when it cannot be told now (busy elsewhere on the PC).</summary>
-    public static bool Tell(Cfg cfg, string sid, string text, string? model = null)
+    public static bool Tell(Cfg cfg, string sid, string text, string? model = null, bool withQueue = false)
     {
         sid = Sessions.Latest(sid);  // CON-137: never an old copy of a carried session
         Chat? c;
@@ -226,28 +273,29 @@ sealed partial class Chat : Hub
             }
         }
         Audit.Write("console_told", ("sid", sid), ("text", text.Length > 200 ? text[..200] : text));
-        return c.Post(text);
+        return c.Post(text, withQueue);
     }
 
     /// <summary>A console message to this chat: now when idle, after its turn when busy. False when it is closed.</summary>
-    public bool Post(string text)
+    public bool Post(string text, bool withQueue = false)
     {
         lock (Gate)
         {
             if (Closed) return false;
-            if (Busy) tells.Add(text);
-            else Send(text, [], "console");
+            if (Busy || (withQueue && IsLimited)) { tells.Add(text); queueDue |= withQueue; }
+            else Send(text + (withQueue && Sid != null ? Threads.QueueText(cfg, Sid) : ""), [], "console");
             return true;
         }
     }
 
     /// <summary>CON-123: a thread's turn ended: its state, and its main session is told (off this chat's lock).</summary>
-    void ThreadTurnEnded(bool error)
+    void ThreadTurnEnded(bool error, string? reason = null, string? codexAccount = null)
     {
-        if (ThreadId is not { } id || !threadTurn) return;
+        if (ThreadId is not { } id || !threadTurn || Closed || Threads.ShuttingDown) return;
         threadTurn = false;
         var (reply, q, c, until) = (lastReply, asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, until));
+        var worker = (Engine, codexAccount ?? Account);
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, until, reason, worker));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -263,7 +311,12 @@ sealed partial class Chat : Hub
     /// conversation stays; a new message goes on with it.</summary>
     public void Interrupt(string by)
     {
-        lock (Gate) if (!Closed && Busy) InterruptNow(by);
+        lock (Gate)
+        {
+            if (Closed || !Busy) return;
+            threadTurn = false;  // the queue control has already ended this task and told the parent
+            InterruptNow(by);
+        }
     }
 
     void InterruptNow(string by)
@@ -285,7 +338,9 @@ sealed partial class Chat : Hub
         if (Busy || Closed) return;
         ReleaseHeld();  // CON-277
         if (tells.Count == 0 || Busy || Closed) return;
-        var text = string.Join("\n\n", tells);
+        if (queueDue && IsLimited) return;  // the next successful parent turn flushes the reports
+        var text = string.Join("\n\n", tells) + (queueDue && Sid != null ? Threads.QueueText(cfg, Sid) : "");
+        queueDue = false;
         tells.Clear();
         Send(text, [], "console");
     }
@@ -420,7 +475,7 @@ sealed partial class Chat : Hub
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
             Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
             if (clearAt > 0) ClearEnded();  // CON-272: failed; the waiting messages still go (CON-273)
-            if (ThreadId != null && threadTurn) { threadTurn = false; Threads.Note(ThreadId, "failed", err); }
+            ThreadTurnEnded(true, $"Claude exited during the turn (code {code})");
         }
     }
 
@@ -428,6 +483,7 @@ sealed partial class Chat : Hub
     void OnMessage(JsonObject o)
     {
         var t = o.Str("type");
+        Progress();
         Health.Seen(t);
         if (t is "stream_event" or "assistant" && !Busy)  // a message sent just as a turn ended: its own turn
         {
@@ -556,9 +612,12 @@ sealed partial class Chat : Hub
                 break;
             case "control_cancel_request":
                 if (pending.Remove(o.Str("request_id"), out var gone))
+                {
+                    WaitChanged();
                     Emit(gone.Str("tool") == AskTool
                         ? new JsonObject { ["t"] = "question_done", ["id"] = o.Str("request_id"), ["cancelled"] = true }
                         : new JsonObject { ["t"] = "permission_done", ["id"] = o.Str("request_id"), ["allow"] = false, ["by"] = "cancelled" });
+                }
                 break;
             case "result":
                 OnResult(o);
@@ -613,7 +672,7 @@ sealed partial class Chat : Hub
         if (Sid != null) Sessions.WantTitle(cfg, Sid);  // CON-136: once, from the first message of its first id
         if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
         edited = false;
-        ThreadTurnEnded(isError);
+        ThreadTurnEnded(isError, "Claude ended the turn with an error");
         MainTurnEnded();
         if (clearAt > 0) ClearEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
@@ -774,7 +833,7 @@ sealed partial class Chat : Hub
         pending[rid] = new JsonObject { ["tool"] = tool, ["input"] = input.DeepClone() };
         if (tool == AskTool)  // CON-132: a question for the owner, not a permission
         {
-            if (ThreadId != null) Threads.Note(ThreadId, "question");
+            WaitChanged();
             Audit.Write("question_asked", ("sid", Sid), ("input", summary));
             Emit(QuestionEvent(rid, input));
             return;
@@ -786,7 +845,7 @@ sealed partial class Chat : Hub
             Write(Response(rid, new JsonObject { ["behavior"] = "allow", ["updatedInput"] = input.DeepClone() }));
             return;
         }
-        if (ThreadId != null) Threads.Note(ThreadId, "waiting");  // CON-123
+        WaitChanged();
         Audit.Write("permission_asked", ("sid", Sid), ("tool", tool), ("input", summary));
         Emit(new JsonObject
         {
@@ -834,9 +893,19 @@ sealed partial class Chat : Hub
     static JsonObject Response(string rid, JsonObject resp) =>
         new() { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = rid, ["response"] = resp } };
 
+    void WaitChanged()
+    {
+        if (ThreadId is not { } id || Closed || !Busy) return;
+        Progress();
+        var state = pending.Count == 0 ? "working" : pending.Values.Any(p => p.Str("tool") == AskTool) ? "question" : "waiting";
+        if (Threads.Note(id, state) && state != "working")
+            ThreadPool.QueueUserWorkItem(_ => Threads.ReportWait(cfg, id, state,
+                state == "waiting" ? "is waiting for the owner's permission." : "has a question for the owner in its chat."));
+    }
+
     void QuestionDone(string rid, JsonObject? answers)
     {
-        if (ThreadId != null && pending.Count == 0 && Busy) Threads.Note(ThreadId, "working");
+        WaitChanged();
         Audit.Write(answers != null ? "question_answered" : "question_cancelled", ("sid", Sid));
         Emit(new JsonObject { ["t"] = "question_done", ["id"] = rid, ["answers"] = answers?.DeepClone(), ["cancelled"] = answers == null });
     }
@@ -858,7 +927,7 @@ sealed partial class Chat : Hub
             : new JsonObject { ["behavior"] = "deny", ["message"] = message.Length > 0 ? message : "The owner denied this in the web console." };
         Write(new JsonObject { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = rid, ["response"] = resp } });
         if (!known) return;
-        if (ThreadId != null && pending.Count == 0 && Busy) Threads.Note(ThreadId, "working");  // CON-123
+        WaitChanged();  // CON-123
         Audit.Write("permission_" + (allow ? "allowed" : "denied"), ("sid", Sid), ("tool", p!.Str("tool")), ("input", Sessions.ShortInput(p!["input"])), ("by", by));
         Emit(new JsonObject { ["t"] = "permission_done", ["id"] = rid, ["allow"] = allow, ["by"] = by });
     }
@@ -920,7 +989,14 @@ sealed partial class Chat : Hub
                 case "answer": AnswerQuestion(msg.Str("id"), msg["answers"] as JsonObject, msg.Bool("cancel")); break;  // CON-132
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
-                case "interrupt": InterruptNow("owner"); break;
+                case "interrupt":
+                    if (ThreadId is { } tid && threadTurn && Busy)
+                    {
+                        threadTurn = false;  // the interrupt result must not turn this stop into a failure
+                        Threads.StopTask(tid, interrupted: true);
+                    }
+                    InterruptNow("owner");
+                    break;
                 case "clear": Clear(); break;  // CON-272
                 case "react": Reactions.Set(Sid, msg.Str("key"), msg.Str("emoji"), msg.Bool("on")); break;  // CON-285
                 case "unqueue":  // CON-277: the owner deletes a held message: it is never sent
@@ -984,7 +1060,7 @@ sealed partial class Chat : Hub
         if (ThreadId != null)  // CON-123
         {
             (threadTurn, asked, lastReply) = (true, false, "");
-            Threads.Note(ThreadId, "working");
+            Progress();
         }
         if (!quiet && show) { Emit(shown); Unrecorded(shown); }
         Emit(State(true));
@@ -1007,11 +1083,16 @@ sealed partial class Chat : Hub
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
             {
                 Busy = false;
+                ThreadTurnEnded(true, "Claude could not start");
                 Emit(new JsonObject { ["t"] = "done", ["subtype"] = "start", ["error"] = true, ["text"] = $"cannot start claude: {e.Message}" });
                 return false;
             }
         }
-        return Taken(Write(UserMessage(prompt, pics)));
+        if (ThreadId != null) Threads.Note(ThreadId, "working");
+        if (Write(UserMessage(prompt, pics))) return Taken(true);
+        Busy = false;
+        ThreadTurnEnded(true, "Claude could not receive the task");
+        return false;
     }
 
     /// <summary>CON-277: the account is at its limit with a known reset: the owner's message waits for it instead of running
@@ -1340,6 +1421,7 @@ sealed partial class Chat : Hub
             {
                 Audit.Write("codex_account_switch", ("sid", Sid), ("old", CodexAccount), ("new", name), ("by", by));
                 CodexAccount = name;
+                if (Engine == "codex") (limited, limitedUntil) = (false, null);
                 CodexAccounts.SetOf(Sid, name);
                 if (tid == null && Engine == "codex") moved = Sid;
             }
@@ -1439,13 +1521,16 @@ sealed partial class Chat : Hub
         {
             DeleteAll(files);
             Busy = false;
+            ThreadTurnEnded(true, "Codex could not start");
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = true, ["text"] = $"cannot start codex: {e.Message}" });
             return false;
         }
-        codex.StandardInput.Write(prompt);
-        codex.StandardInput.Close();
         var p = codex;
-        new Thread(() => { try { CodexRead(p, Sessions.Now, files); } finally { DeleteAll(files); } }) { IsBackground = true, Name = "codex" }.Start();
+        var account = CodexAccount;
+        if (ThreadId != null) Threads.Note(ThreadId, "working");
+        try { p.StandardInput.Write(prompt); p.StandardInput.Close(); }
+        catch (IOException) { try { p.Kill(true); } catch (InvalidOperationException) { } }
+        new Thread(() => { try { CodexRead(p, Sessions.Now, files, account); } finally { DeleteAll(files); } }) { IsBackground = true, Name = "codex" }.Start();
         return true;
     }
 
@@ -1484,16 +1569,33 @@ sealed partial class Chat : Hub
             try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    void CodexRead(Process p, double t0, List<string> files)
+    // CON-139: only failure events and the final diagnostic of a failed CLI can signal a quota rejection.
+    static bool CodexLimit(string message) => Sessions.LimitText().IsMatch(message) ||
+        message.Contains("usage_limit_reached", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase);
+
+    static DateTimeOffset? CodexReset(JsonObject error)
+    {
+        var stamp = error["resets_at"] ?? error["resetsAt"];
+        if (stamp is not JsonValue v) return null;
+        if (v.TryGetValue(out long seconds) && seconds > DateTimeOffset.Now.ToUnixTimeSeconds() && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+            return DateTimeOffset.FromUnixTimeSeconds(seconds);
+        return v.TryGetValue(out string? iso) && DateTimeOffset.TryParse(iso, out var at) && at > DateTimeOffset.Now ? at : null;
+    }
+
+    void CodexRead(Process p, double t0, List<string> files, string account)
     {
         var errTask = p.StandardError.ReadToEndAsync();
         var reply = "";
         string? failed = null;
+        var quota = false;
+        DateTimeOffset? reset = null;
         string? line;
         while ((line = p.StandardOutput.ReadLine()) != null)
         {
             if (J.Obj(line) is not { } o) continue;
             var t = o.Str("type");
+            Progress();
             var item = o.O("item");
             var kind = item.Str("type") is { Length: > 0 } k ? k : item.Str("item_type");
             if (t == "thread.started" && o.Str("thread_id").Length > 0)
@@ -1557,6 +1659,8 @@ sealed partial class Chat : Hub
             {
                 // CON-280: one short line per failure (turn.failed repeats the error before it), then the turn ends
                 var m = o.O("error").Str("message") is { Length: > 0 } em ? em : o.Str("message") is { Length: > 0 } om ? om : "failed";
+                quota |= CodexLimit(m) || CodexLimit(o.O("error").Str("code")) || CodexLimit(o.O("error").Str("type"));
+                if (quota) reset ??= CodexReset(o.O("error")) ?? CodexReset(o);
                 var said = $"Codex: {Cut(CodexShort(m), 400)}";
                 if (said != failed) Emit(new JsonObject { ["t"] = "error", ["text"] = said });
                 failed = said;
@@ -1567,10 +1671,13 @@ sealed partial class Chat : Hub
         DeleteAll(files);  // before "done": the turn is over, so are its photos
         var code = p.ExitCode;
         // CON-280: a failure already shown is not shown again; else Codex's last own line, never its log lines
-        IEnumerable<string> err = failed != null || !errTask.Wait(2000) ? [] : errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(l => l.Trim()).Where(l => l.Length > 0 && !CodexLogLine().IsMatch(l)).TakeLast(1).Select(l => Cut(CodexShort(l), 400));
+        string[] err = failed != null || !errTask.Wait(2000) ? [] : errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim()).Where(l => l.Length > 0 && !CodexLogLine().IsMatch(l)).TakeLast(1).Select(l => Cut(CodexShort(l), 400)).ToArray();
+        quota |= code != 0 && err.Any(CodexLimit);
+        if (quota && !Closed) reset ??= CodexUsage.Of(cfg, account).Until;
         lock (Gate)
         {
+            if (quota) (limited, limitedUntil) = (true, reset?.ToString("o"));
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
             Busy = false;
@@ -1581,7 +1688,10 @@ sealed partial class Chat : Hub
             Emit(State(false));
             if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115
             edited = false;
-            ThreadTurnEnded(code != 0 || failed != null);
+            var reason = failed == null ? $"Codex exited with code {code}"
+                : failed.StartsWith("Codex: cannot reach", StringComparison.Ordinal) ? "Codex could not reach its server"
+                : "Codex reported a turn error";
+            ThreadTurnEnded(code != 0 || failed != null, reason, account);
             FlushTells();  // CON-94
         }
         p.Dispose();
@@ -1621,7 +1731,7 @@ sealed partial class Chat : Hub
         }
         Audit.Write("chat_closed", ("sid", Sid), ("why", why));
         Emit(new JsonObject { ["t"] = "closed", ["why"] = why });
-        if (ThreadId is { } tid) ThreadPool.QueueUserWorkItem(_ => Threads.Refresh(tid));  // CON-140: its card follows at once
+        if (ThreadId is { } tid && !why.StartsWith("start failed:", StringComparison.Ordinal)) Threads.StopTask(tid);  // CON-140: its card follows at once
     }
 
     // ---- open / registry ------------------------------------------------------------------------------------------------
@@ -1687,7 +1797,7 @@ sealed partial class Chat : Hub
         if (sid != null) lock (All) All[sid] = c;
         // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
-            (c.limited, c.limitedUntil) = (true, until.Length > 0 ? until : Usage.FullResetOf(account));
+            (c.limited, c.limitedUntil) = (true, until.Length > 0 ? until : c.Engine == "codex" ? null : Usage.FullResetOf(account));
         Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
         if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(sid)) { c.Emit(c.State(false)); return (c, ""); }
         try { lock (c.Gate) c.Start(); }
