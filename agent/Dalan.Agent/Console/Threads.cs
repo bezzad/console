@@ -292,15 +292,18 @@ static partial class Threads
         return said;
     }
 
-    /// <summary>CON-144: a task may start when each task it waits for is done.</summary>
-    static bool Ready(JsonObject k, Dictionary<string, string> states) =>
-        k.A("after").All(a => (a as JsonValue)?.TryGetValue(out string? x) != true || !states.TryGetValue(x!, out var st) || st == "done");
+    /// <summary>CON-144, CON-337: a prerequisite no longer holds a task once it is done or cancelled (a cancel drops it for good).</summary>
+    static bool Over(string? state) => state is "done" or "cancelled";
 
-    /// <summary>The first prerequisite of a task that is not done: its thread's title, or null.</summary>
+    /// <summary>CON-144: a task may start when each task it waits for is over.</summary>
+    static bool Ready(JsonObject k, Dictionary<string, string> states) =>
+        k.A("after").All(a => (a as JsonValue)?.TryGetValue(out string? x) != true || !states.TryGetValue(x!, out var st) || Over(st));
+
+    /// <summary>The first prerequisite of a task that is not over: its thread's title, or null.</summary>
     static string? WaitsFor(JsonObject k)
     {
         foreach (var a in k.A("after"))
-            if ((a as JsonValue)?.TryGetValue(out string? x) == true && AllTasks().FirstOrDefault(p => p.Task.Str("id") == x) is { Task: not null } p && p.Task.Str("state") != "done")
+            if ((a as JsonValue)?.TryGetValue(out string? x) == true && AllTasks().FirstOrDefault(p => p.Task.Str("id") == x) is { Task: not null } p && !Over(p.Task.Str("state")))
                 return Get(p.Id)?.Str("title");
         return null;
     }
@@ -729,7 +732,7 @@ static partial class Threads
                     if (k == null) { res = $"\"{title}\" has no task to cancel."; break; }
                     SaveTask(id, k.Str("id"), x => { x["state"] = "cancelled"; x["ended"] = Sessions.Now; });
                     if (run != null) { Save(id, x => x["quiet"] = true); chat = Live(id, t.Str("sid")); }
-                    res = $"\"{title}\": its task was cancelled; tasks that wait for it stay blocked.";
+                    res = $"\"{title}\": its task was cancelled; tasks that waited for it no longer wait.";  // CON-337
                     break;
                 }
                 case "close":
