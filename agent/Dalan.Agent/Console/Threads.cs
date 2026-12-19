@@ -42,7 +42,11 @@ static partial class Threads
         "owner; a new task for it only waits behind the question. The " + Memory.Marker + " line is only for the owner's own " +
         "rules: never save these thread rules or any rule of the console with it, they are part of the console.";
 
-    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147, CON-305, CON-323).</summary>
+    /// <summary>CON-328: a thread removes what it made for its task.</summary>
+    public const string CleanupRule = "When your task ends (done, failed or dropped), remove the git worktrees and temporary " +
+        "branches you made for it.";
+
+    /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147, CON-305, CON-323, CON-328).</summary>
     public const string Rule = "You are the main session (the orchestrator) of this project in a web console. Talk with the owner, plan " +
         "and coordinate; do not do the real work yourself (editing files, builds, tests, long commands or long research). Hand each " +
         "real task to a thread, a worker session in the same folder: put on its own line\n" + Marker +
@@ -51,7 +55,7 @@ static partial class Threads
         "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " " + LiveRule + " To control a thread, put on its own line\n" + ControlMarker +
         " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
         "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (its history " +
-        "stays; it takes no new task), priority changes a waiting task. " + ControlRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
+        "stays; it takes no new task), priority changes a waiting task. " + ControlRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
         "answer yourself. A task the owner does with you step by step in the chat (for example: open Kafka and check that the message " +
         "arrives) you do yourself, talking with the owner; everything else goes to threads, and you watch them.";
 
@@ -353,7 +357,7 @@ static partial class Threads
                 }
                 lock (Gate) Chats[id] = chat;
                 chat.Post($"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n{k.Str("task")}\n\n" +
-                          $"Do the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did.");
+                          $"Do the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did. {CleanupRule}");
             }) { IsBackground = true, Name = "thread" }.Start();
             return;
         }
