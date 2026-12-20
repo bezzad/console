@@ -59,10 +59,14 @@ function renderGallery() {
     { id: "g2", name: "Office", type: "v2ray" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
   const netSample = h("div", { class: "set-box net-box", inert: true }, h("ul", { class: "rows net-list" }, ...network.profiles.map(networkRow)));
   Object.assign(network, hadNet);
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  const sample = effortPicker(levels, "medium", value => sample.showLevel(value));
+  sample.showLevel("high");
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
     card(t("network"), h("div", { class: "gallery-controls" }, ...["green", "orange", "red"].map(networkPill)), netSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
     card(label("Session usage", "مصرف سشن"), usagePills),
+    card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into four threads.", "کار را به چهار ترد دادم.")),

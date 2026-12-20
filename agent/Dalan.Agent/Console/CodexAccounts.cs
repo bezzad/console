@@ -45,7 +45,7 @@ static partial class CodexAccounts
 
     /// <summary>CON-290: the GPT models the signed-in Codex accounts offer: each one's own models_cache.json (what Codex last
     /// read from OpenAI for that sign-in), the listed ones only, in Codex's order, each once.</summary>
-    public static List<string> Offered()
+    public static List<string> Offered(JsonObject? efforts = null)
     {
         var res = new List<string>();
         foreach (var a in List().Where(a => a.Bool("ready")))
@@ -55,7 +55,19 @@ static partial class CodexAccounts
             try { text = File.ReadAllText(Path.Combine(home, "models_cache.json")); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
             foreach (var m in J.Obj(text).A("models"))
-                if (m.Str("visibility") == "list" && m.Str("slug") is var s && ModelName().IsMatch(s) && !res.Contains(s)) res.Add(s);
+            {
+                var s = m.Str("slug");
+                if (m.Str("visibility") != "list" || !ModelName().IsMatch(s) || res.Contains(s)) continue;
+                res.Add(s);
+                if (efforts == null) continue;
+                // CON-352: expose only the level names, in gauge order, never the rest of the cache.
+                var info = new JsonObject();
+                var def = m.Str("default_reasoning_level");
+                if (Accounts.CodexEfforts.Contains(def)) info["default"] = def;
+                if (m is JsonObject obj && obj["supported_reasoning_levels"] is JsonArray levels)
+                    info["levels"] = J.Arr(Accounts.CodexEfforts.Intersect(levels.Select(x => x.Str("effort"))));
+                if (info.Count > 0) efforts[s] = info;
+            }
         }
         return res;
     }

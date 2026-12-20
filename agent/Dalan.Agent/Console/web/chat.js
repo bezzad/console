@@ -19,7 +19,6 @@ function modelLabel(m) {
   if (m.startsWith("ollama:")) return "💻 " + m.slice(7) + " (local)";
   return m.replace(/^claude-/, "");
 }
-const effortLabel = (e) => e === "default" ? t("default") : e;
 function acctLabel(name) {  // the account's label (often the email), else the id; "pc" (the machine's own sign-in) is the engine (CON-302)
   if (name === "pc") return "Claude";
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
@@ -78,7 +77,7 @@ function codexLabel(name) {
   return (S.st?.codex_accounts || []).find((x) => x.name === name)?.label || name;
 }
 
-function closeSessionPanels() { popAcct(false); popUsage(false); popModel(false); popThreads(false); popCtx(false); popMore(false); }
+function closeSessionPanels() { popAcct(false); popUsage(false); popModel(false); popEffort(false); popThreads(false); popCtx(false); popMore(false); }
 /** CON-119: a chat (or thread) is on the page: the header's account is its own, else the app's default. */
 const inChat = () => S.view === "chat" && !!S.cwd;
 /* ---- the bar on top of the Claude tab ---- */
@@ -149,7 +148,7 @@ function chatBar() {
   $("#btn-main").hidden = !thread;  // CON-123: back to the main session
   $("#btn-list").hidden = home || thread || !!PANE || desk();  // CON-154: back to the list the chat was opened from; CON-162: a desktop has it beside
   $("#btn-list-on").hidden = !desk() || !document.body.classList.contains("list-off");  // CON-162: the hidden list column comes back
-  acctChip(); modelChip(); ctxChip(); taskStrip();  // CON-151
+  acctChip(); modelChip(); effortChip(); ctxChip(); taskStrip();  // CON-151
   $(".chat-bar").hidden = home && $("#btn-list-on").hidden;
   emptyChat();  // CON-217: a thread or a new main chat with no message yet
 }
@@ -417,7 +416,7 @@ function popModel(open, fresh) {
   setPopover(b, pop, open);
   if (!open) return;
   if (!fresh) freshModels().then((changed) => { if (changed && !pop.hidden) { renderPicks(); popModel(true, true); } });
-  popAcct(false); popUsage(false); popThreads(false); popCtx(false); popMore(false);
+  popAcct(false); popUsage(false); popEffort(false); popThreads(false); popCtx(false); popMore(false);
   // CON-215: as the approved design: "Engine & model", a group per engine with its icon, readable names, a check on the
   // chosen one, then Manage models. CON-290: every engine that is on (Claude, then Codex's GPT models), and on Claude the
   // local models (picked as in the account menu, CON-75). CON-291: a model of the other engine moves the chat to it.
@@ -797,7 +796,7 @@ function popThreads(open) {
   pop.hidden = !open; chip()?.setAttribute("aria-expanded", String(open));
   document.body.classList.toggle("threads-page", open && !WS.matches);
   if (!open) return;
-  popAcct(false); popUsage(false); popModel(false); popCtx(false); popMore(false);
+  popAcct(false); popUsage(false); popModel(false); popEffort(false); popCtx(false); popMore(false);
   const list = shownThreads(), page = !WS.matches;
   if (page) {  // CON-163: on a phone the threads are a page of their own (the approved prototype), between the header and the tabs
     const top = $(".top").getBoundingClientRect().bottom, tabs = $(".tabs").getBoundingClientRect();
@@ -907,7 +906,7 @@ function popAcct(open) {
   setPopover($("#btn-usage"), pop, open);
   if (!open) return;
   $("#usage-pop").hidden = true;  // the same header button: never reset its aria-expanded
-  popModel(false); popThreads(false); popCtx(false); popMore(false);
+  popModel(false); popEffort(false); popThreads(false); popCtx(false); popMore(false);
   pop.replaceChildren(...accountMenu("chat"));
   if (pop.querySelector('.account-windows[data-provider="codex"]')) loadCodexUsage(false);  // CON-301: read when it opens
   pop.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
@@ -960,6 +959,7 @@ function toCodex(name, model) {
 const cloudDefault = () => { const m = prefs.get("model.claude", "default"); return isLocal(m) ? prefs.get("model.cloud", "default") : m; };
 /** This chat's model: kept on the chat (S.liveModel), never in the app's stored default. */
 function chatModel(m) {
+  S.realModel = null;
   S.model = S.liveModel = m;
   renderPicks();
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
@@ -1040,7 +1040,7 @@ document.addEventListener("click", closeSessionPanels);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   const open = !$("#acct-pop").hidden || !$("#usage-pop").hidden ? "#btn-usage" : !$("#model-pop").hidden ? "#chat-model"
-    : !$("#threads-pop").hidden ? "#task-strip .task-chip" : !$("#ctx-pop").hidden ? "#btn-ctx" : !$("#more-pop").hidden ? "#btn-more" : null;
+    : !$("#effort-pop").hidden ? "#btn-effort" : !$("#threads-pop").hidden ? "#task-strip .task-chip" : !$("#ctx-pop").hidden ? "#btn-ctx" : !$("#more-pop").hidden ? "#btn-more" : null;
   if (!open) return;
   closeSessionPanels();
   $(open).focus({ preventScroll: true });
@@ -1210,7 +1210,7 @@ function popCtx(open) {
   const pop = $("#ctx-pop");
   setPopover($("#btn-ctx"), pop, open);
   if (!open) return;
-  popAcct(false); popUsage(false); popModel(false); popThreads(false); popMore(false);
+  popAcct(false); popUsage(false); popModel(false); popEffort(false); popThreads(false); popMore(false);
   fillCtx();
 }
 $("#btn-ctx").onclick = (e) => { e.stopPropagation(); popCtx($("#ctx-pop").hidden); };
@@ -1220,7 +1220,7 @@ function popMore(open) {
   const pop = $("#more-pop"); if (!pop) return;
   setPopover($("#btn-more"), pop, open);
   if (!open) return;
-  popAcct(false); popUsage(false); popModel(false); popThreads(false); popCtx(false);
+  popAcct(false); popUsage(false); popModel(false); popEffort(false); popThreads(false); popCtx(false);
   pop.querySelector(".menu-row:not([hidden])")?.focus({ preventScroll: true });
 }
 $("#btn-more").onclick = (e) => { e.stopPropagation(); popMore($("#more-pop").hidden); };
@@ -1236,7 +1236,7 @@ function popUsage(open) {
   setPopover($("#btn-usage"), pop, open);
   if (!open) return;
   $("#acct-pop").hidden = true;  // the same header button: never reset its aria-expanded
-  popModel(false); popThreads(false);
+  popModel(false); popEffort(false); popThreads(false);
   pop.replaceChildren(...usagePanel());
 }
 /** CON-182: the header rings' panel, as the approved design: the usage of the account the rings show (its name and engine),
@@ -1618,7 +1618,10 @@ async function openSession(s) {
   if (S.pending && S.pending.key !== unsentKey(s)) parkPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack; CON-317: another chat keeps it for the way back
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: s.id ? null : S.liveModel, liveEffort: null, chatCloud: s.id ? null : S.chatCloud, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
+  // CON-353: only an unsent draft carries its pick into a new session.
+  const draft = !s.id && !S.cwd;
+  if (!s.id && !draft) S.engine = prefs.get("engine", "claude");
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   const own = !s.id && (S.st?.projects || []).find((p) => p.name === s.project)?.main_model;  // CON-168: the project's own model

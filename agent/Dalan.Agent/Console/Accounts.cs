@@ -92,7 +92,24 @@ static partial class Accounts
     public const string Local = "ollama:";  // a model id starting with this runs on the local Ollama (no account)
     public static readonly string[] ClaudeModels = ["default", "claude-fable-5-2", "opus", "sonnet", "haiku"];
     public static readonly string[] ClaudeEfforts = ["low", "medium", "high", "xhigh", "max"];
-    public static readonly string[] CodexEfforts = ["minimal", "low", "medium", "high", "xhigh"];
+    public static readonly string[] CodexEfforts = ["low", "medium", "high", "xhigh"];
+
+    /// <summary>CON-353: validate the override after the model has decided the engine. Never force a fixed model.</summary>
+    public static string EffortFor(string engine, string model, string effort)
+    {
+        // CON-351: a free model (Instant) has one mode: never an override
+        if (effort == "default" || model.StartsWith(Local, StringComparison.Ordinal) || IsFree(model)) return "default";
+        if (engine != "codex") return ClaudeEfforts.Contains(effort) ? effort : "default";
+        if (effort == "max") effort = "xhigh";  // a Claude main chat handing work to Codex
+        if (!CodexEfforts.Contains(effort)) return "default";
+        if (model == "default") return effort;
+        var catalog = new JsonObject();
+        CodexAccounts.Offered(catalog);
+        var info = catalog.O(model);
+        if (!info.ContainsKey("levels")) return effort;
+        var levels = info.Strings("levels");
+        return levels.Count > 1 && levels.Contains(effort) ? effort : "default";
+    }
 
     static Dictionary<string, string> LocalEnv(Cfg cfg, string model)
     {
@@ -192,7 +209,8 @@ static partial class Accounts
     {
         var local = LocalModels(cfg);
         var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(local).ToList();
-        var codex = DefaultCodex.Concat(CodexAccounts.Offered()).Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();  // CON-290
+        var efforts = new JsonObject();
+        var codex = DefaultCodex.Concat(CodexAccounts.Offered(efforts)).Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();  // CON-290
         var enginesOff = cfg.Raw.Strings("engines_off").Where(Engines.Contains).ToList();
         var off = cfg.Raw.O("models_off");
         List<string> Off(string engine) => off.Strings(engine).Where(m => m != "default").Distinct().ToList();
@@ -206,6 +224,7 @@ static partial class Accounts
             ["off"] = new JsonObject { ["claude"] = J.Arr(Off("claude")), ["codex"] = J.Arr(Off("codex")) },
             ["engines_off"] = J.Arr(enginesOff),
             ["free"] = J.Arr(cfg.Raw.Strings("free_models")),  // CON-351
+            ["codex_efforts"] = efforts,
             ["efforts"] = new JsonObject { ["claude"] = J.Arr(ClaudeEfforts), ["codex"] = J.Arr(CodexEfforts) },
             ["codex_installed"] = Proc.Which(cfg.Codex) != null,
         };

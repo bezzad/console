@@ -492,6 +492,34 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .model-chip > .icon:first-child { color: var(--brand); }
 .model-chip > .icon:last-child { color: var(--muted); }
 .model-chip .acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* CON-352: leave room for the model name even with dictation, Stop and both context buttons. */
+@media (max-width: 25em) {
+  .composer-tools { gap: var(--console-size-2); }
+  .composer-end { gap: var(--console-size-2); }
+  .model-chip { gap: var(--console-size-3); padding-inline: 0; }
+  .model-chip > .icon:last-child { display: none; }
+  .composer-end:has(#btn-stop:not([hidden])) .model-chip > .icon:first-child { display: none; }
+}
+#effort-pop { inline-size: min(var(--console-size-320), 100%); padding: var(--console-space-sm); }
+.effort-picker { min-inline-size: 0; font-size: var(--console-text-14); }
+.effort-picker .pop-head { align-items: center; flex-wrap: wrap; }
+.effort-picker strong, .icon-effort { color: var(--brand); }
+.icon-effort .effort-bg { stroke: var(--control-line); }
+.icon-effort .effort-needle { stroke: var(--text); }
+.effort-track, .effort-labels { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); }
+.effort-track { --edge: calc(50% / var(--steps)); position: relative; place-items: center; block-size: var(--control); }
+.effort-track::before { content: ""; position: absolute; inset-inline: var(--edge); block-size: var(--console-size-2); background: var(--control-line); }
+.effort-track > span { position: relative; inline-size: var(--space-s); block-size: var(--space-s); border-radius: 50%; background: var(--muted); }
+.effort-track > .selected { background: var(--brand); box-shadow: 0 0 0 var(--console-size-4) var(--brand), 0 0 0 var(--space-s) var(--brand-soft); }
+/* The native range handles dragging, touch and keyboard. Align its thumb centres with the first and last stops. */
+.effort-track input { position: absolute; inset-block: 0; inset-inline: calc(var(--edge) - var(--space-s)); margin: 0; padding: 0; border: 0;
+  inline-size: calc(100% - 2 * var(--edge) + var(--space-m)); block-size: 100%; opacity: 0; cursor: pointer; appearance: none; }
+.effort-track input::-webkit-slider-thumb { appearance: none; width: var(--space-m); height: var(--space-m); }
+.effort-track input::-moz-range-thumb { width: var(--space-m); height: var(--space-m); border: 0; }
+.effort-track:has(:focus-visible) { outline: var(--console-focus) solid var(--brand); border-radius: var(--radius-s); }
+.button.effort-level { min-inline-size: 0; padding: 0; border: 0; background: transparent; font-size: var(--console-text-12); overflow-wrap: anywhere; }
+.button.effort-level[aria-pressed="true"], .button.effort-reset[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); }
+.button.effort-reset { inline-size: 100%; margin-block-start: var(--space-s); }
 .composer .popover { inset-block-start: auto; inset-block-end: calc(100% + var(--space-s)); inset-inline-start: auto; inset-inline-end: 0;
   max-block-size: min(var(--console-size-480), calc(100dvh - var(--console-size-220))); overflow: auto; overscroll-behavior: contain;
   border-radius: var(--pop-radius); box-shadow: var(--shadow-popover); }

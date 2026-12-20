@@ -13,8 +13,9 @@ function renderPicks() {
   // a chat keeps its own model and effort (an open one, or the new one's own pick); else the app's default (CON-75)
   // CON-133: a chat's own model is real even when it is not in the menu (a thread's `claude-opus-5-5`); only a stored default falls back
   S.model = S.liveModel || prefs.get("model." + S.engine, "default"); if (!ms.includes(S.model) && S.model !== S.liveModel) S.model = "default";
-  const es = ["default", ...(m.efforts[S.engine] || [])];
-  S.effort = S.liveEffort || prefs.get("effort." + S.engine, "default"); if (!es.includes(S.effort)) S.effort = "default";
+  const levels = effortLevels(S.engine, S.model);
+  S.effort = S.liveEffort || prefs.get("effort." + S.engine, "default");
+  if (levels.length < 2 || !levels.includes(S.effort)) S.effort = "default";
   // the header shows the app's default for new sessions, in short ("🤖 Claude · opus · high"); never a chat's own pick
   const de = on.includes(prefs.get("engine", "claude")) ? prefs.get("engine", "claude") : on[0] || "claude";
   const dm = prefs.get("model." + de, "default"), dx = prefs.get("effort." + de, "default");
@@ -37,11 +38,15 @@ function pickChanged() {
 }
 /** CON-183: "Parent defaults" under the default model: the effort and permissions of new main sessions (kept on this device). */
 function parentRows(m, de) {
-  const efforts = ["default", ...(m.efforts[de] || [])], ef = prefs.get("effort." + de, "default"), mode = prefs.get("mode", "auto");
+  const mode = prefs.get("mode", "auto");
   const saved = () => { if (!S.cwd) { S.engine = de; S.effort = prefs.get("effort." + de, "default"); S.mode = prefs.get("mode", "auto"); } renderPicks(); toast(t("saved")); };
   return h("div", { class: "set-box" },
-    setField("bolt", t("reasoningEffort"), t("effortNote"), choice(efforts.map((x) => [x, effortLabel(x)]), efforts.includes(ef) ? ef : "default",
-      (v) => { prefs.set("effort." + de, v); saved(); }, { id: "main-effort", "aria-label": t("reasoningEffort") })),
+    ...enginesOn(m).map(engine => {
+      const options = ["default", ...(m.efforts[engine] || [])], value = prefs.get("effort." + engine, "default");
+      const name = t("reasoningEffort") + " · " + ENGINE_NAME[engine];
+      return setField("bolt", name, t("effortNote"), choice(options.map(x => [x, effortLabel(x)]), options.includes(value) ? value : "default",
+        v => { prefs.set("effort." + engine, v); saved(); }, { id: engine === "claude" ? "main-effort" : "main-effort-codex", "aria-label": name }));
+    }),
     setField("lock", t("permissions"), t("permsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), mode, async (v) => {
       if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
       prefs.set("mode", v); saved(); }, { id: "main-mode", "aria-label": t("permissions"), disabled: de !== "claude" })));
@@ -55,7 +60,7 @@ function threadPart(m) {
     catch (e) { toast(e.message, "error"); }
     renderModelsCard();
   };
-  const models = m[engine] || ["default"], efforts = ["default", ...(m.efforts[engine] || [])];
+  const models = m[engine] || ["default"], efforts = ["default", ...effortLevels(engine, d.model)];
   return h("section", { class: "model-section", "data-part": "thread" },
     h("h3", { class: "set-group-title" }, t("childThreads")),
     h("div", { class: "set-box" },
@@ -64,8 +69,8 @@ function threadPart(m) {
         (v) => save({ thread_engine: v, thread_model: "default", thread_effort: "default" }), { id: "thread-engine", "aria-label": t("engine") })),
       setField("box", t("model"), t("threadModelNote"), choice((models.includes(d.model) ? models : [...models, d.model]).map((x) => [x, modelLabel(x)]), d.model,
         (v) => save({ thread_model: v }), { id: "thread-model", "aria-label": t("model") })),
-      setField("bolt", t("reasoningEffort"), t("threadEffortNote"), choice((efforts.includes(d.effort) ? efforts : [...efforts, d.effort]).map((x) => [x, effortLabel(x)]), d.effort,
-        (v) => save({ thread_effort: v }), { id: "thread-effort", "aria-label": t("reasoningEffort") })),
+      setField("bolt", t("reasoningEffort"), t("threadEffortNote"), choice(efforts.map(x => [x, x === "default" ? t("effortParent") : effortLabel(x)]), efforts.includes(d.effort) ? d.effort : "default",
+        (v) => save({ thread_effort: v }), { id: "thread-effort", "aria-label": t("reasoningEffort"), disabled: efforts.length < 3 })),
       setField("lock", t("permissions"), t("threadPermsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {
         if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
         save({ thread_mode: v }); }, { id: "thread-mode", "aria-label": t("permissions"), disabled: engine !== "claude" }))));

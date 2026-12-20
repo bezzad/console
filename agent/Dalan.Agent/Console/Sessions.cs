@@ -386,10 +386,17 @@ static partial class Sessions
     /// <summary>CON-107: the model the session's last taken message ran on (the only record of a Codex session's model).</summary>
     public static string? ModelOf(string? sid) => sid != null && Store.Doc.O("session_models").Str(sid) is { Length: > 0 } m ? m : null;
 
-    public static void SetModel(string? sid, string model)
+    public static string? EffortOf(string sid) => Store.Doc.O("session_efforts").Str(sid) is { Length: > 0 } e ? e : null;
+
+    // CON-353: store the two picks together, including a reset to the model default.
+    public static void SetModel(string? sid, string model, string effort)
     {
-        if (sid == null || model.Length == 0 || ModelOf(sid) == model) return;
-        Store.Update(d => ((JsonObject)d["session_models"]!)[sid] = model);
+        if (sid == null || model.Length == 0 || (ModelOf(sid) == model && EffortOf(sid) == effort)) return;
+        Store.Update(d =>
+        {
+            ((JsonObject)d["session_models"]!)[sid] = model;
+            ((JsonObject)d["session_efforts"]!)[sid] = effort;
+        });
     }
 
     /// <summary>CON-110: since when every session this console makes is recorded (set once, on the first list).</summary>

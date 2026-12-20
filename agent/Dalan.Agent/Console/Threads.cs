@@ -172,7 +172,7 @@ static partial class Threads
         // CON-325: the main chat's account only on the same engine; else the thread engine's own default
         var te = cfg.ThreadEngine;
         said.AddRange(Queue(parent, main.Cwd, main.Project, main.Engine == "claude" && te == "claude" ? main.Account : Accounts.Default(cfg),
-            main.Engine == "codex" && te == "codex" ? main.CodexAccount : CodexAccounts.Default(cfg), orders.Hands));
+            main.Engine == "codex" && te == "codex" ? main.CodexAccount : CodexAccounts.Default(cfg), main.ChosenEffort, orders.Hands));
         foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session"));
         Schedule(cfg);
         if (said.Count > 0) Report(cfg, parent, string.Join("\n", said));
@@ -212,7 +212,7 @@ static partial class Threads
 
     /// <summary>CON-143, CON-144: put the hands in the store as queued tasks; a hand that names an unknown thread or makes a
     /// cycle is refused. Returns the refusals, for the main session.</summary>
-    static List<string> Queue(string parent, string? cwd, string? project, string account, string codexAccount, List<HandOrder> hands)
+    static List<string> Queue(string parent, string? cwd, string? project, string account, string codexAccount, string parentEffort, List<HandOrder> hands)
     {
         var said = new List<string>();
         var made = new List<string>();
@@ -272,6 +272,7 @@ static partial class Threads
                 {
                     if (fresh)
                     {
+                        t["parent_effort"] = parentEffort;  // CON-354: a queued thread inherits once, when created
                         t["parent"] = parent; t["title"] = p.Hand.Title; t["state"] = "queued"; t["created"] = Sessions.Now;
                         t["cwd"] = cwd; t["project"] = project; t["account"] = account; t["codex_account"] = codexAccount;
                     }
@@ -363,7 +364,8 @@ static partial class Threads
             {
                 var c = Cfg.Load();
                 var own = c.Projects().FirstOrDefault(p => p.Name == t.Str("project"))?.ThreadModel;  // CON-168: the project's own thread model
-                var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = own is { Length: > 0 } ? own : c.ThreadModel, ["effort"] = c.ThreadEffort, ["mode"] = c.ThreadMode };
+                var effort = c.ThreadEffort == "default" ? t.Str("parent_effort", "default") : c.ThreadEffort;
+                var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = own is { Length: > 0 } ? own : c.ThreadModel, ["effort"] = effort, ["mode"] = c.ThreadMode };
                 var (chat, _) = Chat.Open(c, null, t.Str("account", "pc"), t.Str("codex_account", "pc"), t.Str("cwd"), "console", setup, false,
                     t.Str("project") is { Length: > 0 } pr ? pr : null, id);
                 if (chat == null)

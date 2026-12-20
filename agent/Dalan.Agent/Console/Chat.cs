@@ -806,7 +806,7 @@ sealed partial class Chat : Hub
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
         Sessions.SetEngine(sid, Engine);
-        Sessions.SetModel(sid, Chosen);  // CON-133: it reopens on this model (a thread's one turn too); CON-141: or the pick waiting
+        Sessions.SetModel(sid, Chosen, ChosenEffort);  // CON-133: it reopens on this model (a thread's one turn too); CON-141: or the pick waiting
         CodexAccounts.SetOf(sid, CodexAccount);
         if (parent != null)
         {
@@ -1062,7 +1062,7 @@ sealed partial class Chat : Hub
             Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("queued", true), ("photos", pics.Count));
             if (turns.Count > 0) turns[^1] = turns[^1] with { User = turns[^1].User + "\n\n" + said };
             if (show) { Emit(shown); Unrecorded(shown); }
-            Sessions.SetModel(Sid, Chosen);  // CON-141: never back over a pick that waits for the next message
+            Sessions.SetModel(Sid, Chosen, ChosenEffort);  // CON-141: never back over a pick that waits for the next message
             return true;
         }
         if (Busy)
@@ -1190,11 +1190,12 @@ sealed partial class Chat : Hub
     /// <summary>CON-107: a taken message records the model it ran on (a Codex session's model is known only here).</summary>
     bool Taken(bool ok)
     {
-        if (ok) Sessions.SetModel(Sid, Chosen);
+        if (ok) Sessions.SetModel(Sid, Chosen, ChosenEffort);
         return ok;
     }
 
     /// <summary>CON-141: the session's model: a pick made while it answered (the next message uses it), else the one it runs.</summary>
+    public string ChosenEffort => nextSetup?.Str("effort") ?? Effort;
     string Chosen => nextSetup?.Str("model") is { Length: > 0 } m ? m : Model;
 
     /// <summary>A user message for Claude: the text, then each photo as an image block (CON-54).</summary>
@@ -1224,14 +1225,14 @@ sealed partial class Chat : Hub
             Emit(State(false));  // and the page shows it again
         }
         engine = Accounts.EngineOf(cfg, model, engine);  // CON-291: the picked model decides the engine
-        var effort = msg.Str("effort") is { Length: > 0 } e ? e : Effort;
+        var effort = Accounts.EffortFor(engine, model, msg.Str("effort", ChosenEffort));
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
         if (Busy)
         {
             // CON-104: kept, never dropped: the next message uses it (the answer running now is not cut)
             nextSetup = (engine, model, effort, mode) == (Engine, Model, Effort, Mode) ? null
                 : new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode };
-            Sessions.SetModel(Sid, Chosen);  // CON-141: kept for the session at once: a close before the next message keeps it
+            Sessions.SetModel(Sid, Chosen, ChosenEffort);  // CON-141: kept for the session at once: a close before the next message keeps it
             Emit(State());
             return;
         }
@@ -1241,9 +1242,10 @@ sealed partial class Chat : Hub
         Stop();
         Audit.Write("setup_switch", ("sid", Sid), ("old", SetupJson()),
             ("new", new JsonObject { ["engine"] = engine, ["model"] = model, ["effort"] = effort, ["mode"] = mode }));
+        if (engine != Engine || model != Model) realModel = null;
         (Engine, Model, Effort, Mode) = (engine, model, effort, mode);
         Sessions.SetEngine(Sid, Engine);  // CON-97: it reopens on this engine
-        Sessions.SetModel(Sid, Model);    // CON-133: and on this model
+        Sessions.SetModel(Sid, Model, Effort);    // CON-133: and on this model
         Emit(State(false));
     }
 
@@ -1787,11 +1789,11 @@ sealed partial class Chat : Hub
             (cwd, project) = (s.Str("cwd"), s.Str("project"));
             account = Sessions.AccountOf(sid) ?? account;  // CON-32: it reopens on the account it last ran on
             codexAccount = CodexAccounts.Of(sid) ?? codexAccount;  // CON-64: and on its Codex account
-            // CON-97: and on its own engine, never on the one the page showed last (another chat's); a model or effort of
-            // the other engine goes back to the default
+            // CON-97: reopen on its own engine, ignoring a model from the other engine.
             var engine = Sessions.EngineOf(sid);
-            if (setup.Str("engine") != engine) { setup["model"] = "default"; setup["effort"] = "default"; }
+            if (setup.Str("engine") != engine) setup["model"] = "default";
             setup["engine"] = engine;
+            setup["effort"] = Sessions.EffortOf(sid) ?? "default";  // CON-353: never another chat’s choice
             if (Sessions.ModelOf(sid) is { } own) setup["model"] = own;  // CON-133: and on its own model, not the page's default
             if (Threads.OfSid(sid) != null) setup["mode"] = cfg.ThreadMode;  // CON-204: a thread always runs on the thread permissions
         }
@@ -1808,8 +1810,10 @@ sealed partial class Chat : Hub
         // CON-291: the model decides the engine (a project's GPT thread model runs on Codex, on the thread's Codex account)
         var model0 = setup.Str("model") is { Length: > 0 } m ? m : "default";
         if (sid == null && Accounts.IsOff(cfg, model0)) model0 = "default";  // CON-297: a new chat or thread never starts on a model that is off
-        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude"), model0,
-            setup.Str("effort") is { Length: > 0 } f ? f : "default", setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
+        var engine0 = Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude");
+        var effort0 = setup.Str("effort", cfg.Raw.Str("main_effort_" + engine0, "default"));
+        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, engine0, model0,
+            Accounts.EffortFor(engine0, model0, effort0), setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
             { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread
         if (sid != null) lock (All) All[sid] = c;
         // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)

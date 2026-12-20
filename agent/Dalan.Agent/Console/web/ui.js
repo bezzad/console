@@ -83,6 +83,7 @@ const ICONS = {
   play: '<path d="m8 4 12 8-12 8z"/>',
   pulse: '<path d="M22 12h-4l-3 8-6-16-3 8H2"/>',
   "chat-wait": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/>',
+  effort: '<path class="effort-bg" d="M2 17a10 10 0 0 1 20 0"/><path class="effort-arc" d="M2 17a10 10 0 0 1 20 0" pathLength="100"/><path class="effort-needle" d="M12 17v-6"/><circle cx="12" cy="17" r="1" fill="currentColor"/>',
   gauge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5M12 16h.01"/>',
   "pr-pass": '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   "pr-fail": '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
