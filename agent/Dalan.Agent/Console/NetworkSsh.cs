@@ -58,6 +58,7 @@ static class NetworkSsh
             if (action == "host")
             {
                 var host = Scan(data.Str("address"));
+                NetworkLog.Write("ssh", $"server key read from {NetworkLog.Host(host.Str("server"))} port {host.Long("ssh_port")}");
                 var name = data.Str("name").Trim();
                 host["name"] = name.Length is > 0 and <= 40 && !name.Any(char.IsControl) ? name : data.Str("address").Trim();
                 Close();
@@ -83,6 +84,7 @@ static class NetworkSsh
                     catch (Exception) { throw Failed(session, auth); }
                     request.Session = session;
                     request.Target["auth"] = auth == SshAuth.OwnKey ? "key" : "password";
+                    NetworkLog.Write("ssh", $"signed in by {request.Target.Str("auth")}; server {info[0]} {info[1]}");
                     request.Id = Guid.NewGuid().ToString("N");
                     var port = Math.Clamp(r.Cfg.Raw.Long("network_reality_port", 443), 1, 65535);
                     var sni = r.Cfg.Raw.Str("network_reality_host");
@@ -328,9 +330,19 @@ static class NetworkSsh
         input.WriteLine($"uid, sid = '{id}', '{sid}'");
         input.WriteLine(Install);
         input.Close();
-        // CON-352: the server says which step it is on ("step <name>", fixed names only); the key line ends it.
+        // CON-352, CON-367: the server says which step it is on ("step <name>", fixed names only), what it did ("log
+        // <text>", cleaned) or where it failed ("fail <step> <error>"); the key line ends it.
         string pub;
-        while ((pub = Line(request.Session!, timeout)).StartsWith("step ")) NetworkSteps.Run(pub[5..]);
+        string[] hosts = [target.Str("server"), target.Str("alias"), target.Str("sni")];
+        NetworkLog.Write("ssh", $"install on {NetworkLog.Host(target.Str("server"))} port {target.Long("port")} cpu {target.Str("cpu")}");
+        while (true)
+        {
+            pub = Line(request.Session!, timeout);
+            if (pub.StartsWith("step ")) NetworkSteps.Run(pub[5..]);
+            else if (pub.StartsWith("log ")) NetworkSteps.Say("server", pub[4..], hosts);
+            else if (pub.StartsWith("fail ")) throw SshFailure.Remote(pub);
+            else break;
+        }
         if (pub.Length != 43 || pub.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) ||
             !p.WaitForExit(5000) || p.ExitCode != 0) throw new InvalidDataException();
         target["outbound"] = TunnelProfile.Parse(J.Dump(new JsonObject
@@ -382,8 +394,21 @@ static class NetworkSsh
     // Sent on stdin only after approval. The server fetches its own Linux build and keeps
     // the Reality private key. Only the public half comes back through the SSH channel.
     const string Install = """
-        import gzip, hashlib, io, json, os, re, shutil, socket, subprocess, tarfile, urllib.parse, urllib.request
+        import gzip, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, urllib.error, urllib.parse, urllib.request
         from pathlib import Path
+
+        # CON-367: each step and what it did go back as fixed lines; an error names its step and its kind only
+        stage = 'port'
+        def step(name):
+            global stage
+            stage = name
+            print('step ' + name, flush=True)
+        def say(text):
+            print('log ' + text[:110], flush=True)
+        def failed(kind, error, tb):
+            detail = kind.__name__ + (' ' + str(error.code) if isinstance(error, urllib.error.HTTPError) else '')
+            print('fail ' + stage + ' ' + detail, flush=True)
+        sys.excepthook = failed
 
         def trusted(url):
             u = urllib.parse.urlsplit(url)
@@ -407,7 +432,8 @@ static class NetworkSsh
         with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             probe.bind(('::', port))
-        print('step download', flush=True)
+        say('port %d is free' % port)
+        step('download')
         release = json.loads(get('https://api.github.com/repos/SagerNet/sing-box/releases/latest'))
         tag = release['tag_name']
         if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or release['prerelease'] or release['draft']:
@@ -415,14 +441,17 @@ static class NetworkSsh
         arch = {'amd64':'amd64', 'arm64':'arm64', 'armhf':'armv7'}[cpu]
         root = 'sing-box-' + tag[1:] + '-linux-' + arch
         name = root + '.tar.gz'
+        say('latest sing-box %s for linux-%s' % (tag, arch))
         asset, = [a for a in release['assets'] if a['name'] == name]
         archive = get('https://github.com/SagerNet/sing-box/releases/download/' + tag + '/' + name)
+        say('downloaded %d KB from github.com' % (len(archive) // 1024))
         if asset['digest'] != 'sha256:' + hashlib.sha256(archive).hexdigest():
             raise ValueError()
+        say('checksum matches the release')
         folder = Path('/opt/dalan-network')
         unit = Path('/etc/systemd/system/dalan-network.service')
         exe, config = folder / 'sing-box', folder / 'config.json'
-        print('step install', flush=True)
+        step('install')
         folder.mkdir(mode=0o755)
         created = False
         try:
@@ -440,13 +469,16 @@ static class NetworkSsh
             exe.chmod(0o755)
             if subprocess.check_output([exe, 'version'], text=True).split()[:3] != ['sing-box', 'version', tag[1:]]:
                 raise ValueError()
+            say('sing-box %s unpacked to /opt/dalan-network' % tag)
             pair = subprocess.check_output([exe, 'generate', 'reality-keypair'], text=True)
             private, public = re.findall(r':\s*([a-zA-Z0-9_-]{43})', pair)
             reality = dict(enabled=True, handshake=dict(server=host, server_port=443), private_key=private, short_id=[sid])
             inbound = dict(type='vless', listen='::', listen_port=port, users=[dict(uuid=uid, flow='xtls-rprx-vision')],
                            tls=dict(enabled=True, server_name=host, reality=reality))
             config.write_text(json.dumps(dict(log=dict(disabled=True), inbounds=[inbound], outbounds=[dict(type='direct')])))
+            say('new VLESS Reality keys made on the server')
             subprocess.run([exe, 'check', '-c', config], check=True, stdout=subprocess.DEVNULL)
+            say('config checked by sing-box')
             with unit.open('x') as f:
                 created = True
                 f.write('''[Unit]
@@ -466,10 +498,12 @@ static class NetworkSsh
         WantedBy=multi-user.target
         ''')
             unit.chmod(0o644)
-            print('step service', flush=True)
+            step('service')
             subprocess.run(['systemctl', 'daemon-reload'], check=True)
             subprocess.run(['systemctl', 'enable', '--now', unit.name], check=True)
+            say('service dalan-network enabled, port %d' % port)
             subprocess.run(['systemctl', 'is-active', '--quiet', unit.name], check=True)
+            say('service is active')
             print(public)
         except BaseException:
             if created:

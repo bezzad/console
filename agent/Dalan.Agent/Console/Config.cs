@@ -87,6 +87,9 @@ sealed class Cfg(JsonObject raw)
         ["network_reality_host"] = "www.microsoft.com", ["network_reality_port"] = 443,
         ["network_profiles"] = 10,         // CON-345: the most network connections in the list
         ["network_direct"] = "dalanet.ir,dalans.ir",  // CON-345: hosts (and subdomains) that never use the route
+        ["network_crashes"] = 5,           // CON-366: sing-box exits in a row (no passed check) before the route stops
+        ["network_log_kb"] = 512, ["network_log_files"] = 3,  // CON-363: the network report turns over at this size, this many files
+        ["network_log_lines"] = 200,       // CON-363: the last lines the network page shows
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)

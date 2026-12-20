@@ -3,21 +3,31 @@ using System.Text.Json.Nodes;
 namespace Dalan.WebConsole;
 
 /// <summary>CON-345, CON-347: a reason the page can name. Never carries OpenSSH's own text.</summary>
-public sealed class NetworkException(string code) : Exception(code)
+public sealed class NetworkException(string code, string detail = "") : Exception(code)
 {
     public string Code { get; } = code;
+    /// <summary>CON-365: a cleaned short reason (sing-box's own words, an exception's name), never a link or secret.</summary>
+    public string Detail { get; } = detail;
 }
 
-/// <summary>CON-352: the steps of the running install, in order: waiting, running, done or failed with a reason code.
-/// Only fixed step names and reason codes live here, never a password, a key or a server's words.</summary>
+/// <summary>CON-352, CON-367: the steps of the running install, in order: waiting, running, done or failed with a reason
+/// code and a short detail, and its last output lines (CON-363 cleaned). Only fixed step names, reason codes and cleaned
+/// lines live here, never a password, a key or a link.</summary>
 public static class NetworkSteps
 {
     static readonly object Gate = new();
-    static List<(string Id, string State, string Why)> list = [];
+    static List<(string Id, string State, string Why, string Detail)> list = [];
+    static readonly List<string> lines = [];
+    const int Keep = 12;
 
     public static void Start(params string[] ids)
     {
-        lock (Gate) list = ids.Select(i => (i, "wait", "")).ToList();
+        lock (Gate)
+        {
+            list = ids.Select(i => (i, "wait", "", "")).ToList();
+            lines.Clear();
+        }
+        NetworkLog.Write("steps", "start " + string.Join(",", ids));
     }
 
     /// <summary>Marks the running step done and the named one running; an unknown name changes nothing.</summary>
@@ -28,30 +38,53 @@ public static class NetworkSteps
             var at = list.FindIndex(x => x.Id == id);
             if (at < 0) return;
             for (var i = 0; i < list.Count; i++)
-                if (i < at && list[i].State is "run" or "wait") list[i] = (list[i].Id, "done", "");
-            list[at] = (id, "run", "");
+                if (i < at && list[i].State is "run" or "wait") list[i] = (list[i].Id, "done", "", "");
+            list[at] = (id, "run", "", "");
         }
+        NetworkLog.Write("steps", "run " + id);
+    }
+
+    /// <summary>One output line of the install: shown under the steps and kept in the report.</summary>
+    public static void Say(string source, string text, IEnumerable<string>? hosts = null)
+    {
+        var clean = NetworkLog.Clean(text, hosts);
+        if (clean.Length == 0) return;
+        lock (Gate)
+        {
+            lines.Add(clean);
+            if (lines.Count > Keep) lines.RemoveAt(0);
+        }
+        NetworkLog.Write(source, clean);
     }
 
     public static void Done()
     {
-        lock (Gate) list = list.Select(x => x.State == "error" ? x : (x.Id, "done", "")).ToList();
+        lock (Gate) list = list.Select(x => x.State == "error" ? x : (x.Id, "done", "", "")).ToList();
+        NetworkLog.Write("steps", "done");
     }
 
-    public static void Fail(string why)
+    public static void Fail(string why, string detail = "")
     {
+        detail = NetworkLog.Clean(detail);
         lock (Gate)
         {
             var at = list.FindIndex(x => x.State == "run");
             if (at < 0) at = list.FindIndex(x => x.State == "wait");
-            if (at >= 0) list[at] = (list[at].Id, "error", why);
+            if (at >= 0) list[at] = (list[at].Id, "error", why, detail);
         }
+        NetworkLog.Write("steps", $"failed {why} {detail}".Trim());
     }
 
     public static JsonArray Snapshot()
     {
         lock (Gate)
-            return new JsonArray(list.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["state"] = x.State, ["why"] = x.Why }).ToArray());
+            return new JsonArray(list.Select(x => (JsonNode)new JsonObject
+            { ["id"] = x.Id, ["state"] = x.State, ["why"] = x.Why, ["detail"] = x.Detail }).ToArray());
+    }
+
+    public static JsonArray Lines()
+    {
+        lock (Gate) return J.Arr(lines.ToArray());
     }
 }
 
@@ -108,6 +141,15 @@ public static class SshFailure
                 "Network is unreachable", "Connection reset", "Connection closed by", "kex_exchange_identification", "timed out"))
             return "unreachable";
         return "failed";
+    }
+
+    /// <summary>CON-367: `fail <step> <error>` of the install script: the step names the reason, the error's name its detail.</summary>
+    public static NetworkException Remote(string line)
+    {
+        var parts = line.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        var step = parts.Length > 1 && parts[1] is "port" or "download" or "install" or "service" ? parts[1] : "failed";
+        var detail = parts.Length > 2 ? new string(parts[2].Where(c => char.IsAsciiLetterOrDigit(c) || c == ' ').Take(60).ToArray()) : "";
+        return new NetworkException("remote_" + step, detail);
     }
 
     /// <summary>`ok os cpu` gives [os, cpu]; `fail reason` names what the server lacks.</summary>

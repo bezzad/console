@@ -33,7 +33,7 @@ public static class TunnelProfile
         var o = new JsonObject();
         foreach (var pair in u.Query.TrimStart('?').Split('&'))
             if (pair.Split('=', 2) is [var k, var v] && k is "security" or "flow" or "type" or "host" or "path"
-                or "fp" or "sni" or "pbk" or "sid" or "serviceName" or "alpn" or "plugin" or "mode")
+                or "fp" or "sni" or "pbk" or "sid" or "serviceName" or "alpn" or "plugin" or "mode" or "headerType")
                 o[k] = Uri.UnescapeDataString(v);
         if (o.ContainsKey("plugin")) throw new InvalidDataException();
         o["protocol"] = u.Scheme;
@@ -140,18 +140,52 @@ public static class TunnelProfile
             result["transport"] = tr;
         }
         else if (net == "quic") result["transport"] = new JsonObject { ["type"] = "quic" };
+        // CON-365: TCP with V2Ray's fake HTTP header has no sing-box form; it would connect and never pass a byte
+        else if (o.Str("headerType") == "http" || stream.O("tcpSettings").O("header").Str("type") == "http" ||
+                 protocol == "vmess" && o.ContainsKey("add") && o.Str("type") == "http") throw new NetworkException("transport");
         else if (net is not ("" or "tcp" or "raw")) throw new NetworkException("transport");
         return result;
     }
 
-    /// <summary>CON-358: the reason a sing-box check refused an outbound. sing-box's text is only read here, never kept.</summary>
+    /// <summary>CON-358, CON-365: the reason a sing-box check refused an outbound: a transport it lacks by name, else
+    /// "refused" with sing-box's own words (<see cref="Refusal"/>), "profile" when it said nothing.</summary>
     public static string CheckError(string text, JsonObject outbound) =>
-        !text.Contains("unknown transport type", StringComparison.OrdinalIgnoreCase) ? "profile" :
-        outbound.O("transport").Str("type") == "xhttp" ? "xhttp" : "transport";
+        text.Contains("unknown transport type", StringComparison.OrdinalIgnoreCase)
+            ? outbound.O("transport").Str("type") == "xhttp" ? "xhttp" : "transport"
+            : Refusal(text, outbound).Length > 0 ? "refused" : "profile";
 
+    /// <summary>CON-365: sing-box's last error line, without its level prefix, with the server, id, keys and path masked
+    /// (CON-363), so the page can say what sing-box did not accept.</summary>
+    public static string Refusal(string text, JsonObject outbound)
+    {
+        var line = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"^(FATAL|ERROR|WARN|INFO)\[\d+\]\s*", "");
+        var (hosts, secrets) = Private(outbound);
+        var clean = NetworkLog.Clean(line, hosts, secrets);
+        return clean.Length > 200 ? clean[..200] + "…" : clean;
+    }
+
+    /// <summary>CON-363: the parts of an outbound that never reach a log or a page: hosts (masked) and secrets (cut).</summary>
+    public static (string[] Hosts, string[] Secrets) Private(JsonObject o)
+    {
+        var tls = o.O("tls");
+        var tr = o.O("transport");
+        string[] hosts = [o.Str("server"), tls.Str("server_name"), tr.Str("host"), tr.O("headers").Str("Host"), .. tr.Strings("host")];
+        string[] secrets = [o.Str("uuid"), o.Str("password"), tls.O("reality").Str("public_key"), tls.O("reality").Str("short_id"),
+            tr.Str("path") is { Length: > 1 } path ? path : "", tr.Str("service_name")];
+        return (hosts.Where(x => x.Length > 0).ToArray(), secrets.Where(x => x.Length > 0).ToArray());
+    }
+
+    /// <summary>CON-363: one safe line about an outbound: its kind, masked host, port, security and transport.</summary>
+    public static string Describe(JsonObject o) =>
+        $"type={o.Str("type")} host={NetworkLog.Host(o.Str("server"))} port={o.Long("server_port")} " +
+        $"tls={(o.O("tls").O("reality").Bool("enabled") ? "reality" : o.O("tls").Bool("enabled") ? "tls" : "none")} " +
+        $"transport={o.O("transport").Str("type", "tcp")}";
+
+    /// <summary>CON-363: sing-box writes its warnings and errors to stderr; the console cleans each line into its report.</summary>
     public static JsonObject Config(JsonObject outbound, int port) => new()
     {
-        ["log"] = new JsonObject { ["disabled"] = true },
+        ["log"] = new JsonObject { ["level"] = "warn", ["timestamp"] = false },
         ["inbounds"] = new JsonArray(new JsonObject { ["type"] = "mixed", ["listen"] = "127.0.0.1", ["listen_port"] = port }),
         ["outbounds"] = new JsonArray(outbound.Copy())
     };

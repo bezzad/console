@@ -2271,3 +2271,9 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-detect .note, .net-form > .note { margin: 0; flex: 1 1 100%; }
 .net-form textarea::placeholder { color: var(--muted); opacity: 1; }
 .net-key { display: block; overflow-wrap: anywhere; white-space: normal; }
+/* CON-363, CON-366, CON-367: why a route stopped, the install's last lines and the network log, in the Application log's box */
+.net-reason[hidden] { display: none; }
+.net-steps .net-lines { margin: 0; max-block-size: 12rem; overflow: auto; }
+.net-report .set-sec-head .net-acts { flex-wrap: wrap; justify-content: flex-end; }
+.net-report .con-log-lines { max-block-size: 20rem; overflow: auto; }
+.net-report > .note { margin: var(--space-s) 0 0; }

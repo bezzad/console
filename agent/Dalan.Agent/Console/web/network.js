@@ -2,7 +2,7 @@
 "use strict";
 
 const network = { mode: "off", state: "off", attempt: 0, version: "", active: "", profiles: [], max: 10 };
-const networkTone = state => ({ green: "ok", orange: "warn", retrying: "warn", red: "bad" })[state] || "idle";
+const networkTone = state => ({ green: "ok", orange: "warn", retrying: "warn", red: "bad", failed: "bad" })[state] || "idle";
 /** CON-359: a lost route says which try runs ("Retrying (attempt 3)"). */
 const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.num(Math.max(1, network.attempt || 0)) }) : t("net_" + state);
 function networkPill(state) {
@@ -10,11 +10,22 @@ function networkPill(state) {
     h("span", { class: "dot", "aria-hidden": true }), h("span", {}, networkLabel(state)));
 }
 /** CON-347: the server's reason in words (net_password, net_key, ...), else the general failure. */
-const NET_REASONS = ["xhttp", "transport", "password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system"];
+const NET_REASONS = ["xhttp", "transport", "password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system",
+  "refused", "need", "busy", "slow", "remote_port", "remote_download", "remote_install", "remote_service"];
+/** CON-365: the reason in words; sing-box's own (cleaned) words or the error's name follow it when the console sent one. */
 const networkError = e => {
-  const code = String(e?.message || "").replace(/^net_/, "");
-  return NET_REASONS.includes(code) ? t("netErr_" + code) : t("netFailed");
+  const code = String(e?.message || "").replace(/^net_/, ""), detail = String(e?.detail || "");
+  if (code === "refused") return t("netErr_refused", { why: detail || "?" });
+  const text = NET_REASONS.includes(code) ? t("netErr_" + code) : t("netFailed");
+  return detail && code !== "slow" ? text + " (" + detail + ")" : text;
 };
+/** CON-364: a network call never holds the page: after `NET_WAIT` it ends with "the console did not answer". */
+const NET_WAIT = 20000;
+function netApi(body, wait = NET_WAIT) {
+  let timer;
+  const slow = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error("net_slow")), wait); });
+  return Promise.race([api("/api/network", body), slow]).finally(() => clearTimeout(timer));
+}
 
 function networkPaint() {
   const indicator = $("#network-indicator"), state = network.state;
@@ -31,6 +42,13 @@ function networkPaint() {
   if (row) row.textContent = networkValue();
   const reset = $("#network-reset");
   if (reset) reset.hidden = state === "off";
+  // CON-366: a route that stopped by itself says why, under the status row
+  const reason = $("#network-reason");
+  if (reason) {
+    const r = state === "failed" && network.reason;
+    reason.hidden = !r;
+    reason.textContent = r ? t("netStoppedWhy", { n: L.num(r.count || 0), code: r.code ?? "-" }) + (r.line ? " " + r.line : "") : "";
+  }
   const live = $(`#network-list [data-key="${CSS.escape(network.active)}"] .status-pill`);
   if (live) live.replaceWith(networkPill(state));
 }
@@ -38,12 +56,12 @@ function networkPaint() {
 /** The Settings list's value: the active connection's name, or Off. */
 const networkValue = () => network.profiles.find(p => p.id === network.active)?.name || networkLabel("off");
 
-let networkBusy = false, networkSoon = 0;
+let networkBusy = 0, networkSoon = 0;   // CON-364: short actions on their way; a long install never counts
 async function networkPoll() {
   clearTimeout(networkSoon);
   if (networkBusy || document.hidden) return;
   try {
-    const info = await api("/api/network");
+    const info = await netApi();
     if (networkBusy || !info.mode) return;
     const changed = info.active !== network.active || info.version !== network.version ||
       JSON.stringify(info.profiles) !== JSON.stringify(network.profiles);
@@ -52,12 +70,15 @@ async function networkPoll() {
     networkPaint();
     // CON-359: while it retries, the attempt number follows within 2 seconds
     if (network.state === "retrying" || network.state === "orange") networkSoon = setTimeout(networkPoll, 2000);
-  } catch { if (network.mode !== "off") { network.state = "red"; networkPaint(); } }
+  } catch {
+    // CON-364: no answer from the console is not "Offline": the route may be fine; ask again soon
+    if (network.mode !== "off") { network.state = "noanswer"; networkPaint(); networkSoon = setTimeout(networkPoll, 5000); }
+  }
 }
 
 // CON-356, CON-357: the form, a question or the install steps stand inside the page, never in a box over it.
 let netForm = null;   // the node of the open form or question
-let netRun = null;    // { title, steps: [{ id, state, why }], done } of the install on show
+let netRun = null;    // { title, steps: [{ id, state, why }], lines, done } of the install on show
 const NET_TONE = { wait: "idle", run: "warn", done: "ok", error: "bad" };
 const netSteps = ids => ids.map(id => ({ id, state: "wait", why: "" }));
 function netStepsView() {
@@ -66,6 +87,8 @@ function netStepsView() {
     h("ul", { class: "rows" }, ...netRun.steps.map(x => h("li", { "data-step": x.id, "data-state": x.state },
       h("span", { class: "set-label" }, t("netStep_" + x.id), x.why && h("small", { class: "note bad" }, x.why)),
       h("span", { class: "status-pill " + NET_TONE[x.state] }, h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t("netSt_" + x.state)))))),
+    // CON-367: the last lines of the install, as the console or the server reported them
+    netRun.lines?.length ? h("pre", { class: "con-log-lines net-lines", id: "network-lines", dir: "ltr", "aria-live": "polite" }, netRun.lines.join("\n")) : null,
     netRun.done && h("div", { class: "dev-actions" },
       button({ id: "network-steps-close", class: "small primary", onclick: () => { netRun = null; netDraw(); } }, t("close"))));
 }
@@ -75,7 +98,8 @@ function netDraw() {
   box.replaceChildren(...[netForm, netRun && netStepsView()].filter(Boolean));
   box.hidden = !box.children.length;
   const add = $("#network-new");
-  if (add) add.disabled = network.profiles.length >= network.max || !!netForm || !!(netRun && !netRun.done);
+  // CON-364: New works while an install or a retry runs; only an open form or a full list turns it off
+  if (add) add.disabled = network.profiles.length >= network.max || !!netForm;
 }
 function netBegin(title, ids) { netRun = { title, steps: netSteps(ids), done: false }; netDraw(); }
 /** Sets one step; a step that starts finishes the ones before it. */
@@ -87,12 +111,13 @@ function netStep(id, state, why = "") {
   netRun.steps[at] = { id, state, why };
   netDraw();
 }
-function netMerge(list) {
+function netMerge(list, lines) {
   if (!netRun || !list) return;
   for (const x of list) {
     const at = netRun.steps.findIndex(y => y.id === x.id);
-    if (at >= 0) netRun.steps[at] = { id: x.id, state: x.state, why: x.why ? networkError({ message: x.why }) : "" };
+    if (at >= 0) netRun.steps[at] = { id: x.id, state: x.state, why: x.why ? networkError({ message: x.why, detail: x.detail }) : "" };
   }
+  if (Array.isArray(lines)) netRun.lines = lines;
   netDraw();
 }
 /** An error on a running step names its reason; the Close button then lets the owner leave the steps. */
@@ -111,26 +136,30 @@ function netFinish(ok, e) {
 // An install can outlast a site request. Poll its receipt without replaying the action.
 async function networkCommand(body) {
   try {
-    let result = await api("/api/network", body);
-    netMerge(result.steps);
+    let result = await netApi(body);
+    netMerge(result.steps, result.lines);
     while (result.pending) {
       await new Promise(resolve => setTimeout(resolve, 1000));
-      result = await api("/api/network", { action: "progress", id: result.pending });
-      netMerge(result.steps);
+      // CON-364: one slow answer is not the end of the install: ask again
+      const id = result.pending;
+      result = await netApi({ action: "progress", id }).catch(e => { if (e.message === "net_slow") return { pending: id }; throw e; });
+      netMerge(result.steps, result.lines);
     }
     netFinish(true);
     return result;
   } catch (e) {
-    netMerge((await api("/api/network").catch(() => null))?.steps);
+    const info = await netApi().catch(() => null);
+    netMerge(info?.steps, info?.lines);
     netFinish(false, e);
     throw e;
   }
 }
 
-/** Runs one action with its button busy; every result ends in a toast. */
-async function networkAction(trigger, run, done = "saved") {
-  if (networkBusy) return;
-  networkBusy = true;
+/** Runs one action with its button busy; every result ends in a toast. CON-364: another action (Stop, New, Use) is
+ *  never refused because one is on its way; only the same button waits. A long one (install, SSH setup) is `long`. */
+async function networkAction(trigger, run, done = "saved", long = false) {
+  if (trigger?.getAttribute("aria-busy")) return;
+  if (!long) networkBusy++;
   trigger?.setAttribute("aria-busy", "true");
   if (trigger) trigger.disabled = true;
   try {
@@ -145,8 +174,9 @@ async function networkAction(trigger, run, done = "saved") {
   finally {
     trigger?.removeAttribute("aria-busy");
     if (trigger) trigger.disabled = false;
-    networkBusy = false;
+    if (!long) networkBusy--;
     netDraw();
+    netLogLoad();
   }
 }
 
@@ -182,7 +212,7 @@ async function networkLogin(address, name) {
   let id = "", host;
   try {
     netStep("ssh", "run");
-    try { host = await api("/api/network", { action: "host", address, name }); }
+    try { host = await netApi({ action: "host", address, name }, 2 * NET_WAIT); }
     catch (e) { netFinish(false, e); throw e; }
     id = host.id;
     const verified = await networkStage(t("netVerify"), [h("bdi", { dir: "ltr", class: "net-key" }, address),
@@ -192,7 +222,7 @@ async function networkLogin(address, name) {
     netStep("ssh", "done");
     netStep("login", "run");
     let plan, why = "";
-    try { plan = await api("/api/network", { action: "login", id }); }
+    try { plan = await netApi({ action: "login", id }, 2 * NET_WAIT); }
     catch (e) {
       if (!/^net_key$/.test(e.message)) { netFinish(false, e); throw e; }
       why = "netErr_key";
@@ -204,7 +234,7 @@ async function networkLogin(address, name) {
       const secret = password.value;
       password.value = "";
       if (answer !== "yes" || !secret) { netRun = null; return; }
-      try { plan = await api("/api/network", { action: "login", id, password: secret }); }
+      try { plan = await netApi({ action: "login", id, password: secret }, 2 * NET_WAIT); }
       catch (e) {
         if (!/^net_(password|key)$/.test(e.message)) { netFinish(false, e); throw e; }
         why = "netErr_password";
@@ -213,17 +243,21 @@ async function networkLogin(address, name) {
     }
     id = plan.id;
     netStep("login", "done");
+    // CON-367: what is installed, where, how long it takes and what stays as it is, before the owner approves
     const ok = await networkStage(t("netPlan"), [h("bdi", { dir: "ltr", class: "net-key" }, address + " · " + plan.os),
       h("p", { class: "note" }, t(plan.auth === "key" ? "netByKey" : "netByPassword")),
+      h("p", { class: "note", id: "network-plan-what" }, t("netWhat", { port: L.num(plan.port), host: plan.sni })),
       h("ul", {}, ...["netPackage", "netService", "netKey", "netConnect"].map(key =>
-        h("li", {}, t(key, { port: plan.port, host: plan.sni }))))], actions("netApprove"));
+        h("li", {}, t(key, { port: plan.port, host: plan.sni })))),
+      h("p", { class: "note", id: "network-plan-time" }, t("netTime")),
+      h("p", { class: "note" }, t("netKeep"))], actions("netApprove"));
     if (ok !== "yes") { netRun = null; return; }
     const confirmed = id;
     id = "";
     netStep("download", "run");
     return await networkCommand({ action: "confirm", id: confirmed });
   } finally {
-    if (id) await api("/api/network", { action: "cancel", id }).catch(() => {});
+    if (id) await netApi({ action: "cancel", id }).catch(() => {});
     netDraw();
   }
 }
@@ -348,7 +382,7 @@ function netDetectView(result) {
 
 /** CON-345, CON-352: New or Edit as a form inside the page. SSH comes only through the checked setup (networkLogin). */
 async function networkEdit(trigger, profile) {
-  if (netForm || networkBusy || (netRun && !netRun.done)) return;
+  if (netForm) return;
   const name = h("input", { id: "network-name", dir: "auto", maxlength: 40, autocomplete: "off" });
   name.value = profile?.name || "";
   const kind = choice(["v2ray", "ssh", "system"].map(k => [k, networkLabel(k)]), profile?.type || "v2ray", draw,
@@ -391,22 +425,24 @@ async function networkEdit(trigger, profile) {
   link.value = "";
   if (go !== "yes") return;
   if (!values.name && !(values.type === "ssh" && values.address)) { toast(t("netErr_profile"), "error"); return; }
-  const info = await networkAction(trigger, () => values.type === "ssh" && !profile
+  const setup = values.type === "ssh" && !profile;
+  if (setup && netRun && !netRun.done) { toast(t("netErr_busy"), "error"); return; }
+  const info = await networkAction(trigger, () => setup
     ? networkLogin(values.address, values.name || values.address)
-    : api("/api/network", { action: "save", id: profile?.id || "", name: values.name, type: values.type, profile: values.profile }),
-  profile ? "saved" : "netAdded");
+    : netApi({ action: "save", id: profile?.id || "", name: values.name, type: values.type, profile: values.profile }),
+  profile ? "saved" : "netAdded", setup);
   if (info) renderNetwork();
 }
 
 function networkRow(p) {
   const on = p.id === network.active;
   const use = button({ class: "small" + (on ? "" : " primary"), "data-act": "use", onclick: async () => {
-    if (await networkAction(use, () => api("/api/network", { action: "use", id: on ? "" : p.id }), on ? "netStopped" : "netUsed")) renderNetwork();
+    if (await networkAction(use, () => netApi({ action: "use", id: on ? "" : p.id }), on ? "netStopped" : "netUsed")) renderNetwork();
   } }, t(on ? "netStop" : "netUse"));
   const edit = iconButton("edit", t("netEdit"), () => networkEdit(edit, p), "net-edit");
   const remove = iconButton("trash", t("delete"), async () => {
     if (!await ask(t("netDeleteAsk", { name: p.name }), t("delete"), true)) return;
-    if (await networkAction(remove, () => api("/api/network", { action: "delete", id: p.id }), "netDeleted")) renderNetwork();
+    if (await networkAction(remove, () => netApi({ action: "delete", id: p.id }), "netDeleted")) renderNetwork();
   }, "danger net-delete");
   return h("div", { "data-key": p.id, class: "set-row dev-row net-row" + (on ? " net-on" : "") },
     icon("globe"),
@@ -417,7 +453,7 @@ function networkRow(p) {
 
 function renderNetwork() {
   const reset = button({ id: "network-reset", class: "small", onclick: () =>
-    networkAction(reset, () => api("/api/network", { action: "reset" })) }, icon("refresh", 16), t("netReset"));
+    networkAction(reset, () => netApi({ action: "reset" })) }, icon("refresh", 16), t("netReset"));
   const status = h("div", { class: "set-row" }, icon("globe"),
     h("span", { class: "set-label" }, h("span", { class: "dev-name", id: "network-active" }, networkValue())),
     h("span", { id: "network-status", role: "status" }), reset);
@@ -432,13 +468,37 @@ function renderNetwork() {
     if (netForm || (netRun && !netRun.done)) return;
     const update = !!network.version;
     netBegin(t(update ? "netUpdate" : "netInstall"), ["download", "install"]);
-    if (await networkAction(install, () => networkCommand({ action: update ? "update" : "install" }))) renderNetwork();
+    if (await networkAction(install, () => networkCommand({ action: update ? "update" : "install" }), "saved", true)) renderNetwork();
   } }, t(network.version ? "netUpdate" : "netInstall"));
-  setPage("network", "network", "", devSection(t("netState"), status),
+  // CON-363: the report: the last lines of the network log, Copy and Refresh
+  const report = h("section", { class: "set-sec con-log net-report" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("netLog")),
+    h("span", { class: "net-acts" },
+      button({ type: "button", class: "small", id: "network-log-refresh", onclick: () => netLogLoad(true) }, icon("refresh", 16), t("netLogRefresh")),
+      button({ type: "button", class: "small", id: "network-log-copy", onclick: async () => {
+        const ok = await copyText($("#network-log")?.textContent || "");
+        toast(t(ok ? "copied" : "copyFailed"), ok ? "ok" : "error");
+      } }, icon("copy", 16), t("copy")))),
+    h("pre", { class: "con-log-lines", id: "network-log", dir: "ltr", tabindex: "0" }, t("reading")),
+    h("p", { class: "note" }, t("netLogNote")));
+  const reason = h("p", { class: "note bad dev-list-note net-reason", id: "network-reason", role: "alert", hidden: true });
+  setPage("network", "network", "", devSection(t("netState"), status, reason),
     h("section", { class: "set-sec" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("netList"))),
       h("div", { class: "set-box net-sec" }, head, h("div", { id: "network-flow", class: "net-flow", hidden: true }), list,
         h("p", { class: "note dev-list-note net-scope" }, t("netScope")))),
-    devSection(t("netProgram"), setField("box", network.version ? "sing-box " + network.version : t("netNeed"), t("netLocal"), install)));
+    devSection(t("netProgram"), setField("box", network.version ? "sing-box " + network.version : t("netNeed"), t("netLocal"), install)), report);
   networkPaint();
   netDraw();
+  netLogLoad();
+}
+
+/** CON-363: the report's last lines, read when the page opens, after each action and on Refresh. */
+async function netLogLoad(said = false) {
+  const box = $("#network-log");
+  if (!box) return;
+  try {
+    const { lines } = await netApi({ action: "log" });
+    box.textContent = lines?.length ? lines.join("\n") : t("netLogEmpty");
+    box.scrollTop = box.scrollHeight;
+    if (said) toast(t("netLogRead"), "info");
+  } catch (e) { box.textContent = networkError(e); }
 }

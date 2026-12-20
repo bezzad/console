@@ -116,13 +116,23 @@ sealed class LoopbackProxy : IDisposable
 
 static class ConsoleNetwork
 {
+    // CON-364: two locks, always taken in this order. `Edits` keeps one change at a time and may wait for a sing-box
+    // check (a few seconds); it is never held by an install, a download or an SSH session. `Gate` guards the route
+    // (proxy, child, recovery) for short steps only. A status read takes neither.
+    static readonly object Edits = new();
     static readonly object Gate = new();
+    static readonly object VersionGate = new();
     static readonly AutoResetEvent Changed = new(false);
     static NetworkRecovery recovery = new();
     static LoopbackProxy? proxy;
     static Process? child;
+    static long childStarted;
     static volatile string? address;
     static int revision;
+    // CON-366: sing-box exits (or fails to start) in a row with no passed check; at `network_crashes` the route stops
+    static int crashes;
+    static JsonObject? stopped;
+    static volatile string lastLine = "";
     static string knownVersion = "", knownFile = "";
     static DateTime knownStamp;
     static JsonObject Saved => Store.Doc.O("network");
@@ -155,6 +165,7 @@ static class ConsoleNetwork
             "interval" => (1, 3600), "timeout" => (1, 60), "failures" => (1, 100),
             "confirm" => (15, 600), "download_mb" => (1, 512),
             "install_timeout" => (10, 900), "reality_port" => (1, 65535), "profiles" => (1, 100),
+            "crashes" => (1, 100), "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
             "retry" when NetworkRecovery.Waits(value).Length > 0 => (0, 0),
@@ -174,25 +185,33 @@ static class ConsoleNetwork
 
     static string Version()
     {
-        var file = SingBox.Binary ?? "";
-        var stamp = file.Length > 0 ? File.GetLastWriteTimeUtc(file) : default;
-        if (file != knownFile || stamp != knownStamp)
+        lock (VersionGate)
         {
-            knownVersion = SingBox.Installed();
-            knownFile = file;
-            knownStamp = stamp;
+            var file = SingBox.Binary ?? "";
+            var stamp = file.Length > 0 ? File.GetLastWriteTimeUtc(file) : default;
+            if (file != knownFile || stamp != knownStamp)
+            {
+                knownVersion = SingBox.Installed();
+                knownFile = file;
+                knownStamp = stamp;
+                NetworkLog.Write("sing-box", knownVersion.Length > 0 ? "found version " + knownVersion : "not installed");
+            }
+            return knownVersion;
         }
-        return knownVersion;
     }
 
     static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 10), 1, 100);
+    static int MaxCrashes => (int)Math.Clamp(Cfg.Load().Raw.Long("network_crashes", 5), 1, 100);
+
+    static string State => Mode == "off" ? "off" : stopped != null ? "failed" : recovery.State;
 
     static JsonObject Status() => new()
     {
-        ["mode"] = Mode, ["state"] = Mode == "off" ? "off" : recovery.State, ["version"] = Version(),
+        ["mode"] = Mode, ["state"] = State, ["version"] = Version(),
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
+        ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
         ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max,
-        ["steps"] = NetworkSteps.Snapshot()
+        ["busy"] = Busy, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines()
     };
 
     /// <summary>CON-345: refuse a new connection once the list is full.</summary>
@@ -206,41 +225,58 @@ static class ConsoleNetwork
     static readonly object Jobs = new();
     static Task<JsonObject?>? job;
     static string receipt = "", owner = "";
+    static bool Busy => job is { IsCompleted: false };
 
     static JsonObject Dispatch(Request r, JsonObject? data)
     {
+        if (data == null) return Status();
         var action = data.Str("action");
+        if (action == "log")
+            return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000))) };
         lock (Jobs)
         {
             if (action == "progress")
             {
                 if (job == null || receipt != data.Str("id") || owner != Auth.Csrf(r.Cookie!)) throw new InvalidDataException();
-                if (!job.IsCompleted) return new JsonObject { ["pending"] = receipt, ["steps"] = NetworkSteps.Snapshot() };
+                if (!job.IsCompleted)
+                    return new JsonObject { ["pending"] = receipt, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines() };
                 var done = job.GetAwaiter().GetResult() ?? throw new InvalidDataException();
-                if (done["error"] is { } error) throw new NetworkException(error.GetValue<string>());
+                if (done["error"] is { } error) throw new NetworkException(error.GetValue<string>(), done.Str("detail"));
                 return done;
             }
-            if (job is { IsCompleted: false })
-            {
-                if (data != null) throw new InvalidDataException();
-                return new JsonObject { ["busy"] = true };
-            }
+            // CON-364: an install or an SSH setup runs alone, but Stop, Use, New, Edit and Delete never wait for it
+            if (Busy && action is "install" or "update" or "confirm" or "host" or "login" or "cancel") throw new NetworkException("busy");
             if (action is "install" or "update" or "confirm")
             {
+                if (action == "confirm" ? Version().Length == 0 : (action == "install") != (Version().Length == 0)) throw new InvalidDataException();
                 owner = Auth.Csrf(r.Cookie!);
                 receipt = Guid.NewGuid().ToString("N");
                 var input = new JsonObject { ["action"] = action, ["id"] = data.Str("id") };
                 NetworkSteps.Start(action == "confirm" ? ["download", "install", "service", "check"] : ["download", "install"]);
+                NetworkSteps.Run("download");
                 job = Task.Run<JsonObject?>(() =>
                 {
-                    try { lock (Gate) { var done = Change(r, input); NetworkSteps.Done(); return done; } }
-                    catch (NetworkException e) { NetworkSteps.Fail(e.Code); return new JsonObject { ["error"] = e.Code }; }
-                    catch (Exception) { NetworkSteps.Fail("failed"); return null; }
+                    try { var done = Job(r, input); NetworkSteps.Done(); return done; }
+                    catch (NetworkException e) { NetworkSteps.Fail(e.Code, e.Detail); return new JsonObject { ["error"] = e.Code, ["detail"] = e.Detail }; }
+                    catch (Exception e) { NetworkSteps.Fail("failed", e.GetType().Name); return new JsonObject { ["error"] = "failed", ["detail"] = e.GetType().Name }; }
                 });
-                return new JsonObject { ["pending"] = receipt, ["steps"] = NetworkSteps.Snapshot() };
+                return new JsonObject { ["pending"] = receipt, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines() };
             }
         }
-        lock (Gate) return data == null ? Status() : Change(r, data);
+        if (action is "host" or "login" or "cancel")
+        {
+            // CON-364: an SSH question may take seconds (connect, sign in); it holds no network lock
+            if (action != "cancel" && Version().Length == 0) throw new InvalidDataException();
+            if (action == "host") Room();
+            NetworkLog.Write("ssh", action);
+            var result = NetworkSsh.Step(action, data, r);
+            NetworkLog.Write("ssh", action + " ok");
+            return result;
+        }
+        JsonObject status;
+        lock (Edits) status = Change(r, data);
+        if (action == "reset" && Mode == "ssh") NetworkSsh.Check(Active!);
+        return status;
     }
 
     public static void Handle(Request r, JsonObject? data = null)
@@ -252,12 +288,44 @@ static class ConsoleNetwork
         }
         catch (NetworkException e)
         {
-            r.Error(400, "net_" + e.Code);
+            NetworkLog.Write("action", $"{data.Str("action")} failed: {e.Code} {e.Detail}".Trim());
+            r.Reply(400, new JsonObject { ["error"] = "net_" + e.Code, ["detail"] = e.Detail });
         }
-        catch (Exception)
+        catch (Exception e)
         {
+            NetworkLog.Write("action", $"{data.Str("action")} failed: {e.GetType().Name}");
             r.Error(400, "network_action_failed");
         }
+    }
+
+    /// <summary>The long jobs (CON-364): only their last step, the commit, takes a lock.</summary>
+    static JsonObject Job(Request r, JsonObject data)
+    {
+        var action = data.Str("action");
+        if (action is "install" or "update")
+        {
+            NetworkLog.Write("sing-box", action + " started");
+            SingBox.Install(r.Cfg, staged =>
+            {
+                NetworkSteps.Run("install");
+                lock (Gate)
+                {
+                    var running = child != null;
+                    if (running) StopChild();
+                    try { SingBox.Replace(staged); lock (VersionGate) knownFile = ""; }
+                    finally { if (running) Restart(keepPort: true); }
+                }
+            });
+            Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
+            return Status();
+        }
+        Room();
+        NetworkLog.Write("ssh", "server setup approved");
+        var result = NetworkSsh.Step("confirm", data, r);
+        // CON-347: the new server is in the list and passed its key check; only now the route moves to it
+        lock (Edits) Save((JsonObject)Saved.DeepClone(), result.Str("id"));
+        Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
+        return Status();
     }
 
     static JsonObject Change(Request r, JsonObject data)
@@ -266,27 +334,9 @@ static class ConsoleNetwork
         var saved = (JsonObject)Saved.DeepClone();
         var list = saved.A("profiles");
         if (!saved.ContainsKey("profiles")) saved["profiles"] = list;
+        NetworkLog.Write("action", action);
         switch (action)
         {
-            case "install" or "update":
-                if ((action == "install") != (Version().Length == 0)) throw new InvalidDataException();
-                SingBox.Install(r.Cfg, staged =>
-                {
-                    NetworkSteps.Run("install");
-                    var running = child != null;
-                    if (running) StopChild();
-                    try { SingBox.Replace(staged); knownFile = ""; }
-                    finally { if (running) Restart(keepPort: true); }
-                });
-                break;
-            case "host" or "login" or "cancel" or "confirm":
-                if (action != "cancel" && Version().Length == 0) throw new InvalidDataException();
-                if (action is "host" or "confirm") Room();
-                var result = NetworkSsh.Step(action, data, r);
-                if (action != "confirm") return result;
-                // CON-347: the new server is in the list and passed its key check; only now the route moves to it
-                Save((JsonObject)Saved.DeepClone(), result.Str("id"));
-                break;
             case "save":
                 Edit(saved, list, data);
                 break;
@@ -301,8 +351,7 @@ static class ConsoleNetwork
                 Save(saved, saved.Str("active") == gone.Str("id") ? "" : saved.Str("active"));
                 break;
             case "reset" when Mode != "off":
-                Restart(keepPort: true);
-                if (Mode == "ssh") NetworkSsh.Check(Active!);
+                lock (Gate) Restart(keepPort: true);
                 break;
             default: throw new InvalidDataException();
         }
@@ -331,9 +380,14 @@ static class ConsoleNetwork
         if (link.Length > 0)
         {
             if (profile.Str("type") != "v2ray") throw new InvalidDataException();
+            var scheme = link.StartsWith('{') ? "json" : link.Split("://")[0].ToLowerInvariant();
+            NetworkLog.Write("link", $"read a {(scheme.Length <= 12 && scheme.All(char.IsAsciiLetterOrDigit) ? scheme : "unknown")} link");
             try { profile["outbound"] = TunnelProfile.Parse(link); }
-            catch (Exception e) when (e is not NetworkException) { throw new NetworkException("profile"); }
+            catch (NetworkException e) { NetworkLog.Write("link", "not usable: " + e.Code); throw; }
+            catch (Exception e) { NetworkLog.Write("link", "not readable: " + e.GetType().Name); throw new NetworkException("profile"); }
+            NetworkLog.Write("link", TunnelProfile.Describe(profile.O("outbound")));
         }
+        NetworkLog.Write("action", added ? "new " + profile.Str("type") : "edit " + profile.Str("type"));
         // A new one becomes the route once it passes its check; an edit keeps the route where it is.
         Save(saved, added ? profile.Str("id") : saved.Str("active"));
     }
@@ -350,7 +404,7 @@ static class ConsoleNetwork
     static JsonObject Outbound(JsonObject profile) => profile.O("outbound");
 
     /// <summary>Check the connection that becomes active, then store the list and move the route. A failed check
-    /// leaves the store and the running route as they were.</summary>
+    /// leaves the store and the running route as they were. Called under `Edits`.</summary>
     static void Save(JsonObject saved, string active)
     {
         var profile = Find(saved, active);
@@ -362,14 +416,27 @@ static class ConsoleNetwork
         if (restart && type is ("ssh" or "v2ray"))
         {
             var outbound = Outbound(profile!);
-            if (Version().Length == 0 || outbound.Count == 0) throw new NetworkException("profile");
+            if (Version().Length == 0) throw new NetworkException("need");
+            if (outbound.Count == 0) throw new NetworkException("profile");
+            var started = Environment.TickCount64;
             try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort()), true); }
-            catch (SingBoxRefused e) { throw new NetworkException(TunnelProfile.CheckError(e.Text, outbound)); }
-            catch (Exception) { throw new NetworkException("profile"); }
+            catch (SingBoxRefused e)
+            {
+                var detail = TunnelProfile.Refusal(e.Text, outbound);
+                NetworkLog.Write("config", "sing-box refused the config: " + detail);
+                throw new NetworkException(TunnelProfile.CheckError(e.Text, outbound), detail);
+            }
+            catch (Exception e)
+            {
+                NetworkLog.Write("config", "sing-box check did not run: " + e.GetType().Name);
+                throw new NetworkException("profile", e.GetType().Name);
+            }
+            NetworkLog.Write("config", $"sing-box accepted the config in {Environment.TickCount64 - started} ms");
         }
         else if (restart && type == "system") _ = SystemProxy();
         Store.Update(d => { d["network"] = saved; });
-        if (restart) Restart();
+        NetworkLog.Write("route", restart ? "moved to " + type : "kept");
+        if (restart) lock (Gate) Restart();
     }
 
     static int FreePort()
@@ -379,28 +446,38 @@ static class ConsoleNetwork
         return ((IPEndPoint)socket.LocalEndpoint).Port;
     }
 
+    /// <summary>Under `Gate`. The process's Exited event never takes `Gate` on its own thread (CON-364): it hands the
+    /// work to the thread pool, so a kill here can never wait on a handler that waits on this lock.</summary>
     static void StopChild()
     {
         if (proxy != null) proxy.Target = null;
         var old = child;
         child = null;
+        if (old == null) return;
+        NetworkLog.Write("sing-box", "stopped by the console");
         SingBox.Stop(old);
     }
 
+    /// <summary>Under `Gate`: a new start of the route, the counts from zero.</summary>
     static void Restart(bool keepPort = false)
     {
         revision++;
         recovery = new();
+        crashes = 0;
+        stopped = null;
+        lastLine = "";
         if (!keepPort)
         {
             proxy?.Dispose();
             proxy = null;
             address = Mode == "off" ? null : "http://127.0.0.1:0";
         }
+        NetworkLog.Write("route", Mode == "off" ? "off" : "start " + Mode);
         Reconnect();
         Changed.Set();
     }
 
+    /// <summary>Under `Gate`.</summary>
     static void Reconnect()
     {
         try
@@ -413,24 +490,61 @@ static class ConsoleNetwork
             else
             {
                 var port = FreePort();
-                var process = SingBox.Run(TunnelProfile.Config(Outbound(Active!), port), false);
-                child = process;
-                process.Exited += (_, _) =>
+                var outbound = Outbound(Active!);
+                var (hosts, secrets) = TunnelProfile.Private(outbound);
+                NetworkLog.Write("sing-box", $"start {TunnelProfile.Describe(outbound)} local port {port}");
+                var process = SingBox.Run(TunnelProfile.Config(outbound, port), false, line =>
                 {
-                    lock (Gate)
-                    {
-                        if (child != process) return;
-                        if (proxy != null) proxy.Target = null;
-                        recovery.Lost(Environment.TickCount64 / 1000d, Retry()); // CON-359: no wait for misses
-                        Changed.Set();
-                    }
-                };
+                    var clean = NetworkLog.Clean(line, hosts, secrets);
+                    lastLine = clean;
+                    NetworkLog.Write("sing-box", clean);
+                }, out var reading);
+                child = process;
+                childStarted = Environment.TickCount64;
+                process.Exited += (_, _) => Task.Run(() => Exited(process, reading));
                 proxy.Target = new Uri($"http://127.0.0.1:{port}");
                 process.EnableRaisingEvents = true;
+                if (process.HasExited) _ = Task.Run(() => Exited(process, reading));
             }
             address = proxy.Address;
         }
-        catch (Exception) { /* retry only through the backoff loop */ }
+        catch (Exception e)
+        {
+            NetworkLog.Write("sing-box", "did not start: " + (e is NetworkException n ? n.Code : e.GetType().Name));
+            Crashed(-1);
+        }
+    }
+
+    static void Exited(Process process, Task reading)
+    {
+        // its last words first (the reason of CON-366), outside the lock
+        try { reading.Wait(1000); } catch (Exception) { }
+        lock (Gate)
+        {
+            if (child != process) return;
+            var code = -1;
+            try { code = process.ExitCode; } catch (Exception) { }
+            child = null;
+            SingBox.Stop(process);
+            if (proxy != null) proxy.Target = null;
+            NetworkLog.Write("sing-box", $"exited with code {code} after {(Environment.TickCount64 - childStarted) / 1000d:0.#} s");
+            Crashed(code);
+        }
+    }
+
+    /// <summary>Under `Gate`. CON-359: a lost route retries at once; CON-366: at `network_crashes` exits in a row with no
+    /// passed check the route stops, closed, with the reason, until Reset, Use or a restart.</summary>
+    static void Crashed(int code)
+    {
+        crashes++;
+        if (crashes >= MaxCrashes)
+        {
+            stopped = new JsonObject { ["count"] = crashes, ["code"] = code, ["line"] = lastLine };
+            StopChild();
+            NetworkLog.Write("route", $"stopped after {crashes} failed starts of sing-box in a row");
+        }
+        else recovery.Lost(Environment.TickCount64 / 1000d, Retry()); // CON-359: no wait for misses
+        Changed.Set();
     }
 
     static int[] Retry()
@@ -441,6 +555,9 @@ static class ConsoleNetwork
 
     public static void Start()
     {
+        NetworkLog.On = true;
+        NetworkLog.Write("console", "started");
+        lock (Edits)
         lock (Gate)
         {
             // CON-345: the single connection of m327 becomes one profile of the list
@@ -451,7 +568,8 @@ static class ConsoleNetwork
             }
             Restart();
         }
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); SingBox.Stop(child); };
+        // CON-364: the console's own exit never waits for sing-box
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); SingBox.Kill(child); };
         new Thread(Watch) { IsBackground = true, Name = "network" }.Start();
     }
 
@@ -459,7 +577,7 @@ static class ConsoleNetwork
     {
         while (true)
         {
-            if (address == null) { Changed.WaitOne(); continue; }
+            if (address == null || stopped != null) { Changed.WaitOne(); continue; }
             Changed.Reset();
             var cfg = Cfg.Load().Raw;
             var interval = (int)Math.Clamp(cfg.Long("network_interval", 10), 1, 3600);
@@ -467,12 +585,13 @@ static class ConsoleNetwork
             string route;
             lock (Gate)
             {
-                if (address is not { } endpoint) continue;
+                if (address is not { } endpoint || stopped != null) continue;
                 current = revision;
                 route = endpoint;
             }
             var started = Environment.TickCount64;
             var ok = false;
+            var why = "";
             try
             {
                 using var http = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy(route), AllowAutoRedirect = false })
@@ -480,15 +599,25 @@ static class ConsoleNetwork
                 using var request = new HttpRequestMessage(HttpMethod.Head, new Uri(cfg.Str("network_probe")));
                 using var reply = http.Send(request, HttpCompletionOption.ResponseHeadersRead);
                 ok = reply.IsSuccessStatusCode;
+                why = "status " + (int)reply.StatusCode;
             }
-            catch (Exception) { /* never log the proxy or target */ }
+            catch (Exception e) { why = e is TaskCanceledException ? "timeout" : e.GetType().Name; /* never the proxy or target */ }
             var deadline = started + interval * 1000d;
             lock (Gate)
             {
                 var now = Environment.TickCount64 / 1000d;
-                if (current == revision)
+                if (current == revision && stopped == null)
                 {
-                    if (recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry())) Reconnect();
+                    var before = recovery.State;
+                    var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry());
+                    if (ok) crashes = 0;
+                    if (recovery.State != before || !ok)
+                        NetworkLog.Write("check", $"{(ok ? "passed" : "failed (" + why + ")")} in {Environment.TickCount64 - started} ms, state {recovery.State}");
+                    if (retry)
+                    {
+                        NetworkLog.Write("retry", $"attempt {recovery.Attempt}");
+                        Reconnect();
+                    }
                     deadline = Math.Min(deadline, Environment.TickCount64 + recovery.Wait(now, interval) * 1000);
                 }
             }

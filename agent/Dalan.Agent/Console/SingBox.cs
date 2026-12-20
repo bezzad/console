@@ -107,12 +107,15 @@ static class SingBox
         var limit = Math.Clamp(cfg.Raw.Long("network_download_mb", 128), 1, 512) * 1024 * 1024;
         var release = J.Obj(Encoding.UTF8.GetString(Get(http, new Uri("https://api.github.com/repos/SagerNet/sing-box/releases/latest"), limit, stop.Token)));
         var tag = release.Str("tag_name");
+        NetworkSteps.Say("sing-box", $"latest release {tag}, {os}-{suffix}");
         if (!tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) || tag != "v" + version ||
             release.Bool("draft") || release.Bool("prerelease")) throw new InvalidDataException();
         var name = $"sing-box-{version}-{suffix}";
         var asset = release.A("assets").Single(a => a.Str("name") == name);
         var archive = Get(http, new Uri($"https://github.com/SagerNet/sing-box/releases/download/{tag}/{name}"), limit, stop.Token);
+        NetworkSteps.Say("sing-box", $"downloaded {archive.Length / 1024} KB from github.com");
         SingBoxRelease.Verify(archive, asset.Str("digest"));
+        NetworkSteps.Say("sing-box", "checksum matches the release");
         var bytes = Extract(archive, name[..^(os == "windows" ? 4 : 7)], limit, stop.Token);
         var path = Path.Combine(Paths.Dir(Folder), Guid.NewGuid().ToString("N") + "-" + FileName);
         try
@@ -120,7 +123,9 @@ static class SingBox
             Paths.WriteAtomic(path, bytes);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             if (Installed(path) != version.ToString()) throw new InvalidDataException();
+            NetworkSteps.Say("sing-box", $"version {version} runs on this computer");
             commit(path);
+            NetworkSteps.Say("sing-box", "installed in the console's network folder");
         }
         finally { File.Delete(path); }
     }
@@ -165,24 +170,47 @@ static class SingBox
         return "";
     }
 
-    public static Process Run(JsonObject config, bool check)
+    /// <summary>A check returns the ended process or throws <see cref="SingBoxRefused"/>. A run gives each stderr line
+    /// (sing-box's warnings and errors, CON-363) to `output`, which cleans it before it is kept anywhere.</summary>
+    public static Process Run(JsonObject config, bool check) => Run(config, check, null, out _);
+
+    public static Process Run(JsonObject config, bool check, Action<string>? output, out Task reading)
     {
-        var p = Start(!check, Binary ?? throw new InvalidDataException(), check ? "check" : "run", "-c", "stdin");
+        reading = Task.CompletedTask;
+        var p = Start(false, Binary ?? throw new InvalidDataException(), check ? "check" : "run", "-c", "stdin");
         try
         {
             _ = p.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            // CON-358: a check keeps sing-box's own words only to name a refused transport; never logged or sent
+            // CON-358: a check keeps sing-box's own words only to name the reason (cleaned, CON-365)
             var errors = check ? p.StandardError.ReadToEndAsync() : null;
+            if (!check) reading = Lines(p.StandardError, output);
             p.StandardInput.WriteAsync(J.Dump(config)).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             p.StandardInput.Close();
             if (check && (!p.WaitForExit(5000) || p.ExitCode != 0))
             {
                 var text = errors!.Wait(1000) ? errors.Result : "";
-                throw new SingBoxRefused(text.Length > 4096 ? text[..4096] : text);
+                throw new SingBoxRefused(text.Length > 4096 ? text[^4096..] : text);
             }
             return p;
         }
         catch { Stop(p); throw; }
+    }
+
+    static async Task Lines(StreamReader reader, Action<string>? output)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync() is { } line)
+                if (line.Length > 0) output?.Invoke(line.Length > 2000 ? line[..2000] : line);
+        }
+        catch (Exception) { /* the process ended */ }
+    }
+
+    /// <summary>CON-364: ends a process without waiting for it (the console's own exit must never hang on it).</summary>
+    public static void Kill(Process? p)
+    {
+        try { if (p is { HasExited: false }) p.Kill(true); }
+        catch (Exception) { }
     }
 }
 
