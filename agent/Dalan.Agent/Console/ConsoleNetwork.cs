@@ -94,7 +94,10 @@ static class ConsoleNetwork
     static string knownVersion = "", knownFile = "";
     static DateTime knownStamp;
     static JsonObject Saved => Store.Doc.O("network");
-    static string Mode => Saved.Str("mode", "off");
+    static JsonObject? Find(JsonObject saved, string id) =>
+        id.Length == 0 ? null : saved.A("profiles").OfType<JsonObject>().FirstOrDefault(p => p.Str("id") == id);
+    static JsonObject? Active => Find(Saved, Saved.Str("active"));
+    static string Mode => Active?.Str("type") ?? "off";
     public static string? Address => address;
 
     public static IEnumerable<KeyValuePair<string, string>> Variables()
@@ -102,7 +105,7 @@ static class ConsoleNetwork
         if (address is not { } local) yield break;
         foreach (var key in new[] { "HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY", "NO_PROXY" })
         {
-            var value = key == "NO_PROXY" ? "localhost,127.0.0.1,::1" : local;
+            var value = key == "NO_PROXY" ? NetworkProfiles.NoProxy(Cfg.Load().Raw.Str("network_direct", "dalanet.ir,dalans.ir")) : local;
             yield return new(key, value);
             yield return new(key.ToLowerInvariant(), value);
         }
@@ -119,10 +122,11 @@ static class ConsoleNetwork
         {
             "interval" => (1, 3600), "timeout" => (1, 60), "failures" => (1, 100),
             "backoff" => (1, 86400), "confirm" => (15, 600), "download_mb" => (1, 512),
-            "install_timeout" => (10, 900), "reality_port" => (1, 65535),
+            "install_timeout" => (10, 900), "reality_port" => (1, 65535), "profiles" => (1, 100),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
             "reality_host" when Uri.CheckHostName(value) == UriHostNameType.Dns => (0, 0),
+            "direct" when value.Split(',', StringSplitOptions.TrimEntries).All(x => Uri.CheckHostName(x) == UriHostNameType.Dns) => (0, 0),
             _ => throw new ArgumentException("invalid network option")
         };
         JsonNode option = value;
@@ -148,11 +152,19 @@ static class ConsoleNetwork
         return knownVersion;
     }
 
+    static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 10), 1, 100);
+
     static JsonObject Status() => new()
     {
-        ["mode"] = Mode, ["state"] = Mode == "off" ? "off" : recovery.State,
-        ["version"] = Version(), ["saved"] = Saved.ContainsKey("v2ray"), ["paired"] = Saved.ContainsKey("ssh")
+        ["mode"] = Mode, ["state"] = Mode == "off" ? "off" : recovery.State, ["version"] = Version(),
+        ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max
     };
+
+    /// <summary>CON-345: refuse a new connection once the list is full.</summary>
+    public static void Room()
+    {
+        if (Saved.A("profiles").Count >= Max) throw new NetworkException("limit");
+    }
 
     // A site has 30 seconds for the first response. A receipt lets the initiating browser
     // check a long install without resending the action. Never keep a login body in a job.
@@ -169,7 +181,9 @@ static class ConsoleNetwork
             {
                 if (job == null || receipt != data.Str("id") || owner != Auth.Csrf(r.Cookie!)) throw new InvalidDataException();
                 if (!job.IsCompleted) return new JsonObject { ["pending"] = receipt };
-                return job.GetAwaiter().GetResult() ?? throw new InvalidDataException();
+                var done = job.GetAwaiter().GetResult() ?? throw new InvalidDataException();
+                if (done["error"] is { } error) throw new NetworkException(error.GetValue<string>());
+                return done;
             }
             if (job is { IsCompleted: false })
             {
@@ -184,6 +198,7 @@ static class ConsoleNetwork
                 job = Task.Run<JsonObject?>(() =>
                 {
                     try { lock (Gate) return Change(r, input); }
+                    catch (NetworkException e) { return new JsonObject { ["error"] = e.Code }; }
                     catch (Exception) { return null; }
                 });
                 return new JsonObject { ["pending"] = receipt };
@@ -199,6 +214,10 @@ static class ConsoleNetwork
         {
             r.Reply(200, Dispatch(r, data));
         }
+        catch (NetworkException e)
+        {
+            r.Error(400, "net_" + e.Code);
+        }
         catch (Exception)
         {
             r.Error(400, "network_action_failed");
@@ -209,6 +228,8 @@ static class ConsoleNetwork
     {
         var action = data.Str("action");
         var saved = (JsonObject)Saved.DeepClone();
+        var list = saved.A("profiles");
+        if (!saved.ContainsKey("profiles")) saved["profiles"] = list;
         switch (action)
         {
             case "install" or "update":
@@ -223,20 +244,28 @@ static class ConsoleNetwork
                 break;
             case "host" or "login" or "cancel" or "confirm":
                 if (action != "cancel" && Version().Length == 0) throw new InvalidDataException();
+                if (action is "host" or "confirm") Room();
                 var result = NetworkSsh.Step(action, data, r);
                 if (action != "confirm") return result;
-                saved["ssh"] = result;
-                Save(saved, "ssh");
+                // CON-347: the new server is in the list and passed its key check; only now the route moves to it
+                Save((JsonObject)Saved.DeepClone(), result.Str("id"));
                 break;
             case "save":
-                var mode = data.Str("mode");
-                if (mode == "v2ray" && data.Str("profile").Trim().Length > 0)
-                    saved["v2ray"] = TunnelProfile.Parse(data.Str("profile"));
-                Save(saved, mode);
+                Edit(saved, list, data);
+                break;
+            case "use":
+                var id = data.Str("id");
+                if (id.Length > 0 && Find(saved, id) == null) throw new NetworkException("failed");
+                Save(saved, id);
+                break;
+            case "delete":
+                var gone = Find(saved, data.Str("id")) ?? throw new NetworkException("failed");
+                list.Remove(gone);
+                Save(saved, saved.Str("active") == gone.Str("id") ? "" : saved.Str("active"));
                 break;
             case "reset" when Mode != "off":
                 Restart(keepPort: true);
-                if (Mode == "ssh") NetworkSsh.Check(saved.O("ssh"));
+                if (Mode == "ssh") NetworkSsh.Check(Active!);
                 break;
             default: throw new InvalidDataException();
         }
@@ -244,30 +273,65 @@ static class ConsoleNetwork
         return Status();
     }
 
+    /// <summary>CON-345: New (V2Ray or System) or Edit (the name; a V2Ray link, blank keeps it). Never an SSH server:
+    /// that comes only through the checked setup.</summary>
+    static void Edit(JsonObject saved, JsonArray list, JsonObject data)
+    {
+        var name = data.Str("name").Trim();
+        if (name.Length is 0 or > 40 || name.Any(char.IsControl)) throw new NetworkException("profile");
+        var link = data.Str("profile").Trim();
+        var found = Find(saved, data.Str("id"));
+        var added = found == null;
+        var profile = found ?? new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["type"] = data.Str("type") };
+        if (added)
+        {
+            if (profile.Str("type") is not ("v2ray" or "system")) throw new InvalidDataException();
+            if (list.Count >= Max) throw new NetworkException("limit");
+            if (profile.Str("type") == "v2ray" && link.Length == 0) throw new NetworkException("profile");
+            list.Add((JsonNode)profile);
+        }
+        profile["name"] = name;
+        if (link.Length > 0)
+        {
+            if (profile.Str("type") != "v2ray") throw new InvalidDataException();
+            try { profile["outbound"] = TunnelProfile.Parse(link); }
+            catch (Exception) { throw new NetworkException("profile"); }
+        }
+        // A new one becomes the route once it passes its check; an edit keeps the route where it is.
+        Save(saved, added ? profile.Str("id") : saved.Str("active"));
+    }
+
     static Uri SystemProxy()
     {
         var destination = new Uri(Cfg.Load().Raw.Str("network_probe"));
         var target = HttpClient.DefaultProxy.GetProxy(destination);
         if (target == null || target == destination || target.UserInfo.Length != 0 || target.Port <= 0 ||
-            target.Scheme is not ("http" or "https" or "socks5" or "socks4" or "socks4a")) throw new InvalidDataException();
+            target.Scheme is not ("http" or "https" or "socks5" or "socks4" or "socks4a")) throw new NetworkException("system");
         return target;
     }
 
-    static JsonObject Outbound(JsonObject saved, string mode) => mode == "ssh" ? saved.O("ssh").O("outbound") : saved.O("v2ray");
+    static JsonObject Outbound(JsonObject profile) => profile.O("outbound");
 
-    static void Save(JsonObject saved, string mode)
+    /// <summary>Check the connection that becomes active, then store the list and move the route. A failed check
+    /// leaves the store and the running route as they were.</summary>
+    static void Save(JsonObject saved, string active)
     {
-        if (mode is "ssh" or "v2ray")
+        var profile = Find(saved, active);
+        saved["active"] = profile == null ? "" : active;
+        // Only a change of the route is checked and restarts it: a rename or another entry's delete leaves it running.
+        var restart = Saved.Str("active") != saved.Str("active") || profile != null &&
+            !JsonNode.DeepEquals(Find(Saved, active)?["outbound"], profile["outbound"]);
+        var type = profile?.Str("type") ?? "off";
+        if (restart && type is ("ssh" or "v2ray"))
         {
-            var outbound = Outbound(saved, mode);
-            if (Version().Length == 0 || outbound.Count == 0) throw new InvalidDataException();
-            using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort()), true);
+            var outbound = Outbound(profile!);
+            if (Version().Length == 0 || outbound.Count == 0) throw new NetworkException("profile");
+            try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort()), true); }
+            catch (Exception) { throw new NetworkException("profile"); }
         }
-        else if (mode == "system") _ = SystemProxy();
-        else if (mode != "off") throw new InvalidDataException();
-        saved["mode"] = mode;
+        else if (restart && type == "system") _ = SystemProxy();
         Store.Update(d => { d["network"] = saved; });
-        Restart();
+        if (restart) Restart();
     }
 
     static int FreePort()
@@ -311,7 +375,7 @@ static class ConsoleNetwork
             else
             {
                 var port = FreePort();
-                var process = SingBox.Run(TunnelProfile.Config(Outbound(Saved, Mode), port), false);
+                var process = SingBox.Run(TunnelProfile.Config(Outbound(Active!), port), false);
                 child = process;
                 process.Exited += (_, _) =>
                 {
@@ -327,7 +391,16 @@ static class ConsoleNetwork
 
     public static void Start()
     {
-        lock (Gate) Restart();
+        lock (Gate)
+        {
+            // CON-345: the single connection of m327 becomes one profile of the list
+            if (Store.Doc["network"] is JsonObject old && !old.ContainsKey("profiles"))
+            {
+                var moved = NetworkProfiles.Migrate((JsonObject)old.DeepClone());
+                Store.Update(d => { d["network"] = moved; });
+            }
+            Restart();
+        }
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); SingBox.Stop(child); };
         new Thread(Watch) { IsBackground = true, Name = "network" }.Start();
     }

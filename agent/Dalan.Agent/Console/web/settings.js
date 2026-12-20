@@ -1222,7 +1222,7 @@ function renderSetHome() {
       page("memory", "database", "memory", "", { valueId: "set-mem-n" }),
       page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
       page("devices", "monitor", "devices", ""),
-      page("network", "globe", "network", networkLabel(network.mode), { valueId: "set-network" }),
+      page("network", "globe", "network", networkValue(), { valueId: "set-network" }),
       page("appearance", "sun", "groupLook", look ? t(look) : ""),
       page("language", "globe", "uiLanguage", L.lang === "fa" ? "فارسی" : "English"),
       page("console", "code", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : "")),

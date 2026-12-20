@@ -9,19 +9,34 @@ namespace Dalan.WebConsole;
 
 // CON-340. A pinned OpenSSH session stays open between inspection and approval.
 // The only command the installed key can run is a service status check.
+// CON-346: the PC's own keys first, with no prompt; the password only when no key is accepted.
+// CON-347: OpenSSH's error text stays in memory and becomes one reason; nothing changes before the check passes.
 static class NetworkSsh
 {
+    enum SshAuth { Password, OwnKey, ConsoleKey }
+
+    sealed class SshSession(Process process, Task<string> errors, string? known = null) : IDisposable
+    {
+        public readonly Process Process = process;
+        public readonly Task<string> Errors = errors;
+        public void Dispose()
+        {
+            SingBox.Stop(Process);
+            if (known != null) File.Delete(known);
+        }
+    }
+
     sealed class Pending(JsonObject target, string owner) : IDisposable
     {
         public readonly JsonObject Target = target;
         public readonly string Owner = owner;
         public string Id = Guid.NewGuid().ToString("N");
-        public Process? Session;
+        public SshSession? Session;
         public Timer? Expiry;
         public void Dispose()
         {
             Expiry?.Dispose();
-            SingBox.Stop(Session);
+            Session?.Dispose();
         }
     }
 
@@ -43,6 +58,8 @@ static class NetworkSsh
             if (action == "host")
             {
                 var host = Scan(data.Str("address"));
+                var name = data.Str("name").Trim();
+                host["name"] = name.Length is > 0 and <= 40 && !name.Any(char.IsControl) ? name : data.Str("address").Trim();
                 Close();
                 var p = pending = new Pending(host, owner);
                 p.Expiry = new Timer(_ => { lock (Gate) if (pending == p) Close(); }, null,
@@ -57,10 +74,15 @@ static class NetworkSsh
                 {
                     var password = data.Str("password");
                     data.Remove("password");
-                    if (password.Length == 0 || password.Any(c => c is '\r' or '\n' or '\0')) throw new InvalidDataException();
-                    var session = request.Session = Connect(request.Target, password, false);
-                    var info = Line(session, 12).Split(' ');
-                    if (info is not ["debian" or "ubuntu", "amd64" or "arm64" or "armhf"]) throw new InvalidDataException();
+                    if (password.Any(c => c is '\r' or '\n' or '\0')) throw new InvalidDataException();
+                    var auth = password.Length == 0 ? SshAuth.OwnKey : SshAuth.Password;
+                    var session = Connect(request.Target, password, auth);
+                    string[] info;
+                    try { info = SshFailure.Inspected(Line(session, 12)); }
+                    catch (NetworkException e) when (e.Code != "failed") { session.Dispose(); throw; }
+                    catch (Exception) { throw Failed(session, auth); }
+                    request.Session = session;
+                    request.Target["auth"] = auth == SshAuth.OwnKey ? "key" : "password";
                     request.Id = Guid.NewGuid().ToString("N");
                     var port = Math.Clamp(r.Cfg.Raw.Long("network_reality_port", 443), 1, 65535);
                     var sni = r.Cfg.Raw.Str("network_reality_host");
@@ -69,7 +91,7 @@ static class NetworkSsh
                     request.Target["port"] = port;
                     request.Target["sni"] = sni;
                     request.Target["cpu"] = info[1];
-                    return new JsonObject { ["id"] = request.Id, ["os"] = info[0], ["port"] = port, ["sni"] = sni };
+                    return new JsonObject { ["id"] = request.Id, ["os"] = info[0], ["port"] = port, ["sni"] = sni, ["auth"] = request.Target.Str("auth") };
                 }
                 if (action == "cancel") { Close(); return new JsonObject(); }
                 if (action != "confirm" || request.Session == null) throw new InvalidDataException();
@@ -77,29 +99,48 @@ static class NetworkSsh
                 Close();
                 return result;
             }
+            // A rejected password or key may try again on the same pinned server until it expires.
+            catch (NetworkException e) when (e.Code is "password" or "key") { throw; }
             catch { Close(); throw; }
         }
     }
+
+    static bool Plain(string host) =>
+        host.Length > 0 && !host.StartsWith('-') && host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':');
 
     static JsonObject Scan(string raw)
     {
         var input = raw.Trim();
         var uri = new Uri(input.StartsWith("ssh://") ? input : "ssh://" + input);
-        var host = uri.IdnHost;
+        var alias = uri.IdnHost;
         var user = uri.UserInfo.Length == 0 ? "root" : uri.UserInfo;
         var port = uri.Port == -1 ? 22 : uri.Port;
-        if (host.Length == 0 || host.StartsWith('-') || host.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or ':')) ||
-            port < 1 || uri.AbsolutePath is not ("" or "/") || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+        if (!Plain(alias) || port < 1 || uri.AbsolutePath is not ("" or "/") || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
             user.StartsWith('-') || user.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-' or '.')))
             throw new InvalidDataException();
+        // CON-346: a name of ~/.ssh/config (Host myvps) gives its HostName and Port; nothing connects here.
+        var host = alias;
+        List<string> resolve = ["ssh", "-G"];
+        if (uri.Port != -1) resolve.AddRange(["-p", port.ToString()]);
+        if (uri.UserInfo.Length != 0) resolve.AddRange(["-l", user]);
+        resolve.AddRange(["--", alias]);
+        var lines = (Proc.Run(resolve, 5000) ?? "").Split('\n').Select(l => l.Trim().Split(' ', 2)).Where(l => l.Length == 2).ToList();
+        if (lines.FirstOrDefault(l => l[0] == "hostname")?[1] is { } named && Plain(named) && named != alias)
+        {
+            host = named;
+            // an alias of ~/.ssh/config brings its own User unless the address names one
+            if (uri.UserInfo.Length == 0 && lines.FirstOrDefault(l => l[0] == "user")?[1] is { } own &&
+                !own.StartsWith('-') && own.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')) user = own;
+        }
+        if (lines.FirstOrDefault(l => l[0] == "port")?[1] is { } p && int.TryParse(p, out var n) && n is > 0 and < 65536) port = n;
         var scan = Proc.Run(["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", port.ToString(), host], 10000);
         var key = scan?.Split('\n').Select(s => s.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            .FirstOrDefault(parts => parts is [_, "ssh-ed25519", _])?[2] ?? throw new InvalidDataException();
+            .FirstOrDefault(parts => parts is [_, "ssh-ed25519", _])?[2] ?? throw new NetworkException("unreachable");
         var decoded = Convert.FromBase64String(key);
-        if (decoded.Length != 51) throw new InvalidDataException();
+        if (decoded.Length != 51) throw new NetworkException("unreachable");
         return new JsonObject
         {
-            ["user"] = user, ["server"] = host, ["ssh_port"] = (long)port, ["host_key"] = key,
+            ["user"] = user, ["server"] = host, ["alias"] = alias, ["ssh_port"] = (long)port, ["host_key"] = key,
             ["fingerprint"] = "SHA256:" + Convert.ToBase64String(SHA256.HashData(decoded)).TrimEnd('=')
         };
     }
@@ -118,7 +159,42 @@ static class NetworkSsh
         catch (Exception) { return 1; }
     }
 
-    static Process Connect(JsonObject target, string secret, bool key)
+    static readonly string[] AgentSockets = ["gcr/ssh", "keyring/ssh", "ssh-agent.socket", "openssh_agent"];
+    static readonly string[] AskPassVariables = ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "DISPLAY"];
+
+    /// <summary>CON-346: a service may not have the desktop's agent in its environment; try the usual user sockets.</summary>
+    static string? AgentSocket()
+    {
+        if (Environment.GetEnvironmentVariable("SSH_AUTH_SOCK") is { Length: > 0 } set) return set;
+        if (Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not { Length: > 0 } run) return null;
+        return AgentSockets.Select(x => Path.Combine(run, x)).FirstOrDefault(File.Exists);
+    }
+
+    // OpenSSH's own words, at most 8 KB, kept in memory only to pick a reason (SshFailure.Reason).
+    static async Task<string> Collect(Stream stream)
+    {
+        var buffer = new byte[8192];
+        var rest = new byte[4096];
+        var used = 0;
+        try
+        {
+            int n;
+            while ((n = await (used < buffer.Length ? stream.ReadAsync(buffer.AsMemory(used)) : stream.ReadAsync(rest.AsMemory()))) > 0)
+                if (used < buffer.Length) used += n;
+        }
+        catch (Exception) { /* the process ended */ }
+        return Encoding.UTF8.GetString(buffer, 0, used);
+    }
+
+    static NetworkException Failed(SshSession session, SshAuth auth)
+    {
+        try { session.Process.WaitForExit(5000); } catch (Exception) { }
+        session.Dispose();
+        var words = session.Errors.Wait(2000) ? session.Errors.Result : "";
+        return new NetworkException(SshFailure.Reason(words, auth == SshAuth.Password));
+    }
+
+    static SshSession Connect(JsonObject target, string secret, SshAuth auth)
     {
         var folder = Paths.Dir(Paths.Runtime);
         var id = "dalan-ssh-" + Guid.NewGuid().ToString("N");
@@ -128,27 +204,42 @@ static class NetworkSsh
         try
         {
             Paths.WriteAtomic(known, Encoding.ASCII.GetBytes("dalan-network ssh-ed25519 " + target.Str("host_key") + "\n"));
-            var args = new List<string>
-            {
-                "ssh", "-T", "-F", "none", "-o", "StrictHostKeyChecking=yes", "-o", "HostKeyAlias=dalan-network",
-                "-o", "HostKeyAlgorithms=ssh-ed25519",
+            List<string> args = ["ssh", "-T"];
+            // The owner's own config and agent only for the owner's own keys; the console's sessions read neither.
+            if (auth != SshAuth.OwnKey) args.AddRange(["-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes"]);
+            args.AddRange([
+                "-o", "StrictHostKeyChecking=yes", "-o", "HostKeyAlias=dalan-network", "-o", "HostKeyAlgorithms=ssh-ed25519",
                 "-o", $"UserKnownHostsFile=\"{known.Replace('\\', '/')}\"", "-o", "GlobalKnownHostsFile=none",
-                "-o", "UpdateHostKeys=no", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes",
-                "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes",
-                "-o", "PreferredAuthentications=" + (key ? "publickey" : "password"),
-                "-p", target.Long("ssh_port").ToString(), "-l", target.Str("user")
-            };
-            if (key)
+                "-o", "UpdateHostKeys=no", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes",
+                "-o", "PreferredAuthentications=" + (auth == SshAuth.Password ? "password" : "publickey"),
+                "-p", target.Long("ssh_port").ToString(), "-l", target.Str("user")]);
+            if (auth == SshAuth.OwnKey)
+                args.AddRange(["-o", "BatchMode=yes", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+                    "-o", "HostName=" + target.Str("server"), target.Str("alias", target.Str("server"))]);
+            else
             {
-                Paths.WriteAtomic(identity, Encoding.ASCII.GetBytes(target.Str("pem") + "\n"));
-                args.AddRange(["-i", identity]);
+                if (auth == SshAuth.ConsoleKey)
+                {
+                    Paths.WriteAtomic(identity, Encoding.ASCII.GetBytes(target.Str("pem") + "\n"));
+                    args.AddRange(["-i", identity]);
+                }
+                args.Add(target.Str("server"));
             }
-            args.Add(target.Str("server"));
-            args.Add(key ? "systemctl is-active dalan-network" : Inspect);
+            args.Add(auth == SshAuth.ConsoleKey ? "systemctl is-active dalan-network" : Inspect);
             var psi = Proc.Info(args);
             Accounts.NoClaudeEnv(psi.Environment);
             psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = true;
             psi.StandardInputEncoding = new UTF8Encoding(false);
+            if (auth == SshAuth.OwnKey)
+            {
+                foreach (var k in AskPassVariables) psi.Environment.Remove(k);
+                if (AgentSocket() is { } agent) psi.Environment["SSH_AUTH_SOCK"] = agent;
+                p = Process.Start(psi)!;
+                // No prompt to wait for: the pinned host key stays until the session ends (it holds no secret).
+                var own = new SshSession(p, Collect(p.StandardError.BaseStream), known);
+                known = "";
+                return own;
+            }
             psi.Environment["SSH_ASKPASS"] = Environment.ProcessPath;
             psi.Environment["SSH_ASKPASS_REQUIRE"] = "force";
             psi.Environment["DALAN_SSH_PIPE"] = id;
@@ -156,22 +247,23 @@ static class NetworkSsh
             using var pipe = new NamedPipeServerStream(id, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
                 PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
             p = Process.Start(psi)!;
-            _ = p.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            var session = new SshSession(p, Collect(p.StandardError.BaseStream));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var connected = pipe.WaitForConnectionAsync(timeout.Token);
             var exited = p.WaitForExitAsync(timeout.Token);
-            if (Task.WhenAny(connected, exited).GetAwaiter().GetResult() == exited) throw new InvalidDataException();
+            if (Task.WhenAny(connected, exited).GetAwaiter().GetResult() == exited) { p = null; throw Failed(session, auth); }
             connected.GetAwaiter().GetResult();
             using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true)) writer.WriteLine(secret);
             if (OperatingSystem.IsWindows()) pipe.WaitForPipeDrain();
-            return p;
+            return session;
         }
         catch { SingBox.Stop(p); throw; }
-        finally { File.Delete(known); File.Delete(identity); }
+        finally { if (known.Length > 0) File.Delete(known); File.Delete(identity); }
     }
 
-    static string Line(Process p, long seconds)
+    static string Line(SshSession session, long seconds)
     {
+        var p = session.Process;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         var buffer = new char[128];
         for (var i = 0; i < buffer.Length; i++)
@@ -184,13 +276,16 @@ static class NetworkSsh
 
     public static void Check(JsonObject target)
     {
-        var p = Connect(target, target.Str("passphrase"), true);
+        var session = Connect(target, target.Str("passphrase"), SshAuth.ConsoleKey);
         try
         {
-            p.StandardInput.Close();
-            if (Line(p, 10) != "active" || !p.WaitForExit(5000) || p.ExitCode != 0) throw new InvalidDataException();
+            session.Process.StandardInput.Close();
+            string line;
+            try { line = Line(session, 10); }
+            catch (Exception) { throw Failed(session, SshAuth.ConsoleKey); }
+            if (line != "active" || !session.Process.WaitForExit(5000) || session.Process.ExitCode != 0) throw new NetworkException("failed");
         }
-        finally { SingBox.Stop(p); }
+        finally { session.Dispose(); }
     }
 
     // OpenSSH wire format for the public part only. The private PEM is encrypted even in runtime/.
@@ -219,7 +314,7 @@ static class NetworkSsh
     static JsonObject Provision(Pending request, Cfg cfg)
     {
         var target = request.Target;
-        var p = request.Session!;
+        var p = request.Session!.Process;
         var id = Guid.NewGuid().ToString();
         var sid = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
         var key = NewIdentity(target);
@@ -233,7 +328,7 @@ static class NetworkSsh
         input.WriteLine($"uid, sid = '{id}', '{sid}'");
         input.WriteLine(Install);
         input.Close();
-        var pub = Line(p, timeout);
+        var pub = Line(request.Session!, timeout);
         if (pub.Length != 43 || pub.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) ||
             !p.WaitForExit(5000) || p.ExitCode != 0) throw new InvalidDataException();
         target["outbound"] = TunnelProfile.Parse(J.Dump(new JsonObject
@@ -241,28 +336,38 @@ static class NetworkSsh
             ["protocol"] = "vless", ["id"] = id, ["add"] = target.Str("server"), ["port"] = target.Long("port"),
             ["flow"] = "xtls-rprx-vision", ["security"] = "reality", ["pbk"] = pub, ["sid"] = sid, ["sni"] = target.Str("sni")
         }));
-        // Keep the only copy of the key even if the first status check is interrupted.
+        // CON-345: the server joins the list (not yet the route) and keeps the only copy of its key, even if the
+        // first status check is interrupted.
+        target["id"] = Guid.NewGuid().ToString("N");
+        target["type"] = "ssh";
+        target.Remove("alias");
         Store.Update(d =>
         {
             var network = d.O("network");
-            network["ssh"] = target.Copy();
+            var list = network.A("profiles");
+            list.Add(target.Copy());
+            if (!network.ContainsKey("profiles")) network["profiles"] = list;
             if (!d.ContainsKey("network")) d["network"] = network;
         });
         Check(target);
         return target;
     }
 
+    // CON-347: every requirement is checked, and named, before anything is read or changed.
     const string Inspect = """
-        set -eu
-        . /etc/os-release
-        case "$ID" in debian|ubuntu) ;; *) exit 1;; esac
-        test -d /run/systemd/system
-        command -v python3 >/dev/null
-        test "$(systemctl --version | awk 'NR==1 {print $2}')" -ge 247
-        test ! -e /opt/dalan-network
-        test ! -e /etc/systemd/system/dalan-network.service
-        test "$(systemctl show -p LoadState --value dalan-network.service)" = not-found
-        printf '%s %s\n' "$ID" "$(dpkg --print-architecture)"
+        set -u
+        fail() { printf 'fail %s\n' "$1"; exit 1; }
+        . /etc/os-release 2>/dev/null || fail os
+        case "${ID:-}" in debian|ubuntu) ;; *) fail os;; esac
+        test -d /run/systemd/system || fail systemd
+        test "$(systemctl --version 2>/dev/null | awk 'NR==1 {print $2}')" -ge 247 2>/dev/null || fail systemd
+        command -v python3 >/dev/null || fail python
+        test "$(id -u)" = 0 || sudo -n true 2>/dev/null || fail sudo
+        test ! -e /opt/dalan-network || fail exists
+        test ! -e /etc/systemd/system/dalan-network.service || fail exists
+        test "$(systemctl show -p LoadState --value dalan-network.service)" = not-found || fail exists
+        printf 'ok %s %s\n' "$ID" "$(dpkg --print-architecture)"
+        set -e
         read -r choice && test "$choice" = apply || exit 1
         read -r pub || exit 1
         if test "$(id -u)" = 0; then python3 -I -; else sudo -n python3 -I -; fi

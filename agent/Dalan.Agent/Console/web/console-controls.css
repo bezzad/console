@@ -31,6 +31,7 @@ button.danger { border-color: var(--danger); background: var(--danger); color: v
 .status-pill .dot { flex: none; width: var(--space-s); height: var(--space-s); border-radius: 50%; background: var(--ok); }
 .status-pill.warn { color: var(--amber); border-color: var(--amber); } .status-pill.warn .dot { background: var(--amber); }
 .status-pill.bad { color: var(--danger); border-color: var(--danger); } .status-pill.bad .dot { background: var(--danger); }
+.status-pill.idle .dot { background: var(--muted); }
 /* CON-93, CON-108: a pull request badge (prPill): number and line icon; the icon and the 1px border share --pr; the result only in its tooltip */
 :is(.pr-badge, .button.pr-badge) { --pr: var(--muted); position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--console-space-xs); width: auto; min-width: 0;
   height: var(--console-size-26); min-height: var(--console-size-26); padding: 0 var(--space-s); border: var(--console-border) solid var(--pr); border-radius: var(--console-radius-full);

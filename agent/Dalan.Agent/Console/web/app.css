@@ -2215,7 +2215,16 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 #network-status .status-pill.ok { color: var(--text); border-color: var(--ok); }
 #card-network .set-row { flex-wrap: wrap; }
 #card-network .set-row select { max-inline-size: 100%; }
-.net-details > * { border-block-start: var(--console-border) solid var(--line); }
+/* CON-345: the connections as one box of rows: name and type, state, then Use, Edit and Delete at the row's end */
+.net-box { display: flex; flex-direction: column; padding: var(--space-s) var(--space-m); }
+.net-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); padding-block: var(--console-space-xs); }
+.net-list li { flex-wrap: wrap; }
+.net-name { display: flex; flex: 1 1 8rem; flex-direction: column; min-inline-size: 0; overflow-wrap: anywhere; }
+.net-name bdi { font-weight: 600; }
+.net-acts { display: flex; align-items: center; gap: var(--console-space-xs); margin-inline-start: auto; }
+.net-acts .icon-btn { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); }
+.net-list .net-on .net-name bdi { color: var(--brand); }
+.net-scope { margin: var(--space-s) 0 0; }
 .net-form { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-m); gap: var(--space-s); }
 .net-form .button { justify-self: start; }
 .net-form textarea { resize: vertical; }

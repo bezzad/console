@@ -38,7 +38,7 @@ public static class ConsoleCommand
           prs [on | off | interval N]
           plugins [set JSON | tools JSON]   the plugins Settings suggest (CON-102), a project's buttons (CON-103)
                                      the pull requests the console watches (CON-92); on/off; seconds between checks (60)
-          network KEY VALUE          probe, interval, timeout, failures, backoff, download_mb, install_timeout, confirm, reality_host or reality_port
+          network KEY VALUE          probe, interval, timeout, failures, backoff, download_mb, install_timeout, confirm, reality_host, reality_port, profiles or direct
           programs | installer claude|codex URL   Claude Code and Codex here; their official installer (CON-281, CON-282)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
