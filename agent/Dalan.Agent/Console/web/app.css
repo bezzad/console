@@ -173,8 +173,8 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 @keyframes rise { from { opacity: 0; transform: translateY(var(--field-gap)); } }
 
 /* ---- header ---- */
-.top { display: flex; align-items: center; gap: var(--space-s); min-block-size: calc(env(safe-area-inset-top) + var(--console-topbar-h)); padding: calc(env(safe-area-inset-top) + var(--console-size-10)) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
-@media (display-mode: standalone) { .top { padding-top: calc(env(safe-area-inset-top) + var(--console-size-22)); } }  /* iPhone app: iOS blurs a strip under the status bar; the header starts below it */
+.top { --top-pad: calc(env(safe-area-inset-top) + var(--console-size-10)); display: flex; align-items: center; gap: var(--space-s); min-block-size: calc(env(safe-area-inset-top) + var(--console-topbar-h)); padding: var(--top-pad) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
+@media (display-mode: standalone) { .top { --top-pad: calc(env(safe-area-inset-top) + var(--console-size-22)); } }  /* iPhone app: iOS blurs a strip under the status bar; the header starts below it */
 /* CON-160: the brand "Dalan Console v2" of the approved design: the C mark in the accent, then the name, always left to right */
 .brand { display: inline-flex; align-items: center; gap: var(--console-size-7); flex: 0 1 auto; inline-size: fit-content; max-inline-size: 100%; margin-inline-end: auto; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--console-font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
 .brand-mark { inline-size: var(--console-size-34); block-size: var(--console-size-34); flex: none; perspective: var(--console-size-300); }
@@ -1380,7 +1380,8 @@ html.pane .top, html.pane nav.tabs { display: none; }
     inline-size: var(--console-size-3); border-start-end-radius: var(--console-size-3); border-end-end-radius: var(--console-size-3); background: var(--brand); }
   /* CON-163: the C mark heads the dock (the approved design); the header's words start after it. The header reads left to
      to right, so its mark sits outside its left edge, or its right edge when the dock is on the right (Persian) */
-  #app > .top .brand-mark { position: absolute; inset-block-start: calc(50% + env(safe-area-inset-top) / 2); translate: 0 -50%;
+  /* CON-342: the mark's centre is the centre of the header's content box, the line of the words and the usage pill, for any top padding (the installed app's is larger) */
+  #app > .top .brand-mark { position: absolute; inset-block-start: calc(50% + (var(--top-pad) - var(--console-size-10)) / 2); translate: 0 -50%;
     left: calc((var(--console-size-40) + var(--console-dock-w)) / -2); inline-size: var(--console-size-40); block-size: var(--console-size-40); }
   :root[dir="rtl"] #app > .top .brand-mark { left: calc(100% + (var(--console-dock-w) - var(--console-size-40)) / 2); }
   #app > nav.tabs button { flex: none; min-height: var(--console-size-62); border-radius: var(--console-size-12); }
