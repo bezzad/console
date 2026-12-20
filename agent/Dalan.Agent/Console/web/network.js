@@ -150,12 +150,22 @@ async function networkAction(trigger, run, done = "saved") {
   }
 }
 
+/** CON-362: made-up samples of every kind the field takes; never a real address, id or key. */
+const NET_SAMPLE = ["vless://…@example.com:443?security=reality#Office", "vmess://…", "trojan://…@example.com:443#Office",
+  "ss://…@example.com:8388#Office", '{ "outbounds": [ { "type": "vless", … } ] }'].join("\n");
+
 /** One question or form inside the page: its parts, then Cancel and the step's own button (Enter sends it). */
-function networkStage(title, body, buttons) {
+function networkStage(title, body, buttons, check) {
   return new Promise(done => {
     const finish = value => { netForm = null; netDraw(); done(value); };
     const main = buttons.find(b => b.cls === "primary");
-    netForm = h("form", { class: "dev-flow net-stage", novalidate: true, onsubmit: e => { e.preventDefault(); finish(main.value); } },
+    const send = e => {
+      e.preventDefault();
+      const why = check?.();
+      if (why) { toast(why, "error"); return; }
+      finish(main.value);
+    };
+    netForm = h("form", { class: "dev-flow net-stage", novalidate: true, onsubmit: send },
       h("div", { class: "dev-head" }, h("div", {}, h("h4", {}, title))), ...body,
       h("div", { class: "dev-actions" }, ...buttons.map(b => button(
         { class: b.cls || "", type: b === main ? "submit" : "button", "data-value": b.value, onclick: b === main ? undefined : () => finish(b.value) }, b.label))));
@@ -218,27 +228,152 @@ async function networkLogin(address, name) {
   }
 }
 
-async function networkScan(input) {
-  const video = h("video", { muted: true, playsinline: true, class: "net-video" });
-  let stream, timer;
+/* CON-361: a QR is read in the page. The browser's own BarcodeDetector when it has one, else jsQR (Apache-2.0, kept in
+   static/vendor and loaded only when needed; rule 7). Safari and the iPhone app have no BarcodeDetector. */
+let netQrLib = null;
+const netJsQr = () => netQrLib ||= new Promise((done, fail) => {
+  if (window.jsQR) return done(window.jsQR);
+  const script = h("script", { src: "static/vendor/jsQR.js" });
+  script.onload = () => window.jsQR ? done(window.jsQR) : fail(new Error("netQr_failed"));
+  script.onerror = () => { netQrLib = null; fail(new Error("netQr_failed")); };
+  document.head.append(script);
+});
+let netNativeQr = null;
+const netNative = () => netNativeQr ||= (async () => {
+  if (!window.BarcodeDetector) return null;
   try {
-    const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+    const formats = typeof BarcodeDetector.getSupportedFormats === "function" ? await BarcodeDetector.getSupportedFormats() : ["qr_code"];
+    return formats.includes("qr_code") ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
+  } catch { return null; }
+})();
+/** The text of the QR in an image, video or bitmap, or "". */
+async function netDecode(source, width, height, { native = true, sizes = [800] } = {}) {
+  const detector = native && await netNative();
+  if (detector) {
+    try { const [code] = await detector.detect(source); if (code?.rawValue) return code.rawValue; } catch { /* jsQR next */ }
+    if (sizes.length === 1) return "";
+  }
+  const jsQR = await netJsQr();
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  for (const size of sizes) {
+    const scale = Math.min(1, size / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: sizes.length > 1 ? "attemptBoth" : "dontInvert" });
+    if (code?.data) return code.data;
+    if (scale === 1) break;
+  }
+  return "";
+}
+/** The camera's error in words, with what to do instead. */
+function netCameraWhy(e) {
+  if (!window.isSecureContext) return "netQr_secure";
+  const name = e?.name || "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "netQr_denied";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "netQr_nocam";
+  if (name === "NotReadableError" || name === "AbortError") return "netQr_busy";
+  return e?.message === "netQr_nocam" ? "netQr_nocam" : "netQr_failed";
+}
+/** Puts the read text in the field and tells the form (it recognizes it at once). */
+function netFound(input, text, note) {
+  input.value = text.trim();
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  note.hidden = true;
+  toast(t("netQr_read"));
+}
+function netQrFail(note, key) {
+  note.textContent = t(key);
+  note.hidden = false;
+  toast(t(key), "error");
+}
+
+async function networkScan(input, note) {
+  note.hidden = true;
+  const video = h("video", { muted: true, playsinline: true, autoplay: true, class: "net-video" });
+  video.muted = true;
+  let stream, timer, modal;
+  try {
+    if (!window.isSecureContext) throw new Error("netQr_secure");
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("netQr_nocam");
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
     video.srcObject = stream;
-    const done = dialog([h("h3", {}, t("netScan")), video], [{ value: "", label: t("cancel") }]);
-    const modal = video.closest("dialog");
+    netJsQr().catch(() => {});   // starts loading while the camera opens
+    const done = dialog([h("h3", {}, t("netScan")), video, h("p", { class: "note" }, t("netScanHint"))], [{ value: "", label: t("cancel") }]);
+    modal = video.closest("dialog");
     const scan = async () => {
       if (!modal.open) return;
       try {
-        const [code] = await detector.detect(video);
-        if (code?.rawValue && modal.open) { input.value = code.rawValue; modal.close(); return; }
+        const text = video.videoWidth ? await netDecode(video, video.videoWidth, video.videoHeight) : "";
+        if (text && modal.open) { modal.close(); netFound(input, text, note); return; }
         timer = setTimeout(scan, 200);
-      } catch { modal.close(); toast(t("netCamera"), "error"); }
+      } catch { modal.close(); netQrFail(note, "netQr_failed"); }
     };
-    video.play().then(scan).catch(() => { modal.close(); toast(t("netCamera"), "error"); });
+    video.play().then(scan).catch(() => { modal.close(); netQrFail(note, "netQr_failed"); });
     await done;
-  } catch { toast(t("netCamera"), "error"); }
+  } catch (e) { if (modal?.open) modal.close(); netQrFail(note, e?.message?.startsWith("netQr_") ? e.message : netCameraWhy(e)); }
   finally { clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); video.srcObject = null; }
+}
+
+/** CON-361: a photo or screenshot of the QR, read in the page; works where the camera is not allowed. */
+async function netImage(file) {
+  if (window.createImageBitmap) try { return await createImageBitmap(file); } catch { /* the data address next */ }
+  const url = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = fail; r.readAsDataURL(file); });
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return img;
+}
+async function networkPhoto(file, input, note, trigger) {
+  if (!file) return;
+  note.hidden = true;
+  trigger?.setAttribute("aria-busy", "true");
+  try {
+    let img;
+    try { img = await netImage(file); } catch { netQrFail(note, "netQr_image"); return; }
+    const width = img.width || img.naturalWidth, height = img.height || img.naturalHeight;
+    const text = await netDecode(img, width, height, { sizes: [1024, 2048] });
+    img.close?.();
+    if (text) netFound(input, text, note); else netQrFail(note, "netQr_none");
+  } catch { netQrFail(note, "netQr_failed"); }
+  finally { trigger?.removeAttribute("aria-busy"); }
+}
+
+/** CON-362: what the pasted text is, before Continue. null when empty; { ok, text } or { ok: false, why }. Only the kind
+ *  and the reason are shown, never a part of the link. The server still checks it in full (CON-338). */
+const NET_KINDS = { vless: "VLESS", vmess: "VMess", trojan: "Trojan", ss: "Shadowsocks", shadowsocks: "Shadowsocks" };
+function netDetect(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  if (text.startsWith("{")) {
+    let json;
+    try { json = JSON.parse(text); } catch { return { ok: false, why: t("netWhy_json") }; }
+    const list = Array.isArray(json?.outbounds) ? json.outbounds : [json];
+    const out = list.find(o => o && NET_KINDS[String(o.protocol || o.type || "").toLowerCase()]);
+    return out ? { ok: true, text: t("netIs_json", { kind: NET_KINDS[String(out.protocol || out.type).toLowerCase()] }) }
+      : { ok: false, why: t("netWhy_outbound") };
+  }
+  if (/\s/.test(text)) return { ok: false, why: t("netWhy_one") };
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(text)?.[1].toLowerCase();
+  if (!scheme) return { ok: false, why: t("netWhy_start") };
+  const kind = scheme !== "shadowsocks" && NET_KINDS[scheme];
+  if (!kind) return { ok: false, why: t("netWhy_scheme", { scheme: scheme.slice(0, 20) }) };
+  const rest = text.slice(scheme.length + 3);
+  const hostPort = /^[^@\s/?#]+@(\[[0-9a-f:.]+\]|[^\s:/?#@[\]]+):\d{1,5}(?:[/?#]|$)/i;
+  let whole = hostPort.test(rest);
+  if (scheme === "vmess") {
+    try { const v = JSON.parse(atob(rest.split("#")[0].replace(/-/g, "+").replace(/_/g, "/"))); whole = !!(v?.add && v?.port); }
+    catch { whole = false; }
+  } else if (scheme === "ss" && !rest.split("#")[0].includes("@")) {
+    try { whole = /^[^:]+:.*@.+:\d+$/.test(atob(rest.split(/[#?]/)[0].replace(/-/g, "+").replace(/_/g, "/"))); } catch { whole = false; }
+  }
+  return whole ? { ok: true, text: t("netIs_link", { kind }) } : { ok: false, why: t("netWhy_broken", { kind }) };
+}
+/** The line under the field: a green pill with what it is, or a red one and the reason. */
+function netDetectView(result) {
+  if (!result) return [];
+  return [h("span", { class: "status-pill " + (result.ok ? "ok" : "bad") }, h("span", { class: "dot", "aria-hidden": true }),
+    h("span", {}, result.ok ? result.text : t("netUnknown"))), !result.ok && h("small", { class: "note bad" }, result.why)].filter(Boolean);
 }
 
 /** CON-345, CON-352: New or Edit as a form inside the page. SSH comes only through the checked setup (networkLogin). */
@@ -248,21 +383,43 @@ async function networkEdit(trigger, profile) {
   name.value = profile?.name || "";
   const kind = choice(["v2ray", "ssh", "system"].map(k => [k, networkLabel(k)]), profile?.type || "v2ray", draw,
     { id: "network-type", disabled: !!profile });
-  const link = h("textarea", { id: "network-link", rows: 4, dir: "ltr", autocomplete: "off", autocorrect: "off", spellcheck: "false" });
+  const link = h("textarea", { id: "network-link", rows: 5, dir: "ltr", autocomplete: "off", autocorrect: "off", autocapitalize: "off",
+    spellcheck: "false", placeholder: NET_SAMPLE, "aria-describedby": "network-detect" });
+  const detect = h("div", { id: "network-detect", class: "net-detect", role: "status", "aria-live": "polite" });
+  const qrNote = h("p", { id: "network-qr-note", class: "note bad", role: "alert", hidden: true });
+  const photoFile = h("input", { type: "file", accept: "image/*", id: "network-photo-file", hidden: true, tabindex: "-1", "aria-hidden": "true" });
+  const scan = button({ id: "network-scan", class: "small", onclick: () => networkScan(link, qrNote) }, icon("camera", 16), t("netScan"));
+  const photo = button({ id: "network-photo", class: "small", onclick: () => { photoFile.value = ""; photoFile.click(); } }, icon("image", 16), t("netPhoto"));
+  photoFile.addEventListener("change", () => networkPhoto(photoFile.files?.[0], link, qrNote, photo));
+  const recognize = () => detect.replaceChildren(...netDetectView(netDetect(link.value)));
+  link.addEventListener("input", recognize);
   const address = h("input", { id: "network-address", dir: "ltr", autocomplete: "off", spellcheck: "false", placeholder: "root@203.0.113.7" });
   const parts = h("div", { class: "net-form" });
   function draw() {
     const type = kind.value;
     parts.replaceChildren(...[
       type === "v2ray" && field(t("netProfile"), link, t(profile ? "netReuse" : "netFormats")),
-      type === "v2ray" && button({ id: "network-scan", class: "small", onclick: () => networkScan(link) }, t("netScan")),
+      type === "v2ray" && detect,
+      type === "v2ray" && h("div", { class: "net-scan" }, scan, photo, photoFile),
+      type === "v2ray" && qrNote,
       type === "ssh" && field(t("netAddress"), address, t("netServer")),
       type === "system" && h("p", { class: "note" }, t("netSystem")),
       (type !== "system") && !network.version && h("p", { class: "note bad" }, t("netNeed"))].filter(Boolean));
   }
   draw();
   const go = await networkStage(t(profile ? "netEdit" : "netNew"), [field(t("netName"), name), field(t("netType"), kind), parts],
-    [{ value: "", label: t("cancel") }, { value: "yes", label: t(profile ? "save" : "netContinue"), cls: "primary" }]);
+    [{ value: "", label: t("cancel") }, { value: "yes", label: t(profile ? "save" : "netContinue"), cls: "primary" }], () => {
+      // CON-362: Continue says what is missing and keeps the form, never a quiet failure
+      const type = kind.value;
+      if (type === "ssh" && !profile && !address.value.trim()) { address.focus(); return t("netWhy_address"); }
+      if (!name.value.trim() && (type !== "ssh" || profile)) { name.focus(); return t("netWhy_name"); }
+      if (type !== "v2ray" || (profile && !link.value.trim())) return "";
+      const result = netDetect(link.value);
+      recognize();
+      if (result?.ok) return "";
+      link.focus();
+      return result ? result.why : t("netWhy_empty");
+    });
   const values = { name: name.value.trim(), type: kind.value, profile: link.value, address: address.value.trim() };
   link.value = "";
   if (go !== "yes") return;

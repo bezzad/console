@@ -2264,4 +2264,10 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-form .button { justify-self: start; }
 .net-form textarea { resize: vertical; }
 .net-video { display: block; inline-size: 100%; max-block-size: 55dvh; }
+/* CON-361, CON-362: the scan and photo buttons in one wrapping row; what the pasted text is, as a pill and its reason */
+.net-scan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.net-detect { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.net-detect:empty, .net-form > .note[hidden] { display: none; }
+.net-detect .note, .net-form > .note { margin: 0; flex: 1 1 100%; }
+.net-form textarea::placeholder { color: var(--muted); opacity: 1; }
 .net-key { display: block; overflow-wrap: anywhere; white-space: normal; }
