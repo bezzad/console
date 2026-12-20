@@ -205,6 +205,7 @@ static partial class Accounts
             ["custom"] = new JsonObject { ["claude"] = J.Arr(cfg.Raw.Strings("claude_models")), ["codex"] = J.Arr(cfg.Raw.Strings("codex_models")) },
             ["off"] = new JsonObject { ["claude"] = J.Arr(Off("claude")), ["codex"] = J.Arr(Off("codex")) },
             ["engines_off"] = J.Arr(enginesOff),
+            ["free"] = J.Arr(cfg.Raw.Strings("free_models")),  // CON-351
             ["efforts"] = new JsonObject { ["claude"] = J.Arr(ClaudeEfforts), ["codex"] = J.Arr(CodexEfforts) },
             ["codex_installed"] = Proc.Which(cfg.Codex) != null,
         };
@@ -220,6 +221,31 @@ static partial class Accounts
         if (model.StartsWith("gpt-", StringComparison.Ordinal) || model.StartsWith("codex-", StringComparison.Ordinal)
             || cfg.Raw.Strings("codex_models").Contains(model) || CodexAccounts.Offered().Contains(model)) return "codex";
         return engine;
+    }
+
+    /// <summary>CON-351: a model in `free_models` (an exact name, or a pattern where * matches any text) never waits for a
+    /// usage limit.</summary>
+    public static bool IsFree(string model) => model.Length > 0 && Free.Any(p => Glob(p, model));
+
+    /// <summary>CON-351: `free_models` as the last <see cref="Cfg.Load"/> read it (a chat asks under its own lock).</summary>
+    public static volatile IReadOnlyList<string> Free = ["*instant*"];
+
+    static bool Glob(string pattern, string text)
+    {
+        var parts = pattern.Split('*');
+        if (parts.Length == 1) return string.Equals(pattern, text, StringComparison.OrdinalIgnoreCase);
+        if (!text.StartsWith(parts[0], StringComparison.OrdinalIgnoreCase) || !text.EndsWith(parts[^1], StringComparison.OrdinalIgnoreCase)
+            || text.Length < parts[0].Length + parts[^1].Length) return false;
+        var at = parts[0].Length;
+        var end = text.Length - parts[^1].Length;
+        foreach (var mid in parts[1..^1])
+        {
+            if (mid.Length == 0) continue;
+            var i = text.IndexOf(mid, at, end - at, StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return false;
+            at = i + mid.Length;
+        }
+        return true;
     }
 
     /// <summary>CON-297: a model the owner turned off in ⚙︎ Models (the model itself, or its engine); "default" never is.</summary>

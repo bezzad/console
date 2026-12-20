@@ -495,6 +495,9 @@ static partial class Api
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,79}\z")]
     private static partial Regex ModelId();
 
+    [GeneratedRegex(@"^[A-Za-z0-9*][A-Za-z0-9._:/\[\]*-]{0,79}\z")]
+    private static partial Regex FreeModel();
+
     /// <summary>CON-74: the custom models, the models that are off and the engines that are off; false after an error reply.</summary>
     static bool ModelSettings(Request r, JsonObject data, JsonObject changed)
     {
@@ -510,6 +513,13 @@ static partial class Api
             if (Ids(data[key]) is not { } ids || (key == "claude_models" && ids.Any(m => m.StartsWith(Accounts.Local, StringComparison.Ordinal))))
             { r.Error(400, $"{key}: model names are letters, digits and . _ - : / [ ], up to 80"); return false; }
             changed[key] = J.Arr(ids);
+        }
+        if (data.ContainsKey("free_models"))  // CON-351: names or patterns with *
+        {
+            if (data["free_models"] is not JsonArray fa || fa.Count > 100) { r.Error(400, "free_models: a list of model names"); return false; }
+            var pats = fa.Select(x => x is JsonValue v && v.TryGetValue(out string? one) ? one : "").ToList();
+            if (!pats.All(FreeModel().IsMatch)) { r.Error(400, "free_models: model names are letters, digits and . _ - : / [ ] *, up to 80"); return false; }
+            changed["free_models"] = J.Arr(pats.Distinct().ToList());
         }
         if (data.ContainsKey("models_off"))
         {

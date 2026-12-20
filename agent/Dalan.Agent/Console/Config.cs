@@ -79,6 +79,7 @@ sealed class Cfg(JsonObject raw)
         ["codex_models"] = J.Arr(["gpt-5.6-sol", "gpt-5.6-astra", "gpt-5.6-luna"]),
         ["models_off"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-74: hidden from the pickers
         ["engines_off"] = new JsonArray(), // CON-74: claude, codex, ollama
+        ["free_models"] = J.Arr(["*instant*"]),  // CON-351: never wait for a usage limit (* matches any text): the GPT Instant family
         ["codex_sandbox"] = "workspace-write",
         ["network_probe"] = "https://www.gstatic.com/generate_204",
         ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_backoff"] = 300,
@@ -155,6 +156,7 @@ sealed class Cfg(JsonObject raw)
         var mine = Store.Doc.O("config");
         foreach (var (k, v) in mine) if (d.ContainsKey(k)) d[k] = v?.DeepClone();
         d["auth"] = J.Merge(Defaults().O("auth"), mine.O("auth"));
+        Accounts.Free = d.Strings("free_models");  // CON-351
         return new Cfg(d);
     }
 

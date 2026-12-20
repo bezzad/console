@@ -76,7 +76,8 @@ static class Resume
             var caps = new Dictionary<string, Usage.Capacity>();  // one read of an account per pass
             Usage.Capacity Cap(string account)
             {
-                if (!caps.TryGetValue(account, out var c)) caps[account] = c = Usage.Of(cfg, account);
+                if (!caps.TryGetValue(account, out var c))  // CON-350: a Codex account ("codex:<name>") is read through its quota
+                    caps[account] = c = account.StartsWith("codex:", StringComparison.Ordinal) ? CodexUsage.Of(cfg, account[6..]) : Usage.Of(cfg, account);
                 return c;
             }
             foreach (var m in Mains())
