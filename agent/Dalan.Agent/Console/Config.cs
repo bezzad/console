@@ -90,6 +90,9 @@ sealed class Cfg(JsonObject raw)
         ["network_crashes"] = 5,           // CON-366: sing-box exits in a row (no passed check) before the route stops
         ["network_log_kb"] = 512, ["network_log_files"] = 3,  // CON-363: the network report turns over at this size, this many files
         ["network_log_lines"] = 200,       // CON-363: the last lines the network page shows
+        ["network_ping_timeout"] = 3, ["network_ping_parallel"] = 4,  // CON-369: seconds per ping, pings at a time
+        ["network_ping_good"] = 300, ["network_ping_slow"] = 800,     // CON-369: under good ms is good, under slow ms is fair
+        ["network_stop_timeout"] = 15,     // CON-370: seconds to wait for the old sing-box to end before a new one starts
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)

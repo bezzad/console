@@ -2256,6 +2256,25 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
   #card-network .net-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
   .net-row .net-acts { grid-column: 1 / -1; justify-self: end; margin-inline-start: 0; }
 }
+/* CON-368: the connection's kind: an icon tile in the kind's colour and a small label beside the ping (CON-369) */
+.net-kind-icon { flex: none; display: inline-grid; place-items: center; inline-size: var(--console-size-32); block-size: var(--console-size-32); border-radius: var(--radius-s); color: var(--k); background: color-mix(in srgb, var(--k) 14%, transparent); }
+[data-kind=vless] { --k: var(--project-green); }
+[data-kind=vmess] { --k: var(--project-blue); }
+[data-kind=trojan] { --k: var(--project-violet); }
+[data-kind=shadowsocks] { --k: var(--project-teal); }
+[data-kind=json] { --k: var(--project-amber); }
+[data-kind=ssh] { --k: var(--project-pink); }
+[data-kind=system], [data-kind=v2ray] { --k: var(--project-gray); }
+.net-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs) var(--space-s); min-inline-size: 0; }
+.net-kind { display: inline-flex; align-items: center; padding: 0 var(--console-space-xs); border: var(--console-border) solid var(--k); border-radius: var(--console-radius-full); color: var(--k); font-size: var(--console-text-12); font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.net-ping { display: inline-flex; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); white-space: nowrap; }
+.net-ping[hidden] { display: none; }
+.net-ping .dot { inline-size: var(--console-size-7); block-size: var(--console-size-7); border-radius: 50%; background: var(--muted); }
+.net-ping.good .dot { background: var(--ok); }
+.net-ping.fair .dot { background: var(--warn); }
+.net-ping.slow .dot, .net-ping.bad .dot { background: var(--bad); }
+.net-ping.bad { color: var(--bad); }
+.net-head .net-acts { flex-wrap: wrap; justify-content: flex-end; }
 .net-acts .icon-btn { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); }
 .net-scope { margin: 0; }
 .net-stage { max-inline-size: none; }

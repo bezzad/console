@@ -206,6 +206,19 @@ static class SingBox
         catch (Exception) { /* the process ended */ }
     }
 
+    /// <summary>CON-370: ends a process and waits up to `wait` ms until it has ended; false while it still runs.</summary>
+    public static bool End(Process p, int wait)
+    {
+        try
+        {
+            if (!p.HasExited) p.Kill(true);
+            if (!p.WaitForExit(wait)) return false;
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        p.Dispose();
+        return true;
+    }
+
     /// <summary>CON-364: ends a process without waiting for it (the console's own exit must never hang on it).</summary>
     public static void Kill(Process? p)
     {

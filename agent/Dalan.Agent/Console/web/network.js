@@ -51,7 +51,41 @@ function networkPaint() {
   }
   const live = $(`#network-list [data-key="${CSS.escape(network.active)}"] .status-pill`);
   if (live) live.replaceWith(networkPill(state));
+  netPingPaint();
 }
+
+/** CON-368: each connection's kind as an icon (drawn in the page, rule 7), a colour and a label. Only the kind comes
+ *  from the console, never the server or the link. */
+const NET_KIND = { vless: ["bolt", "VLESS"], vmess: ["cloud", "VMess"], trojan: ["shield", "Trojan"], shadowsocks: ["lock", "Shadowsocks"],
+  json: ["code", "JSON"], ssh: ["terminal", "SSH"], system: ["monitor", ""], v2ray: ["globe", "V2Ray"] };
+const netKindOf = p => NET_KIND[p.kind] ? p.kind : NET_KIND[p.type] ? p.type : "v2ray";
+const netKindLabel = kind => NET_KIND[kind][1] || t("net_system");
+function netKindIcon(p) {
+  const kind = netKindOf(p);
+  return h("span", { class: "net-kind-icon", "data-kind": kind, "aria-hidden": true }, icon(NET_KIND[kind][0], 18));
+}
+function netKindBadge(p) {
+  const kind = netKindOf(p);
+  return h("span", { class: "net-kind", "data-kind": kind, title: t("netType") + ": " + netKindLabel(kind) }, netKindLabel(kind));
+}
+
+/** CON-369: the row's ping: "120 ms · good" with a coloured dot (the word says it too), "Testing…" or a short reason. */
+function netPingView(id) {
+  const r = network.pings?.[id];
+  if (!r) return h("span", { class: "net-ping", hidden: true });
+  if (r.state === "run") return h("span", { class: "net-ping run", "aria-busy": "true" }, h("span", { class: "dot", "aria-hidden": true }), t("netPing_run"));
+  if (r.state === "ok") return h("span", { class: "net-ping " + (r.tone || "good") },
+    h("span", { class: "dot", "aria-hidden": true }), h("bdi", { dir: "ltr" }, L.num(r.ms) + " ms"), " · " + t("netPing_" + (r.tone || "good")));
+  return h("span", { class: "net-ping bad" }, h("span", { class: "dot", "aria-hidden": true }),
+    t("netPingWhy_" + (["timeout", "refused", "dns", "unreachable", "system", "profile"].includes(r.why) ? r.why : "failed")));
+}
+function netPingPaint() {
+  for (const p of network.profiles) {
+    const old = $(`#network-list [data-key="${CSS.escape(p.id)}"] .net-ping`);
+    if (old) old.replaceWith(netPingView(p.id));
+  }
+}
+const netPinging = () => Object.values(network.pings || {}).some(r => r.state === "run");
 
 /** The Settings list's value: the active connection's name, or Off. */
 const networkValue = () => network.profiles.find(p => p.id === network.active)?.name || networkLabel("off");
@@ -70,6 +104,7 @@ async function networkPoll() {
     networkPaint();
     // CON-359: while it retries, the attempt number follows within 2 seconds
     if (network.state === "retrying" || network.state === "orange") networkSoon = setTimeout(networkPoll, 2000);
+    if (netPinging()) { clearTimeout(networkSoon); networkSoon = setTimeout(networkPoll, 1000); }  // CON-369: the results follow
   } catch {
     // CON-364: no answer from the console is not "Offline": the route may be fine; ask again soon
     if (network.mode !== "off") { network.state = "noanswer"; networkPaint(); networkSoon = setTimeout(networkPoll, 5000); }
@@ -439,16 +474,21 @@ function networkRow(p) {
   const use = button({ class: "small" + (on ? "" : " primary"), "data-act": "use", onclick: async () => {
     if (await networkAction(use, () => netApi({ action: "use", id: on ? "" : p.id }), on ? "netStopped" : "netUsed")) renderNetwork();
   } }, t(on ? "netStop" : "netUse"));
+  // CON-369: this connection's ping; it runs in the console's background and its result follows in the status
+  const ping = iconButton("pulse", t("netPing"), async () => {
+    if (await networkAction(ping, () => netApi({ action: "ping", id: p.id }), "netPinging")) networkSoon = setTimeout(networkPoll, 1000);
+  }, "net-ping-one");
   const edit = iconButton("edit", t("netEdit"), () => networkEdit(edit, p), "net-edit");
   const remove = iconButton("trash", t("delete"), async () => {
     if (!await ask(t("netDeleteAsk", { name: p.name }), t("delete"), true)) return;
     if (await networkAction(remove, () => netApi({ action: "delete", id: p.id }), "netDeleted")) renderNetwork();
   }, "danger net-delete");
   return h("div", { "data-key": p.id, class: "set-row dev-row net-row" + (on ? " net-on" : "") },
-    icon("globe"),
-    h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", { dir: "auto" }, p.name)), h("small", { class: "note" }, networkLabel(p.type))),
+    netKindIcon(p),
+    h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", { dir: "auto" }, p.name)),
+      h("span", { class: "net-meta" }, netKindBadge(p), netPingView(p.id))),
     on ? networkPill(network.state) : h("span", { class: "status-pill idle" }, h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t("netIdle"))),
-    h("span", { class: "net-acts" }, use, edit, remove));
+    h("span", { class: "net-acts" }, use, ping, edit, remove));
 }
 
 function renderNetwork() {
@@ -459,8 +499,12 @@ function renderNetwork() {
     h("span", { id: "network-status", role: "status" }), reset);
   const full = network.profiles.length >= network.max;
   const add = button({ id: "network-new", class: "small primary", disabled: full, onclick: () => networkEdit(add) }, icon("plus", 16), t("netNew"));
+  const pingAll = button({ id: "network-ping", class: "small", disabled: !network.profiles.length, onclick: async () => {
+    if (await networkAction(pingAll, () => netApi({ action: "ping" }), "netPinging")) networkSoon = setTimeout(networkPoll, 1000);
+  } }, icon("pulse", 16), t("netPing"));
   const head = h("div", { class: "set-row net-head" },
-    h("span", { class: "set-label" }, h("small", { class: "note" }, full ? t("netFull", { n: L.num(network.max) }) : t("netCount", { n: L.num(network.profiles.length), max: L.num(network.max) }))), add);
+    h("span", { class: "set-label" }, h("small", { class: "note" }, full ? t("netFull", { n: L.num(network.max) }) : t("netCount", { n: L.num(network.profiles.length), max: L.num(network.max) }))),
+    h("span", { class: "net-acts" }, pingAll, add));
   const list = network.profiles.length
     ? h("div", { class: "net-list", id: "network-list" }, ...network.profiles.map(networkRow))
     : h("p", { class: "note dev-list-note", id: "network-list" }, t("netNone"));

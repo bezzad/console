@@ -114,9 +114,18 @@ public static class NetworkProfiles
         return new JsonObject { ["profiles"] = list, ["active"] = active };
     }
 
-    /// <summary>What the browser may see: id, name and type. No server, key, link or password.</summary>
+    /// <summary>What the browser may see: id, name, type and kind (CON-368). No server, key, link or password.</summary>
     public static JsonArray Public(JsonObject doc) => new(doc.A("profiles").OfType<JsonObject>()
-        .Select(p => (JsonNode)new JsonObject { ["id"] = p.Str("id"), ["name"] = p.Str("name"), ["type"] = p.Str("type") }).ToArray());
+        .Select(p => (JsonNode)new JsonObject { ["id"] = p.Str("id"), ["name"] = p.Str("name"), ["type"] = p.Str("type"), ["kind"] = Kind(p) }).ToArray());
+
+    /// <summary>CON-368: ssh, system, json (an imported JSON config) or the link's protocol: vless, vmess, trojan, shadowsocks.</summary>
+    public static string Kind(JsonObject p) => p.Str("type") switch
+    {
+        "ssh" => "ssh",
+        "system" => "system",
+        _ when p.Str("source") == "json" => "json",
+        _ => p.O("outbound").Str("type") is ("vless" or "vmess" or "trojan" or "shadowsocks") and var kind ? kind : "v2ray"
+    };
 
     /// <summary>Loopback and Dalan's own hosts (`network_direct`, each with its subdomains) never use the route.</summary>
     public static string NoProxy(string direct)

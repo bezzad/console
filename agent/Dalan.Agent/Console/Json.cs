@@ -42,6 +42,7 @@ static class J
         var v = (n as JsonObject)?[key];
         if (v is not JsonValue jv) return def;
         if (jv.TryGetValue(out long l)) return l;
+        if (jv.TryGetValue(out int i)) return i;  // a value set in memory as an int (a new connection's port)
         if (jv.TryGetValue(out double d)) return (long)d;
         if (jv.TryGetValue(out string? s) && long.TryParse(s, out l)) return l;
         return def;

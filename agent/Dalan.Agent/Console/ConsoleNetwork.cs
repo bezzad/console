@@ -118,11 +118,18 @@ static class ConsoleNetwork
 {
     // CON-364: two locks, always taken in this order. `Edits` keeps one change at a time and may wait for a sing-box
     // check (a few seconds); it is never held by an install, a download or an SSH session. `Gate` guards the route
-    // (proxy, child, recovery) for short steps only. A status read takes neither.
+    // (proxy, child, recovery) for short steps only. A status read takes neither. CON-370: no lock is held while
+    // sing-box stops or starts; only the route worker (`Route`) does either. A ping (CON-369) takes no lock.
     static readonly object Edits = new();
     static readonly object Gate = new();
     static readonly object VersionGate = new();
     static readonly AutoResetEvent Changed = new(false);
+    // CON-370: only the route worker starts and stops sing-box. A change asks for it (`wanted`); the worker ends the old
+    // one, waits for its end, then starts the new one, holding no lock around either; `done` is what it last finished.
+    static readonly AutoResetEvent Kick = new(false);
+    static int wanted, done;
+    static bool paused;
+    static Process? leftover;
     static NetworkRecovery recovery = new();
     static LoopbackProxy? proxy;
     static Process? child;
@@ -166,6 +173,8 @@ static class ConsoleNetwork
             "confirm" => (15, 600), "download_mb" => (1, 512),
             "install_timeout" => (10, 900), "reality_port" => (1, 65535), "profiles" => (1, 100),
             "crashes" => (1, 100), "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
+            "ping_timeout" => (1, 30), "ping_parallel" => (1, 20), "ping_good" => (1, 10000), "ping_slow" => (1, 60000),
+            "stop_timeout" => (1, 120),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
             "retry" when NetworkRecovery.Waits(value).Length > 0 => (0, 0),
@@ -211,8 +220,34 @@ static class ConsoleNetwork
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
         ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
         ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max,
-        ["busy"] = Busy, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines()
+        ["busy"] = Busy, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines(),
+        ["pings"] = NetworkPing.Snapshot(Saved.A("profiles").OfType<JsonObject>().Select(p => p.Str("id")))
     };
+
+    /// <summary>CON-369: ping one connection (`id`) or all; answers at once, the results follow in the status.</summary>
+    static JsonObject Ping(JsonObject data)
+    {
+        var raw = Cfg.Load().Raw;
+        var id = data.Str("id");
+        var list = Saved.A("profiles").OfType<JsonObject>().Where(p => id.Length == 0 || p.Str("id") == id).ToList();
+        if (id.Length > 0 && list.Count == 0) throw new NetworkException("failed");
+        var targets = list.Select(p =>
+        {
+            var kind = NetworkProfiles.Kind(p);
+            if (p.Str("type") != "system")
+            {
+                var o = Outbound(p);
+                return new NetworkPing.Target(p.Str("id"), kind, o.Str("server"), (int)o.Long("server_port"), o.Count == 0 ? "profile" : "");
+            }
+            try { var system = SystemProxy(); return new NetworkPing.Target(p.Str("id"), kind, system.Host, system.Port); }
+            catch (NetworkException) { return new NetworkPing.Target(p.Str("id"), kind, "", 0, "system"); }
+        }).ToList();
+        NetworkLog.Write("action", $"ping {(id.Length > 0 ? "one" : "all")} ({targets.Count})");
+        _ = NetworkPing.Start(targets, (int)Math.Clamp(raw.Long("network_ping_timeout", 3), 1, 30),
+            (int)Math.Clamp(raw.Long("network_ping_parallel", 4), 1, 20),
+            (int)Math.Clamp(raw.Long("network_ping_good", 300), 1, 10000), (int)Math.Clamp(raw.Long("network_ping_slow", 800), 1, 60000));
+        return Status();
+    }
 
     /// <summary>CON-345: refuse a new connection once the list is full.</summary>
     public static void Room()
@@ -231,6 +266,7 @@ static class ConsoleNetwork
     {
         if (data == null) return Status();
         var action = data.Str("action");
+        if (action == "ping") return Ping(data);  // CON-369: no lock, no wait
         if (action == "log")
             return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000))) };
         lock (Jobs)
@@ -308,13 +344,16 @@ static class ConsoleNetwork
             SingBox.Install(r.Cfg, staged =>
             {
                 NetworkSteps.Run("install");
-                lock (Gate)
+                // CON-370: the worker ends the running sing-box (no lock held while it waits), then the file is replaced
+                lock (Gate) { paused = true; Request(); }
+                try
                 {
-                    var running = child != null;
-                    if (running) StopChild();
-                    try { SingBox.Replace(staged); lock (VersionGate) knownFile = ""; }
-                    finally { if (running) Restart(keepPort: true); }
+                    var until = Environment.TickCount64 + StopWait + 1000;
+                    while (Volatile.Read(ref done) != Volatile.Read(ref wanted) && Environment.TickCount64 < until) Thread.Sleep(50);
+                    SingBox.Replace(staged);
+                    lock (VersionGate) knownFile = "";
                 }
+                finally { lock (Gate) { paused = false; Restart(keepPort: true); } }
             });
             Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
             return Status();
@@ -386,6 +425,9 @@ static class ConsoleNetwork
             catch (NetworkException e) { NetworkLog.Write("link", "not usable: " + e.Code); throw; }
             catch (Exception e) { NetworkLog.Write("link", "not readable: " + e.GetType().Name); throw new NetworkException("profile"); }
             NetworkLog.Write("link", TunnelProfile.Describe(profile.O("outbound")));
+            // CON-368: the page names an imported JSON config as JSON
+            if (scheme == "json") profile["source"] = "json";
+            else profile.Remove("source");
         }
         NetworkLog.Write("action", added ? "new " + profile.Str("type") : "edit " + profile.Str("type"));
         // A new one becomes the route once it passes its check; an edit keeps the route where it is.
@@ -446,16 +488,13 @@ static class ConsoleNetwork
         return ((IPEndPoint)socket.LocalEndpoint).Port;
     }
 
-    /// <summary>Under `Gate`. The process's Exited event never takes `Gate` on its own thread (CON-364): it hands the
-    /// work to the thread pool, so a kill here can never wait on a handler that waits on this lock.</summary>
-    static void StopChild()
+    static int StopWait => (int)Math.Clamp(Cfg.Load().Raw.Long("network_stop_timeout", 15), 1, 120) * 1000;
+
+    /// <summary>Under `Gate`: ask the worker to bring sing-box to the current state (CON-370).</summary>
+    static void Request()
     {
-        if (proxy != null) proxy.Target = null;
-        var old = child;
-        child = null;
-        if (old == null) return;
-        NetworkLog.Write("sing-box", "stopped by the console");
-        SingBox.Stop(old);
+        wanted++;
+        Kick.Set();
     }
 
     /// <summary>Under `Gate`: a new start of the route, the counts from zero.</summary>
@@ -470,49 +509,140 @@ static class ConsoleNetwork
         {
             proxy?.Dispose();
             proxy = null;
-            address = Mode == "off" ? null : "http://127.0.0.1:0";
+        }
+        if (Mode == "off") address = null;
+        else
+        {
+            proxy ??= new LoopbackProxy();
+            proxy.Target = null;   // closed until the worker has started the new route
+            address = proxy.Address;
         }
         NetworkLog.Write("route", Mode == "off" ? "off" : "start " + Mode);
-        Reconnect();
+        Request();
         Changed.Set();
     }
 
-    /// <summary>Under `Gate`.</summary>
-    static void Reconnect()
+    /// <summary>CON-370: the only thread that starts or stops sing-box. The process's Exited event never takes `Gate` on
+    /// its own thread (CON-364): it hands the work to the thread pool.</summary>
+    static void Route()
     {
+        while (true)
+        {
+            Kick.WaitOne();
+            try { while (Step()) { } }
+            catch (Exception e) { NetworkLog.Write("route", "worker error " + e.GetType().Name); }
+        }
+    }
+
+    /// <summary>One move of the worker: end the old sing-box and wait for it, then start the wanted one. False when
+    /// nothing is left to do.</summary>
+    static bool Step()
+    {
+        Process? old;
+        int want;
+        string mode;
+        JsonObject? outbound = null;
+        bool run;
+        lock (Gate)
+        {
+            if (done == wanted && leftover == null) return false;
+            want = wanted;
+            old = child;
+            child = null;
+            if (proxy != null) proxy.Target = null;
+            mode = Mode;
+            run = !paused && stopped == null && mode != "off";
+            if (run && mode != "system") outbound = Outbound(Active!).DeepClone().AsObject();
+        }
+        // 1. the old one ends, and the worker waits for its end; no lock is held meanwhile
+        foreach (var p in new[] { leftover, old })
+        {
+            if (p == null) continue;
+            if (p == old) NetworkLog.Write("sing-box", "stopped by the console");
+            if (SingBox.End(p, StopWait)) { if (p == leftover) leftover = null; continue; }
+            leftover = p;
+            NetworkLog.Write("sing-box", $"the old sing-box did not end in {StopWait / 1000} s; no new start");
+            lock (Gate)
+            {
+                if (want != wanted) return true;
+                done = want;
+                lastLine = "the old sing-box did not end";
+                crashes = MaxCrashes - 1;
+                Crashed(-1);
+            }
+            return false;
+        }
+        if (!run)
+        {
+            lock (Gate) if (want == wanted) done = want;
+            Changed.Set();
+            return true;
+        }
+        // 2. then the new one starts, still with no lock
+        Process? process = null;
+        var reading = Task.CompletedTask;
+        Uri target;
         try
         {
-            StopChild();
-            if (Mode == "off") return;
-            proxy ??= new LoopbackProxy();
-            address = proxy.Address;
-            if (Mode == "system") proxy.Target = SystemProxy();
+            if (mode == "system") target = SystemProxy();
             else
             {
                 var port = FreePort();
-                var outbound = Outbound(Active!);
-                var (hosts, secrets) = TunnelProfile.Private(outbound);
-                NetworkLog.Write("sing-box", $"start {TunnelProfile.Describe(outbound)} local port {port}");
-                var process = SingBox.Run(TunnelProfile.Config(outbound, port), false, line =>
+                var (hosts, secrets) = TunnelProfile.Private(outbound!);
+                NetworkLog.Write("sing-box", $"start {TunnelProfile.Describe(outbound!)} local port {port}");
+                process = SingBox.Run(TunnelProfile.Config(outbound!, port), false, line =>
                 {
                     var clean = NetworkLog.Clean(line, hosts, secrets);
                     lastLine = clean;
                     NetworkLog.Write("sing-box", clean);
-                }, out var reading);
-                child = process;
-                childStarted = Environment.TickCount64;
-                process.Exited += (_, _) => Task.Run(() => Exited(process, reading));
-                proxy.Target = new Uri($"http://127.0.0.1:{port}");
-                process.EnableRaisingEvents = true;
-                if (process.HasExited) _ = Task.Run(() => Exited(process, reading));
+                }, out reading);
+                target = new Uri($"http://127.0.0.1:{port}");
             }
-            address = proxy.Address;
         }
         catch (Exception e)
         {
-            NetworkLog.Write("sing-box", "did not start: " + (e is NetworkException n ? n.Code : e.GetType().Name));
-            Crashed(-1);
+            var why = e is NetworkException n ? n.Code : e.GetType().Name;
+            NetworkLog.Write("sing-box", "did not start: " + why);
+            lock (Gate)
+                if (want == wanted)
+                {
+                    done = want;
+                    lastLine = "did not start: " + why;
+                    Crashed(-1);
+                }
+            return true;
         }
+        // 3. it becomes the route only if nothing newer was asked meanwhile; else it ends again at once
+        var stale = false;
+        lock (Gate)
+        {
+            if (want != wanted || proxy == null) stale = true;
+            else
+            {
+                child = process;
+                childStarted = Environment.TickCount64;
+                proxy.Target = target;
+                address = proxy.Address;
+                done = want;
+            }
+        }
+        if (stale)
+        {
+            if (process != null)
+            {
+                NetworkLog.Write("sing-box", "stopped a start that is no longer wanted");
+                if (!SingBox.End(process, StopWait)) leftover = process;
+            }
+            return true;
+        }
+        if (process != null)
+        {
+            process.Exited += (_, _) => Task.Run(() => Exited(process, reading));
+            process.EnableRaisingEvents = true;
+            if (process.HasExited) _ = Task.Run(() => Exited(process, reading));
+        }
+        Changed.Set();
+        return true;
     }
 
     static void Exited(Process process, Task reading)
@@ -525,7 +655,7 @@ static class ConsoleNetwork
             var code = -1;
             try { code = process.ExitCode; } catch (Exception) { }
             child = null;
-            SingBox.Stop(process);
+            SingBox.Stop(process);   // it has ended: no wait
             if (proxy != null) proxy.Target = null;
             NetworkLog.Write("sing-box", $"exited with code {code} after {(Environment.TickCount64 - childStarted) / 1000d:0.#} s");
             Crashed(code);
@@ -540,7 +670,7 @@ static class ConsoleNetwork
         if (crashes >= MaxCrashes)
         {
             stopped = new JsonObject { ["count"] = crashes, ["code"] = code, ["line"] = lastLine };
-            StopChild();
+            Request();   // the worker makes sure nothing runs
             NetworkLog.Write("route", $"stopped after {crashes} failed starts of sing-box in a row");
         }
         else recovery.Lost(Environment.TickCount64 / 1000d, Retry()); // CON-359: no wait for misses
@@ -569,7 +699,8 @@ static class ConsoleNetwork
             Restart();
         }
         // CON-364: the console's own exit never waits for sing-box
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); SingBox.Kill(child); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); SingBox.Kill(child); SingBox.Kill(leftover); };
+        new Thread(Route) { IsBackground = true, Name = "network-route" }.Start();
         new Thread(Watch) { IsBackground = true, Name = "network" }.Start();
     }
 
@@ -577,7 +708,8 @@ static class ConsoleNetwork
     {
         while (true)
         {
-            if (address == null || stopped != null) { Changed.WaitOne(); continue; }
+            // CON-370: no check while the worker moves the route
+            if (address == null || stopped != null || Volatile.Read(ref done) != Volatile.Read(ref wanted)) { Changed.WaitOne(); continue; }
             Changed.Reset();
             var cfg = Cfg.Load().Raw;
             var interval = (int)Math.Clamp(cfg.Long("network_interval", 10), 1, 3600);
@@ -585,7 +717,7 @@ static class ConsoleNetwork
             string route;
             lock (Gate)
             {
-                if (address is not { } endpoint || stopped != null) continue;
+                if (address is not { } endpoint || stopped != null || done != wanted) continue;
                 current = revision;
                 route = endpoint;
             }
@@ -616,7 +748,7 @@ static class ConsoleNetwork
                     if (retry)
                     {
                         NetworkLog.Write("retry", $"attempt {recovery.Attempt}");
-                        Reconnect();
+                        Request();
                     }
                     deadline = Math.Min(deadline, Environment.TickCount64 + recovery.Wait(now, interval) * 1000);
                 }
