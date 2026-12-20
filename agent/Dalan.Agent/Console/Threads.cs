@@ -940,6 +940,34 @@ static partial class Threads
         if (moved.Count > 0) Schedule(cfg);
     }
 
+    /// <summary>CON-360: the thread has a task an account switch from its own chat continues (as CON-326).</summary>
+    /// A read without the lock: the caller holds its chat's lock; OwnerSwitched checks again under it.
+    public static bool CanGoOn(string id) => Get(id) is { } t && Movable(t) != null;
+
+    /// <summary>CON-360: the owner switched a thread's account from its own chat. Like "Switch account and continue" on its
+    /// card (CON-327): its task a limit paused, or that stopped by itself, is queued once to go on in the same session; an
+    /// owner's or main session's stop, a question and a permission wait stay as they are. The main session is told.</summary>
+    public static void OwnerSwitched(string id, string engine, string account) => ThreadPool.QueueUserWorkItem(_ =>
+    {
+        try
+        {
+            if (Get(id) is not { } first || EngineOf(first) != engine) return;
+            string parent, title;
+            lock (Gate)
+            {
+                if (Get(id) is not { } t || Movable(t) is not { } k) return;
+                GoOn(id, k);
+                (parent, title) = (t.Str("parent"), t.Str("title"));
+            }
+            Audit.Write("thread_resume_own_switch", ("id", id), ("engine", engine), ("account", account));
+            Changed(id);
+            var cfg = Cfg.Load();
+            Schedule(cfg);
+            Report(cfg, parent, $"The owner moved the thread \"{title}\" to the account \"{account}\"; it goes on where it stopped.");
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or HttpRequestException) { Health.Error($"threads: {e.Message}"); }
+    });
+
     /// <summary>CON-326, CON-327: queue a paused or stopped task to go on where it stopped (under the lock); its pause is over.</summary>
     static void GoOn(string id, JsonObject k)
     {
