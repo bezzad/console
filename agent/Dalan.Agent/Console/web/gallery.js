@@ -57,12 +57,20 @@ function renderGallery() {
   const hadNet = { ...network };
   Object.assign(network, { active: "g1", state: "green", attempt: 3, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
     { id: "g2", name: "Office", type: "v2ray" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
-  const netSample = h("div", { class: "set-box net-box", inert: true }, h("ul", { class: "rows net-list" }, ...network.profiles.map(networkRow)));
+  const netRows = network.profiles.map(networkRow);
   const netPills = ["green", "orange", "retrying", "red"].map(networkPill); // CON-359: "Retrying (attempt 3)"
   Object.assign(network, hadNet);
   const levels = ["low", "medium", "high", "xhigh", "max"];
   const sample = effortPicker(levels, "medium", value => sample.showLevel(value));
   sample.showLevel("high");
+  // CON-357: the live install steps, one of each state
+  const hadRun = netRun;
+  netRun = { title: t("netInstalling", { name: "root@203.0.113.7" }), done: false, steps: [{ id: "ssh", state: "done", why: "" },
+    { id: "login", state: "done", why: "" }, { id: "download", state: "run", why: "" }, { id: "install", state: "wait", why: "" },
+    { id: "service", state: "error", why: t("netErr_systemd") }, { id: "check", state: "wait", why: "" }] };
+  const netSteps = netStepsView();
+  netRun = hadRun;
+  const netSample = h("div", { class: "set-box net-sec", inert: true }, h("div", { class: "net-list" }, ...netRows), netSteps);
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
     card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), netSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),

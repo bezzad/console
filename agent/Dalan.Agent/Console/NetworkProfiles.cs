@@ -8,6 +8,53 @@ public sealed class NetworkException(string code) : Exception(code)
     public string Code { get; } = code;
 }
 
+/// <summary>CON-352: the steps of the running install, in order: waiting, running, done or failed with a reason code.
+/// Only fixed step names and reason codes live here, never a password, a key or a server's words.</summary>
+public static class NetworkSteps
+{
+    static readonly object Gate = new();
+    static List<(string Id, string State, string Why)> list = [];
+
+    public static void Start(params string[] ids)
+    {
+        lock (Gate) list = ids.Select(i => (i, "wait", "")).ToList();
+    }
+
+    /// <summary>Marks the running step done and the named one running; an unknown name changes nothing.</summary>
+    public static void Run(string id)
+    {
+        lock (Gate)
+        {
+            var at = list.FindIndex(x => x.Id == id);
+            if (at < 0) return;
+            for (var i = 0; i < list.Count; i++)
+                if (i < at && list[i].State is "run" or "wait") list[i] = (list[i].Id, "done", "");
+            list[at] = (id, "run", "");
+        }
+    }
+
+    public static void Done()
+    {
+        lock (Gate) list = list.Select(x => x.State == "error" ? x : (x.Id, "done", "")).ToList();
+    }
+
+    public static void Fail(string why)
+    {
+        lock (Gate)
+        {
+            var at = list.FindIndex(x => x.State == "run");
+            if (at < 0) at = list.FindIndex(x => x.State == "wait");
+            if (at >= 0) list[at] = (list[at].Id, "error", why);
+        }
+    }
+
+    public static JsonArray Snapshot()
+    {
+        lock (Gate)
+            return new JsonArray(list.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id, ["state"] = x.State, ["why"] = x.Why }).ToArray());
+    }
+}
+
 /// <summary>CON-345: the sealed list of connections: `profiles` (id, name, type and its private data) and `active`.</summary>
 public static class NetworkProfiles
 {

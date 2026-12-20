@@ -191,7 +191,8 @@ static class ConsoleNetwork
     {
         ["mode"] = Mode, ["state"] = Mode == "off" ? "off" : recovery.State, ["version"] = Version(),
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
-        ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max
+        ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max,
+        ["steps"] = NetworkSteps.Snapshot()
     };
 
     /// <summary>CON-345: refuse a new connection once the list is full.</summary>
@@ -214,7 +215,7 @@ static class ConsoleNetwork
             if (action == "progress")
             {
                 if (job == null || receipt != data.Str("id") || owner != Auth.Csrf(r.Cookie!)) throw new InvalidDataException();
-                if (!job.IsCompleted) return new JsonObject { ["pending"] = receipt };
+                if (!job.IsCompleted) return new JsonObject { ["pending"] = receipt, ["steps"] = NetworkSteps.Snapshot() };
                 var done = job.GetAwaiter().GetResult() ?? throw new InvalidDataException();
                 if (done["error"] is { } error) throw new NetworkException(error.GetValue<string>());
                 return done;
@@ -229,13 +230,14 @@ static class ConsoleNetwork
                 owner = Auth.Csrf(r.Cookie!);
                 receipt = Guid.NewGuid().ToString("N");
                 var input = new JsonObject { ["action"] = action, ["id"] = data.Str("id") };
+                NetworkSteps.Start(action == "confirm" ? ["download", "install", "service", "check"] : ["download", "install"]);
                 job = Task.Run<JsonObject?>(() =>
                 {
-                    try { lock (Gate) return Change(r, input); }
-                    catch (NetworkException e) { return new JsonObject { ["error"] = e.Code }; }
-                    catch (Exception) { return null; }
+                    try { lock (Gate) { var done = Change(r, input); NetworkSteps.Done(); return done; } }
+                    catch (NetworkException e) { NetworkSteps.Fail(e.Code); return new JsonObject { ["error"] = e.Code }; }
+                    catch (Exception) { NetworkSteps.Fail("failed"); return null; }
                 });
-                return new JsonObject { ["pending"] = receipt };
+                return new JsonObject { ["pending"] = receipt, ["steps"] = NetworkSteps.Snapshot() };
             }
         }
         lock (Gate) return data == null ? Status() : Change(r, data);
@@ -270,6 +272,7 @@ static class ConsoleNetwork
                 if ((action == "install") != (Version().Length == 0)) throw new InvalidDataException();
                 SingBox.Install(r.Cfg, staged =>
                 {
+                    NetworkSteps.Run("install");
                     var running = child != null;
                     if (running) StopChild();
                     try { SingBox.Replace(staged); knownFile = ""; }

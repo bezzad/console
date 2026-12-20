@@ -328,7 +328,9 @@ static class NetworkSsh
         input.WriteLine($"uid, sid = '{id}', '{sid}'");
         input.WriteLine(Install);
         input.Close();
-        var pub = Line(request.Session!, timeout);
+        // CON-352: the server says which step it is on ("step <name>", fixed names only); the key line ends it.
+        string pub;
+        while ((pub = Line(request.Session!, timeout)).StartsWith("step ")) NetworkSteps.Run(pub[5..]);
         if (pub.Length != 43 || pub.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) ||
             !p.WaitForExit(5000) || p.ExitCode != 0) throw new InvalidDataException();
         target["outbound"] = TunnelProfile.Parse(J.Dump(new JsonObject
@@ -349,6 +351,7 @@ static class NetworkSsh
             if (!network.ContainsKey("profiles")) network["profiles"] = list;
             if (!d.ContainsKey("network")) d["network"] = network;
         });
+        NetworkSteps.Run("check");
         Check(target);
         return target;
     }
@@ -404,6 +407,7 @@ static class NetworkSsh
         with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             probe.bind(('::', port))
+        print('step download', flush=True)
         release = json.loads(get('https://api.github.com/repos/SagerNet/sing-box/releases/latest'))
         tag = release['tag_name']
         if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or release['prerelease'] or release['draft']:
@@ -418,6 +422,7 @@ static class NetworkSsh
         folder = Path('/opt/dalan-network')
         unit = Path('/etc/systemd/system/dalan-network.service')
         exe, config = folder / 'sing-box', folder / 'config.json'
+        print('step install', flush=True)
         folder.mkdir(mode=0o755)
         created = False
         try:
@@ -461,6 +466,7 @@ static class NetworkSsh
         WantedBy=multi-user.target
         ''')
             unit.chmod(0o644)
+            print('step service', flush=True)
             subprocess.run(['systemctl', 'daemon-reload'], check=True)
             subprocess.run(['systemctl', 'enable', '--now', unit.name], check=True)
             subprocess.run(['systemctl', 'is-active', '--quiet', unit.name], check=True)

@@ -25,6 +25,8 @@ function networkPaint() {
   brand.dataset.name ||= brand.getAttribute("aria-label");
   brand.setAttribute("aria-label", state === "off" ? brand.dataset.name : brand.dataset.name + " · " + indicator.title);
   $("#network-status")?.replaceChildren(networkPill(state));
+  const active = $("#network-active");
+  if (active) active.textContent = networkValue();
   const row = $("#set-network");
   if (row) row.textContent = networkValue();
   const reset = $("#network-reset");
@@ -46,21 +48,83 @@ async function networkPoll() {
     const changed = info.active !== network.active || info.version !== network.version ||
       JSON.stringify(info.profiles) !== JSON.stringify(network.profiles);
     Object.assign(network, info);
-    if (changed && $("#card-network") && !$("#card-network").contains(document.activeElement)) renderNetwork();
+    if (changed && !netForm && $("#card-network") && !$("#card-network").contains(document.activeElement)) renderNetwork();
     networkPaint();
     // CON-359: while it retries, the attempt number follows within 2 seconds
     if (network.state === "retrying" || network.state === "orange") networkSoon = setTimeout(networkPoll, 2000);
   } catch { if (network.mode !== "off") { network.state = "red"; networkPaint(); } }
 }
 
+// CON-356, CON-357: the form, a question or the install steps stand inside the page, never in a box over it.
+let netForm = null;   // the node of the open form or question
+let netRun = null;    // { title, steps: [{ id, state, why }], done } of the install on show
+const NET_TONE = { wait: "idle", run: "warn", done: "ok", error: "bad" };
+const netSteps = ids => ids.map(id => ({ id, state: "wait", why: "" }));
+function netStepsView() {
+  return h("div", { class: "dev-flow net-steps", id: "network-steps", role: "status" },
+    h("div", { class: "dev-head" }, h("div", {}, h("h4", {}, netRun.title))),
+    h("ul", { class: "rows" }, ...netRun.steps.map(x => h("li", { "data-step": x.id, "data-state": x.state },
+      h("span", { class: "set-label" }, t("netStep_" + x.id), x.why && h("small", { class: "note bad" }, x.why)),
+      h("span", { class: "status-pill " + NET_TONE[x.state] }, h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t("netSt_" + x.state)))))),
+    netRun.done && h("div", { class: "dev-actions" },
+      button({ id: "network-steps-close", class: "small primary", onclick: () => { netRun = null; netDraw(); } }, t("close"))));
+}
+function netDraw() {
+  const box = $("#network-flow");
+  if (!box) return;
+  box.replaceChildren(...[netForm, netRun && netStepsView()].filter(Boolean));
+  box.hidden = !box.children.length;
+  const add = $("#network-new");
+  if (add) add.disabled = network.profiles.length >= network.max || !!netForm || !!(netRun && !netRun.done);
+}
+function netBegin(title, ids) { netRun = { title, steps: netSteps(ids), done: false }; netDraw(); }
+/** Sets one step; a step that starts finishes the ones before it. */
+function netStep(id, state, why = "") {
+  if (!netRun) return;
+  const at = netRun.steps.findIndex(x => x.id === id);
+  if (at < 0) return;
+  netRun.steps.forEach((x, i) => { if (i < at && x.state !== "error") x.state = "done"; });
+  netRun.steps[at] = { id, state, why };
+  netDraw();
+}
+function netMerge(list) {
+  if (!netRun || !list) return;
+  for (const x of list) {
+    const at = netRun.steps.findIndex(y => y.id === x.id);
+    if (at >= 0) netRun.steps[at] = { id: x.id, state: x.state, why: x.why ? networkError({ message: x.why }) : "" };
+  }
+  netDraw();
+}
+/** An error on a running step names its reason; the Close button then lets the owner leave the steps. */
+function netFinish(ok, e) {
+  if (!netRun) return;
+  if (ok) netRun.steps.forEach(x => { if (x.state !== "error") x.state = "done"; });
+  else if (!netRun.steps.some(x => x.state === "error")) {
+    const running = netRun.steps.findIndex(x => x.state === "run");
+    const i = running >= 0 ? running : Math.max(0, netRun.steps.findIndex(x => x.state === "wait"));
+    netRun.steps[i] = { id: netRun.steps[i].id, state: "error", why: networkError(e) };
+  }
+  netRun.done = true;
+  netDraw();
+}
+
 // An install can outlast a site request. Poll its receipt without replaying the action.
 async function networkCommand(body) {
-  let result = await api("/api/network", body);
-  while (result.pending) {
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    result = await api("/api/network", { action: "progress", id: result.pending });
+  try {
+    let result = await api("/api/network", body);
+    netMerge(result.steps);
+    while (result.pending) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      result = await api("/api/network", { action: "progress", id: result.pending });
+      netMerge(result.steps);
+    }
+    netFinish(true);
+    return result;
+  } catch (e) {
+    netMerge((await api("/api/network").catch(() => null))?.steps);
+    netFinish(false, e);
+    throw e;
   }
-  return result;
 }
 
 /** Runs one action with its button busy; every result ends in a toast. */
@@ -82,51 +146,75 @@ async function networkAction(trigger, run, done = "saved") {
     trigger?.removeAttribute("aria-busy");
     if (trigger) trigger.disabled = false;
     networkBusy = false;
+    netDraw();
   }
 }
 
-/** CON-346, CON-347: pin the host key, try this computer's own keys with no prompt, then the password; each failure
- *  has its reason, and nothing changes on the server or the route before the plan is approved. */
+/** One question or form inside the page: its parts, then Cancel and the step's own button (Enter sends it). */
+function networkStage(title, body, buttons) {
+  return new Promise(done => {
+    const finish = value => { netForm = null; netDraw(); done(value); };
+    const main = buttons.find(b => b.cls === "primary");
+    netForm = h("form", { class: "dev-flow net-stage", novalidate: true, onsubmit: e => { e.preventDefault(); finish(main.value); } },
+      h("div", { class: "dev-head" }, h("div", {}, h("h4", {}, title))), ...body,
+      h("div", { class: "dev-actions" }, ...buttons.map(b => button(
+        { class: b.cls || "", type: b === main ? "submit" : "button", "data-value": b.value, onclick: b === main ? undefined : () => finish(b.value) }, b.label))));
+    netDraw();
+    netForm.querySelector("input, textarea")?.focus({ preventScroll: true });
+  });
+}
+
+/** CON-346, CON-347, CON-352: pin the host key, try this computer's own keys with no prompt, then the password; every
+ *  step shows in the page with its reason, and nothing changes on the server or the route before the plan is approved. */
 async function networkLogin(address, name) {
-  const host = await api("/api/network", { action: "host", address, name });
+  netBegin(t("netInstalling", { name }), ["ssh", "login", "download", "install", "service", "check"]);
   const actions = label => [{ value: "", label: t("cancel") }, { value: "yes", label: t(label), cls: "primary" }];
-  let id = host.id;
+  let id = "", host;
   try {
-    const verified = await dialog([h("h3", {}, t("netVerify")), h("bdi", { dir: "ltr", class: "net-key" }, address),
+    netStep("ssh", "run");
+    try { host = await api("/api/network", { action: "host", address, name }); }
+    catch (e) { netFinish(false, e); throw e; }
+    id = host.id;
+    const verified = await networkStage(t("netVerify"), [h("bdi", { dir: "ltr", class: "net-key" }, address),
       h("p", { class: "note" }, t("netFingerprint")), h("code", { dir: "ltr", class: "net-key" }, host.fingerprint),
       h("p", { class: "note" }, t("netKeyFirst"))], actions("netInspect"));
-    if (verified !== "yes") return;
+    if (verified !== "yes") { netRun = null; return; }
+    netStep("ssh", "done");
+    netStep("login", "run");
     let plan, why = "";
     try { plan = await api("/api/network", { action: "login", id }); }
     catch (e) {
-      if (!/^net_key$/.test(e.message)) throw e;
+      if (!/^net_key$/.test(e.message)) { netFinish(false, e); throw e; }
       why = "netErr_key";
     }
     while (!plan) {
-      const password = h("input", { type: "password", autocomplete: "off", dir: "ltr", autofocus: true, id: "network-password" });
-      const answer = await dialog([h("h3", {}, t("netPassword")), h("bdi", { dir: "ltr", class: "net-key" }, address),
+      const password = h("input", { type: "password", autocomplete: "off", dir: "ltr", id: "network-password" });
+      const answer = await networkStage(t("netPassword"), [h("bdi", { dir: "ltr", class: "net-key" }, address),
         h("p", { class: "note bad", role: "alert" }, t(why)), field(t("netPassword"), password, t("netOnce"))], actions("netInspect"));
       const secret = password.value;
       password.value = "";
-      if (answer !== "yes" || !secret) return;
+      if (answer !== "yes" || !secret) { netRun = null; return; }
       try { plan = await api("/api/network", { action: "login", id, password: secret }); }
       catch (e) {
-        if (!/^net_(password|key)$/.test(e.message)) throw e;
+        if (!/^net_(password|key)$/.test(e.message)) { netFinish(false, e); throw e; }
         why = "netErr_password";
         toast(t(why), "error");
       }
     }
     id = plan.id;
-    const ok = await dialog([h("h3", {}, t("netPlan")), h("bdi", { dir: "ltr", class: "net-key" }, address + " · " + plan.os),
+    netStep("login", "done");
+    const ok = await networkStage(t("netPlan"), [h("bdi", { dir: "ltr", class: "net-key" }, address + " · " + plan.os),
       h("p", { class: "note" }, t(plan.auth === "key" ? "netByKey" : "netByPassword")),
       h("ul", {}, ...["netPackage", "netService", "netKey", "netConnect"].map(key =>
         h("li", {}, t(key, { port: plan.port, host: plan.sni }))))], actions("netApprove"));
-    if (ok !== "yes") return;
+    if (ok !== "yes") { netRun = null; return; }
     const confirmed = id;
     id = "";
+    netStep("download", "run");
     return await networkCommand({ action: "confirm", id: confirmed });
   } finally {
     if (id) await api("/api/network", { action: "cancel", id }).catch(() => {});
+    netDraw();
   }
 }
 
@@ -153,8 +241,9 @@ async function networkScan(input) {
   finally { clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); video.srcObject = null; }
 }
 
-/** CON-345: New or Edit in Dalan's own box. SSH comes only through the checked setup (networkLogin). */
+/** CON-345, CON-352: New or Edit as a form inside the page. SSH comes only through the checked setup (networkLogin). */
 async function networkEdit(trigger, profile) {
+  if (netForm || networkBusy || (netRun && !netRun.done)) return;
   const name = h("input", { id: "network-name", dir: "auto", maxlength: 40, autocomplete: "off" });
   name.value = profile?.name || "";
   const kind = choice(["v2ray", "ssh", "system"].map(k => [k, networkLabel(k)]), profile?.type || "v2ray", draw,
@@ -164,16 +253,15 @@ async function networkEdit(trigger, profile) {
   const parts = h("div", { class: "net-form" });
   function draw() {
     const type = kind.value;
-    parts.replaceChildren(
+    parts.replaceChildren(...[
       type === "v2ray" && field(t("netProfile"), link, t(profile ? "netReuse" : "netFormats")),
       type === "v2ray" && button({ id: "network-scan", class: "small", onclick: () => networkScan(link) }, t("netScan")),
       type === "ssh" && field(t("netAddress"), address, t("netServer")),
       type === "system" && h("p", { class: "note" }, t("netSystem")),
-      (type !== "system") && !network.version && h("p", { class: "note bad" }, t("netNeed")));
+      (type !== "system") && !network.version && h("p", { class: "note bad" }, t("netNeed"))].filter(Boolean));
   }
   draw();
-  const go = await dialog([h("h3", {}, t(profile ? "netEdit" : "netNew")), field(t("netName"), name),
-    field(t("netType"), kind), parts],
+  const go = await networkStage(t(profile ? "netEdit" : "netNew"), [field(t("netName"), name), field(t("netType"), kind), parts],
     [{ value: "", label: t("cancel") }, { value: "yes", label: t(profile ? "save" : "netContinue"), cls: "primary" }]);
   const values = { name: name.value.trim(), type: kind.value, profile: link.value, address: address.value.trim() };
   link.value = "";
@@ -196,8 +284,9 @@ function networkRow(p) {
     if (!await ask(t("netDeleteAsk", { name: p.name }), t("delete"), true)) return;
     if (await networkAction(remove, () => api("/api/network", { action: "delete", id: p.id }), "netDeleted")) renderNetwork();
   }, "danger net-delete");
-  return h("li", { "data-key": p.id, class: on ? "net-on" : "" },
-    h("span", { class: "net-name" }, h("bdi", { dir: "auto" }, p.name), h("small", { class: "note" }, networkLabel(p.type))),
+  return h("div", { "data-key": p.id, class: "set-row dev-row net-row" + (on ? " net-on" : "") },
+    icon("globe"),
+    h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", { dir: "auto" }, p.name)), h("small", { class: "note" }, networkLabel(p.type))),
     on ? networkPill(network.state) : h("span", { class: "status-pill idle" }, h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t("netIdle"))),
     h("span", { class: "net-acts" }, use, edit, remove));
 }
@@ -205,19 +294,27 @@ function networkRow(p) {
 function renderNetwork() {
   const reset = button({ id: "network-reset", class: "small", onclick: () =>
     networkAction(reset, () => api("/api/network", { action: "reset" })) }, icon("refresh", 16), t("netReset"));
-  const status = h("div", { class: "set-row" }, h("span", { class: "set-label", role: "status", id: "network-status" }), reset);
+  const status = h("div", { class: "set-row" }, icon("globe"),
+    h("span", { class: "set-label" }, h("span", { class: "dev-name", id: "network-active" }, networkValue())),
+    h("span", { id: "network-status", role: "status" }), reset);
   const full = network.profiles.length >= network.max;
   const add = button({ id: "network-new", class: "small primary", disabled: full, onclick: () => networkEdit(add) }, icon("plus", 16), t("netNew"));
-  const head = h("div", { class: "list-actions net-head" },
-    h("small", { class: "note" }, full ? t("netFull", { n: L.num(network.max) }) : t("netCount", { n: L.num(network.profiles.length), max: L.num(network.max) })), add);
+  const head = h("div", { class: "set-row net-head" },
+    h("span", { class: "set-label" }, h("small", { class: "note" }, full ? t("netFull", { n: L.num(network.max) }) : t("netCount", { n: L.num(network.profiles.length), max: L.num(network.max) }))), add);
   const list = network.profiles.length
-    ? h("ul", { class: "rows net-list", id: "network-list" }, ...network.profiles.map(networkRow))
-    : h("p", { class: "empty", id: "network-list" }, t("netNone"));
+    ? h("div", { class: "net-list", id: "network-list" }, ...network.profiles.map(networkRow))
+    : h("p", { class: "note dev-list-note", id: "network-list" }, t("netNone"));
   const install = button({ id: "network-install", class: "small", onclick: async () => {
-    if (await networkAction(install, () => networkCommand({ action: network.version ? "update" : "install" }))) renderNetwork();
+    if (netForm || (netRun && !netRun.done)) return;
+    const update = !!network.version;
+    netBegin(t(update ? "netUpdate" : "netInstall"), ["download", "install"]);
+    if (await networkAction(install, () => networkCommand({ action: update ? "update" : "install" }))) renderNetwork();
   } }, t(network.version ? "netUpdate" : "netInstall"));
   setPage("network", "network", "", devSection(t("netState"), status),
-    devSection(t("netList"), h("div", { class: "net-box" }, head, list), h("p", { class: "note net-scope" }, t("netScope"))),
+    h("section", { class: "set-sec" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("netList"))),
+      h("div", { class: "set-box net-sec" }, head, h("div", { id: "network-flow", class: "net-flow", hidden: true }), list,
+        h("p", { class: "note dev-list-note net-scope" }, t("netScope")))),
     devSection(t("netProgram"), setField("box", network.version ? "sing-box " + network.version : t("netNeed"), t("netLocal"), install)));
   networkPaint();
+  netDraw();
 }
