@@ -6,27 +6,59 @@ using System.Text.Json.Nodes;
 
 namespace Dalan.WebConsole;
 
+/// <summary>CON-341, CON-359: a miss is checked again after the first wait; after `failures` misses, or when sing-box
+/// exits, the route is retrying: each new try waits the next of `network_retry` (the last one repeats) until a success.</summary>
 public sealed class NetworkRecovery
 {
-    int misses;
-    double next, delay;
+    int misses, first = 2;
+    double next;
     public string State { get; private set; } = "orange";
+    public int Attempt { get; private set; }
+    public bool Retrying => State == "retrying";
 
-    public bool Record(bool ok, double now, int threshold, int interval, int ceiling)
+    public static int[] Waits(string text)
     {
+        var parts = text.Split(',', StringSplitOptions.TrimEntries);
+        if (parts.Length is 0 or > 10 || !parts.All(x => int.TryParse(x, out var n) && n is >= 1 and <= 3600))
+            throw new ArgumentException("invalid network value");
+        return parts.Select(int.Parse).ToArray();
+    }
+
+    /// <summary>True when a new try is due now.</summary>
+    public bool Record(bool ok, double now, int threshold, IReadOnlyList<int> waits)
+    {
+        first = waits[0];
         if (ok)
         {
             State = "green";
-            misses = 0;
-            delay = next = 0;
+            misses = Attempt = 0;
+            next = 0;
             return false;
         }
-        State = ++misses >= threshold ? "red" : "orange";
-        if (misses < threshold || now < next) return false;
-        delay = Math.Min(ceiling, delay == 0 ? interval : delay * 2);
-        next = now + delay;
+        if (!Retrying)
+        {
+            if (++misses >= threshold) Lost(now, waits);
+            else State = "orange";
+            return false;
+        }
+        if (now < next) return false;
+        Attempt++;
+        next = now + waits[Math.Min(Attempt, waits.Count - 1)];
         return true;
     }
+
+    public void Lost(double now, IReadOnlyList<int> waits)
+    {
+        first = waits[0];
+        if (Retrying) return;
+        State = "retrying";
+        Attempt = 0;
+        next = now + waits[0];
+    }
+
+    /// <summary>Seconds until the next check.</summary>
+    public double Wait(double now, int interval) =>
+        Retrying ? Math.Clamp(next - now, 0.2, interval) : misses > 0 ? Math.Min(interval, first) : interval;
 }
 
 // Keep a stable local address across restarts. Once the selected route fails, connections
@@ -121,10 +153,11 @@ static class ConsoleNetwork
         var (min, max) = key switch
         {
             "interval" => (1, 3600), "timeout" => (1, 60), "failures" => (1, 100),
-            "backoff" => (1, 86400), "confirm" => (15, 600), "download_mb" => (1, 512),
+            "confirm" => (15, 600), "download_mb" => (1, 512),
             "install_timeout" => (10, 900), "reality_port" => (1, 65535), "profiles" => (1, 100),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
+            "retry" when NetworkRecovery.Waits(value).Length > 0 => (0, 0),
             "reality_host" when Uri.CheckHostName(value) == UriHostNameType.Dns => (0, 0),
             "direct" when value.Split(',', StringSplitOptions.TrimEntries).All(x => Uri.CheckHostName(x) == UriHostNameType.Dns) => (0, 0),
             _ => throw new ArgumentException("invalid network option")
@@ -157,6 +190,7 @@ static class ConsoleNetwork
     static JsonObject Status() => new()
     {
         ["mode"] = Mode, ["state"] = Mode == "off" ? "off" : recovery.State, ["version"] = Version(),
+        ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
         ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max
     };
 
@@ -295,7 +329,7 @@ static class ConsoleNetwork
         {
             if (profile.Str("type") != "v2ray") throw new InvalidDataException();
             try { profile["outbound"] = TunnelProfile.Parse(link); }
-            catch (Exception) { throw new NetworkException("profile"); }
+            catch (Exception e) when (e is not NetworkException) { throw new NetworkException("profile"); }
         }
         // A new one becomes the route once it passes its check; an edit keeps the route where it is.
         Save(saved, added ? profile.Str("id") : saved.Str("active"));
@@ -327,6 +361,7 @@ static class ConsoleNetwork
             var outbound = Outbound(profile!);
             if (Version().Length == 0 || outbound.Count == 0) throw new NetworkException("profile");
             try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort()), true); }
+            catch (SingBoxRefused e) { throw new NetworkException(TunnelProfile.CheckError(e.Text, outbound)); }
             catch (Exception) { throw new NetworkException("profile"); }
         }
         else if (restart && type == "system") _ = SystemProxy();
@@ -379,7 +414,13 @@ static class ConsoleNetwork
                 child = process;
                 process.Exited += (_, _) =>
                 {
-                    lock (Gate) if (child == process && proxy != null) proxy.Target = null;
+                    lock (Gate)
+                    {
+                        if (child != process) return;
+                        if (proxy != null) proxy.Target = null;
+                        recovery.Lost(Environment.TickCount64 / 1000d, Retry()); // CON-359: no wait for misses
+                        Changed.Set();
+                    }
                 };
                 proxy.Target = new Uri($"http://127.0.0.1:{port}");
                 process.EnableRaisingEvents = true;
@@ -387,6 +428,12 @@ static class ConsoleNetwork
             address = proxy.Address;
         }
         catch (Exception) { /* retry only through the backoff loop */ }
+    }
+
+    static int[] Retry()
+    {
+        try { return NetworkRecovery.Waits(Cfg.Load().Raw.Str("network_retry", "2,5,10,30,60")); }
+        catch (ArgumentException) { return [2, 5, 10, 30, 60]; }
     }
 
     public static void Start()
@@ -432,13 +479,17 @@ static class ConsoleNetwork
                 ok = reply.IsSuccessStatusCode;
             }
             catch (Exception) { /* never log the proxy or target */ }
+            var deadline = started + interval * 1000d;
             lock (Gate)
             {
-                if (current == revision && recovery.Record(ok, Environment.TickCount64 / 1000d,
-                    (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), interval, (int)Math.Clamp(cfg.Long("network_backoff", 300), interval, 86400)))
-                    Reconnect();
+                var now = Environment.TickCount64 / 1000d;
+                if (current == revision)
+                {
+                    if (recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry())) Reconnect();
+                    deadline = Math.Min(deadline, Environment.TickCount64 + recovery.Wait(now, interval) * 1000);
+                }
             }
-            Changed.WaitOne((int)Math.Max(0, started + interval * 1000 - Environment.TickCount64));
+            Changed.WaitOne((int)Math.Max(0, deadline - Environment.TickCount64));
         }
     }
 }

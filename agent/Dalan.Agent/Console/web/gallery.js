@@ -55,15 +55,16 @@ function renderGallery() {
   S.usage = had;
   // CON-345: the connections list from the same row factory, inert (a sample changes nothing)
   const hadNet = { ...network };
-  Object.assign(network, { active: "g1", state: "green", profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
+  Object.assign(network, { active: "g1", state: "green", attempt: 3, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
     { id: "g2", name: "Office", type: "v2ray" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
   const netSample = h("div", { class: "set-box net-box", inert: true }, h("ul", { class: "rows net-list" }, ...network.profiles.map(networkRow)));
+  const netPills = ["green", "orange", "retrying", "red"].map(networkPill); // CON-359: "Retrying (attempt 3)"
   Object.assign(network, hadNet);
   const levels = ["low", "medium", "high", "xhigh", "max"];
   const sample = effortPicker(levels, "medium", value => sample.showLevel(value));
   sample.showLevel("high");
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
-    card(t("network"), h("div", { class: "gallery-controls" }, ...["green", "orange", "red"].map(networkPill)), netSample), card(select, chooser),
+    card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), netSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),

@@ -1,15 +1,16 @@
 /* CON-338..341, CON-345..347. The browser gets only state, names and types, and the short-lived approval steps. */
 "use strict";
 
-const network = { mode: "off", state: "off", version: "", active: "", profiles: [], max: 10 };
-const networkTone = state => ({ green: "ok", orange: "warn", red: "bad" })[state] || "idle";
-const networkLabel = state => t("net_" + state);
+const network = { mode: "off", state: "off", attempt: 0, version: "", active: "", profiles: [], max: 10 };
+const networkTone = state => ({ green: "ok", orange: "warn", retrying: "warn", red: "bad" })[state] || "idle";
+/** CON-359: a lost route says which try runs ("Retrying (attempt 3)"). */
+const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.num(Math.max(1, network.attempt || 0)) }) : t("net_" + state);
 function networkPill(state) {
   return h("span", { class: "status-pill " + networkTone(state) },
     h("span", { class: "dot", "aria-hidden": true }), h("span", {}, networkLabel(state)));
 }
 /** CON-347: the server's reason in words (net_password, net_key, ...), else the general failure. */
-const NET_REASONS = ["password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system"];
+const NET_REASONS = ["xhttp", "transport", "password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system"];
 const networkError = e => {
   const code = String(e?.message || "").replace(/^net_/, "");
   return NET_REASONS.includes(code) ? t("netErr_" + code) : t("netFailed");
@@ -35,8 +36,9 @@ function networkPaint() {
 /** The Settings list's value: the active connection's name, or Off. */
 const networkValue = () => network.profiles.find(p => p.id === network.active)?.name || networkLabel("off");
 
-let networkBusy = false;
+let networkBusy = false, networkSoon = 0;
 async function networkPoll() {
+  clearTimeout(networkSoon);
   if (networkBusy || document.hidden) return;
   try {
     const info = await api("/api/network");
@@ -46,6 +48,8 @@ async function networkPoll() {
     Object.assign(network, info);
     if (changed && $("#card-network") && !$("#card-network").contains(document.activeElement)) renderNetwork();
     networkPaint();
+    // CON-359: while it retries, the attempt number follows within 2 seconds
+    if (network.state === "retrying" || network.state === "orange") networkSoon = setTimeout(networkPoll, 2000);
   } catch { if (network.mode !== "off") { network.state = "red"; networkPaint(); } }
 }
 

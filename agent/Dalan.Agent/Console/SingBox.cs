@@ -127,14 +127,16 @@ static class SingBox
 
     public static void Replace(string staged) => File.Move(staged, Local, true);
 
-    public static Process Start(string file, params string[] args)
+    public static Process Start(string file, params string[] args) => Start(true, file, args);
+
+    static Process Start(bool drain, string file, params string[] args)
     {
         var psi = Proc.Info([file, .. args]);
         Accounts.NoClaudeEnv(psi.Environment);
         psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = true;
         psi.StandardInputEncoding = new UTF8Encoding(false);
         var p = Process.Start(psi)!;
-        _ = p.StandardError.BaseStream.CopyToAsync(Stream.Null); // drain without logging
+        if (drain) _ = p.StandardError.BaseStream.CopyToAsync(Stream.Null); // drain without logging
         return p;
     }
 
@@ -165,15 +167,27 @@ static class SingBox
 
     public static Process Run(JsonObject config, bool check)
     {
-        var p = Start(Binary ?? throw new InvalidDataException(), check ? "check" : "run", "-c", "stdin");
+        var p = Start(!check, Binary ?? throw new InvalidDataException(), check ? "check" : "run", "-c", "stdin");
         try
         {
             _ = p.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+            // CON-358: a check keeps sing-box's own words only to name a refused transport; never logged or sent
+            var errors = check ? p.StandardError.ReadToEndAsync() : null;
             p.StandardInput.WriteAsync(J.Dump(config)).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             p.StandardInput.Close();
-            if (check && (!p.WaitForExit(5000) || p.ExitCode != 0)) throw new InvalidDataException();
+            if (check && (!p.WaitForExit(5000) || p.ExitCode != 0))
+            {
+                var text = errors!.Wait(1000) ? errors.Result : "";
+                throw new SingBoxRefused(text.Length > 4096 ? text[..4096] : text);
+            }
             return p;
         }
         catch { Stop(p); throw; }
     }
+}
+
+/// <summary>A failed sing-box check. Its text is sing-box's own; read it only to name the reason, never log it.</summary>
+public sealed class SingBoxRefused(string text) : IOException
+{
+    public string Text { get; } = text;
 }

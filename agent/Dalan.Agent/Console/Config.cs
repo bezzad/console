@@ -82,7 +82,7 @@ sealed class Cfg(JsonObject raw)
         ["free_models"] = J.Arr(["*instant*"]),  // CON-351: never wait for a usage limit (* matches any text): the GPT Instant family
         ["codex_sandbox"] = "workspace-write",
         ["network_probe"] = "https://www.gstatic.com/generate_204",
-        ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_backoff"] = 300,
+        ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_retry"] = "2,5,10,30,60",
         ["network_download_mb"] = 128, ["network_install_timeout"] = 120, ["network_confirm"] = 120,
         ["network_reality_host"] = "www.microsoft.com", ["network_reality_port"] = 443,
         ["network_profiles"] = 10,         // CON-345: the most network connections in the list

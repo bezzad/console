@@ -5,6 +5,7 @@ namespace Dalan.WebConsole;
 
 // CON-338. Never pass an imported document through to sing-box. In particular it cannot
 // supply listeners, files, DNS, routing, detours, insecure TLS, plugins or management APIs.
+// CON-358: a link's other parameters (spx, extra, padding, ...) are ignored, never refused.
 public static class TunnelProfile
 {
     static string Decode(string value)
@@ -32,7 +33,7 @@ public static class TunnelProfile
         var o = new JsonObject();
         foreach (var pair in u.Query.TrimStart('?').Split('&'))
             if (pair.Split('=', 2) is [var k, var v] && k is "security" or "flow" or "type" or "host" or "path"
-                or "fp" or "sni" or "pbk" or "sid" or "serviceName" or "alpn" or "plugin")
+                or "fp" or "sni" or "pbk" or "sid" or "serviceName" or "alpn" or "plugin" or "mode")
                 o[k] = Uri.UnescapeDataString(v);
         if (o.ContainsKey("plugin")) throw new InvalidDataException();
         o["protocol"] = u.Scheme;
@@ -117,27 +118,36 @@ public static class TunnelProfile
         }
         var transport = o.O("transport");
         var net = stream.Str("network", transport.Str("type", o.Str("net")));
-        if (net is "ws" or "http" or "httpupgrade" or "grpc")
+        if (net == "splithttp") net = "xhttp";
+        if (net is "ws" or "http" or "httpupgrade" or "grpc" or "xhttp")
         {
             var options = stream.O(net + "Settings");
+            if (options.Count == 0 && net == "xhttp") options = stream.O("splithttpSettings");
             var tr = new JsonObject { ["type"] = net };
             if (net == "grpc") tr["service_name"] = options.Str("serviceName", transport.Str("service_name", o.Str("serviceName", o.Str("path"))));
             else
             {
                 tr["path"] = options.Str("path", transport.Str("path", o.Str("path", "/")));
-                var header = options.O("headers").Str("Host", transport.O("headers").Str("Host", o.Str("host")));
+                var header = options.O("headers").Str("Host", options.Str("host", transport.O("headers").Str("Host", transport.Str("host", o.Str("host")))));
                 if (header.Length > 0)
                 {
                     if (net == "ws") tr["headers"] = new JsonObject { ["Host"] = header };
                     else if (net == "http") tr["host"] = J.Arr([header]);
                     else tr["host"] = header;
                 }
+                if (net == "xhttp" && options.Str("mode", transport.Str("mode", o.Str("mode"))) is { Length: > 0 } mode) tr["mode"] = mode;
             }
             result["transport"] = tr;
         }
-        else if (net is not ("" or "tcp" or "raw")) throw new InvalidDataException();
+        else if (net == "quic") result["transport"] = new JsonObject { ["type"] = "quic" };
+        else if (net is not ("" or "tcp" or "raw")) throw new NetworkException("transport");
         return result;
     }
+
+    /// <summary>CON-358: the reason a sing-box check refused an outbound. sing-box's text is only read here, never kept.</summary>
+    public static string CheckError(string text, JsonObject outbound) =>
+        !text.Contains("unknown transport type", StringComparison.OrdinalIgnoreCase) ? "profile" :
+        outbound.O("transport").Str("type") == "xhttp" ? "xhttp" : "transport";
 
     public static JsonObject Config(JsonObject outbound, int port) => new()
     {
