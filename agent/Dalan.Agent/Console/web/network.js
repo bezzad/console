@@ -246,25 +246,19 @@ const netNative = () => netNativeQr ||= (async () => {
     return formats.includes("qr_code") ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
   } catch { return null; }
 })();
-/** The text of the QR in an image, video or bitmap, or "". */
-async function netDecode(source, width, height, { native = true, sizes = [800] } = {}) {
-  const detector = native && await netNative();
+/** The text of the QR in the camera's picture, or "". */
+const netCanvas = document.createElement("canvas");
+async function netDecode(video, width, height) {
+  const detector = await netNative();
   if (detector) {
-    try { const [code] = await detector.detect(source); if (code?.rawValue) return code.rawValue; } catch { /* jsQR next */ }
-    if (sizes.length === 1) return "";
+    try { const [code] = await detector.detect(video); return code?.rawValue || ""; } catch { return ""; }
   }
   const jsQR = await netJsQr();
-  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
-  for (const size of sizes) {
-    const scale = Math.min(1, size / Math.max(width, height));
-    canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
-    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: sizes.length > 1 ? "attemptBoth" : "dontInvert" });
-    if (code?.data) return code.data;
-    if (scale === 1) break;
-  }
-  return "";
+  const scale = Math.min(1, 800 / Math.max(width, height)), ctx = netCanvas.getContext("2d", { willReadFrequently: true });
+  netCanvas.width = Math.max(1, Math.round(width * scale)); netCanvas.height = Math.max(1, Math.round(height * scale));
+  ctx.drawImage(video, 0, 0, netCanvas.width, netCanvas.height);
+  const img = ctx.getImageData(0, 0, netCanvas.width, netCanvas.height);
+  return jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data || "";
 }
 /** The camera's error in words, with what to do instead. */
 function netCameraWhy(e) {
@@ -315,30 +309,6 @@ async function networkScan(input, note) {
   finally { clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); video.srcObject = null; }
 }
 
-/** CON-361: a photo or screenshot of the QR, read in the page; works where the camera is not allowed. */
-async function netImage(file) {
-  if (window.createImageBitmap) try { return await createImageBitmap(file); } catch { /* the data address next */ }
-  const url = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = fail; r.readAsDataURL(file); });
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  return img;
-}
-async function networkPhoto(file, input, note, trigger) {
-  if (!file) return;
-  note.hidden = true;
-  trigger?.setAttribute("aria-busy", "true");
-  try {
-    let img;
-    try { img = await netImage(file); } catch { netQrFail(note, "netQr_image"); return; }
-    const width = img.width || img.naturalWidth, height = img.height || img.naturalHeight;
-    const text = await netDecode(img, width, height, { sizes: [1024, 2048] });
-    img.close?.();
-    if (text) netFound(input, text, note); else netQrFail(note, "netQr_none");
-  } catch { netQrFail(note, "netQr_failed"); }
-  finally { trigger?.removeAttribute("aria-busy"); }
-}
-
 /** CON-362: what the pasted text is, before Continue. null when empty; { ok, text } or { ok: false, why }. Only the kind
  *  and the reason are shown, never a part of the link. The server still checks it in full (CON-338). */
 const NET_KINDS = { vless: "VLESS", vmess: "VMess", trojan: "Trojan", ss: "Shadowsocks", shadowsocks: "Shadowsocks" };
@@ -387,10 +357,7 @@ async function networkEdit(trigger, profile) {
     spellcheck: "false", placeholder: NET_SAMPLE, "aria-describedby": "network-detect" });
   const detect = h("div", { id: "network-detect", class: "net-detect", role: "status", "aria-live": "polite" });
   const qrNote = h("p", { id: "network-qr-note", class: "note bad", role: "alert", hidden: true });
-  const photoFile = h("input", { type: "file", accept: "image/*", id: "network-photo-file", hidden: true, tabindex: "-1", "aria-hidden": "true" });
   const scan = button({ id: "network-scan", class: "small", onclick: () => networkScan(link, qrNote) }, icon("camera", 16), t("netScan"));
-  const photo = button({ id: "network-photo", class: "small", onclick: () => { photoFile.value = ""; photoFile.click(); } }, icon("image", 16), t("netPhoto"));
-  photoFile.addEventListener("change", () => networkPhoto(photoFile.files?.[0], link, qrNote, photo));
   const recognize = () => detect.replaceChildren(...netDetectView(netDetect(link.value)));
   link.addEventListener("input", recognize);
   const address = h("input", { id: "network-address", dir: "ltr", autocomplete: "off", spellcheck: "false", placeholder: "root@203.0.113.7" });
@@ -400,7 +367,7 @@ async function networkEdit(trigger, profile) {
     parts.replaceChildren(...[
       type === "v2ray" && field(t("netProfile"), link, t(profile ? "netReuse" : "netFormats")),
       type === "v2ray" && detect,
-      type === "v2ray" && h("div", { class: "net-scan" }, scan, photo, photoFile),
+      type === "v2ray" && h("div", { class: "net-scan" }, scan),
       type === "v2ray" && qrNote,
       type === "ssh" && field(t("netAddress"), address, t("netServer")),
       type === "system" && h("p", { class: "note" }, t("netSystem")),
