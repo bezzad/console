@@ -38,7 +38,7 @@ public sealed class NetworkRecovery
         if (!Retrying)
         {
             if (++misses >= threshold) Lost(now, waits);
-            else State = "orange";
+            else State = "blocked";   // CON-371: sing-box may run, but no traffic passed
             return false;
         }
         if (now < next) return false;
@@ -174,7 +174,8 @@ static class ConsoleNetwork
             "install_timeout" => (10, 900), "reality_port" => (1, 65535), "profiles" => (1, 100),
             "crashes" => (1, 100), "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
             "ping_timeout" => (1, 30), "ping_parallel" => (1, 20), "ping_good" => (1, 10000), "ping_slow" => (1, 60000),
-            "stop_timeout" => (1, 120),
+            "stop_timeout" => (1, 120), "dead" => (1, 100),
+            "probe_ai" when value.Length == 0 || NetworkCheck.Addresses(value).Length > 0 => (0, 0),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
             "retry" when NetworkRecovery.Waits(value).Length > 0 => (0, 0),
@@ -210,6 +211,12 @@ static class ConsoleNetwork
     }
 
     static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 10), 1, 100);
+    static int MaxDead => (int)Math.Clamp(Cfg.Load().Raw.Long("network_dead", 5), 1, 100);
+    static string[] Direct => Cfg.Load().Raw.Str("network_direct", "dalanet.ir,dalans.ir")
+        .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Where(x => Uri.CheckHostName(x) == UriHostNameType.Dns).ToArray();
+    // CON-371: the last passed check's ms, and the last failed check's host and reason
+    static volatile string lastWhy = "";
+    static long lastMs;
     static int MaxCrashes => (int)Math.Clamp(Cfg.Load().Raw.Long("network_crashes", 5), 1, 100);
 
     static string State => Mode == "off" ? "off" : stopped != null ? "failed" : recovery.State;
@@ -219,6 +226,8 @@ static class ConsoleNetwork
         ["mode"] = Mode, ["state"] = State, ["version"] = Version(),
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
         ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
+        ["ms"] = Mode == "off" || recovery.State != "green" ? null : Interlocked.Read(ref lastMs),
+        ["why"] = Mode == "off" || recovery.State == "green" ? "" : lastWhy,
         ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max,
         ["busy"] = Busy, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines(),
         ["pings"] = NetworkPing.Snapshot(Saved.A("profiles").OfType<JsonObject>().Select(p => p.Str("id")))
@@ -353,7 +362,7 @@ static class ConsoleNetwork
                     SingBox.Replace(staged);
                     lock (VersionGate) knownFile = "";
                 }
-                finally { lock (Gate) { paused = false; Restart(keepPort: true); } }
+                finally { lock (Gate) { paused = false; Restart(); } }
             });
             Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
             return Status();
@@ -390,7 +399,7 @@ static class ConsoleNetwork
                 Save(saved, saved.Str("active") == gone.Str("id") ? "" : saved.Str("active"));
                 break;
             case "reset" when Mode != "off":
-                lock (Gate) Restart(keepPort: true);
+                lock (Gate) Restart();
                 break;
             default: throw new InvalidDataException();
         }
@@ -461,7 +470,7 @@ static class ConsoleNetwork
             if (Version().Length == 0) throw new NetworkException("need");
             if (outbound.Count == 0) throw new NetworkException("profile");
             var started = Environment.TickCount64;
-            try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort()), true); }
+            try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort(), Direct), true); }
             catch (SingBoxRefused e)
             {
                 var detail = TunnelProfile.Refusal(e.Text, outbound);
@@ -497,20 +506,22 @@ static class ConsoleNetwork
         Kick.Set();
     }
 
-    /// <summary>Under `Gate`: a new start of the route, the counts from zero.</summary>
-    static void Restart(bool keepPort = false)
+    /// <summary>Under `Gate`: a new start of the route, the counts from zero. CON-372: the loopback address keeps its
+    /// port while the network is on, so running Claude and Codex processes follow the new route; Off closes it.</summary>
+    static void Restart()
     {
         revision++;
         recovery = new();
         crashes = 0;
         stopped = null;
         lastLine = "";
-        if (!keepPort)
+        lastWhy = "";
+        if (Mode == "off")
         {
             proxy?.Dispose();
             proxy = null;
+            address = null;
         }
-        if (Mode == "off") address = null;
         else
         {
             proxy ??= new LoopbackProxy();
@@ -590,7 +601,7 @@ static class ConsoleNetwork
                 var port = FreePort();
                 var (hosts, secrets) = TunnelProfile.Private(outbound!);
                 NetworkLog.Write("sing-box", $"start {TunnelProfile.Describe(outbound!)} local port {port}");
-                process = SingBox.Run(TunnelProfile.Config(outbound!, port), false, line =>
+                process = SingBox.Run(TunnelProfile.Config(outbound!, port, Direct), false, line =>
                 {
                     var clean = NetworkLog.Clean(line, hosts, secrets);
                     lastLine = clean;
@@ -722,18 +733,15 @@ static class ConsoleNetwork
                 route = endpoint;
             }
             var started = Environment.TickCount64;
-            var ok = false;
-            var why = "";
-            try
-            {
-                using var http = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy(route), AllowAutoRedirect = false })
-                { Timeout = TimeSpan.FromSeconds(Math.Clamp(cfg.Long("network_timeout", 5), 1, 60)) };
-                using var request = new HttpRequestMessage(HttpMethod.Head, new Uri(cfg.Str("network_probe")));
-                using var reply = http.Send(request, HttpCompletionOption.ResponseHeadersRead);
-                ok = reply.IsSuccessStatusCode;
-                why = "status " + (int)reply.StatusCode;
-            }
-            catch (Exception e) { why = e is TaskCanceledException ? "timeout" : e.GetType().Name; /* never the proxy or target */ }
+            // CON-371: the light probe and the AI addresses, through the route, in parallel; never the proxy or a server
+            string[] ai;
+            try { ai = NetworkCheck.Addresses(cfg.Str("network_probe_ai", "https://api.anthropic.com/,https://chatgpt.com/")); }
+            catch (ArgumentException) { ai = ["https://api.anthropic.com/", "https://chatgpt.com/"]; }
+            NetworkCheck.Result result;
+            try { result = NetworkCheck.Run(route, cfg.Str("network_probe"), ai, (int)Math.Clamp(cfg.Long("network_timeout", 5), 1, 60)); }
+            catch (Exception e) { result = new(false, 0, e.GetType().Name); }
+            var ok = result.Ok;
+            var why = result.Why;
             var deadline = started + interval * 1000d;
             lock (Gate)
             {
@@ -742,12 +750,25 @@ static class ConsoleNetwork
                 {
                     var before = recovery.State;
                     var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry());
-                    if (ok) crashes = 0;
+                    if (ok)
+                    {
+                        crashes = 0;
+                        Interlocked.Exchange(ref lastMs, result.Ms);
+                        lastWhy = "";
+                    }
+                    else lastWhy = why;
                     if (recovery.State != before || !ok)
                         NetworkLog.Write("check", $"{(ok ? "passed" : "failed (" + why + ")")} in {Environment.TickCount64 - started} ms, state {recovery.State}");
-                    if (retry)
+                    if (retry && recovery.Attempt > MaxDead)
                     {
-                        NetworkLog.Write("retry", $"attempt {recovery.Attempt}");
+                        // CON-373: the tunnel carried nothing after `network_dead` tries: stop, closed, with the reason
+                        stopped = new JsonObject { ["count"] = MaxDead, ["dead"] = true, ["line"] = why };
+                        NetworkLog.Write("route", $"stopped: no traffic passed the tunnel after {MaxDead} tries ({why})");
+                        Request();   // the worker ends sing-box; no lock is held while it waits
+                    }
+                    else if (retry)
+                    {
+                        NetworkLog.Write("retry", $"attempt {recovery.Attempt} ({why})");
                         Request();
                     }
                     deadline = Math.Min(deadline, Environment.TickCount64 + recovery.Wait(now, interval) * 1000);

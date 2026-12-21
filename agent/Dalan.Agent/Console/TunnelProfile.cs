@@ -183,10 +183,26 @@ public static class TunnelProfile
         $"transport={o.O("transport").Str("type", "tcp")}";
 
     /// <summary>CON-363: sing-box writes its warnings and errors to stderr; the console cleans each line into its report.</summary>
-    public static JsonObject Config(JsonObject outbound, int port) => new()
+    /// CON-372: the outbound is "proxy"; Dalan's own hosts (`direct`) go out direct even if a process ignores NO_PROXY.
+    public static JsonObject Config(JsonObject outbound, int port, IReadOnlyList<string>? direct = null)
     {
-        ["log"] = new JsonObject { ["level"] = "warn", ["timestamp"] = false },
-        ["inbounds"] = new JsonArray(new JsonObject { ["type"] = "mixed", ["listen"] = "127.0.0.1", ["listen_port"] = port }),
-        ["outbounds"] = new JsonArray(outbound.Copy())
-    };
+        var proxy = (JsonObject)outbound.Copy()!;
+        proxy["tag"] = "proxy";
+        var config = new JsonObject
+        {
+            ["log"] = new JsonObject { ["level"] = "warn", ["timestamp"] = false },
+            ["inbounds"] = new JsonArray(new JsonObject { ["type"] = "mixed", ["listen"] = "127.0.0.1", ["listen_port"] = port }),
+            ["outbounds"] = new JsonArray(proxy)
+        };
+        if (direct is { Count: > 0 })
+        {
+            config.A("outbounds").Add((JsonNode)new JsonObject { ["type"] = "direct", ["tag"] = "direct" });
+            config["route"] = new JsonObject
+            {
+                ["rules"] = new JsonArray(new JsonObject { ["domain_suffix"] = J.Arr(direct), ["outbound"] = "direct" }),
+                ["final"] = "proxy"
+            };
+        }
+        return config;
+    }
 }

@@ -2,9 +2,20 @@
 "use strict";
 
 const network = { mode: "off", state: "off", attempt: 0, version: "", active: "", profiles: [], max: 10 };
-const networkTone = state => ({ green: "ok", orange: "warn", retrying: "warn", red: "bad", failed: "bad" })[state] || "idle";
-/** CON-359: a lost route says which try runs ("Retrying (attempt 3)"). */
-const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.num(Math.max(1, network.attempt || 0)) }) : t("net_" + state);
+const networkTone = state => ({ green: "ok", orange: "warn", blocked: "warn", retrying: "warn", red: "bad", failed: "bad" })[state] || "idle";
+/** CON-359: a lost route says which try runs ("Retrying (attempt 3)"). CON-371: Connected says its ms, only after a
+ *  check through the tunnel passed. */
+const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.num(Math.max(1, network.attempt || 0)) })
+  : state === "green" && network.ms != null ? t("net_green_ms", { ms: L.num(network.ms) }) : t("net_" + state);
+/** CON-371, CON-373: why no traffic passes (the probe's host and a short reason), or why the route stopped. */
+function networkWhy(state) {
+  const r = network.reason;
+  if (state === "failed" && r) return r.dead ? t("netDeadWhy", { n: L.num(r.count || 0), why: r.line || "?" })
+    : t("netStoppedWhy", { n: L.num(r.count || 0), code: r.code ?? "-" }) + (r.line ? " " + r.line : "");
+  if ((state === "blocked" || state === "retrying") && network.why)
+    return t(network.mode === "system" ? "netNoTrafficSystem" : "netNoTraffic", { why: network.why });
+  return "";
+}
 function networkPill(state) {
   return h("span", { class: "status-pill " + networkTone(state) },
     h("span", { class: "dot", "aria-hidden": true }), h("span", {}, networkLabel(state)));
@@ -42,12 +53,13 @@ function networkPaint() {
   if (row) row.textContent = networkValue();
   const reset = $("#network-reset");
   if (reset) reset.hidden = state === "off";
-  // CON-366: a route that stopped by itself says why, under the status row
+  // CON-366, CON-371, CON-373: why it stopped, or why no traffic passes, under the status row
   const reason = $("#network-reason");
   if (reason) {
-    const r = state === "failed" && network.reason;
-    reason.hidden = !r;
-    reason.textContent = r ? t("netStoppedWhy", { n: L.num(r.count || 0), code: r.code ?? "-" }) + (r.line ? " " + r.line : "") : "";
+    const why = networkWhy(state);
+    reason.hidden = !why;
+    reason.classList.toggle("bad", state === "failed");
+    if (reason.textContent !== why) reason.textContent = why;
   }
   const live = $(`#network-list [data-key="${CSS.escape(network.active)}"] .status-pill`);
   if (live) live.replaceWith(networkPill(state));
@@ -103,7 +115,7 @@ async function networkPoll() {
     if (changed && !netForm && $("#card-network") && !$("#card-network").contains(document.activeElement)) renderNetwork();
     networkPaint();
     // CON-359: while it retries, the attempt number follows within 2 seconds
-    if (network.state === "retrying" || network.state === "orange") networkSoon = setTimeout(networkPoll, 2000);
+    if (["retrying", "orange", "blocked"].includes(network.state)) networkSoon = setTimeout(networkPoll, 2000);
     if (netPinging()) { clearTimeout(networkSoon); networkSoon = setTimeout(networkPoll, 1000); }  // CON-369: the results follow
   } catch {
     // CON-364: no answer from the console is not "Offline": the route may be fine; ask again soon
