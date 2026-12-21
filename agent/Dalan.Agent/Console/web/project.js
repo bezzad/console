@@ -14,7 +14,7 @@ function openProjectSettings(name, tab = "general") {
   closeSessionPanels?.();
   const look = projectLook(name);
   const draft = { ...p, folders: [...p.folders], icon: look.icon, color: look.color, goal: p.goal || "", instructions: p.instructions || "",
-    main_model: p.main_model || "", thread_model: p.thread_model || "", auto_resume: p.auto_resume !== false };
+    auto_resume: p.auto_resume !== false };
   const el = h("dialog", { class: "modal ps-dialog", "aria-labelledby": "ps-title" });
   ps = { name, tab, draft, dirty: false, status: "", error: "", leave: null, mem: null, usage: null, adding: false, note: "", el };
   el.addEventListener("cancel", (e) => { e.preventDefault(); psClose(); });
@@ -42,20 +42,6 @@ function psField(id, label, max, help, rows) {
   area.oninput = () => { ps.draft[id] = area.value; count.textContent = `${psNum(area.value.length)} / ${psNum(max)}`; psMark(); };
   return h("div", { class: "ps-field" }, h("label", { class: "ps-label", for: "ps-" + id }, label), help && h("p", { class: "ps-help" }, help), area, count);
 }
-/** A model of the project: its own, or the app's default (named after "Default ·"). */
-function psModel(kind) {
-  const key = kind + "_model", st = S.st || {};
-  const engine = kind === "main" ? st.main_defaults?.engine || "claude" : st.thread_defaults?.engine || "claude";
-  const app = kind === "main" ? st.main_defaults?.["model." + engine] || "default" : st.thread_defaults?.model || "default";
-  const models = (st.models?.[engine] || []).filter((m) => m !== "default");
-  const cur = ps.draft[key];
-  const opts = [["", `${t("default")} · ${shortModel(app)}`], ...models.map((m) => [m, shortModel(m)])];
-  if (cur && !models.includes(cur)) opts.push([cur, `${cur} · ${t("psUnavailable")}`]);
-  const sel = choice(opts, cur, (v) => { ps.draft[key] = v; psMark(); }, { id: "ps-" + key, class: "ps-input" });
-  return h("div", { class: "ps-model-card" },
-    h("div", { class: "ps-inline" }, h("label", { class: "ps-label", for: "ps-" + key }, t(kind === "main" ? "psCoordinator" : "threads")),
-      button({ class: "ps-use-default", onclick: () => { ps.draft[key] = ""; sel.value = ""; psMark(); } }, t("psUseDefault"))), sel);
-}
 function psGeneral() {
   const d = ps.draft;
   const name = h("input", { id: "ps-name", class: "ps-input", maxlength: 60, required: true, dir: "auto" });
@@ -80,9 +66,6 @@ function psGeneral() {
       h("div", {}, h("h4", {}, t("psFolders")), h("p", { class: "ps-help" }, t("psFolderCount", { n: psNum(d.folders.length) }))),
       button({ class: "small", onclick: () => psTab("sources") }, icon("folder", 16), t("psManage"))),
     h("section", { class: "ps-section" }, psField("instructions", t("psInstructions"), 16000, t("psInstructionsNote"), 6)),
-    h("section", { class: "ps-section" },
-      h("div", { class: "ps-section-head" }, h("h4", {}, t("models")), h("p", { class: "ps-help" }, t("psModelsNote"))),
-      h("div", { class: "ps-model-grid" }, psModel("main"), psModel("thread"))),
     h("section", { class: "ps-section ps-rows" },
       h("label", { class: "ps-toggle-row", for: "ps-auto" }, h("div", {}, h("strong", {}, t("psAutoResume")), h("p", { class: "ps-help" }, t("psAutoResumeNote"))), auto),
       h("div", { class: "ps-action-row" },
@@ -212,7 +195,7 @@ async function psSave(extra = {}) {
     }
     const list = (S.st.projects || []).map((p) => p.name === from || p.name === to ? {
       name: to, folders: d.folders, icon: d.icon, color: d.color, pinned: !!p.pinned, archived: !!d.archived,
-      goal: d.goal, instructions: d.instructions, main_model: d.main_model, thread_model: d.thread_model, auto_resume: d.auto_resume } : p);
+      goal: d.goal, instructions: d.instructions, auto_resume: d.auto_resume } : p);
     S.st = { ...S.st, ...await api("/api/settings", { projects: list }) };
     if (S.project === from) S.project = to;
     if (to !== from && S.st.project_mains) {  // the console moved it already; the page's copy follows

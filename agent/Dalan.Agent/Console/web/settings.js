@@ -26,54 +26,45 @@ function renderPicks() {
   if (S.view === "settings") renderModelsCard();
 }
 function pickChanged() {
-  // a new chat follows the default; an open chat's pick is its own and never changes the default (CON-75, CON-97)
-  if (S.cwd) { S.liveModel = S.model; S.liveEffort = S.effort; }
-  else {
-    S.liveModel = S.liveEffort = null;
-    prefs.set("engine", S.engine); prefs.set("model." + S.engine, S.model); prefs.set("effort." + S.engine, S.effort); prefs.set("mode", S.mode);
-  }
+  // a chat's model and effort are its own, a new chat's too (CON-142: no default model or effort); a new chat keeps the engine and mode
+  S.liveModel = S.model; S.liveEffort = S.effort;
+  if (!S.cwd) { prefs.set("engine", S.engine); prefs.set("mode", S.mode); }
   renderPicks();
   if (S.ws) send({ t: "config", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode });
   toast(t("saved"));
 }
-/** CON-183: "Parent defaults" under the default model: the effort and permissions of new main sessions (kept on this device). */
-function parentRows(m, de) {
+/** CON-121, CON-183: "Parent defaults": the permissions of new main sessions (kept on the PC). No default model or effort (CON-142). */
+function parentPart() {
   const mode = prefs.get("mode", "auto");
-  const saved = () => { if (!S.cwd) { S.engine = de; S.effort = prefs.get("effort." + de, "default"); S.mode = prefs.get("mode", "auto"); } renderPicks(); toast(t("saved")); };
-  return h("div", { class: "set-box" },
-    ...enginesOn(m).map(engine => {
-      const options = ["default", ...(m.efforts[engine] || [])], value = prefs.get("effort." + engine, "default");
-      const name = t("reasoningEffort") + " · " + ENGINE_NAME[engine];
-      return setField("bolt", name, t("effortNote"), choice(options.map(x => [x, effortLabel(x)]), options.includes(value) ? value : "default",
-        v => { prefs.set("effort." + engine, v); saved(); }, { id: engine === "claude" ? "main-effort" : "main-effort-codex", "aria-label": name }));
-    }),
-    setField("lock", t("permissions"), t("permsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), mode, async (v) => {
-      if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
-      prefs.set("mode", v); saved(); }, { id: "main-mode", "aria-label": t("permissions"), disabled: de !== "claude" })));
+  return h("section", { class: "model-section", "data-part": "parent" },
+    h("h3", { class: "set-group-title" }, t("parentDefaults")), h("p", { class: "note" }, t("parentDefaultsNote")),
+    h("div", { class: "set-box" },
+      setField("lock", t("permissions"), t("permsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), mode, async (v) => {
+        if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
+        prefs.set("mode", v); if (!S.cwd) S.mode = v; renderPicks(); toast(t("saved")); }, { id: "main-mode", "aria-label": t("permissions") }))));
 }
-/** CON-121, CON-183: "Child threads": the switch for threads at all, then the threads' engine, model, effort and permissions (kept on the PC). */
+/** CON-121, CON-183, CON-378: "Child threads": the switch for threads at all, the engine of a thread whose hand names no model,
+    the threads' permissions and the near-limit report (kept on the PC). A thread's model and effort come from its main session. */
 function threadPart(m) {
-  const d = S.st.thread_defaults || { parallel: true, engine: "claude", model: "default", effort: "default", mode: "acceptEdits" };
+  const d = S.st.thread_defaults || { parallel: true, engine: "claude", mode: "acceptEdits", limit_warn: 90 };
   const engine = enginesOn(m).includes(d.engine) ? d.engine : "claude";
   const save = async (body) => {
     try { S.st = { ...S.st, ...await api("/api/settings", body) }; toast(t("saved")); }
     catch (e) { toast(e.message, "error"); }
     renderModelsCard();
   };
-  const models = m[engine] || ["default"], efforts = ["default", ...effortLevels(engine, d.model)];
+  const warn = h("input", { type: "number", name: "thread_limit_warn", min: 0, max: 100, step: 1, dir: "ltr", "aria-label": t("threadLimitWarn"), value: String(d.limit_warn ?? 90) });
+  warn.onchange = () => { const v = Math.round(Number(warn.value)); if (v >= 0 && v <= 100) save({ thread_limit_warn: v }); else { toast(t("badNumber", { min: L.num(0), max: L.num(100) }), "error"); renderModelsCard(); } };
   return h("section", { class: "model-section", "data-part": "thread" },
-    h("h3", { class: "set-group-title" }, t("childThreads")),
+    h("h3", { class: "set-group-title" }, t("childThreads")), h("p", { class: "note" }, t("threadSetupNote")),
     h("div", { class: "set-box" },
       setSwitch("threads", "threads", "threadsOn", "threadsOnNote", d.parallel !== false, (box) => save({ threads: box.checked })),
       setField("bot", t("engine"), t("threadEngineNote"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
-        (v) => save({ thread_engine: v, thread_model: "default", thread_effort: "default" }), { id: "thread-engine", "aria-label": t("engine") })),
-      setField("box", t("model"), t("threadModelNote"), choice((models.includes(d.model) ? models : [...models, d.model]).map((x) => [x, modelLabel(x)]), d.model,
-        (v) => save({ thread_model: v }), { id: "thread-model", "aria-label": t("model") })),
-      setField("bolt", t("reasoningEffort"), t("threadEffortNote"), choice(efforts.map(x => [x, x === "default" ? t("effortParent") : effortLabel(x)]), efforts.includes(d.effort) ? d.effort : "default",
-        (v) => save({ thread_effort: v }), { id: "thread-effort", "aria-label": t("reasoningEffort"), disabled: efforts.length < 3 })),
+        (v) => save({ thread_engine: v }), { id: "thread-engine", "aria-label": t("engine") })),
       setField("lock", t("permissions"), t("threadPermsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {
         if (v === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) { renderModelsCard(); return; }
-        save({ thread_mode: v }); }, { id: "thread-mode", "aria-label": t("permissions"), disabled: engine !== "claude" }))));
+        save({ thread_mode: v }); }, { id: "thread-mode", "aria-label": t("permissions"), disabled: engine !== "claude" })),
+      setField("chart", t("threadLimitWarn"), t("threadLimitWarnNote"), h("span", { class: "set-unit" }, warn, h("span", {}, "%")))));
 }
 
 /* ---- CON-74: Models: which engines and models the pickers offer; kept on the PC, so every device sees the same ---- */
@@ -89,43 +80,6 @@ async function saveModels(body, focusKey) {
     renderPicks(); renderModelsCard(); toast(t("saved"));
   } catch (e) { toast(e.message, "error"); renderModelsCard(); }
   if (focusKey) $(`#card-models [data-key="${CSS.escape(focusKey)}"]`)?.focus();
-}
-/** CON-243: a model's name as people say it ("Sonnet 4.5", "Opus"), never the raw id; and one line on what it is for. */
-function readableModel(x) {
-  const n = shortModel(x);
-  return n === x && /^[a-z]+$/.test(n) ? n[0].toUpperCase() + n.slice(1) : n;
-}
-function modelNote(x) {
-  if (x === "default") return t("modelNoteDefault");
-  if (x.startsWith("ollama:")) return t("modelNoteLocal");
-  const fam = x.match(/opus|sonnet|haiku/)?.[0];
-  return fam ? t("modelNote_" + fam) : /^(gpt|o\d|codex)/.test(x) ? t("modelNoteCodex") : x;
-}
-/** CON-173: the default model of new sessions as one radio list per engine (the approved prototype's "Parent defaults").
-    A pick saves the same defaults the Chat page saves (engine and that engine's model); an open session keeps its own. */
-function defaultModelList(m) {
-  const on = enginesOn(m), isLocal = (x) => x.startsWith("ollama:");
-  const de = on.includes(prefs.get("engine", "claude")) ? prefs.get("engine", "claude") : on[0] || "claude";
-  const groups = [
-    { id: "claude", name: "Claude", icon: "bot", list: (m.claude || ["default"]).filter((x) => !isLocal(x)) },
-    { id: "claude", name: t("localModels"), icon: "monitor", list: orderedNames("local", (m.claude || []).filter(isLocal)), local: true },  // CON-310
-    { id: "codex", name: "Codex", icon: "code", list: m.codex || ["default"] },
-  ].filter((g) => on.includes(g.id) && g.list.length);
-  const pick = (g, x) => { prefs.set("engine", g.id); prefs.set("model." + g.id, x); renderPicks(); renderModelsCard(); toast(t("saved")); };
-  return h("section", { class: "model-section", "data-part": "parent" },
-    h("h3", { class: "set-group-title" }, t("parentDefaults")), h("p", { class: "note" }, t("parentDefaultsNote")),
-    h("div", { class: "model-defaults", role: "radiogroup", "aria-label": t("defaultModel") }, ...groups.map((g) => {
-      const cur = prefs.get("model." + g.id, "default");
-      return h("div", { class: "model-group", role: "group", "aria-label": g.name },
-        h("h4", { class: "model-group-title" }, icon(g.icon, 18), h("span", {}, g.name), h("small", { class: "note" }, t("engine"))),
-        ...g.list.map((x) => {
-          const sel = de === g.id && cur === x;
-          return button({ type: "button", class: "model-option", role: "radio", "aria-checked": String(sel), "data-model": x, onclick: () => pick(g, x) },
-            h("span", { class: "model-symbol", "aria-hidden": "true" }, icon(g.icon, 22)),  // CON-243: icon, readable name, one line, round check
-            h("span", { class: "model-text" }, h("b", { dir: "auto" }, h("bdi", {}, readableModel(x))), h("small", { class: "note", dir: "auto" }, modelNote(x))),
-            h("span", { class: "model-check" }, icon("check", 14)));
-        }));
-    })), parentRows(m, de));
 }
 function renderModelsCard() {
   const el = $("#card-models"); if (!el) return;
@@ -181,7 +135,7 @@ function renderModelsCard() {
     modelFilter = filter.value;
     $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
   } });
-  el.replaceChildren(pageHead(t("models")), defaultModelList(m), threadPart(m),
+  el.replaceChildren(pageHead(t("models")), parentPart(), threadPart(m),
     h("section", { class: "model-section" }, h("h3", { class: "set-group-title" }, t("availableModels")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part)));
   drawIcons(el);
 }

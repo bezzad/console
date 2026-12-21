@@ -196,6 +196,11 @@ static class Store
         if (d["archived"] is not JsonArray) d["archived"] = new JsonArray();
         if (d["pinned"] is not JsonArray) d["pinned"] = new JsonArray();  // CON-156
         if (d["memory"] is not JsonArray) d["memory"] = new JsonArray();  // CON-33
+        // CON-142: no default model or effort is kept any more: the old ones are dropped (saved with the next change)
+        var config = (JsonObject)d["config"]!;
+        foreach (var k in Cfg.Gone) config.Remove(k);
+        if (config.Str("main_model_claude") is { Length: > 0 } mm && !mm.StartsWith(Accounts.Local, StringComparison.Ordinal)) config.Remove("main_model_claude");
+        foreach (var p in config["projects"] as JsonArray ?? []) if (p is JsonObject po) { po.Remove("main_model"); po.Remove("thread_model"); }
         return d;
     }
 

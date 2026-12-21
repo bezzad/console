@@ -6,23 +6,20 @@ namespace Dalan.WebConsole;
 /// file tools reach only these folders. Icon and Color (CON-72): "" = the page's default (folder, colour by name).
 /// Pinned and Archived (CON-165): only how the Projects list shows it; an archived project keeps its folders and chats.
 /// CON-168: Goal and Instructions go to every session and thread of the project with the memory (<see cref="Memory.Prompt"/>);
-/// MainModel is the model of its new main sessions, ThreadModel of its threads ("" = the app's default); AutoResume (CON-225)
-/// lets the main session resume its own work and its threads that a usage limit paused once the limit resets.</summary>
+/// A project has no model of its own (CON-121, CON-168): the owner picks it in the chat. AutoResume (CON-225) lets the main session resume its own work and its threads that a usage limit paused once the limit resets.</summary>
 sealed record Project(string Name, List<string> Folders, string Icon = "", string Color = "", bool Pinned = false, bool Archived = false,
-    string Goal = "", string Instructions = "", string MainModel = "", string ThreadModel = "", bool AutoResume = true)
+    string Goal = "", string Instructions = "", bool AutoResume = true)
 {
     /// <summary>The icons and colours a project may have; the page draws them (web/ui.js PROJECT_ICONS, PROJECT_COLORS).</summary>
     public static readonly string[] Icons = ["folder", "code", "terminal", "monitor", "globe", "bot", "database", "cloud", "box", "cart",
         "chart", "book", "cap", "rocket", "star", "heart", "bolt", "leaf", "phone", "game"];
     public static readonly string[] Colors = ["green", "blue", "violet", "amber", "red", "pink", "teal", "gray"];
-    public const int GoalMax = 8000, InstructionsMax = 16000, ModelMax = 120;
+    public const int GoalMax = 8000, InstructionsMax = 16000;
 
     /// <summary>A project from its saved JSON, its folders already checked.</summary>
     public static Project From(JsonObject p, string name, List<string> folders) => new(name, folders, p.Str("icon"), p.Str("color"),
-        p.Bool("pinned"), p.Bool("archived"), p.Str("goal"), p.Str("instructions"), Model(p.Str("main_model")), Model(p.Str("thread_model")),
+        p.Bool("pinned"), p.Bool("archived"), p.Str("goal"), p.Str("instructions"),
         p["auto_resume"] is not JsonValue v || !v.TryGetValue(out bool on) || on);
-
-    static string Model(string m) => m is "default" ? "" : m.Trim();
 
     public JsonObject Json()
     {
@@ -31,8 +28,6 @@ sealed record Project(string Name, List<string> Folders, string Icon = "", strin
         if (Archived) j["archived"] = true;
         if (Goal.Length > 0) j["goal"] = Goal;
         if (Instructions.Length > 0) j["instructions"] = Instructions;
-        if (MainModel.Length > 0) j["main_model"] = MainModel;
-        if (ThreadModel.Length > 0) j["thread_model"] = ThreadModel;
         if (!AutoResume) j["auto_resume"] = false;
         return j;
     }
@@ -135,23 +130,23 @@ sealed class Cfg(JsonObject raw)
         ["resume_tries"] = 5,              // CON-228: tries before the paused work waits for the owner
         ["thread_idle"] = 900,             // CON-335: seconds without worker output before one warning, 0 disables it
         ["thread_max"] = 3,                // CON-143: threads that may work at once; a queued task waits for a place
-        ["thread_engine"] = "claude",      // CON-121: the setup of a new thread
-        ["thread_model"] = "default",
-        ["thread_effort"] = "default",
+        ["thread_engine"] = "claude",      // CON-121: the engine of a new thread whose hand names no model (CON-375)
         ["thread_mode"] = "acceptEdits",
+        ["thread_limit_warn"] = 90,        // CON-378: percent of a window at which the main session hears of a thread's account; 0 = off
         ["main_engine"] = "claude",        // CON-142: the setup of a new main session, kept here (never only in a browser)
         ["main_mode"] = "auto",
-        ["main_model_claude"] = "default", // its Claude model (or a local model, "ollama:…")
-        ["main_model_codex"] = "default",
+        ["main_model_claude"] = "default", // CON-142: only a local model ("ollama:…") picked as the default in the account menu
         ["main_model_cloud"] = "default",  // the Claude model to go back to when the default is a local model
-        ["main_effort_claude"] = "default",
-        ["main_effort_codex"] = "default",
     };
 
+    /// <summary>CON-142, CON-121: the settings of a default model or effort that are gone; the store drops them.</summary>
+    public static readonly string[] Gone = ["thread_model", "thread_effort", "main_model_codex", "main_effort_claude", "main_effort_codex"];
+
     /// <summary>CON-142: the main session's defaults, as the page names them ("model.claude"), and whether any was saved here.</summary>
-    public static readonly string[] MainKeys = ["engine", "mode", "model.claude", "model.codex", "model.cloud", "effort.claude", "effort.codex"];
+    public static readonly string[] MainKeys = ["engine", "mode", "model.claude", "model.cloud"];
     public static string MainKey(string k) => "main_" + k.Replace('.', '_');
-    public JsonObject MainDefaults() => new(MainKeys.Select(k => KeyValuePair.Create(k, (JsonNode?)Raw.Str(MainKey(k), "default"))));
+    public JsonObject MainDefaults() => new(MainKeys.Select(k => KeyValuePair.Create(k, (JsonNode?)(Raw.Str(MainKey(k), "default") is var v
+        && k == "model.claude" && !v.StartsWith(Accounts.Local, StringComparison.Ordinal) ? "default" : v))));
     public static bool MainSaved() => MainKeys.Any(k => Store.Doc.O("config").ContainsKey(MainKey(k)));
 
     public static readonly HashSet<string> Keys = Defaults().Select(kv => kv.Key).ToHashSet();
@@ -250,8 +245,8 @@ sealed class Cfg(JsonObject raw)
     /// <summary>CON-232: how many threads may work at once: `thread_max`, or 1 when they run one after another.</summary>
     public int ThreadSlots => ParallelThreads ? ThreadMax : 1;
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
-    public string ThreadModel => Raw.Str("thread_model", "default") is { Length: > 0 } m ? m : "default";
-    public string ThreadEffort => Raw.Str("thread_effort", "default") is { Length: > 0 } e ? e : "default";
+    /// <summary>CON-378: percent of a window at which a working thread's account is told to its main session (0 = off).</summary>
+    public int ThreadLimitWarn => (int)Math.Clamp(Raw.Long("thread_limit_warn", 90), 0, 100);
     public string MainMode => Chat.Modes.Contains(Raw.Str("main_mode")) ? Raw.Str("main_mode") : "auto";  // CON-251
     public string ThreadMode => Chat.Modes.Contains(Raw.Str("thread_mode")) ? Raw.Str("thread_mode") : "acceptEdits";
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");
@@ -361,7 +356,6 @@ static class Policy
             if (item is not JsonObject o) return (null, "a project is an object");
             if (o.Str("goal").Length > Project.GoalMax) return (null, $"the goal of {name} is longer than {Project.GoalMax} characters");
             if (o.Str("instructions").Length > Project.InstructionsMax) return (null, $"the instructions of {name} are longer than {Project.InstructionsMax} characters");
-            if (o.Str("main_model").Length > Project.ModelMax || o.Str("thread_model").Length > Project.ModelMax) return (null, "a model name is too long");
             res.Add((JsonNode)Project.From(o, name, folders).Json());
         }
         return (res, "");

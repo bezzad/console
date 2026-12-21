@@ -18,6 +18,17 @@ static class CodexUsage
     static readonly SemaphoreSlim Slots = new(2);
     static readonly string[] Windows = ["five_hour", "seven_day"];
 
+    /// <summary>CON-378: the fullest window of the account from the numbers kept now (never a read): its key, percent used and
+    /// reset; ("", 0, "") when none is known or its reset has passed.</summary>
+    public static (string Window, double Used, string Reset) Peek(string name)
+    {
+        if (!Cache.TryGetValue(name, out var c) || c.Data.ContainsKey("stale") || c.Data.ContainsKey("error")) return ("", 0, "");
+        return Windows.Select(k => (k, w: c.Data.O(k)))
+            .Where(x => x.w["used"] is JsonValue && DateTimeOffset.TryParse(x.w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)
+            .Select(x => (x.k, x.w.Num("used"), x.w.Str("resets_at"))).OrderByDescending(x => x.Item2).FirstOrDefault(("", 0d, ""));
+    }
+
+
     /// <summary>The account's sign-in changed (added, signed in again, removed): forget its numbers, drop a read under way.</summary>
     public static void Forget(string name)
     {

@@ -1624,8 +1624,6 @@ async function openSession(s) {
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
-  const own = !s.id && (S.st?.projects || []).find((p) => p.name === s.project)?.main_model;  // CON-168: the project's own model
-  if (own && (S.st?.models?.[S.engine] || []).includes(own)) S.model = own;
   $("#messages").innerHTML = "";
   S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
   show("chat");

@@ -32,6 +32,7 @@ static class Resume
                 var cfg = Cfg.Load();
                 wait = cfg.ResumeTick;
                 Chat.CheckSilence(cfg);  // CON-335: same wake-up, independent of automatic resume
+                Threads.WatchNear(cfg);  // CON-378: a working thread's account near its limit
                 Pass(cfg);
             }
             catch (Exception e) when (e is IOException or InvalidOperationException or HttpRequestException) { Health.Error($"resume: {e.Message}"); }

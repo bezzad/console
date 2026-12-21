@@ -592,7 +592,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
@@ -612,11 +612,12 @@ static partial class Api
         if (data.ContainsKey("main_engine") && data.Str("main_engine") is not ("claude" or "codex")) { r.Error(400, "main_engine: claude or codex"); return; }  // CON-142
         if (data.ContainsKey("main_mode") && !Chat.Modes.Contains(data.Str("main_mode"))) { r.Error(400, $"main_mode: one of {string.Join(", ", Chat.Modes)}"); return; }
         foreach (var k in new[] { "main_engine", "main_mode" }) if (data.ContainsKey(k)) changed[k] = data.Str(k);  // an explicit engine wins (CON-321)
-        foreach (var k in new[] { "thread_model", "thread_effort", "main_model_claude", "main_model_codex", "main_model_cloud", "main_effort_claude", "main_effort_codex" })
+        foreach (var k in new[] { "main_model_claude", "main_model_cloud" })  // CON-142: no other default model or effort is kept
         {
             if (!data.ContainsKey(k)) continue;
             var v = data.Str(k).Trim();
             if (v.Length is 0 or > 80 || v.Any(char.IsWhiteSpace)) { r.Error(400, $"{k}: a name without spaces, at most 80 characters"); return; }
+            if (k == "main_model_claude" && v != "default" && !v.StartsWith(Accounts.Local, StringComparison.Ordinal)) { r.Error(400, "main_model_claude: default or a local model (ollama:…); pick a session's model in its chat"); return; }
             changed[k] = v;
         }
         if (data.ContainsKey("switch_carry"))  // CON-101
@@ -799,7 +800,7 @@ static partial class Api
             ["time_gap"] = cfg.TimeGap,
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122
             {
-                ["parallel"] = cfg.ParallelThreads, ["idle"] = cfg.ThreadIdle, ["engine"] = cfg.ThreadEngine, ["model"] = cfg.ThreadModel, ["effort"] = cfg.ThreadEffort, ["mode"] = cfg.ThreadMode,
+                ["parallel"] = cfg.ParallelThreads, ["idle"] = cfg.ThreadIdle, ["engine"] = cfg.ThreadEngine, ["mode"] = cfg.ThreadMode, ["limit_warn"] = cfg.ThreadLimitWarn,
             },
             ["main_defaults"] = cfg.MainDefaults(), ["main_saved"] = Cfg.MainSaved(),  // CON-142
             ["compact"] = new JsonObject  // CON-100, CON-101

@@ -172,6 +172,17 @@ static class Usage
 
     static readonly string[] Windows = ["seven_day", "five_hour"];
 
+    /// <summary>CON-378: the fullest window of the account from the numbers kept now (never a read): its key, percent used and
+    /// reset; ("", 0, "") when none is known or its reset has passed.</summary>
+    public static (string Window, double Used, string Reset) Peek(string name)
+    {
+        if (!Cache.TryGetValue(name, out var c) || c.Data.ContainsKey("stale") || c.Data.ContainsKey("error")) return ("", 0, "");
+        return Windows.Select(k => (k, w: c.Data.O(k)))
+            .Where(x => x.w["used"] is JsonValue && DateTimeOffset.TryParse(x.w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)
+            .Select(x => (x.k, x.w.Num("used"), x.w.Str("resets_at"))).OrderByDescending(x => x.Item2).FirstOrDefault(("", 0d, ""));
+    }
+
+
     /// <summary>CON-226: what an account can take now. State: available (every known window has room), exhausted (a window is full
     /// until Until: the latest one, Window names it) or unknown (the read failed, has no window, or shows a full window whose reset
     /// has passed): unknown is never available.</summary>

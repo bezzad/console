@@ -10,7 +10,7 @@ const S = {
 /* CON-142: the main session's defaults (engine, mode, each engine's model and effort) are kept on the PC, like the
    threads' (CON-121): the page reads them from /api/state and saves each change there, never only in this browser.
    The changes of one moment go up in one POST. */
-const MAIN_KEYS = ["engine", "mode", "model.claude", "model.codex", "model.cloud", "effort.claude", "effort.codex"];
+const MAIN_KEYS = ["engine", "mode", "model.claude", "model.cloud"];  // model.claude: only a local default (CON-142)
 const mainKey = (k) => "main_" + k.replace(".", "_");
 let prefsOut = null;
 const prefs = {
@@ -30,7 +30,7 @@ async function prefsSave() {
 /** CON-142: once, the defaults this browser kept before (localStorage) go to the PC. */
 function prefsMove() {
   if (S.st.main_saved) return;
-  for (const k of MAIN_KEYS) { const v = store.get(k, null); if (typeof v === "string" && v) prefs.set(k, v); }
+  for (const k of MAIN_KEYS) { const v = store.get(k, null); if (typeof v === "string" && v && (k !== "model.claude" || v.startsWith("ollama:"))) prefs.set(k, v); }
 }
 
 /* Every address is relative to the page: the same app works on any host and under any path a gateway gives it

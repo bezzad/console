@@ -1197,6 +1197,19 @@ sealed partial class Chat : Hub
     /// <summary>CON-141: the session's model: a pick made while it answered (the next message uses it), else the one it runs.</summary>
     public string ChosenEffort => nextSetup?.Str("effort") ?? Effort;
     string Chosen => nextSetup?.Str("model") is { Length: > 0 } m ? m : Model;
+    /// <summary>CON-375: the model a thread of this main chat inherits.</summary>
+    public string ChosenModel => Chosen;
+
+    /// <summary>CON-376: the main session sets this thread's model or effort (null keeps it); from its next turn, as a pick on
+    /// the page.</summary>
+    public void SetSetup(string? model, string? effort)
+    {
+        lock (Gate)
+        {
+            if (Closed) return;
+            Configure(new JsonObject { ["model"] = model is { Length: > 0 } ? model : Chosen, ["effort"] = effort is { Length: > 0 } ? effort : ChosenEffort });  // the model decides the engine
+        }
+    }
 
     /// <summary>A user message for Claude: the text, then each photo as an image block (CON-54).</summary>
     static JsonObject UserMessage(string text, List<(string Mime, byte[] Data)> pics)
@@ -1274,7 +1287,7 @@ sealed partial class Chat : Hub
             if (name == Account) { nextAccount = null; Emit(State()); return; }
             if (Busy && codex == null) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
             var c = Cfg.Load();
-            var plain = by is "thread_start" or "thread_owner";  // CON-224, CON-327: the thread's task is its next turn: nothing is sent before it
+            var plain = by is "thread_start" or "thread_owner" or "thread_main";  // CON-376: the main session's setup too  // CON-224, CON-327: the thread's task is its next turn: nothing is sent before it
             var carry = !plain && Engine == "claude" && Sid != null && (c.SwitchCarry == "text" || (c.SwitchCarry == "auto" && LimitHere));
             // CON-100: first a compact on the old account, while its cache is warm; the switch follows its answer
             if (!plain && !carry && c.CompactBeforeSwitch && Compact("switch")) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
@@ -1817,7 +1830,7 @@ sealed partial class Chat : Hub
         var model0 = setup.Str("model") is { Length: > 0 } m ? m : "default";
         if (sid == null && Accounts.IsOff(cfg, model0)) model0 = "default";  // CON-297: a new chat or thread never starts on a model that is off
         var engine0 = Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude");
-        var effort0 = setup.Str("effort", cfg.Raw.Str("main_effort_" + engine0, "default"));
+        var effort0 = setup.Str("effort", "default");  // CON-142: no default effort; a thread brings its main chat's (CON-375)
         var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, engine0, model0,
             Accounts.EffortFor(engine0, model0, effort0), setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
             { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread

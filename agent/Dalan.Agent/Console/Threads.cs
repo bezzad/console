@@ -52,35 +52,62 @@ static partial class Threads
     public const string CleanupRule = "When your task ends (done, failed or dropped), remove the git worktrees and temporary " +
         "branches you made for it.";
 
+    /// <summary>CON-375, CON-377, CON-379: the setup of a thread, and the usage line.</summary>
+    public const string SetupRule = "A hand may also name the thread's \"account\", \"model\" and \"effort\"; each is optional. Without " +
+        "them the thread runs your own model and effort, and your account when it runs your engine. Pick them by the task: for " +
+        "example, the photo work goes to a thread on another model with high effort:\n" + Marker +
+        " {\"title\": \"Photos\", \"task\": \"<the photo task>\", \"model\": \"sol\", \"effort\": \"high\"}\n" +
+        "Use only the exact account and model names of the usage report: to get it, put " + UsageMarker + " on its own line; the " +
+        "console answers in its next message with each Claude and Codex account, its use of the 5-hour and 7-day windows and " +
+        "their reset, the models that are on and the efforts. Ask for it whenever you need the usage; never guess it.";
+
+    /// <summary>CON-376, CON-378: how setup is used.</summary>
+    public const string SetupControlRule = "a new account moves a paused, stopped or failed task and it goes on where it stopped; " +
+        "a model or effort applies from its next turn. When the console tells you a thread's account is near its limit or hit " +
+        "it, move the thread to an account with room (check the usage report), or tell the owner when none has room";
+
     /// <summary>What the orchestrator is told (CON-122, CON-143..CON-147, CON-305, CON-323, CON-328).</summary>
     public const string Rule = "You are the main session (the orchestrator) of this project in a web console. Talk with the owner, plan " +
         "and coordinate; do not do the real work yourself (editing files, builds, tests, long commands or long research). Hand each " +
         "real task to a thread, a worker session in the same folder: put on its own line\n" + Marker +
         " {\"title\": \"<a short title>\", \"task\": \"<the whole task, with everything the thread needs to know>\", \"priority\": \"high|normal|low\", \"after\": [\"<title of a thread this task waits for>\"]}\n" +
-        "priority and after are optional. The console keeps a queue: it starts the most urgent tasks whose prerequisites are done, a few " +
+        "priority and after are optional. " + SetupRule + " The console keeps a queue: it starts the most urgent tasks whose prerequisites are done, a few " +
         "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " " + LiveRule + " To control a thread, put on its own line\n" + ControlMarker +
-        " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority\", \"priority\": \"high|normal|low\"}\n" +
+        " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority|setup\", \"priority\": \"high|normal|low\", \"account\": \"…\", \"model\": \"…\", \"effort\": \"…\"}\n" +
         "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (its history " +
-        "stays; it takes no new task), priority changes a waiting task. " + ControlRule + " " + StatusRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
+        "stays; it takes no new task), priority changes a waiting task, setup changes its account, model or effort (" + SetupControlRule + "). " + ControlRule + " " + StatusRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
         "answer yourself. A task the owner does with you step by step in the chat (for example: open Kafka and check that the message " +
         "arrives) you do yourself, talking with the owner; everything else goes to threads, and you watch them.";
 
     static readonly string[] Priorities = ["high", "normal", "low"];
-    static readonly string[] Actions = ["stop", "continue", "cancel", "close", "priority"];
+    static readonly string[] Actions = ["stop", "continue", "cancel", "close", "priority", "account", "setup"];
     static int Rank(string p) => Math.Max(0, Array.IndexOf(Priorities, p));
 
     /// <summary>One task handed by the main session (CON-143).</summary>
-    public sealed record HandOrder(string Title, string Task, string Priority, List<string> After);
-    /// <summary>One control of a thread (CON-145).</summary>
-    public sealed record ControlOrder(string Title, string Action, string Priority);
-    /// <summary>Everything one answer of the main session asked of its threads.</summary>
-    public sealed record Orders(List<HandOrder> Hands, List<ControlOrder> Controls, List<string>? Said = null)
+    public sealed record HandOrder(string Title, string Task, string Priority, List<string> After, Pick Setup = default);
+    /// <summary>One control of a thread (CON-145, CON-376).</summary>
+    public sealed record ControlOrder(string Title, string Action, string Priority, Pick Setup = default);
+    /// <summary>CON-375, CON-376: the account, model and effort a hand or a setup names ("" when not named).</summary>
+    public readonly record struct Pick(string Account, string Model, string Effort)
     {
-        public bool Any => Hands.Count > 0 || Controls.Count > 0;
+        public bool Any => (Account ?? "").Length > 0 || (Model ?? "").Length > 0 || (Effort ?? "").Length > 0;
+        public static Pick Of(JsonNode? o) => new(o.Str("account").Trim(), o.Str("model").Trim(), o.Str("effort").Trim());
+    }
+    /// <summary>CON-375: a new thread's setup when it is made; Hand: its account was named (kept as picked by hand, CON-224).</summary>
+    public sealed record NewSetup(string Engine, string Model, string Effort, string Account, string CodexAccount, bool Hand);
+    /// <summary>Everything one answer of the main session asked of its threads; Usage: it asked for the accounts' usage (CON-377).</summary>
+    public sealed record Orders(List<HandOrder> Hands, List<ControlOrder> Controls, List<string>? Said = null, bool Usage = false)
+    {
+        public bool Any => Hands.Count > 0 || Controls.Count > 0 || Usage;
     }
 
     [GeneratedRegex(@"^[ \t]*\[\[console:control\]\][ \t]*(.*)$", RegexOptions.Multiline)]
     private static partial Regex ControlRe();
+
+    public const string UsageMarker = "[[console:usage]]";
+
+    [GeneratedRegex(@"^[ \t]*\[\[console:usage\]\][ \t]*$\n?", RegexOptions.Multiline)]
+    private static partial Regex UsageRe();
 
     static readonly object Gate = new();
     static readonly Dictionary<string, Chat> Chats = new();  // thread id -> its chat while it runs here
@@ -112,12 +139,13 @@ static partial class Threads
         foreach (Match m in ThreadRe().Matches(text))
             if (J.Obj(m.Groups[1].Value.Trim()) is { } o && o.Str("title").Trim() is { Length: > 0 } title && o.Str("task").Trim() is { Length: > 0 } task)
                 hands.Add(new HandOrder(Cut(title, 80).TrimEnd('…'), task, Priorities.Contains(o.Str("priority")) ? o.Str("priority") : "normal",
-                    o.A("after").Select(a => (a as JsonValue)?.TryGetValue(out string? x) == true ? x!.Trim() : "").Where(x => x.Length > 0).Distinct().ToList()));
+                    o.A("after").Select(a => (a as JsonValue)?.TryGetValue(out string? x) == true ? x!.Trim() : "").Where(x => x.Length > 0).Distinct().ToList(), Pick.Of(o)));
         var controls = new List<ControlOrder>();
         foreach (Match m in ControlRe().Matches(text))
             if (J.Obj(m.Groups[1].Value.Trim()) is { } o && o.Str("title").Trim() is { Length: > 0 } title && Actions.Contains(o.Str("action")))
-                controls.Add(new ControlOrder(title, o.Str("action"), o.Str("priority")));
-        return (ControlRe().Replace(ThreadRe().Replace(text, ""), "").Trim(), new Orders(hands, controls));
+                controls.Add(new ControlOrder(title, o.Str("action"), o.Str("priority"), Pick.Of(o)));
+        var usage = UsageRe().IsMatch(text);
+        return (UsageRe().Replace(ControlRe().Replace(ThreadRe().Replace(text, ""), ""), "").Trim(), new Orders(hands, controls, Usage: usage));
     }
 
     /// <summary>CON-125: the reply without the question marker, and whether it had one.</summary>
@@ -169,11 +197,28 @@ static partial class Threads
         if (main.Sid is not { } parent) { main.Emit(new JsonObject { ["t"] = "error", ["text"] = "a thread needs the session's id: send the task again" }); return; }
         orders = Route(parent, orders);  // CON-324: again, in case a thread ended since the answer was shown
         var said = new List<string>(orders.Said ?? []);
-        // CON-325: the main chat's account only on the same engine; else the thread engine's own default
-        var te = cfg.ThreadEngine;
-        said.AddRange(Queue(parent, main.Cwd, main.Project, main.Engine == "claude" && te == "claude" ? main.Account : Accounts.Default(cfg),
-            main.Engine == "codex" && te == "codex" ? main.CodexAccount : CodexAccounts.Default(cfg), main.ChosenEffort, orders.Hands));
-        foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session"));
+        // CON-375: each hand's setup: named, else the main chat's (its model and account only on its own engine, CON-325)
+        var hands = new List<(HandOrder Hand, NewSetup? Setup)>();
+        var later = new List<HandOrder>();  // a hand to a thread that exists: its setup changes as CON-376
+        foreach (var h in orders.Hands)
+        {
+            var exists = IdOf(parent, h.Title) != null;
+            var engine = h.Setup.Model is { Length: > 0 } hm && hm != "default" ? Accounts.EngineOf(cfg, hm, cfg.ThreadEngine) : cfg.ThreadEngine;
+            if (!exists && Check(cfg, engine, h.Setup) is { Length: > 0 } why) { said.Add($"The task for \"{h.Title}\" was not queued: {why}."); continue; }
+            if (exists) { if (h.Setup.Any) later.Add(h); hands.Add((h, null)); continue; }
+            var same = engine == main.Engine;
+            var model = h.Setup.Model is { Length: > 0 } m ? m : same ? main.ChosenModel : "default";
+            var effort = h.Setup.Effort is { Length: > 0 } e ? e : main.ChosenEffort;
+            var named = h.Setup.Account is { Length: > 0 } a ? a : null;
+            hands.Add((h, new NewSetup(engine, model, effort,
+                engine == "claude" ? named ?? (same ? main.Account : Accounts.Default(cfg)) : Accounts.Default(cfg),
+                engine == "codex" ? named ?? (same ? main.CodexAccount : CodexAccounts.Default(cfg)) : CodexAccounts.Default(cfg),
+                named != null)));
+        }
+        said.AddRange(Queue(parent, main.Cwd, main.Project, hands));
+        foreach (var h in later) said.Add(Control(cfg, parent, h.Title, "setup", "", "main session", setup: h.Setup));
+        foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session", c.Setup.Account, c.Setup));
+        if (orders.Usage) said.Add(UsageText(cfg));  // CON-377
         Schedule(cfg);
         if (said.Count > 0) Report(cfg, parent, string.Join("\n", said));
     }
@@ -212,15 +257,15 @@ static partial class Threads
 
     /// <summary>CON-143, CON-144: put the hands in the store as queued tasks; a hand that names an unknown thread or makes a
     /// cycle is refused. Returns the refusals, for the main session.</summary>
-    static List<string> Queue(string parent, string? cwd, string? project, string account, string codexAccount, string parentEffort, List<HandOrder> hands)
+    static List<string> Queue(string parent, string? cwd, string? project, List<(HandOrder Hand, NewSetup? Setup)> hands)
     {
         var said = new List<string>();
         var made = new List<string>();
         lock (Gate)
         {
             // 1. a task id for each hand, and its thread (an existing one, or one to make)
-            var plan = hands.Select(h => (Hand: h, Task: "k" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5)),
-                Thread: IdOf(parent, h.Title) ?? "", After: new List<string>(), Ok: true)).ToList();
+            var plan = hands.Select(x => (Hand: x.Hand, Task: "k" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(5)),
+                Thread: IdOf(parent, x.Hand.Title) ?? "", After: new List<string>(), Ok: true, x.Setup)).ToList();
             var newIds = new Dictionary<string, string>();
             for (var i = 0; i < plan.Count; i++)
                 if (plan[i].Thread.Length == 0)
@@ -272,9 +317,12 @@ static partial class Threads
                 {
                     if (fresh)
                     {
-                        t["parent_effort"] = parentEffort;  // CON-354: a queued thread inherits once, when created
+                        // CON-354, CON-375: a new thread's setup, once, when created: named by the hand, else its main chat's
+                        var su = p.Setup ?? new NewSetup(Cfg.Load().ThreadEngine, "default", "default", Accounts.PC, CodexAccounts.PC, false);
+                        t["engine"] = su.Engine; t["model"] = su.Model; t["effort"] = su.Effort;
+                        if (su.Hand) t["account_hand"] = true;
                         t["parent"] = parent; t["title"] = p.Hand.Title; t["state"] = "queued"; t["created"] = Sessions.Now;
-                        t["cwd"] = cwd; t["project"] = project; t["account"] = account; t["codex_account"] = codexAccount;
+                        t["cwd"] = cwd; t["project"] = project; t["account"] = su.Account; t["codex_account"] = su.CodexAccount;
                     }
                     t["task"] = p.Hand.Task;
                     if (t["tasks"] is not JsonArray ks) t["tasks"] = ks = [];
@@ -363,9 +411,10 @@ static partial class Threads
             new Thread(() =>
             {
                 var c = Cfg.Load();
-                var own = c.Projects().FirstOrDefault(p => p.Name == t.Str("project"))?.ThreadModel;  // CON-168: the project's own thread model
-                var effort = c.ThreadEffort == "default" ? t.Str("parent_effort", "default") : c.ThreadEffort;
-                var setup = new JsonObject { ["engine"] = c.ThreadEngine, ["model"] = own is { Length: > 0 } ? own : c.ThreadModel, ["effort"] = effort, ["mode"] = c.ThreadMode };
+                t = Get(id) ?? t;  // CON-376: a setup changed before it opened
+                // CON-375: the setup kept when it was made (an older thread: its kept effort, the thread engine's default model)
+                var setup = new JsonObject { ["engine"] = t.Str("engine", c.ThreadEngine), ["model"] = t.Str("model", "default"),
+                    ["effort"] = t.Str("effort", t.Str("parent_effort", "default")), ["mode"] = c.ThreadMode };
                 var (chat, _) = Chat.Open(c, null, t.Str("account", "pc"), t.Str("codex_account", "pc"), t.Str("cwd"), "console", setup, false,
                     t.Str("project") is { Length: > 0 } pr ? pr : null, id);
                 if (chat == null)
@@ -473,7 +522,7 @@ static partial class Threads
     /// <summary>CON-325: the engine a thread runs: its session's (the open chat's first), else the one it will open with.</summary>
     static string EngineOf(JsonObject t)
     {
-        if (t.Str("sid") is not { Length: > 0 } sid) return Cfg.Load().ThreadEngine;
+        if (t.Str("sid") is not { Length: > 0 } sid) return t.Str("engine") is "claude" or "codex" ? t.Str("engine") : Cfg.Load().ThreadEngine;
         var latest = Sessions.Latest(sid);
         return Chat.OpenOf(latest)?.Engine ?? Sessions.EngineOf(latest);
     }
@@ -694,12 +743,14 @@ static partial class Threads
 
     /// <summary>CON-145: the main session (or the owner) controls a thread: stop, continue, cancel, close, priority. Returns
     /// what really happened, in one line for the main session.</summary>
-    public static string Control(Cfg cfg, string parent, string title, string action, string priority, string by, string account = "")
+    public static string Control(Cfg cfg, string parent, string title, string action, string priority, string by, string? account = "", Pick setup = default)
     {
+        account ??= "";
         Chat? chat = null;
         string res;
         string? id;
         (JsonObject T, string Engine, JsonObject K)? move = null;
+        (JsonObject T, string Engine, JsonObject? K)? pick = null;  // CON-376
         lock (Gate)
         {
             id = IdOf(parent, title);
@@ -757,6 +808,26 @@ static partial class Threads
                     res = $"\"{title}\" moved to the account \"{account}\" and goes on where it stopped.";
                     break;
                 }
+                case "setup" when !setup.Any:
+                    res = $"\"{title}\": setup needs an account, a model or an effort; nothing changed.";
+                    break;
+                case "setup":  // CON-376: a new account, model or effort; a new account goes on with its paused or stopped task
+                {
+                    var engine = setup.Model is { Length: > 0 } sm && sm != "default" ? Accounts.EngineOf(cfg, sm, EngineOf(t)) : EngineOf(t);
+                    if (Check(cfg, engine, setup) is { Length: > 0 } why) { res = $"\"{title}\": {why}; nothing changed."; break; }
+                    JsonObject? k = null;
+                    if (setup.Account is { Length: > 0 })
+                    {
+                        PickedByHand(id);
+                        var last = tasks.LastOrDefault();
+                        k = Movable(t) ?? (last?.Str("state") == "failed" && !tasks.Any(x => x.Str("state") is "running" or "queued") ? last : null);
+                    }
+                    pick = (t, engine, k);
+                    var parts = new[] { setup.Account is { Length: > 0 } sa ? $"the account \"{sa}\"" : null,
+                        setup.Model is { Length: > 0 } m2 ? $"the model {m2}" : null, setup.Effort is { Length: > 0 } e2 ? $"the effort {e2}" : null }.OfType<string>();
+                    res = $"\"{title}\" now runs on {string.Join(", ", parts)}" + (k != null ? "; it goes on where it stopped." : "; it applies from its next turn.");
+                    break;
+                }
                 case "priority" when !Priorities.Contains(priority):
                     res = $"\"{priority}\" is not a priority: use high, normal or low.";
                     break;
@@ -773,12 +844,19 @@ static partial class Threads
                     break;
             }
         }
+        if (pick is { } p)
+        {
+            ApplyModel(id, p.T, p.Engine, setup);  // off the lock: an open chat changes its setup for its next turn
+            if (setup.Account is { Length: > 0 } a && Get(id) is { } now) MoveTo(id, now, EngineOf(now), a, "thread_main");
+            if (p.K != null) lock (Gate) if (Get(id) is { } again && TasksOf(again).FirstOrDefault(x => x.Str("id") == p.K.Str("id")) is { } k) GoOn(id, k);
+        }
         if (move is { } m)
         {
             MoveTo(id, m.T, m.Engine, account, "thread_owner");  // off the lock: an open chat switches plainly, then its task goes on
             lock (Gate) GoOn(id, m.K);
         }
-        Audit.Write("thread_control", ("id", id), ("title", title), ("action", action), ("priority", priority), ("account", account), ("by", by), ("result", res));
+        Audit.Write("thread_control", ("id", id), ("title", title), ("action", action), ("priority", priority), ("account", account),
+            ("model", setup.Model ?? ""), ("effort", setup.Effort ?? ""), ("by", by), ("result", res));
         if (action is "stop" or "cancel") chat?.Interrupt(by);
         if (action == "close") chat?.Close($"closed by the {by}");
         Changed(id);
@@ -988,6 +1066,118 @@ static partial class Threads
         if (t.Str("state") == "limited") return tasks.FirstOrDefault(k => k.Str("state") == "running");
         if (tasks.Any(k => k.Str("state") is "running" or "queued")) return null;
         return tasks.LastOrDefault() is { } last && last.Str("state") == "stopped" && last.Str("by").Length == 0 ? last : null;
+    }
+
+    /// <summary>CON-375, CON-376: why a named account, model or effort is refused on `engine`, or "". Only an account the owner
+    /// added, a model that is on in ⚙︎ Models and an effort the engine knows.</summary>
+    static string Check(Cfg cfg, string engine, Pick p)
+    {
+        var name = engine == "codex" ? "Codex" : "Claude";
+        if (p.Model is { Length: > 0 } m && m != "default")
+        {
+            if (m.Length > 80 || m.Any(char.IsWhiteSpace) || Accounts.EngineOf(cfg, m, "") == "") return $"the model \"{Cut(m, 80)}\" is not known: use a name the usage report lists";
+            if (Accounts.IsOff(cfg, m)) return $"the model \"{m}\" is off in Settings › Models";
+        }
+        var efforts = engine == "codex" ? Accounts.CodexEfforts : Accounts.ClaudeEfforts;
+        if (p.Effort is { Length: > 0 } e && e != "default" && !efforts.Contains(e))
+            return $"{name} has no effort \"{Cut(e, 20)}\" (use {string.Join(", ", efforts)} or default)";
+        if (p.Account is { Length: > 0 } a && !(engine == "codex" ? CodexAccounts.Exists(a) : Accounts.Exists(a)))
+            return $"there is no {name} account \"{Cut(a, 40)}\"";
+        return "";
+    }
+
+    /// <summary>CON-376: a thread's model or effort from its next turn: its open chat, else its session (it reopens on it), else
+    /// the setup it will open with.</summary>
+    static void ApplyModel(string id, JsonObject t, string engine, Pick p)
+    {
+        if (p.Model is not { Length: > 0 } && p.Effort is not { Length: > 0 }) return;
+        var sid = t.Str("sid");
+        if (sid.Length == 0)
+        {
+            Save(id, x =>
+            {
+                if (p.Model is { Length: > 0 } m) { x["model"] = m; x["engine"] = engine; }
+                if (p.Effort is { Length: > 0 } e) x["effort"] = e;
+            });
+            return;
+        }
+        if (Live(id, sid) is { } chat) { chat.SetSetup(p.Model, p.Effort); return; }
+        sid = Sessions.Latest(sid);
+        var model = p.Model is { Length: > 0 } pm ? pm : Sessions.ModelOf(sid) ?? "default";
+        if (p.Model is { Length: > 0 }) Sessions.SetEngine(sid, engine);
+        Sessions.SetModel(sid, model, Accounts.EffortFor(engine, model, p.Effort is { Length: > 0 } pe ? pe : Sessions.EffortOf(sid) ?? "default"));
+    }
+
+    /// <summary>CON-377: the accounts, their usage, the models that are on and the efforts, for the main session. Never a token,
+    /// key or path: names, labels, percents and times only.</summary>
+    public static string UsageText(Cfg cfg)
+    {
+        static string Window(JsonObject a, string key, string name)
+        {
+            if (a.O(key) is not { } w || w["used"] is not JsonValue) return "";
+            var at = DateTimeOffset.TryParse(w.Str("resets_at"), out var r) && r > DateTimeOffset.Now ? $" (resets {r.ToLocalTime():yyyy-MM-dd HH:mm})" : "";
+            return $"{name} {w.Num("used")}%{at}";
+        }
+        static string Line(JsonObject a, string label, bool isDefault)
+        {
+            var windows = new[] { Window(a, "five_hour", "5-hour"), Window(a, "seven_day", "7-day") }.Where(x => x.Length > 0).ToList();
+            var use = windows.Count > 0 ? string.Join(", ", windows) + (a.Bool("stale") ? " (old numbers)" : "")
+                : a.Str("error") is { Length: > 0 } err ? $"usage not known ({Cut(err, 60)})" : "usage not known";
+            var name = a.Str("name");
+            return $"- \"{name}\"{(label.Length > 0 && label != name ? $" ({Cut(label, 40)})" : "")}{(isDefault ? " [default]" : "")}: {use}";
+        }
+        var lines = new List<string> { "Accounts and usage (percent used of each window):", "Claude:" };
+        var labels = Accounts.List().OfType<JsonObject>().ToDictionary(a => a.Str("name"), a => a.Str("label"));
+        var claudeDefault = Accounts.Default(cfg);
+        foreach (var a in Usage.All(cfg).OfType<JsonObject>()) lines.Add(Line(a, labels.GetValueOrDefault(a.Str("name"), ""), a.Str("name") == claudeDefault));
+        var models = Accounts.Models(cfg);
+        var codex = models.Bool("codex_installed");
+        if (codex)
+        {
+            var codexLabels = CodexAccounts.List().OfType<JsonObject>().ToDictionary(a => a.Str("name"), a => a.Str("label"));
+            var codexDefault = CodexAccounts.Default(cfg);
+            lines.Add("Codex:");
+            foreach (var a in CodexUsage.All(cfg).OfType<JsonObject>()) lines.Add(Line(a, codexLabels.GetValueOrDefault(a.Str("name"), ""), a.Str("name") == codexDefault));
+        }
+        lines.Add("Models that are on (the model decides the engine): Claude: " + string.Join(", ", models.Strings("claude")) +
+            (codex ? "; Codex: " + string.Join(", ", models.Strings("codex")) : "") + ".");
+        lines.Add("Efforts: Claude: " + string.Join(", ", Accounts.ClaudeEfforts) + "; Codex: " + string.Join(", ", Accounts.CodexEfforts) + " (or default).");
+        foreach (var (m, info) in models.O("codex_efforts"))
+            if (info.Strings("levels") is { Count: > 0 } levels)
+                lines.Add($"- {m}: {string.Join(", ", levels)}" + (info.Str("default") is { Length: > 0 } d ? $" (default {d})" : ""));
+        if (models.Strings("engines_off") is { Count: > 0 } off) lines.Add("Engines off: " + string.Join(", ", off) + ".");
+        lines.Add(cfg.ThreadLimitWarn > 0 ? $"You hear when a working thread's account passes {cfg.ThreadLimitWarn}% of a window." : "Near-limit reports are off.");
+        lines.Add($"A hand with no model runs your own model and effort when the thread runs your engine (threads run {cfg.ThreadEngine} unless the model says otherwise).");
+        return string.Join("\n", lines);
+    }
+
+    static readonly HashSet<string> NearTold = new();
+
+    /// <summary>CON-378: once per main session, account, window and reset, a working thread's account that passed
+    /// `thread_limit_warn` percent is told to its main session. Reads only the numbers the console keeps; a full window is
+    /// CON-327's report, never this one.</summary>
+    public static void WatchNear(Cfg cfg)
+    {
+        var warn = cfg.ThreadLimitWarn;
+        if (warn <= 0 || ShuttingDown) return;
+        List<(string Parent, string Title, string Account)> work;
+        lock (Gate)
+            work = Doc.Where(kv => kv.Value is JsonObject t && t.Str("state") != "limited" && TasksOf(t).Any(k => k.Str("state") == "running"))
+                .Select(kv => (kv.Value.Str("parent"), kv.Value.Str("title"), AccountOf((JsonObject)kv.Value!))).ToList();
+        foreach (var g in work.GroupBy(x => (x.Parent, x.Account)))
+        {
+            var codex = g.Key.Account.StartsWith("codex:", StringComparison.Ordinal);
+            var (window, used, reset) = codex ? CodexUsage.Peek(g.Key.Account[6..]) : Usage.Peek(g.Key.Account);
+            if (used < warn || used >= 100) continue;
+            lock (NearTold) if (!NearTold.Add($"{g.Key.Parent}|{g.Key.Account}|{window}|{reset}")) continue;
+            var account = codex ? $"Codex account \"{g.Key.Account[6..]}\"" : $"Claude account \"{g.Key.Account}\"";
+            var at = DateTimeOffset.TryParse(reset, out var r) ? $", resets at {r.ToLocalTime():yyyy-MM-dd HH:mm}" : "";
+            var titles = string.Join(", ", g.Select(x => $"\"{x.Title}\""));
+            Audit.Write("thread_near_limit", ("parent", g.Key.Parent), ("account", g.Key.Account), ("window", window), ("used", used));
+            Report(cfg, g.Key.Parent, $"The {account} of the thread{(g.Count() > 1 ? "s" : "")} {titles} is at {used}% of its " +
+                $"{(window == "five_hour" ? "5-hour" : "7-day")} window{at}. To keep it from pausing, move it to another account:\n" +
+                $"{ControlMarker} {{\"title\": \"{g.First().Title}\", \"action\": \"setup\", \"account\": \"<another account>\"}}");
+        }
     }
 
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
