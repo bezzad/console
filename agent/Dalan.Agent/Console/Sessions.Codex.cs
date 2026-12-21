@@ -155,6 +155,8 @@ static partial class Sessions
                     break;
             }
         }
+        first = Files.HideWorkingPaths(first);
+        last = Files.HideWorkingPaths(last);
         var id = Path.GetFileNameWithoutExtension(path)[^36..];
         return new JsonObject
         {

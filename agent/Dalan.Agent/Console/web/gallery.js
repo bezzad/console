@@ -95,6 +95,11 @@ function renderGallery() {
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
     // CON-276, CON-277: a message's toolbar and menu (the same factories as a chat; still here), and a held message
     card(label("Message actions", "کارهای پیام"), demoMessageActions(label)),
+    card(t("filesTitle"), h("div", { id: "gallery-files", class: "gallery-messages messages", inert: true },
+      h("div", { class: "msg assistant" }, fileBlock([
+        { name: "logo.png", kind: "image", mime: "image/png", size: 8912, link: "static/icon-192.png?" },
+        { name: label("project-notes.zip", "یادداشت‌های-پروژه.zip"), kind: "file", mime: "application/zip", size: 140120, link: "#" },
+      ])))),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
     // CON-191: the chat list's one label over its cards, as the approved design
     card(label("Chat list", "فهرست گفت‌وگوها"), h("div", { class: "gallery-sessions gallery-sections sessions" },

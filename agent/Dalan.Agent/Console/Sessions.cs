@@ -130,6 +130,8 @@ static partial class Sessions
             var (custom, ai) = Names(path, st.Length);
             title = custom.Length > 0 ? custom : ai;
             var id = Path.GetFileNameWithoutExtension(path);
+            first = Files.HideWorkingPaths(first);
+            lastPrompt = Files.HideWorkingPaths(lastPrompt);
             var shown = FirstOf(title, first, lastPrompt, id[..8]);
             var res = new JsonObject
             {

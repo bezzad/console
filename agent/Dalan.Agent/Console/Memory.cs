@@ -32,7 +32,7 @@ static partial class Memory
     public static string Prompt(string? project, bool propose = true)
     {
         var rules = For(project);
-        var head = (propose ? Rules : "") + Brief(project);
+        var head = (propose ? Rules + "\n\n" + Files.Rule : "") + Brief(project);  // CON-382
         if (rules.Count == 0) return head.TrimStart();
         return (head + "\n\nThe owner's memory (follow it in this session, on any account or engine):\n").TrimStart() + string.Join("\n", rules.Select(r => "- " + r));
     }

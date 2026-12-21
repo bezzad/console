@@ -170,7 +170,7 @@ static partial class Accounts
     /// (always), deny rules and the project's other folders. A local model gets the Ollama env instead.</summary>
     public static string RunSettings(Cfg cfg, string cwd, string account, string model, string? project)
     {
-        var others = cfg.ProjectRoots(cwd, project).Where(r => !Policy.Inside(cwd, [r])).Append(Policy.Real(Paths.Dir(Paths.Uploads)));
+        var others = cfg.ProjectRoots(cwd, project).Where(r => !Policy.Inside(cwd, [r])).Append(Policy.Real(Paths.Dir(Paths.Uploads))).Append(Files.Root);  // CON-384: the owner's files are readable
         var env = model.StartsWith(Local) ? LocalEnv(cfg, model) : new() { ["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account) };
         if (!model.StartsWith(Local))
             foreach (var (key, value) in ConsoleNetwork.Variables()) env[key] = value;

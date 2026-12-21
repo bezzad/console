@@ -225,6 +225,7 @@ static partial class Api
                 var mark = open?.Mark();
                 var items = Sessions.History(s.Str("id"));
                 open?.WithUnrecorded(items);  // CON-317: a message Claude Code has not written yet
+                Files.Annotate(s.Str("id"), items);  // CON-382
                 var reply = new JsonObject { ["session"] = s, ["items"] = items, ["reactions"] = Reactions.ForSession(s.Str("id")) };
                 if (mark is (long seq, string run))
                 {
@@ -242,6 +243,8 @@ static partial class Api
                 return;
             }
             case "/api/image": Images.Serve(r); return;  // CON-54
+            case "/api/file": Files.Serve(r); return;  // CON-385
+            case "/api/files": Files.ServeList(r); return;  // CON-387
             case "/api/health": r.Reply(200, Health.Check(cfg, r.Q1("live") == "1")); return;
             case "/api/audit":
                 r.Reply(200, new JsonArray(Audit.Tail(int.TryParse(r.Q1("n"), out var n) ? Math.Clamp(n, 1, 1000) : 100).ToArray<JsonNode?>()));
@@ -592,11 +595,19 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
             changed[k] = v;
+        }
+        foreach (var k in new[] { "attach_dirs", "upload_deny_ext" })  // CON-383, CON-384
+        {
+            if (!data.ContainsKey(k)) continue;
+            if (data[k] is not JsonArray values || values.Any(v => v is not JsonValue item || !item.TryGetValue(out string? val) ||
+                string.IsNullOrWhiteSpace(val) || (k == "attach_dirs" && !Path.IsPathFullyQualified(val))))
+            { r.Error(400, k + ": a list of " + (k == "attach_dirs" ? "absolute folders" : "file extensions")); return; }
+            changed[k] = values.DeepClone();
         }
         if (data["threads"] is JsonValue tv && tv.TryGetValue(out bool threads)) changed["threads"] = threads;  // CON-122
         if (data.ContainsKey("thread_engine"))  // CON-121
@@ -638,7 +649,7 @@ static partial class Api
     [GeneratedRegex(@"^[A-Za-z0-9_-]{1,32}$")]
     private static partial Regex ShellName();
 
-    /// <summary>📎 a file, photo or pasted image as the raw body: kept 7 days in the uploads folder for Claude to read.
+    /// <summary>📎 a file, photo or pasted image as the raw body, saved with a working copy for the agent.
     /// CON-304: with `id`, `offset` and `total` the body is one piece of it (see <see cref="Piece"/>).</summary>
     static void Upload(Request r)
     {
@@ -647,6 +658,7 @@ static partial class Api
         var name = Unsafe().Replace(Path.GetFileName(r.Q1("name") is { Length: > 0 } q ? q : "file"), "_");
         name = (name.Length > 80 ? name[^80..] : name).TrimStart('.');
         if (name.Length == 0) name = "file";
+        if (Files.UploadProblem(r.Cfg, name) is { Length: > 0 } denied) { if (n > 0 && n <= mb * 1024 * 1024) r.CopyBody(System.IO.Stream.Null, n); r.Error(400, denied); return; }  // CON-384
         if (r.Q1("id").Length > 0) { Piece(r, name); return; }
         if (n <= 0 || n > mb * 1024 * 1024) { r.Error(413, $"empty, or bigger than {mb} MB"); return; }
         byte[]? small = null;
@@ -657,45 +669,39 @@ static partial class Api
             small = ms.ToArray();
             if (Photo(r, name, small)) return;
         }
-        var (path, f) = NewUpload(name);
+        var (id, path, f) = Files.Create(name);
         bool whole;
         using (f)
         {
             if (small != null) f.Write(small);
             whole = small != null || r.CopyBody(f, n, r.Cfg.UploadReadTimeout);  // CON-306
         }
-        if (!whole) { File.Delete(path); r.Error(400, "upload cut short"); return; }
-        Saved(r, path, name, n);
+        if (!whole) { Directory.Delete(Path.GetDirectoryName(path)!, true); r.Error(400, "upload cut short"); return; }
+        Saved(r, id, path, name);
     }
 
-    /// <summary>CON-54: a small photo is kept in memory and answered with its link; false when it is not a photo.</summary>
+    /// <summary>CON-54: a small photo is kept in memory for Claude's image block and answered with its link; CON-381: and a copy goes
+    /// into the file store. False when it is not a photo.</summary>
     static bool Photo(Request r, string name, byte[] data)
     {
         if (data.Length > r.Cfg.ImageMb * 1024 * 1024 || Images.Sniff(data) is not { } mime) return false;
+        var (id, path, f) = Files.Create(name);
+        using (f) f.Write(data);
+        try { Files.Commit(r.Cfg, id, path, name, "in"); }
+        catch (ArgumentException e) { r.Error(400, e.Message); return true; }
         Audit.Write("upload", ("user", r.User), ("name", name), ("size", data.Length), ("image", true));
-        r.Reply(200, new JsonObject { ["image"] = Images.Keep(mime, data), ["name"] = name, ["size"] = data.Length });
+        r.Reply(200, new JsonObject { ["image"] = Images.Keep(mime, data, id), ["id"] = id, ["link"] = "api/file?id=" + id, ["name"] = name, ["size"] = data.Length });
         return true;
     }
 
-    /// <summary>A new file in the uploads folder (the ones older than 7 days go first), only the user can read it.</summary>
-    static (string Path, FileStream File) NewUpload(string name)
+    /// <summary>CON-381: the written upload becomes a file of the store; the page gets its link, never the path.</summary>
+    static void Saved(Request r, string id, string path, string name)
     {
-        var dir = Paths.Dir(Paths.Uploads);
-        foreach (var old in Directory.EnumerateFiles(dir))
-        {
-            try { if (DateTime.UtcNow - File.GetLastWriteTimeUtc(old) > TimeSpan.FromDays(7)) File.Delete(old); }
-            catch (IOException) { }
-        }
-        var path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-{name}");
-        var opts = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        return (path, new FileStream(path, opts));
-    }
-
-    static void Saved(Request r, string path, string name, long n)
-    {
-        Audit.Write("upload", ("user", r.User), ("name", name), ("size", n));
-        r.Reply(200, new JsonObject { ["path"] = path, ["name"] = name, ["size"] = n });
+        JsonObject m;
+        try { m = Files.Commit(r.Cfg, id, path, name, "in"); }
+        catch (ArgumentException e) { r.Error(400, e.Message); return; }
+        Audit.Write("upload", ("user", r.User), ("name", name), ("size", m.Long("size")));
+        r.Reply(200, new JsonObject { ["id"] = id, ["link"] = "api/file?id=" + id, ["name"] = name, ["size"] = m.Long("size"), ["kind"] = Files.Kind(m.Str("mime")) });
     }
 
     sealed class Part { public required MemoryStream Data; public long Total; public DateTime At; }
@@ -744,9 +750,9 @@ static partial class Api
         if (done == null) { r.Reply(200, new JsonObject { ["offset"] = have }); return; }
         var all = done.Data.ToArray();
         if (Photo(r, name, all)) return;
-        var (path, f) = NewUpload(name);
+        var (fileId, path, f) = Files.Create(name);
         using (f) f.Write(all);
-        Saved(r, path, name, all.Length);
+        Saved(r, fileId, path, name);
     }
 
     [GeneratedRegex(@"^[a-f0-9]{16,64}$")]
@@ -795,7 +801,7 @@ static partial class Api
             ["account_order"] = cfg.AccountOrder(),  // CON-303
             ["upload"] = new JsonObject  // CON-304
             {
-                ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait,
+                ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait, ["max_files"] = cfg.UploadMaxFiles,
             },
             ["time_gap"] = cfg.TimeGap,
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122

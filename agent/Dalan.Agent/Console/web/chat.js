@@ -23,7 +23,7 @@ function acctLabel(name) {  // the account's label (often the email), else the i
   if (name === "pc") return "Claude";
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
-const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(REACT_MARK, "").replace(/^[ \t]*\[\[console:(thread|control)\]\][^\n]*$/gm, "")
+const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(REACT_MARK, "").replace(/^[ \t]*\[\[console:(thread|control|attachment)\]\][^\n]*$/gm, "")
   .replace(/\s*\[\[console:(end|archive|question)\]\]\s*/g, "\n").trim();  // the engines' markers (CON-122, CON-125: threads; CON-286: react)
 /* CON-285, CON-286: emoji reactions; Claude's own is a marker in its answer, [[console:react 👍]] */
 const QUICK_REACTIONS = ["👍", "❤️", "🎉", "👀", "🚀", "🙏"];
@@ -126,6 +126,7 @@ function chatBar() {
   $("#more-anchor").hidden = home || parent;
   $("#btn-home").hidden = home || !!PANE;
   $("#btn-end").hidden = home;
+  $("#btn-files").hidden = home || !S.sid;  // CON-387
   const archHead = !home && !!S.sid && !S.project && !thread && !PANE;  // CON-191: a general chat's Archive sits in its header
   $("#btn-archive-head").hidden = !archHead;
   $("#btn-archive").hidden = home || !S.sid || archHead;
@@ -1486,7 +1487,7 @@ function onEvent(ev) {
       if (S.pending) S.pending.key = ev.sid;
       if (S.project) readMains(); } break;  // CON-200: the PC may have made it the project's main session
     case "user": { if (ev.qid && $$(".msg.user").some((x) => x.dataset.qid === ev.qid)) break;  // CON-277: a held message, seen already
-      queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
+      queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from, ev.files); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
       if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
       $("#messages").scrollTop = 1e9; break; }
     case "ack": acked(ev); break;  // CON-113
@@ -1494,9 +1495,9 @@ function onEvent(ev) {
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
     case "assistant": { const handed = (ev.threads || []).map(String);
-      if (!ev.text) { S.stream?._head?.remove(); S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
-      const el = !ev.text ? null : S.stream || add("", "msg assistant");
-      if (el) { el.innerHTML = md(ev.text); el._raw = ev.text; S.stream = null; stamp(el, ev.at); drawReactions(el); }  // CON-77: in place
+      if (!ev.text && !ev.files?.length) { S.stream?._head?.remove(); S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
+      const el = !ev.text && !ev.files?.length ? null : S.stream || add("", "msg assistant");
+      if (el) { el.innerHTML = md(ev.text || ""); el._raw = ev.text || ""; S.stream = null; stamp(el, ev.at); drawReactions(el); if (ev.files?.length) el.append(fileBlock(ev.files)); }  // CON-77: in place; CON-382: its files under it
       aiReact(quickReaction(ev.react), el);  // CON-286
       if (handed.length) threadRefs(handed, false, el, ev.text);  // CON-148: its threads under it (their states come as thread events)
       break; }
@@ -1636,17 +1637,19 @@ async function openSession(s) {
       for (const it of hist.items) {
         if (it.kind === "user") {
           const report = String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
-          const el = addUser(it.text, it.images, report ? "console" : undefined); stamp(el, it.at);
+          const el = addUser(it.text, it.images, report ? "console" : undefined, it.files); stamp(el, it.at);
           if (report) threadRefs(reportedTitles(it.text), true, el, "");
         }
         else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
-          const text = unmark(it.text), el = text ? add(md(text), "msg assistant") : null;
+          const text = unmark(it.text), el = text || it.files?.length ? add(md(text), "msg assistant") : null;
           if (el) el._raw = text;
+          if (el && it.files?.length) el.append(fileBlock(it.files));  // CON-382
           stamp(el, it.at);
           if (el?.isConnected) drawReactions(el);  // CON-285
           aiReact(reactionIn(it.text), el?.isConnected ? el : null);  // CON-286
           threadRefs(handedTitles(it.text), false, el, text);
         }
+        else if (it.kind === "files") { const el = add("", "msg assistant"); el.append(fileBlock(it.files)); stamp(el, it.at); }  // CON-382: a thread's file
         else if (it.kind === "tool") addTool(it);
         else if (it.kind === "result") addResult(it);
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
@@ -1719,7 +1722,9 @@ function renderAttach() {
       return f.el = h("span", { class: "tile" + (f.busy ? " busy" : "") },
         f.busy ? h("img", { src: f.thumb, alt: f.name }) : photo(f.thumb || f.image, f.name, f.image),
         f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : null, drop);
-    return f.el = h("span", { class: "chip", dir: "ltr" }, (f.busy ? "⏳ " : "📎 ") + f.name, drop);
+    return f.el = h("span", { class: "chip file-chip", dir: "ltr", title: f.name },  // CON-384: a preview of the file: its icon, name, size and remove
+      f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : fileIcon({ name: f.name, kind: f.kind }, 16),
+      h("span", { class: "file-name" }, f.name), drop);
   }));
   input.oninput();  // CON-293: a photo tile takes room, so the box fits again
 }
@@ -1728,7 +1733,9 @@ const pctText = (n) => new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB"
 /** CON-54: a photo as a button; a tap opens it (or its big copy) large. */
 function photo(src, name, big = src) {
   const b = button({ type: "button", class: "photo", "aria-label": t("photoOpen") }, h("img", { src, alt: name || t("photo"), loading: "lazy" }));
-  b.onclick = () => dialog([h("img", { class: "photo-large", src: big, alt: name || t("photo") })], [{ value: "", label: t("close"), cls: "primary" }]);
+  const stored = /^(api\/file\?id=[a-f0-9]+)/.exec(big);  // CON-386: a stored file opens in the viewer with Download and Share
+  b.onclick = stored ? () => viewImage({ link: stored[1], name: name || t("photo"), mime: "image/jpeg", kind: "image" })
+    : () => dialog([h("img", { class: "photo-large", src: big, alt: name || t("photo") })], [{ value: "", label: t("close"), cls: "primary" }]);
   return b;
 }
 /** CON-54: a photo made smaller before it goes up (a phone's screenshot is megabytes over a slow line): its longest
@@ -1754,12 +1761,13 @@ async function shrink(file) {
   return { file: out, thumb };
 }
 /** A user bubble: the text, then its photos. */
-function addUser(text, images, from) {
+function addUser(text, images, from, files) {
   if (from === "console") return add(`<b>${esc(t("fromConsole"))}</b><div dir="ltr">${esc(text || "")}</div>`, "msg user console-note");  // CON-94
   const { quote, body } = splitQuote(text || "");
   const el = add(esc(body), "msg user"); el._raw = body;  // CON-276: its own words, for Copy as Markdown
   if (quote) el.prepend(quoteBlock(quote));  // CON-155: the message it answers, on top
   if (images?.length) el.append(h("div", { class: text ? "photos" : "photos alone" }, ...images.map((src) => photo(src))));
+  if (files?.length) el.append(fileBlock(files));  // CON-386
   return el;
 }
 /* ---- CON-155: reply to a message. A pull sideways (towards the end side) past a clear point, or a double click with a
@@ -2008,13 +2016,15 @@ function aiReact(emoji, before) {
 }
 
 async function upload(file) {
+  const max = S.st?.upload?.max_files || 10;  // CON-384
+  if (S.files.length >= max) { toast(t("filesTooMany", { n: L.num(max) }), "error"); return; }
   const f = { name: file.name || "paste.png", busy: true, pct: 0 }; S.files.push(f); renderAttach();
   try {
     const s = await shrink(file);
     if (s.thumb && S.files.includes(f)) { f.thumb = s.thumb; renderAttach(); }
     // CON-304: the percent never goes back while a piece is tried again
     const d = await putFile(s.file, (p) => { f.pct = Math.max(f.pct, Math.round(p * 100)); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); });
-    Object.assign(f, d.image ? { image: d.image } : { path: d.path }, { busy: false });
+    Object.assign(f, d.image ? { image: d.image } : { link: d.link, kind: d.kind }, { busy: false });
   }
   catch (e) {
     if (!S.files.includes(f)) return;  // removed by the owner meanwhile
@@ -2024,8 +2034,21 @@ async function upload(file) {
   renderAttach();
 }
 const uploadAll = (files) => [...files].forEach((x) => upload(x));
-$("#btn-attach").onclick = () => $("#file").click();
-$("#file").onchange = (e) => { uploadAll(e.target.files); e.target.value = ""; };
+$("#btn-attach").onclick = async () => {
+  const camera = matchMedia("(any-pointer: coarse)").matches;
+  const main = S.sid && $("#more-anchor").hidden;  // CON-216: no header menu in a main chat
+  if (!camera && !main) { $("#file").click(); return; }
+  const actions = [{ value: "file", label: t("chooseFiles"), cls: "primary" }];
+  if (camera) actions.push({ value: "file-camera", label: t("takePhoto") });
+  if (main) actions.push({ value: "files", label: t("filesTitle") });
+  actions.push({ value: "", label: t("cancel") });
+  const choice = await dialog([h("h2", { class: "card-title" }, t("attach"))], actions);
+  if (choice === "files") return openFiles(S.sid);
+  if (choice) document.getElementById(choice).click();
+};
+for (const id of ["file", "file-camera"]) {
+  document.getElementById(id).onchange = (e) => { uploadAll(e.target.files); e.target.value = ""; };
+}
 input.addEventListener("paste", (e) => {  // a pasted photo or file (a screenshot): sent as a file
   const files = [...(e.clipboardData?.files || [])];
   if (!files.length) return;
@@ -2041,9 +2064,8 @@ $("#composer").onsubmit = async (e) => {
   if (S.pending) return;  // CON-113: one message at a time, until the console has it
   if (S.files.some((f) => f.busy)) { toast(t("stillUploading"), "info"); return; }
   S.files = S.files.filter((f) => !f.failed); renderAttach();
-  const files = S.files.filter((f) => f.path), images = S.files.filter((f) => f.image).map((f) => f.image);
-  if (!text && !files.length && !images.length) return;
-  if (files.length) text = (text ? text + "\n\n" : "") + files.map((f) => `Attached file: ${f.path}`).join("\n");
+  const images = S.files.filter((f) => f.image || f.link).map((f) => f.image || f.link);  // CON-384: photos and files, in the order they were added
+  if (!text && !images.length) return;
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
     await openSession(generalStart());  // CON-181: a general chat, tied to no project
   } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go
@@ -2124,7 +2146,7 @@ function parkPending() {
 function resumeParked(s, items) {
   const p = S.parked; if (!p || p.key !== unsentKey(s)) return;
   S.parked = null;
-  if (items.filter((it) => it.kind === "user").slice(-5).some((it) => p.text ? String(it.text || "").endsWith(p.text) : it.images?.length)) {
+  if (items.filter((it) => it.kind === "user").slice(-5).some((it) => p.text ? String(it.text || "").endsWith(p.text) : it.images?.length || it.files?.length)) {
     acked({ id: p.id, ok: true }, p); return;  // it arrived: the box is free
   }
   S.pending = Object.assign(p, { tries: 0 }); sendButton();
@@ -2171,4 +2193,5 @@ async function endSession(archive) {
   toast(t(archive && S.sid ? "archivedDone" : "sessionEnded")); goHome("sessions");
 }
 $("#btn-end").onclick = () => endSession(false);
+$("#btn-files").onclick = () => { popMore(false); openFiles(S.sid); };  // CON-387
 $("#btn-archive").onclick = $("#btn-archive-head").onclick = () => endSession(true);

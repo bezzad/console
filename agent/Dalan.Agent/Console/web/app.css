@@ -2223,7 +2223,7 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 /* CON-355: the page uses the Devices rows: one .set-box per topic, rows on the box's edges, one padding */
 .net-sec > * + * { border-block-start: var(--console-border) solid var(--line); }
 .set-box > .net-head { min-block-size: 0; padding-block: var(--space-s); }
-.net-row .set-label { flex: 1 1 8rem; }
+.net-row .set-label { flex: 1 1 var(--console-size-140); }
 .net-list > .net-row + .net-row { border-block-start: var(--console-border) solid var(--line); }
 .net-row .dev-name bdi { font-weight: 600; }
 .net-on .dev-name bdi { color: var(--brand); }
@@ -2273,3 +2273,30 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-report .set-sec-head .net-acts { flex-wrap: wrap; justify-content: flex-end; }
 .net-report .con-log-lines { max-block-size: 20rem; overflow: auto; }
 .net-report > .note { margin: var(--space-s) 0 0; }
+
+/* ---- CON-381..CON-387: files in a chat: cards, a picture, a PDF preview, the viewers and the chat's list ---- */
+.files { display: grid; gap: var(--space-s); margin-block-start: var(--space-s); min-width: 0; }
+.file-card { display: grid; gap: var(--space-s); min-width: 0; padding: var(--space-s); border: var(--console-border) solid var(--line); border-radius: var(--radius-m); background: var(--surface); }
+.file-head, .file-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); min-width: 0; }
+.file-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; inline-size: var(--console-size-40); block-size: var(--console-size-40); border-radius: var(--radius-s); background: var(--brand-soft); color: var(--brand); }
+.file-body { display: grid; flex: 1 1 var(--console-size-140); min-width: 0; }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--console-text-14); color: var(--text); }
+.file-meta { font-size: var(--console-text-12); }
+.file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.file-actions .button.small { gap: var(--console-space-xs); }
+.file-card.gone { grid-auto-flow: column; justify-content: start; align-items: center; color: var(--muted); }
+.file-image .photo img { max-width: min(var(--console-size-240), 100%); max-height: var(--console-size-240); }
+.pdf-preview { display: block; inline-size: 100%; block-size: var(--console-size-240); border: var(--console-border) solid var(--line); border-radius: var(--radius-s); background: var(--surface-2); }
+dialog.file-view { width: min(var(--console-size-960), calc(100vw - var(--console-size-32))); padding: var(--console-space-sm); }
+dialog.file-view .photo-stage { display: block; max-block-size: calc(var(--console-dialog-room) - var(--console-size-140)); overflow: auto; text-align: center; }
+dialog.file-view .photo-large { cursor: zoom-in; }
+dialog.file-view .photo-stage.zoomed .photo-large { max-width: none; max-height: none; inline-size: 200%; cursor: zoom-out; }
+.pdf-large { display: block; inline-size: 100%; block-size: calc(var(--console-dialog-room) - var(--console-size-140)); border: 0; border-radius: var(--radius-s); background: var(--surface-2); }
+dialog.files-sheet { padding: var(--space-m); }
+.files-list { display: grid; gap: var(--space-s); margin: 0; padding: 0; list-style: none; max-block-size: calc(var(--console-dialog-room) - var(--console-size-140)); overflow: auto; }
+.file-row { padding-block: var(--console-space-xs); border-block-end: var(--console-border) solid var(--line); }
+.file-row .badge.off { border-color: var(--line); background: var(--surface-2); color: var(--muted); }
+.chip.file-chip { gap: var(--console-space-xs); max-inline-size: var(--console-size-240); }
+.chip.file-chip .file-name { font-size: var(--console-text-12); font-weight: 500; }
+.chip.file-chip .icon-btn, .chip.file-chip .tiny { flex: none; }
+@media (max-width: 30em) { .file-actions { inline-size: 100%; } }

@@ -36,6 +36,11 @@ static class Paths
         : OperatingSystem.IsLinux() ? Path.Combine(Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { Length: > 0 } c ? c : Path.Combine(User, ".cache"), "dalan", "console-uploads")
         : Path.Combine(Path.GetTempPath(), "dalan-console-uploads");
 
+    /// <summary>CON-381: editable working copies of the owner's uploads. Outside the console folder, so an agent may read it;
+    /// Linux ~/.local/share/dalan/console-files like <see cref="Chats"/>; DALAN_CONSOLE_FILES moves it.</summary>
+    public static string Files => Environment.GetEnvironmentVariable("DALAN_CONSOLE_FILES") is { Length: > 0 } env ? Path.GetFullPath(env)
+        : Path.Combine(Path.GetDirectoryName(Chats)!, "console-files");
+
     /// <summary>The PC's own Claude Code folder (the "pc" account), and its transcripts (shared by every account).</summary>
     public static string Claude => Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } c ? c : Path.Combine(User, ".claude");
     public static string Projects => Environment.GetEnvironmentVariable("CLAUDE_PROJECTS") is { Length: > 0 } p ? p : Path.Combine(Claude, "projects");

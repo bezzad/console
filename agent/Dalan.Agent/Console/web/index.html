@@ -57,6 +57,7 @@
             <button id="btn-more" class="button icon-btn" type="button" data-icon="more" data-t-title="chatOptions" aria-controls="more-pop" aria-expanded="false" aria-haspopup="menu"></button>
             <div id="more-pop" class="popover more-menu" role="menu" hidden>
               <button id="btn-home" class="button menu-row" type="button" role="menuitem" data-icon="plus"><span data-t="newSession"></span></button>
+              <button id="btn-files" class="button menu-row" type="button" role="menuitem" data-icon="file"><span data-t="filesTitle"></span></button>
               <button id="btn-archive" class="button menu-row" type="button" role="menuitem" data-icon="archive"><span data-t="archiveSession"></span></button>
               <button id="btn-end" class="button menu-row danger-text" type="button" role="menuitem" data-icon="exit"><span data-t="endSession"></span></button>
             </div>
@@ -83,6 +84,7 @@
           <div class="composer-tools">
             <div class="composer-start">
               <input type="file" id="file" multiple hidden>
+              <input type="file" id="file-camera" accept="image/*" capture="environment" hidden>
               <button type="button" id="btn-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
               <div class="anchor" id="mic-anchor" hidden>
                 <button type="button" id="btn-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"></button>
@@ -197,6 +199,7 @@
 <script src="static/ui.js?v={{V}}"></script>
 <script src="static/markdown.js?v={{V}}"></script>
 <script src="static/net.js?v={{V}}"></script>
+<script src="static/files.js?v={{V}}"></script>
 <script src="static/chat.js?v={{V}}"></script>
 <script src="static/effort.js?v={{V}}"></script>
 <script src="static/voice.js?v={{V}}"></script>

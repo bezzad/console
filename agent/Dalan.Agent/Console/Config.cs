@@ -66,6 +66,13 @@ sealed class Cfg(JsonObject raw)
         ["upload_backoff"] = 1,            // CON-304: seconds before the first new try, doubled each time
         ["upload_wait"] = 90,              // CON-304: seconds one piece may take
         ["upload_keep"] = 600,             // CON-304: seconds an unfinished upload is kept in memory
+        ["attach_mb"] = 50,                // CON-383: the biggest file an agent may attach
+        ["attach_max"] = 10,               // CON-382: files in one answer
+        ["attach_dirs"] = new JsonArray(), // CON-383: more folders an agent may attach from (the project folders are always allowed)
+        ["upload_max_files"] = 10,         // CON-384: files in one message from the page
+        ["upload_deny_ext"] = J.Arr(["exe", "dll", "msi", "scr", "com", "apk", "dmg", "sys", "vbs"]),  // CON-384
+        ["files_keep_days"] = 0,           // CON-381: files older than this go (0 = forever)
+        ["files_total_mb"] = 5000,         // CON-381: the store's cap; the oldest go first
         ["upload_read_timeout"] = 30,      // CON-306: seconds the console waits for more bytes of an upload before it drops the line
         ["account_order"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray(), ["local"] = new JsonArray() },  // CON-303, CON-310
         ["deny_rules"] = J.Arr(["Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.gnupg/**)", "Edit(~/.gnupg/**)",
@@ -197,6 +204,13 @@ sealed class Cfg(JsonObject raw)
     public int UploadBackoff => (int)Math.Clamp(Raw.Long("upload_backoff", 1), 0, 600);
     public int UploadWait => (int)Math.Clamp(Raw.Long("upload_wait", 90), 5, 3600);
     public int UploadReadTimeout => (int)Math.Clamp(Raw.Long("upload_read_timeout", 30), 1, 3600);  // CON-306
+    public long AttachMb => Math.Clamp(Raw.Long("attach_mb", 50), 1, 1024);
+    public int AttachMax => (int)Math.Clamp(Raw.Long("attach_max", 10), 1, 50);
+    public int UploadMaxFiles => (int)Math.Clamp(Raw.Long("upload_max_files", 10), 1, 50);
+    public int FilesKeepDays => (int)Math.Clamp(Raw.Long("files_keep_days", 0), 0, 3650);
+    public long FilesTotalMb => Math.Clamp(Raw.Long("files_total_mb", 5000), 100, 1_000_000);
+    public List<string> AttachDirs => Raw.Strings("attach_dirs");
+    public List<string> UploadDenyExt => Raw["upload_deny_ext"] is JsonArray ? Raw.Strings("upload_deny_ext") : ["exe", "dll", "msi", "scr", "com", "apk", "dmg", "sys", "vbs"];
     public int UploadKeep => (int)Math.Clamp(Raw.Long("upload_keep", 600), 30, 86400);
     /// <summary>CON-303: the owner's order of each engine's accounts (names; a missing one is ignored by the page); CON-310: and of the local models.</summary>
     public JsonObject AccountOrder()
@@ -329,7 +343,7 @@ static class Policy
     /// <summary>"" when the tool call may go to the owner, else why it is denied without asking.</summary>
     public static string CheckTool(Cfg cfg, string cwd, JsonObject input, string? blocked, string? project)
     {
-        var allowed = cfg.ProjectRoots(cwd, project).Append(Real(Paths.Uploads)).ToList();
+        var allowed = cfg.ProjectRoots(cwd, project).Append(Real(Paths.Uploads)).Append(Files.Root).ToList();
         var paths = PathKeys.Select(k => input.Str(k)).Where(p => p.Length > 0).ToList();
         if (!string.IsNullOrEmpty(blocked)) paths.Add(blocked);
         var bad = paths.FirstOrDefault(p => !Inside(p, allowed, cwd));

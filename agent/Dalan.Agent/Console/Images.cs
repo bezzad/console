@@ -8,7 +8,7 @@ namespace Dalan.WebConsole;
 /// session's transcript).</summary>
 static class Images
 {
-    sealed record Photo(string Mime, byte[] Data, DateTime At);
+    sealed record Photo(string Mime, byte[] Data, DateTime At, string? FileId);
     static readonly Dictionary<string, Photo> Kept = new();
     static readonly TimeSpan Life = TimeSpan.FromHours(1);
     const long MaxTotal = 100L * 1024 * 1024;  // the oldest go first past this
@@ -22,7 +22,7 @@ static class Images
         : null;
 
     /// <summary>Keep it; its link.</summary>
-    public static string Keep(string mime, byte[] data)
+    public static string Keep(string mime, byte[] data, string? fileId = null)
     {
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         lock (Kept)
@@ -30,7 +30,7 @@ static class Images
             foreach (var old in Kept.Where(kv => DateTime.UtcNow - kv.Value.At > Life).Select(kv => kv.Key).ToList()) Kept.Remove(old);
             while (Kept.Count > 0 && Kept.Values.Sum(p => (long)p.Data.Length) + data.Length > MaxTotal)
                 Kept.Remove(Kept.MinBy(kv => kv.Value.At).Key);
-            Kept[id] = new Photo(mime, data, DateTime.UtcNow);
+            Kept[id] = new Photo(mime, data, DateTime.UtcNow, fileId);
         }
         return "api/image?id=" + id;
     }
@@ -40,6 +40,13 @@ static class Images
     {
         var id = link.StartsWith("api/image?id=") ? link[13..] : link;
         lock (Kept) return Kept.TryGetValue(id, out var p) && DateTime.UtcNow - p.At <= Life ? (p.Mime, p.Data) : null;
+    }
+
+    /// <summary>CON-381: the store copy of a kept photo (its file id), or null.</summary>
+    public static string? FileOf(string link)
+    {
+        var id = link.StartsWith("api/image?id=") ? link[13..] : link;
+        lock (Kept) return Kept.TryGetValue(id, out var p) ? p.FileId : null;
     }
 
     /// <summary>Claude's image block (the shape Claude Code writes for a pasted image).</summary>
