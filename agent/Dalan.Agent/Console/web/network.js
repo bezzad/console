@@ -618,11 +618,11 @@ function networkRow(p) {
     on && h("p", { class: "note net-reason", role: "alert", hidden: true }),
     // CON-433: a connection that waits for its program says so, with the install beside it in place of Use
     lacks && h("div", { class: "net-need" }, h("p", { class: "note" }, t(netOld(lacks) ? "netErr_old" : "netNeeds", { program: netProgramName(lacks) })), netProgramButton(lacks)),
-    h("span", { class: "net-acts" }, ping, edit, remove, reset, (on || !lacks) && use));
+    ping, h("span", { class: "net-acts" }, edit, remove, reset, (on || !lacks) && use));
 }
 
 function netHead(pingAll, add) {
-  return h("div", { class: "set-row net-head" }, h("span", { class: "net-acts" }, pingAll, add));
+  return h("div", { class: "set-row net-head" }, pingAll, h("span", { class: "net-acts" }, add));
 }
 
 function netPrograms() {

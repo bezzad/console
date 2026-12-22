@@ -2224,7 +2224,7 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 /* CON-355: the page uses the Devices rows: one .set-box per topic, rows on the box's edges, one padding */
 .net-sec > * + * { border-block-start: var(--console-border) solid var(--line); }
 .set-box > .net-head { min-block-size: 0; padding-block: var(--space-s); }
-/* CON-424: the name and badge group have independent tracks in both directions. */
+/* CON-424: the name and badge group have independent tracks in both directions; Test ping stands under the kind tile, at the start edge */
 .net-list > .net-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
   padding: var(--space-m); gap: var(--space-s);
@@ -2234,11 +2234,15 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-on .status-pill { color: var(--text); border-color: var(--brand); }
 .net-on .status-pill .dot { background: var(--brand); }
 .net-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--console-space-xs); margin-inline-start: auto; }
-.net-row .net-meta, .net-reason, .net-need { grid-column: 2 / -1; }
-.net-row .net-acts { grid-column: 3; grid-row: 1; }
+.net-row .set-label, .net-reason, .net-need { grid-column: 2 / -1; }
+.net-row .net-meta { grid-column: 2; }
+.net-row .net-ping-one { grid-column: 1; grid-row: 2; }
+.net-row .net-acts { grid-column: 3; grid-row: 2; }
 @media (max-width: 40em) {
   .net-list > .net-row { grid-template-columns: auto minmax(0, 1fr); }
-  .net-row .net-meta, .net-row .net-acts, .net-reason, .net-need { grid-column: 1 / -1; grid-row: auto; }
+  .net-row .net-meta, .net-reason, .net-need { grid-column: 1 / -1; }
+  .net-row .net-ping-one, .net-row .net-acts { grid-row: auto; }
+  .net-row .net-acts { grid-column: 2; }
 }
 /* CON-433: what a connection waits for, with its install button after the words; a program row's buttons start under its words */
 .net-need { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); min-inline-size: 0; }
@@ -2265,7 +2269,7 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-head .button { flex: none; }
 .net-report .set-sec-head { flex-wrap: wrap; }
 #card-network .set-box > .set-row, #card-network .dev-list-note { padding-inline: var(--space-m); }
-.net-acts .icon-btn { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); }
+.net-acts .icon-btn, .net-row .net-ping-one { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); }
 .net-scope { margin: 0; }
 .net-stage { max-inline-size: none; }
 .net-steps .rows li { padding-block: var(--space-s); }
