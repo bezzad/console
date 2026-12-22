@@ -54,9 +54,9 @@ function renderGallery() {
     h("div", { class: "anchor" }, pill("gfull", limitNote(soon))));
   S.usage = had;
   // CON-345: the connections list from the same row factory, inert (a sample changes nothing)
-  const hadNet = { ...network };
-  Object.assign(network, { active: "g1", state: "green", attempt: 3, ms: 120, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
-    { id: "g2", name: "Office", type: "v2ray" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
+  const hadNet = { ...network, pings: network.pings };
+  Object.assign(network, { active: "g1", pings: { g1: { state: "ok", ms: 120, tone: "good" }, g2: { state: "bad", why: "timeout" } }, state: "green", attempt: 3, ms: 120, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
+    { id: "g2", name: "Office", type: "v2ray", kind: "shadowsocks" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
   const netRows = network.profiles.map(networkRow);
   const netPills = ["green", "orange", "blocked", "retrying", "red"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
   Object.assign(network, hadNet);
@@ -70,7 +70,16 @@ function renderGallery() {
     { id: "service", state: "error", why: t("netErr_systemd") }, { id: "check", state: "wait", why: "" }] };
   const netSteps = netStepsView();
   netRun = hadRun;
-  const netSample = h("div", { class: "set-box net-sec", inert: true }, h("div", { class: "net-list" }, ...netRows), netSteps);
+  const hadProgram = netProgram;
+  netProgram = { id: "download", percent: 42 };   // CON-426: the local install's button while it runs
+  const netBusy = netProgramButton();
+  netBusy.removeAttribute("id");
+  netProgram = hadProgram;
+  const netSample = h("div", { class: "set-box net-sec", inert: true },
+    netHead(button({ class: "small" }, icon("pulse", 16), t("netPing")),
+      button({ class: "small primary" }, icon("plus", 16), t("netNew"))),
+    h("ul", { class: "rows net-list" }, ...netRows), netSteps,
+    setField("box", "sing-box 1.14.10", t("netLocal"), netBusy));
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
     card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), netSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),

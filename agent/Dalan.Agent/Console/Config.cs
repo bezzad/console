@@ -87,9 +87,9 @@ sealed class Cfg(JsonObject raw)
         ["network_probe_ai"] = "https://api.anthropic.com/,https://chatgpt.com/",  // CON-371: each must answer through the route (any status)
         ["network_dead"] = 5,              // CON-373: failed retries with no passed check before the route stops
         ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_retry"] = "2,5,10,30,60",
-        ["network_download_mb"] = 128, ["network_install_timeout"] = 120, ["network_confirm"] = 120,
+        ["network_download_mb"] = 128, ["network_install_timeout"] = 120, ["network_stall_timeout"] = 30, ["network_confirm"] = 120,
         ["network_reality_host"] = "www.microsoft.com", ["network_reality_port"] = 443,
-        ["network_profiles"] = 10,         // CON-345: the most network connections in the list
+        ["network_profiles"] = 0,          // CON-424: unlimited unless explicitly capped
         ["network_direct"] = "dalanet.ir,dalans.ir",  // CON-345: hosts (and subdomains) that never use the route
         ["network_crashes"] = 5,           // CON-366: sing-box exits in a row (no passed check) before the route stops
         ["network_log_kb"] = 512, ["network_log_files"] = 3,  // CON-363: the network report turns over at this size, this many files

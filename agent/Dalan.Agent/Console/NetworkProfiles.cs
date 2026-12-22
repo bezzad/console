@@ -18,6 +18,7 @@ public static class NetworkSteps
     static readonly object Gate = new();
     static List<(string Id, string State, string Why, string Detail)> list = [];
     static readonly List<string> lines = [];
+    static int percent = -1;
     const int Keep = 12;
 
     public static void Start(params string[] ids)
@@ -26,6 +27,7 @@ public static class NetworkSteps
         {
             list = ids.Select(i => (i, "wait", "", "")).ToList();
             lines.Clear();
+            percent = -1;
         }
         NetworkLog.Write("steps", "start " + string.Join(",", ids));
     }
@@ -40,8 +42,15 @@ public static class NetworkSteps
             for (var i = 0; i < list.Count; i++)
                 if (i < at && list[i].State is "run" or "wait") list[i] = (list[i].Id, "done", "", "");
             list[at] = (id, "run", "", "");
+            percent = -1;
         }
         NetworkLog.Write("steps", "run " + id);
+    }
+
+    /// <summary>CON-426: how much of the running step is done, 0 to 100.</summary>
+    public static void Percent(int value)
+    {
+        lock (Gate) percent = Math.Clamp(value, 0, 100);
     }
 
     /// <summary>One output line of the install: shown under the steps and kept in the report.</summary>
@@ -79,7 +88,7 @@ public static class NetworkSteps
     {
         lock (Gate)
             return new JsonArray(list.Select(x => (JsonNode)new JsonObject
-            { ["id"] = x.Id, ["state"] = x.State, ["why"] = x.Why, ["detail"] = x.Detail }).ToArray());
+            { ["id"] = x.Id, ["state"] = x.State, ["why"] = x.Why, ["detail"] = x.Detail, ["percent"] = x.State == "run" && percent >= 0 ? percent : null }).ToArray());
     }
 
     public static JsonArray Lines()

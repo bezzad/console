@@ -26,6 +26,35 @@ public static class SingBoxRelease
         if (!string.Equals("sha256:" + Convert.ToHexStringLower(SHA256.HashData(archive)), digest, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
     }
+
+    /// <summary>CON-426: one network wait. It ends with a named reason when nothing came for `stall`, or when the whole
+    /// install ran out of its time (`stop`).</summary>
+    public static T Wait<T>(Func<CancellationToken, Task<T>> work, TimeSpan stall, CancellationToken stop)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        idle.CancelAfter(stall);
+        try { return work(idle.Token).GetAwaiter().GetResult(); }
+        catch (OperationCanceledException)
+        {
+            throw stop.IsCancellationRequested ? new NetworkException("timeout", "the whole time is up (network_install_timeout)")
+                : new NetworkException("stalled", $"no data from GitHub for {stall.TotalSeconds:0} s (network_stall_timeout)");
+        }
+    }
+
+    /// <summary>Reads at most `limit` bytes; `got` hears the total after each part.</summary>
+    public static byte[] Read(Stream stream, long limit, TimeSpan stall, CancellationToken stop, Action<long>? got = null)
+    {
+        using var output = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = Wait(t => stream.ReadAsync(buffer.AsMemory(), t).AsTask(), stall, stop)) > 0)
+        {
+            if (output.Length + n > limit) throw new InvalidDataException();
+            output.Write(buffer, 0, n);
+            got?.Invoke(output.Length);
+        }
+        return output.ToArray();
+    }
 }
 
 // CON-339. Only Install reaches the release network. No archive paths become local paths.
@@ -36,36 +65,37 @@ static class SingBox
     static string Local => Path.Combine(Folder, FileName);
     public static string? Binary => File.Exists(Local) ? Local : Proc.Which(FileName);
 
-    static byte[] Read(Stream stream, long limit, CancellationToken stop)
-    {
-        using var output = new MemoryStream();
-        var buffer = new byte[81920];
-        int n;
-        while ((n = stream.ReadAsync(buffer.AsMemory(), stop).AsTask().GetAwaiter().GetResult()) > 0)
-        {
-            if (output.Length + n > limit) throw new InvalidDataException();
-            output.Write(buffer, 0, n);
-        }
-        return output.ToArray();
-    }
+    // an archive in memory never stalls: only the whole time counts
+    static byte[] Read(Stream stream, long limit, CancellationToken stop) =>
+        SingBoxRelease.Read(stream, limit, Timeout.InfiniteTimeSpan, stop);
 
-    static byte[] Get(HttpClient http, Uri url, long limit, CancellationToken stop)
+    static byte[] Get(HttpClient http, Uri url, long limit, TimeSpan stall, CancellationToken stop, Action<int>? percent = null)
     {
-        for (var hop = 0; hop < 5; hop++)
+        try
         {
-            if (url.Scheme != "https" || !url.IsDefaultPort || url.UserInfo.Length > 0 ||
-                url.Host is not ("api.github.com" or "github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com"))
-                throw new InvalidDataException();
-            using var response = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stop).GetAwaiter().GetResult();
-            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } target)
+            for (var hop = 0; hop < 5; hop++)
             {
-                url = new Uri(url, target);
-                continue;
+                if (url.Scheme != "https" || !url.IsDefaultPort || url.UserInfo.Length > 0 ||
+                    url.Host is not ("api.github.com" or "github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com"))
+                    throw new InvalidDataException();
+                var address = url;
+                using var response = SingBoxRelease.Wait(t => http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, t), stall, stop);
+                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } target)
+                {
+                    url = new Uri(url, target);
+                    continue;
+                }
+                response.EnsureSuccessStatusCode();
+                var size = response.Content.Headers.ContentLength ?? 0;
+                if (size > limit) throw new InvalidDataException();
+                using var body = response.Content.ReadAsStream(stop);
+                return SingBoxRelease.Read(body, limit, stall, stop, got => { if (size > 0) percent?.Invoke((int)(got * 100 / size)); });
             }
-            response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException();
-            using var body = response.Content.ReadAsStream(stop);
-            return Read(body, limit, stop);
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException)
+        {
+            throw new NetworkException("github", e is HttpRequestException { StatusCode: { } code } ? "HTTP " + (int)code
+                : e is HttpRequestException h ? h.HttpRequestError.ToString() : e.GetType().Name);
         }
         throw new InvalidDataException();
     }
@@ -102,20 +132,22 @@ static class SingBox
             OperatingSystem.IsWindows() ? "windows" : throw new PlatformNotSupportedException();
         var suffix = SingBoxRelease.Asset(os, RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant());
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(cfg.Raw.Long("network_install_timeout", 120), 10, 900)));
+        var stall = TimeSpan.FromSeconds(Math.Clamp(cfg.Raw.Long("network_stall_timeout", 30), 5, 300));
         using var http = Net.Direct(Timeout.InfiniteTimeSpan);
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Dalan-Console");
         var limit = Math.Clamp(cfg.Raw.Long("network_download_mb", 128), 1, 512) * 1024 * 1024;
-        var release = J.Obj(Encoding.UTF8.GetString(Get(http, new Uri("https://api.github.com/repos/SagerNet/sing-box/releases/latest"), limit, stop.Token)));
+        var release = J.Obj(Encoding.UTF8.GetString(Get(http, new Uri("https://api.github.com/repos/SagerNet/sing-box/releases/latest"), limit, stall, stop.Token)));
         var tag = release.Str("tag_name");
-        NetworkSteps.Say("sing-box", $"latest release {tag}, {os}-{suffix}");
+        NetworkSteps.Say("sing-box", $"latest release {tag}, {suffix}");
         if (!tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) || tag != "v" + version ||
             release.Bool("draft") || release.Bool("prerelease")) throw new InvalidDataException();
         var name = $"sing-box-{version}-{suffix}";
         var asset = release.A("assets").Single(a => a.Str("name") == name);
-        var archive = Get(http, new Uri($"https://github.com/SagerNet/sing-box/releases/download/{tag}/{name}"), limit, stop.Token);
+        var archive = Get(http, new Uri($"https://github.com/SagerNet/sing-box/releases/download/{tag}/{name}"), limit, stall, stop.Token, NetworkSteps.Percent);
         NetworkSteps.Say("sing-box", $"downloaded {archive.Length / 1024} KB from github.com");
         SingBoxRelease.Verify(archive, asset.Str("digest"));
         NetworkSteps.Say("sing-box", "checksum matches the release");
+        NetworkSteps.Run("install");
         var bytes = Extract(archive, name[..^(os == "windows" ? 4 : 7)], limit, stop.Token);
         var path = Path.Combine(Paths.Dir(Folder), Guid.NewGuid().ToString("N") + "-" + FileName);
         try

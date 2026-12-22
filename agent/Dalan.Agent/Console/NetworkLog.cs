@@ -100,6 +100,25 @@ public static partial class NetworkLog
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>CON-425: serialize with rotation and readers. Report filesystem failures to the caller.</summary>
+    public static void Clear()
+    {
+        lock (Gate)
+        {
+            var path = File;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // A previous configuration may have retained more generations than the current one.
+            foreach (var old in Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "network.log.*"))
+                if (int.TryParse(Path.GetExtension(old).TrimStart('.'), out var generation) && generation > 0)
+                    System.IO.File.Delete(old);
+            System.IO.File.Delete(path);
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using var stream = new FileStream(path, options);
+            stream.Write(Encoding.UTF8.GetBytes($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} log cleared\n"));
+        }
+    }
+
     public static string[] Tail(int count) => Tail(File, count);
 
     /// <summary>The last `count` lines, oldest first, from the current file and the one before it.</summary>

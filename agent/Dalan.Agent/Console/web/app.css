@@ -2216,21 +2216,25 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-signal.warn { background: var(--warn); }
 .net-signal.bad { background: var(--bad); }
 #network-status { flex: none; display: inline-flex; }
-#network-status .status-pill.ok { color: var(--text); border-color: var(--ok); }
+#network-status .status-pill.ok, .net-row .status-pill.ok { color: var(--text); border-color: var(--ok); }
 #card-network .set-row { flex-wrap: wrap; }
 #card-network .set-row select { max-inline-size: 100%; }
 /* CON-355: the page uses the Devices rows: one .set-box per topic, rows on the box's edges, one padding */
 .net-sec > * + * { border-block-start: var(--console-border) solid var(--line); }
 .set-box > .net-head { min-block-size: 0; padding-block: var(--space-s); }
-.net-row .set-label { flex: 1 1 var(--console-size-140); }
-.net-list > .net-row + .net-row { border-block-start: var(--console-border) solid var(--line); }
-.net-row .dev-name bdi { font-weight: 600; }
-.net-on .dev-name bdi { color: var(--brand); }
+/* CON-424: the name and badge group have independent tracks in both directions. */
+.net-list > .net-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  padding: var(--space-m); gap: var(--space-s);
+}
+.net-row .dev-name, #network-active { font-weight: 600; overflow-wrap: anywhere; }
+.net-on .dev-name { color: var(--brand); }
 .net-acts { display: flex; align-items: center; gap: var(--console-space-xs); margin-inline-start: auto; }
-/* On a phone every row has one shape: icon, name and state pill on the first line, the actions under them at the end */
+.net-row .net-meta { grid-column: 2 / -1; }
+.net-row .net-acts { grid-column: 3; grid-row: 1; }
 @media (max-width: 40em) {
-  #card-network .net-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-  .net-row .net-acts { grid-column: 1 / -1; justify-self: end; margin-inline-start: 0; }
+  .net-list > .net-row { grid-template-columns: auto minmax(0, 1fr); }
+  .net-row .net-meta, .net-row .net-acts { grid-column: 1 / -1; grid-row: auto; }
 }
 /* CON-368: the connection's kind: an icon tile in the kind's colour and a small label beside the ping (CON-369) */
 .net-kind-icon { flex: none; display: inline-grid; place-items: center; inline-size: var(--console-size-32); block-size: var(--console-size-32); border-radius: var(--radius-s); color: var(--k); background: color-mix(in srgb, var(--k) 14%, transparent); }
@@ -2251,6 +2255,17 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-ping.slow .dot, .net-ping.bad .dot { background: var(--bad); }
 .net-ping.bad { color: var(--bad); }
 .net-head .net-acts { flex-wrap: wrap; justify-content: flex-end; }
+.net-head .button { flex: none; }
+.net-report .set-sec-head { flex-wrap: wrap; }
+#card-network .set-box > .set-row, #card-network .dev-list-note { padding-inline: var(--space-m); }
+#card-network .net-status { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-s); }
+.net-status .set-label { grid-column: 2 / -1; }
+.net-status #network-status { grid-column: 1 / 3; }
+.net-status #network-reset { grid-column: 3; }
+@media (max-width: 24em) {
+  .net-status #network-status { grid-column: 1 / -1; }
+  .net-status #network-reset { grid-column: 1 / -1; justify-self: end; }
+}
 .net-acts .icon-btn { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); }
 .net-scope { margin: 0; }
 .net-stage { max-inline-size: none; }

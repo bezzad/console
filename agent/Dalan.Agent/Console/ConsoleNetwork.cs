@@ -171,7 +171,7 @@ static class ConsoleNetwork
         {
             "interval" => (1, 3600), "timeout" => (1, 60), "failures" => (1, 100),
             "confirm" => (15, 600), "download_mb" => (1, 512),
-            "install_timeout" => (10, 900), "reality_port" => (1, 65535), "profiles" => (1, 100),
+            "install_timeout" => (10, 900), "stall_timeout" => (5, 300), "reality_port" => (1, 65535), "profiles" => (0, int.MaxValue),
             "crashes" => (1, 100), "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
             "ping_timeout" => (1, 30), "ping_parallel" => (1, 20), "ping_good" => (1, 10000), "ping_slow" => (1, 60000),
             "stop_timeout" => (1, 120), "dead" => (1, 100),
@@ -184,7 +184,7 @@ static class ConsoleNetwork
             _ => throw new ArgumentException("invalid network option")
         };
         JsonNode option = value;
-        if (min > 0)
+        if (max > 0)
         {
             if (!long.TryParse(value, out var n) || n < min || n > max) throw new ArgumentException("invalid network value");
             option = n;
@@ -210,7 +210,7 @@ static class ConsoleNetwork
         }
     }
 
-    static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 10), 1, 100);
+    static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 0), 0, int.MaxValue);
     static int MaxDead => (int)Math.Clamp(Cfg.Load().Raw.Long("network_dead", 5), 1, 100);
     static string[] Direct => Cfg.Load().Raw.Str("network_direct", "dalanet.ir,dalans.ir")
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Where(x => Uri.CheckHostName(x) == UriHostNameType.Dns).ToArray();
@@ -258,10 +258,16 @@ static class ConsoleNetwork
         return Status();
     }
 
+    static bool Full(int count)
+    {
+        var limit = Max;
+        return limit > 0 && count >= limit;
+    }
+
     /// <summary>CON-345: refuse a new connection once the list is full.</summary>
     public static void Room()
     {
-        if (Saved.A("profiles").Count >= Max) throw new NetworkException("limit");
+        if (Full(Saved.A("profiles").Count)) throw new NetworkException("limit");
     }
 
     // A site has 30 seconds for the first response. A receipt lets the initiating browser
@@ -276,6 +282,12 @@ static class ConsoleNetwork
         if (data == null) return Status();
         var action = data.Str("action");
         if (action == "ping") return Ping(data);  // CON-369: no lock, no wait
+        if (action == "clearLog")
+        {
+            NetworkLog.Clear();
+            Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
+            return new JsonObject();
+        }
         if (action == "log")
             return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000))) };
         lock (Jobs)
@@ -350,9 +362,14 @@ static class ConsoleNetwork
         if (action is "install" or "update")
         {
             NetworkLog.Write("sing-box", action + " started");
-            SingBox.Install(r.Cfg, staged =>
+            try { SingBox.Install(r.Cfg, Commit); }
+            catch (Exception e)
             {
-                NetworkSteps.Run("install");
+                NetworkLog.Write("sing-box", $"{action} failed: {(e is NetworkException n ? $"{n.Code} {n.Detail}".Trim() : e.GetType().Name)}");
+                throw;
+            }
+            void Commit(string staged)
+            {
                 // CON-370: the worker ends the running sing-box (no lock held while it waits), then the file is replaced
                 lock (Gate) { paused = true; Request(); }
                 try
@@ -363,7 +380,8 @@ static class ConsoleNetwork
                     lock (VersionGate) knownFile = "";
                 }
                 finally { lock (Gate) { paused = false; Restart(); } }
-            });
+            }
+            NetworkLog.Write("sing-box", action + " done");
             Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
             return Status();
         }
@@ -420,7 +438,7 @@ static class ConsoleNetwork
         if (added)
         {
             if (profile.Str("type") is not ("v2ray" or "system")) throw new InvalidDataException();
-            if (list.Count >= Max) throw new NetworkException("limit");
+            if (Full(list.Count)) throw new NetworkException("limit");
             if (profile.Str("type") == "v2ray" && link.Length == 0) throw new NetworkException("profile");
             list.Add((JsonNode)profile);
         }
