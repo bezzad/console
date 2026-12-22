@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Dalan.WebConsole;
 
@@ -23,7 +24,7 @@ static partial class Threads
 
     /// <summary>The prompt of one dispatch: the task, what it must deliver and how it is accepted, the results of its
     /// prerequisites (as data), the checkpoint when it goes on, a retry's reason and the test-first and git rules.</summary>
-    static string Assignment(JsonObject t, JsonObject k)
+    static string Assignment(string id, JsonObject t, JsonObject k)
     {
         var spec = TaskSpec.FromJson(k["spec"]);
         var lines = new List<string> { k.Str("task") };
@@ -43,7 +44,8 @@ static partial class Threads
         if (spec.Tdd) lines.Add(TddRule);
         if (spec.Touches.Count > 0) lines.Add("Change only these paths: " + string.Join(", ", spec.Touches) + ".");
         lines.Add("Work in your own git worktree and branch from the fresh main branch; never switch branches in the shared folder; rebase before you merge and stop on a conflict you cannot resolve.");
-        lines.Add($"Report what you did, the branch, files, tests, blockers and what is left, without secrets. If you cannot finish, put {BlockedMarker} and one of assertion, complexity, infrastructure, permission, flaky or conflict on its own line.");
+        lines.Add(Files.HandoffRule(id));  // CON-429
+        lines.Add($"Report what you did, the branch, files, tests, blockers and what is left, without secrets. If you cannot finish, put {BlockedMarker} and one of assertion, complexity, infrastructure, permission, flaky or conflict together on one line of their own.");
         return string.Join("\n", lines);
     }
 
@@ -51,7 +53,13 @@ static partial class Threads
 
     /// <summary>CON-409, CON-411: the TDD and blocker lines of a reply (each on its own line), for the end of the turn.</summary>
     public static string Marks(string text) => string.Concat(text.Split('\n').Select(l => l.Trim())
-        .Where(l => l.StartsWith(TddMarker, StringComparison.Ordinal) || l.StartsWith(BlockedMarker, StringComparison.Ordinal)).Select(l => l + "\n"));
+        .Where(l => l.StartsWith(TddMarker, StringComparison.Ordinal) || l.StartsWith(BlockedMarker, StringComparison.Ordinal)).Select(l => l + "\n"))
+        + string.Concat(SplitBlocker().Matches(text).Select(m => $"{BlockedMarker} {m.Groups[1].Value}\n"));
+
+    /// <summary>CON-430: a blocker's reason on the line after its marker, as Codex wrote it.</summary>
+    [GeneratedRegex(@"\[\[console:blocked\]\][ \t]*\r?\n[ \t]*(assertion|complexity|infrastructure|permission|flaky|conflict)[ \t.]*\r?$", RegexOptions.Multiline)]
+    private static partial Regex SplitBlocker();
+
     public const string BlockedMarker = "[[console:blocked]]";
 
     /// <summary>CON-409: the test-first steps a `tdd` task is told.</summary>
@@ -82,7 +90,7 @@ static partial class Threads
                 var first = sid.Length == 0 && Live(id, "") == null;
                 var text = (first ? $"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n"
                     : task.Bool("resume") ? $"{Tag} Go on with your task where you stopped; check what was already done before you repeat a step:\n"
-                    : $"{Tag} A new task from the main session:\n") + Assignment(t, task);
+                    : $"{Tag} A new task from the main session:\n") + Assignment(id, t, task);
                 if (first)
                 {
                     text += $"\n\nDo the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did. {CleanupRule}";
@@ -184,9 +192,9 @@ static partial class Threads
 
     /// <summary>CON-123, CON-139, CON-333: one report per turn, outside the chat lock. `lease` is the dispatch the turn
     /// belonged to ("" for the owner's own turn in a thread's chat with no task); `marks` are the console lines of the whole
-    /// turn (a TDD red may come before the last reply).</summary>
+    /// turn (a TDD red may come before the last reply); `refused` are the files the console did not accept (CON-430).</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string lease,
-        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "")
+        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "")
     {
         if (ShuttingDown) return;
         string parent, title, result = "";
@@ -221,7 +229,9 @@ static partial class Threads
             else
             {
                 var (open, total) = StepsLeft(id);
-                var issue = k != null && !error && !asked ? Evaluate(cfg, id, k, reply, marks, open, total, out retry, out escalated) : "";
+                var issue = k == null || error || asked ? ""
+                    : refused.Length > 0 ? "the console did not accept " + refused  // CON-430: the thread had its tries
+                    : Evaluate(cfg, id, k, reply, marks, open, total, out retry, out escalated);
                 if (issue.Length > 0) (error, reason) = (true, issue);
                 if (!retry) Note(id, error ? "failed" : asked ? "question" : "done", reply, reason: reason, publish: false);
                 if (ResumeKeys.Any(t.ContainsKey)) Save(id, x => { foreach (var name in ResumeKeys) x.Remove(name); });  // CON-228

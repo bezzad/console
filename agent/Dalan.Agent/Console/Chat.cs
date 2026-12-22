@@ -303,10 +303,11 @@ sealed partial class Chat : Hub
     {
         if (ThreadId is not { } id || !threadTurn || Closed || Threads.ShuttingDown) return;
         threadTurn = false;
-        var (reply, q, c, until) = (lastReply, asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
+        var (reply, q, c, until) = (ReplyWithFiles(), asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
         var worker = (Engine, codexAccount ?? Account);
         var (dispatch, seen, given) = (lease, marks, string.Join("\n", handed));
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given));
+        var rejected = refused.Count == 0 ? "" : "its file: " + string.Join(", ", refused.Select(r => $"{r.Key} ({r.Value})"));  // CON-430
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -587,7 +588,7 @@ sealed partial class Chat : Hub
                         foreach (Match m in ReactMark().Matches(text)) react = Reactions.Of(m.Groups[1].Value) ?? react;
                         text = ReactMark().Replace(text, "").Trim();
                         (text, var proposed) = Memory.Take(text);
-                        (text, var attached, var note) = TakeAttachments(text);  // CON-382
+                        (text, var attached) = TakeAttachments(text);  // CON-382
                         Threads.Orders orders = new([], []);
                         if (orchestrator && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-122, CON-145, CON-152
                         {
@@ -601,7 +602,8 @@ sealed partial class Chat : Hub
                             asked |= q;
                         }
                         text = Files.HideWorkingPaths(text);
-                        if (!attachmentReceipt && (text.Length > 0 || note.Length > 0)) lastReply = (text + note).Trim();
+                        if (text.Length > 0 && !attachmentReceipt) lastReply = text;
+                        else if (text.Length > 0 && refusalTold) retryReply = text;  // CON-430
                         if (ThreadId != null) marks += Threads.Marks(text);  // CON-409: every marker of the turn, not only the last reply's
                         PrWatch.Scan(cfg, Sid, text);  // CON-92
                         if (text.Length > 0 || orders.Hands.Count > 0 || react != null || attached != null)
@@ -1125,11 +1127,12 @@ sealed partial class Chat : Hub
         if (limitedModel == Engine + "/" + Model) (limited, limitedUntil) = (false, null);  // CON-348: another model's limit is kept for it
         (pendingDelta, privateDelta) = ("", false);
         attachmentReceipt = receipt;
+        attachmentRetry &= receipt;
         attachmentCount = 0;
         if (ThreadId != null && !receipt)  // CON-123
         {
             (threadTurn, asked, lastReply, marks) = (true, false, "", "");
-            handed.Clear();
+            ClearFileResults();
             lease = Threads.LeaseOf(ThreadId);  // the dispatch this turn belongs to ("" for the owner's own turn)
             Progress();
         }
@@ -1740,7 +1743,7 @@ sealed partial class Chat : Hub
             else if (t == "item.completed" && kind is "agent_message" or "assistant_message")
             {
                 (reply, var proposed) = Memory.Take(item.Str("text"));
-                (reply, var attached, var note) = TakeAttachments(reply);  // CON-382
+                (reply, var attached) = TakeAttachments(reply);  // CON-382
                 Threads.Orders orders = new([], []);
                 if (codexLead && Threads.MayLead(cfg, Project, Sid ?? parent))  // CON-311: as Claude's main session (CON-122, CON-145, CON-152)
                 {
@@ -1754,7 +1757,8 @@ sealed partial class Chat : Hub
                     asked |= q;
                 }
                 reply = Files.HideWorkingPaths(reply);
-                if (!attachmentReceipt && (reply.Length > 0 || note.Length > 0)) lastReply = (reply + note).Trim();
+                if (reply.Length > 0 && !attachmentReceipt) lastReply = reply;
+                else if (reply.Length > 0 && refusalTold) retryReply = reply;  // CON-430
                 if (ThreadId != null) marks += Threads.Marks(reply);
                 PrWatch.Scan(cfg, Sid, reply);  // CON-92
                 if (reply.Length > 0 || orders.Hands.Count > 0 || attached != null)

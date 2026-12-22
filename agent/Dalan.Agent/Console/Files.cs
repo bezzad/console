@@ -29,8 +29,8 @@ static partial class Files
         "report, document or archive, give the file itself: make it, then put a line " + Marker + " {\"path\": \"/absolute/path/report.pdf\", " +
         "\"name\": \"report.pdf\"} on its own line in your answer (one line per file). A local path alone is not enough. The console " +
         "checks the file and tells you in its next message if it was registered or refused and why; say a file was given only after " +
-        "it confirms, and answer that message with one short line and no marker. Only files inside the project folders and their git worktrees can be " +
-        "attached, never keys, secrets or files of other programs. A file the owner sends comes as a line \"Attached file: <path>\": read it from that path.";
+        "it confirms, and answer that message with one short line and no marker, unless it asks you to fix a refused file. Only files inside the project " +
+        "folders and their git worktrees, or in the folder a thread is given for its files, can be attached, never keys, secrets or files of other programs. A file the owner sends comes as a line \"Attached file: <path>\": read it from that path.";
 
     static readonly object Gate = new();
     static Dictionary<string, JsonObject>? index;
@@ -43,6 +43,48 @@ static partial class Files
     static string MetaOf(string id) => Path.Combine(MetaDir, id + ".json");
     static string PrivateDir(string id) => Path.Combine(MetaDir, id);
     static string OriginalOf(JsonObject m) => Path.Combine(PrivateDir(m.Str("id")), Path.GetFileName(m.Str("file")));
+
+    // ---- a thread's own folder (CON-429) ---------------------------------------------------------------------------
+    const string HandoffName = "handoff";
+    static string HandoffRoot => Path.Combine(Root, HandoffName);
+
+    /// <summary>The folder a thread puts the files in that it hands over: in the agents' files folder, which both engines may
+    /// write; outside git, and it stays when the thread's worktree is gone.</summary>
+    public static string Handoff(string thread)
+    {
+        Paths.Dir(HandoffRoot);
+        return Paths.Dir(Path.Combine(HandoffRoot, thread));
+    }
+
+    /// <summary>What a thread is told with each task.</summary>
+    public static string HandoffRule(string thread) => "Your own folder for the files you hand over (to the owner or the main session) is:\n" + Handoff(thread) +
+        "\nIt is outside git and stays when your worktree is gone. Copy each file there before you remove your worktree, and give that copy's path " +
+        "in its attachment line. The console reads the file when your answer ends, so never give one from a worktree you removed or from another " +
+        "temporary folder. Your task is not done while a file you gave is refused.";
+
+    /// <summary>The files in the folders of threads that are not at work, for the store's policy; an empty folder goes. Links are never followed.</summary>
+    static List<FileInfo> HandoffFiles()
+    {
+        var found = new List<FileInfo>();
+        try
+        {
+            if (!Directory.Exists(HandoffRoot) || new DirectoryInfo(HandoffRoot).LinkTarget != null) return found;
+            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var dir in new DirectoryInfo(HandoffRoot).EnumerateDirectories().Where(d => d.LinkTarget == null && !Threads.Working(d.Name)))
+            {
+                found.AddRange(dir.EnumerateFiles("*", opts));
+                if (!dir.EnumerateFileSystemInfos().Any()) dir.Delete();  // its next task makes it again
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return found;
+    }
+
+    static void DropHandoff(string path)
+    {
+        try { if (ResolveFile(path) == path) File.Delete(path); }  // a folder on its way became a link: leave it
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
 
     // ---- the index -------------------------------------------------------------------------------------------------
     static Dictionary<string, JsonObject> Index()
@@ -217,24 +259,20 @@ static partial class Files
         return true;
     }
 
-    /// <summary>CON-381: files older than files_keep_days go, then the oldest while the store is over files_total_mb. `keep` stays.</summary>
+    /// <summary>CON-381: files older than files_keep_days go, then the oldest while the store is over files_total_mb. `keep` stays.
+    /// CON-429: the files in the folders of threads that are not at work go the same way.</summary>
     public static void Prune(Cfg cfg, string? keep = null)
     {
-        List<string> gone;
-        lock (Gate)
+        var all = HandoffFiles().Select(f => (Key: f.FullName, At: new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds() / 1000.0, Size: f.Length, Loose: true)).ToList();
+        lock (Gate) all.AddRange(Index().Values.Select(m => (m.Str("id"), m.Num("at"), StoredSize(m), false)));
+        var cutoff = cfg.FilesKeepDays > 0 ? DateTimeOffset.UtcNow.AddDays(-cfg.FilesKeepDays).ToUnixTimeSeconds() : 0;
+        var total = all.Sum(f => f.Size);
+        foreach (var f in all.Where(f => f.Key != keep).OrderBy(f => f.At))
         {
-            var all = Index().Values.OrderBy(m => m.Num("at")).ToList();
-            var cutoff = cfg.FilesKeepDays > 0 ? DateTimeOffset.UtcNow.AddDays(-cfg.FilesKeepDays).ToUnixTimeSeconds() : 0;
-            gone = all.Where(m => cutoff > 0 && m.Num("at") < cutoff && m.Str("id") != keep).Select(m => m.Str("id")).ToList();
-            var total = all.Where(m => !gone.Contains(m.Str("id"))).Sum(StoredSize);
-            foreach (var m in all.Where(m => !gone.Contains(m.Str("id")) && m.Str("id") != keep))
-            {
-                if (total <= cfg.FilesTotalMb * 1024 * 1024) break;
-                gone.Add(m.Str("id"));
-                total -= StoredSize(m);
-            }
+            if (f.At >= cutoff && total <= cfg.FilesTotalMb * 1024 * 1024) break;  // oldest first: the rest stays
+            total -= f.Size;
+            if (f.Loose) DropHandoff(f.Key); else Drop(f.Key);
         }
-        foreach (var id in gone) Drop(id);
     }
 
     // ---- what the page sees -------------------------------------------------------------------------------------------
@@ -254,6 +292,8 @@ static partial class Files
                 .OrderByDescending(m => m.Num("at")).Select(m => (JsonNode?)View(m)).ToArray());
     }
 
+    public const string Unreadable = "(unreadable line)";  // CON-430: a try with bad JSON, not words about the marker
+
     // ---- the agent's attachment line ----------------------------------------------------------------------------------
     /// <summary>The text without its attachment lines, and the files they name (an unreadable line is kept as a refused one).</summary>
     public static (string Text, List<(string Path, string Name)> Asked) Take(string text)
@@ -262,8 +302,9 @@ static partial class Files
         if (!text.Contains(Marker)) return (text, asked);
         foreach (Match m in Line().Matches(text))
         {
-            var o = J.Obj(m.Groups[1].Value.Trim());
-            asked.Add((o.Str("path"), o.Str("name")));
+            var said = m.Groups[1].Value.Trim();
+            var o = J.Obj(said);
+            asked.Add((o.Str("path"), o == null && said.StartsWith('{') ? Unreadable : o.Str("name")));
         }
         return (Line().Replace(text, "").Trim(), asked);
     }
@@ -304,7 +345,7 @@ static partial class Files
     }
 
     /// <summary>CON-383: a file an agent asked for: its real path, or why not.</summary>
-    public static (string? Real, string Why) Allow(Cfg cfg, string cwd, string? project, string sid, string? path)
+    public static (string? Real, string Why) Allow(Cfg cfg, string cwd, string? project, string sid, string? path, string? thread = null)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path.Trim())) return (null, "the path must be absolute");
         string real;
@@ -316,8 +357,13 @@ static partial class Files
         {
             // CON-423: a stored file has a folder named by its id; anything else here is a file an agent wrote itself (this
             // folder is one of the few a Codex sandbox may write)
-            var id = Path.GetRelativePath(Root, real).Split(Path.DirectorySeparatorChar)[0];
-            if (Id().IsMatch(id))
+            var parts = Path.GetRelativePath(Root, real).Split(Path.DirectorySeparatorChar);
+            var id = parts[0];
+            if (id.Equals(HandoffName, win ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))  // CON-429: only its own thread
+            {
+                if (thread == null || parts.Length < 3 || parts[1] != thread) return (null, "not allowed: it is in the files folder of a different chat");
+            }
+            else if (Id().IsMatch(id))
             {
                 if (Get(id) is not { } stored) return (null, "not allowed: the stored file is gone or was never registered");
                 if (!real.Equals(PathOf(stored), win ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -329,7 +375,7 @@ static partial class Files
         {
             var allowed = cfg.ProjectRoots(cwd, project).Append(cwd).Concat(cfg.AttachDirs).Select(ResolveFile);
             if (!allowed.Any(a => Programs.Under(real, a, win)) && !InWorktree(cfg, cwd, project, real))
-                return (null, "outside the allowed folders (the project folders, their git worktrees and attach_dirs)");
+                return (null, "outside the allowed folders (the project folders, their git worktrees and attach_dirs; a removed worktree is none of them)");
         }
         FileInfo info;
         try { info = new FileInfo(real); } catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return (null, "cannot read it"); }
@@ -398,9 +444,9 @@ static partial class Files
     }
 
     /// <summary>Copy an allowed file into the store for a chat; (its entry, "") or (null, why).</summary>
-    public static (JsonObject? Entry, string Why) Attach(Cfg cfg, string cwd, string? project, string sid, string? path, string? name, string? from)
+    public static (JsonObject? Entry, string Why) Attach(Cfg cfg, string cwd, string? project, string sid, string? path, string? name, string? from, string? thread = null)
     {
-        var (real, why) = Allow(cfg, cwd, project, sid, path);
+        var (real, why) = Allow(cfg, cwd, project, sid, path, thread);
         if (real == null) return (null, why);
         var shown = CleanName(name is { Length: > 0 } ? name : Path.GetFileName(real));
         var (id, copy, f) = Create(shown);
@@ -446,7 +492,10 @@ static partial class Files
         var root = Root + Path.DirectorySeparatorChar;
         if (!text.Contains(root, StringComparison.Ordinal)) return text;
         var copy = Regex.Escape(root) + "[a-f0-9]{16}" + Regex.Escape(Path.DirectorySeparatorChar.ToString()) + @"(?<name>[\w.\-]+)";
-        return Regex.Replace(text, copy, "${name}");
+        text = Regex.Replace(text, copy, "${name}");
+        var sep = Regex.Escape(Path.DirectorySeparatorChar.ToString());  // CON-429: a thread's own folder, alone or with a file in it
+        return Regex.Replace(text, Regex.Escape(root + HandoffName) + sep + "t[a-f0-9]{10}(?:" + sep + @"(?<name>[\w.\-]+(?:[/\\][\w.\-]+)*))?",
+            m => m.Groups["name"].Success ? m.Groups["name"].Value : "(its files folder)");
     }
 
     [GeneratedRegex(@"^Attached file: (.+)$", RegexOptions.Multiline)]
@@ -509,9 +558,9 @@ static partial class Files
             else if (it.Str("kind") == "user")
             {
                 var (rest, files) = TakeAttached(text);
+                it["text"] = HideWorkingPaths(rest);
                 if (files != null)
                 {
-                    it["text"] = rest;
                     it["files"] = files;
                     // Claude recorded both an image block and its working path. Prefer the stored card.
                     if (files.Any(x => x.Str("kind") == "image")) it.Remove("images");

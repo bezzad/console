@@ -68,6 +68,7 @@ sealed class Cfg(JsonObject raw)
         ["upload_keep"] = 600,             // CON-304: seconds an unfinished upload is kept in memory
         ["attach_mb"] = 50,                // CON-383: the biggest file an agent may attach
         ["attach_max"] = 10,               // CON-382: files in one answer
+        ["attach_retries"] = 2,            // CON-430: how often a thread may fix a refused file before its task fails
         ["attach_dirs"] = new JsonArray(), // CON-383: more folders an agent may attach from (the project folders are always allowed)
         ["upload_max_files"] = 10,         // CON-384: files in one message from the page
         ["upload_deny_ext"] = J.Arr(["exe", "dll", "msi", "scr", "com", "apk", "dmg", "sys", "vbs"]),  // CON-384
@@ -206,6 +207,7 @@ sealed class Cfg(JsonObject raw)
     public int UploadReadTimeout => (int)Math.Clamp(Raw.Long("upload_read_timeout", 30), 1, 3600);  // CON-306
     public long AttachMb => Math.Clamp(Raw.Long("attach_mb", 50), 1, 1024);
     public int AttachMax => (int)Math.Clamp(Raw.Long("attach_max", 10), 1, 50);
+    public int AttachRetries => (int)Math.Clamp(Raw.Long("attach_retries", 2), 0, 10);
     public int UploadMaxFiles => (int)Math.Clamp(Raw.Long("upload_max_files", 10), 1, 50);
     public int FilesKeepDays => (int)Math.Clamp(Raw.Long("files_keep_days", 0), 0, 3650);
     public long FilesTotalMb => Math.Clamp(Raw.Long("files_total_mb", 5000), 100, 1_000_000);

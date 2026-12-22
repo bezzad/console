@@ -276,6 +276,9 @@ static partial class Threads
         }
     }
 
+    /// <summary>CON-429: the store never cleans the files folder of a thread at work.</summary>
+    public static bool Working(string id) => AtWork(Get(id));
+
     /// <summary>CON-324: a thread at work: it has a running task (also with a question, a permission or a limit) or a queued one.</summary>
     static bool AtWork(JsonNode? t) => TasksOf(t).Any(k => k.Str("state") is "running" or "queued");
 
