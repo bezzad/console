@@ -58,7 +58,7 @@ function renderGallery() {
   Object.assign(network, { active: "g1", pings: { g1: { state: "ok", ms: 120, tone: "good" }, g2: { state: "bad", why: "timeout" } }, state: "green", attempt: 3, ms: 120, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
     { id: "g2", name: "Office", type: "v2ray", kind: "shadowsocks" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
   const netRows = network.profiles.map(networkRow);
-  const netPills = ["green", "orange", "blocked", "retrying", "red"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
+  const netPills = ["off", "green", "orange", "blocked", "retrying", "red", "failed", "noanswer"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
   Object.assign(network, hadNet);
   const levels = ["low", "medium", "high", "xhigh", "max"];
   const sample = effortPicker(levels, "medium", value => sample.showLevel(value));

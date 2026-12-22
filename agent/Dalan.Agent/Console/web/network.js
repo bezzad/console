@@ -12,7 +12,7 @@ const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.nu
 function networkWhy(state) {
   const r = network.reason;
   if (state === "failed" && r) return r.dead ? t("netDeadWhy", { n: L.num(r.count || 0), why: r.line || "?" })
-    : t("netStoppedWhy", { n: L.num(r.count || 0), code: r.code ?? "-" }) + (r.line ? " " + r.line : "");
+    : t("netStoppedWhy", { n: L.num(r.count || 0), code: r.code == null ? "-" : L.num(r.code) }) + (r.line ? " \u2068" + r.line + "\u2069" : "");
   if ((state === "blocked" || state === "retrying") && network.why)
     return t(network.mode === "system" ? "netNoTrafficSystem" : "netNoTraffic", { why: network.why });
   return "";
@@ -47,23 +47,19 @@ function networkPaint() {
   const brand = indicator.closest(".brand");
   brand.dataset.name ||= brand.getAttribute("aria-label");
   brand.setAttribute("aria-label", state === "off" ? brand.dataset.name : brand.dataset.name + " · " + indicator.title);
-  $("#network-status")?.replaceChildren(networkPill(state));
-  const active = $("#network-active");
-  if (active) active.textContent = networkValue();
+  // CON-427: the page's one badge; drawn again only when it changes, so it is announced once
+  const badge = $("#network-status"), pill = networkPill(state);
+  if (!badge.firstChild?.isEqualNode(pill)) badge.replaceChildren(pill);
   const row = $("#set-network");
   if (row) row.textContent = networkValue();
-  const reset = $("#network-reset");
-  if (reset) reset.hidden = state === "off";
-  // CON-366, CON-371, CON-373: why it stopped, or why no traffic passes, under the status row
-  const reason = $("#network-reason");
+  // CON-366, CON-371, CON-373: why it stopped, or why no traffic passes, in the active connection's row
+  const reason = $("#network-list .net-reason");
   if (reason) {
     const why = networkWhy(state);
     reason.hidden = !why;
     reason.classList.toggle("bad", state === "failed");
     if (reason.textContent !== why) reason.textContent = why;
   }
-  const live = $(`#network-list [data-key="${CSS.escape(network.active)}"] .status-pill`);
-  if (live) live.replaceWith(networkPill(state));
   netPingPaint();
 }
 
@@ -563,13 +559,16 @@ function networkRow(p) {
     if (!await ask(t("netDeleteAsk", { name: p.name }), t("delete"), true)) return;
     if (await networkAction(remove, () => netApi({ action: "delete", id: p.id }), "netDeleted")) renderNetwork();
   }, "danger net-delete");
-  const state = on ? networkPill(network.state) : h("span", { class: "status-pill idle" },
-    h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t("netIdle")));
+  const reset = on && button({ class: "small net-reset", onclick: () => networkAction(reset, () => netApi({ action: "reset" })) }, t("netReset"));
+  // CON-427: only whether it is in use; the route's state is the badge of the page's head
+  const state = h("span", { class: "status-pill idle" },
+    h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t(on ? "netInUse" : "netIdle")));
   return h("li", { "data-key": p.id, class: "set-row dev-row net-row" + (on ? " net-on" : "") },
     netKindIcon(p),
     h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", { dir: "auto" }, p.name))),
     h("span", { class: "net-meta" }, netKindBadge(p), netPingView(p.id), state),
-    h("span", { class: "net-acts" }, ping, edit, remove, use));
+    on && h("p", { class: "note net-reason", role: "alert", hidden: true }),
+    h("span", { class: "net-acts" }, ping, edit, remove, reset, use));
 }
 
 function netHead(pingAll, add) {
@@ -577,11 +576,6 @@ function netHead(pingAll, add) {
 }
 
 function renderNetwork() {
-  const reset = button({ id: "network-reset", class: "small", onclick: () =>
-    networkAction(reset, () => netApi({ action: "reset" })) }, icon("refresh", 16), t("netReset"));
-  const status = h("div", { class: "set-row net-status" }, icon("globe"),
-    h("span", { class: "set-label" }, h("span", { class: "dev-name", id: "network-active" }, networkValue())),
-    h("span", { id: "network-status", role: "status" }), reset);
   const full = netFull();
   const add = button({ id: "network-new", class: "small primary", disabled: full, title: full ? t("netFull", { n: L.num(network.max) }) : null, onclick: () => networkEdit(add) }, icon("plus", 16), t("netNew"));
   const pingAll = button({ id: "network-ping", class: "small", disabled: !network.profiles.length, onclick: async () => {
@@ -604,8 +598,7 @@ function renderNetwork() {
       } }, icon("copy", 16), t("copy")), clear)),
     h("pre", { class: "con-log-lines", id: "network-log", dir: "ltr", tabindex: "0" }, t("reading")),
     h("p", { class: "note" }, t("netLogNote")));
-  const reason = h("p", { class: "note bad dev-list-note net-reason", id: "network-reason", role: "alert", hidden: true });
-  setPage("network", "network", "", devSection(t("netState"), status, reason),
+  setPage("network", "network", "",
     h("section", { class: "set-sec" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("netList"))),
       h("div", { class: "set-box net-sec" }, head, h("div", { id: "network-flow", class: "net-flow", hidden: true }), list,
         h("p", { class: "note dev-list-note net-scope" }, t("netScope")))),

@@ -1145,6 +1145,7 @@ function drawSetPage() {
   if (p === "accounts") loadCodexUsage(false);  // CON-301: the Codex cards' quotas
   $("#set-back").hidden = !p || wide;
   $("#set-title").textContent = t(p ? SET_PAGES[p] : "settings");
+  $("#network-status").hidden = p !== "network";  // CON-427
   // the approved design's page heading: the page's icon in a tile, its title and one line on what it holds
   $("#set-icon").hidden = $("#set-desc").hidden = !p;
   $("#set-icon").replaceChildren(...(p ? [icon(SET_ICONS[p] || "cog", 24)] : []));

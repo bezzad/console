@@ -3,8 +3,25 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Dalan.WebConsole;
+
+/// <summary>CON-428: sing-box colours its output even when no terminal reads it.</summary>
+public static partial class SingBoxText
+{
+    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]?|\x1b")]
+    private static partial Regex Codes();
+    [GeneratedRegex(@" ?\[\d{1,3}(;\d{1,3})*m")]
+    private static partial Regex OldCodes();
+
+    /// <summary>The words without terminal colour and control codes.</summary>
+    public static string Plain(string text) => Codes().Replace(text, "");
+
+    /// <summary>A line an earlier version logged: the escape character of its codes had become a space. Only for lines
+    /// already masked: on raw text it could change a password so that the mask misses it.</summary>
+    public static string PlainLogged(string line) => OldCodes().Replace(line, "");
+}
 
 /// <summary>CON-341, CON-359: a miss is checked again after the first wait; after `failures` misses, or when sing-box
 /// exits, the route is retrying: each new try waits the next of `network_retry` (the last one repeats) until a success.</summary>
@@ -289,7 +306,7 @@ static class ConsoleNetwork
             return new JsonObject();
         }
         if (action == "log")
-            return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000))) };
+            return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000)).Select(SingBoxText.PlainLogged).ToArray()) };
         lock (Jobs)
         {
             if (action == "progress")
@@ -491,9 +508,12 @@ static class ConsoleNetwork
             try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort(), Direct), true); }
             catch (SingBoxRefused e)
             {
-                var detail = TunnelProfile.Refusal(e.Text, outbound);
+                var text = SingBoxText.Plain(e.Text);
+                var detail = TunnelProfile.Refusal(text, outbound);
                 NetworkLog.Write("config", "sing-box refused the config: " + detail);
-                throw new NetworkException(TunnelProfile.CheckError(e.Text, outbound), detail);
+                var code = TunnelProfile.CheckError(text, outbound);
+                // CON-358: a transport it lacks has its own sentence; sing-box's words stay in the log
+                throw new NetworkException(code, code is "xhttp" or "transport" ? "" : detail);
             }
             catch (Exception e)
             {
@@ -621,7 +641,7 @@ static class ConsoleNetwork
                 NetworkLog.Write("sing-box", $"start {TunnelProfile.Describe(outbound!)} local port {port}");
                 process = SingBox.Run(TunnelProfile.Config(outbound!, port, Direct), false, line =>
                 {
-                    var clean = NetworkLog.Clean(line, hosts, secrets);
+                    var clean = NetworkLog.Clean(SingBoxText.Plain(line), hosts, secrets);
                     lastLine = clean;
                     NetworkLog.Write("sing-box", clean);
                 }, out reading);
