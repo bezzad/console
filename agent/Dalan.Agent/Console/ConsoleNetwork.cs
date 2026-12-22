@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -76,59 +75,6 @@ public sealed class NetworkRecovery
     /// <summary>Seconds until the next check.</summary>
     public double Wait(double now, int interval) =>
         Retrying ? Math.Clamp(next - now, 0.2, interval) : misses > 0 ? Math.Min(interval, first) : interval;
-}
-
-// Keep a stable local address across restarts. Once the selected route fails, connections
-// fail closed. No changes to HttpClient.DefaultProxy, process-wide environment or OS routes.
-sealed class LoopbackProxy : IDisposable
-{
-    readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    readonly CancellationTokenSource stop = new();
-    public volatile Uri? Target;
-    public string Address => $"{(Target?.Scheme is { } scheme && scheme.StartsWith("socks") ? scheme : "http")}://{listener.LocalEndpoint}";
-
-    public LoopbackProxy()
-    {
-        listener.Start();
-        _ = Accept(stop.Token);
-    }
-
-    async Task Accept(CancellationToken token)
-    {
-        try
-        {
-            while (!token.IsCancellationRequested)
-            {
-                var client = await listener.AcceptTcpClientAsync(token);
-                if (Target is { } target) _ = Relay(client, target, token);
-                else client.Dispose();
-            }
-        }
-        catch (Exception) when (token.IsCancellationRequested) { }
-    }
-
-    static async Task Relay(TcpClient client, Uri target, CancellationToken token)
-    {
-        using var upstream = new TcpClient();
-        using (client)
-        try
-        {
-            await upstream.ConnectAsync(target.Host, target.Port, token);
-            using var tls = target.Scheme == "https" ? new SslStream(upstream.GetStream()) : null;
-            if (tls != null) await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = target.Host }, token);
-            Stream remote = tls is null ? upstream.GetStream() : tls;
-            var local = client.GetStream();
-            await await Task.WhenAny(local.CopyToAsync(remote, token), remote.CopyToAsync(local, token));
-        }
-        catch (Exception) { /* closing either half closes the other */ }
-    }
-
-    public void Dispose()
-    {
-        stop.Cancel();
-        listener.Stop();
-        stop.Dispose();
-    }
 }
 
 static class ConsoleNetwork
@@ -235,10 +181,12 @@ static class ConsoleNetwork
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Where(x => Uri.CheckHostName(x) == UriHostNameType.Dns).ToArray();
     // CON-371: the last passed check's ms, and the last failed check's host and reason
     static volatile string lastWhy = "";
+    static volatile NetworkCheck.Result? last;   // CON-437: what Claude's and Codex's addresses said
+    static volatile bool vpn;                    // CON-438: a system VPN answers for every address
     static long lastMs;
     static int MaxCrashes => (int)Math.Clamp(Cfg.Load().Raw.Long("network_crashes", 5), 1, 100);
 
-    static string State => Mode == "off" ? "off" : stopped != null ? "failed" : recovery.State;
+    static string State => Mode == "off" ? "off" : stopped != null ? "failed" : recovery.State != "green" ? recovery.State : last?.State ?? "orange";
 
     static JsonObject Status() => new()
     {
@@ -251,6 +199,10 @@ static class ConsoleNetwork
         ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
         ["ms"] = Mode == "off" || recovery.State != "green" ? null : Interlocked.Read(ref lastMs),
         ["why"] = Mode == "off" || recovery.State == "green" ? "" : lastWhy,
+        // CON-440: each program's answer, only while the tunnel carries traffic; CON-438: the system VPN
+        ["ai"] = new JsonArray((Mode == "off" || stopped != null || recovery.State != "green" ? [] : last?.Ai ?? []).Select(x => (JsonNode)new JsonObject
+            { ["name"] = x.Name, ["state"] = x.Answer.State, ["host"] = x.Answer.Host, ["code"] = x.Answer.Code }).ToArray()),
+        ["vpn"] = Mode != "off" && vpn,
         ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max,
         ["busy"] = Busy, ["steps"] = NetworkSteps.Snapshot(), ["lines"] = NetworkSteps.Lines(),
         ["pings"] = NetworkPing.Snapshot(Saved.A("profiles").OfType<JsonObject>().Select(p => p.Str("id")))
@@ -453,7 +405,7 @@ static class ConsoleNetwork
         var saved = (JsonObject)Saved.DeepClone();
         var list = saved.A("profiles");
         if (!saved.ContainsKey("profiles")) saved["profiles"] = list;
-        NetworkLog.Write("action", action);
+        NetworkLog.Write("action", action == "use" && data.Str("id").Length == 0 ? "stop" : action);   // CON-439
         switch (action)
         {
             case "save":
@@ -592,7 +544,7 @@ static class ConsoleNetwork
     }
 
     /// <summary>Under `Gate`: a new start of the route, the counts from zero. CON-372: the loopback address keeps its
-    /// port while the network is on, so running Claude and Codex processes follow the new route; Off closes it.</summary>
+    /// port, so running Claude and Codex processes follow the new route; after Stop it leads them straight out.</summary>
     static void Restart()
     {
         revision++;
@@ -601,18 +553,15 @@ static class ConsoleNetwork
         stopped = null;
         lastLine = "";
         lastWhy = "";
-        if (Mode == "off")
+        last = null;
+        vpn = false;
+        if (Mode != "off") proxy ??= new LoopbackProxy();
+        if (proxy != null)
         {
-            proxy?.Dispose();
-            proxy = null;
-            address = null;
-        }
-        else
-        {
-            proxy ??= new LoopbackProxy();
+            proxy.Direct = Mode == "off";
             proxy.Target = null;   // closed until the worker has started the new route
-            address = proxy.Address;
         }
+        address = Mode == "off" ? null : proxy?.Address;
         NetworkLog.Write("route", Mode == "off" ? "off" : "start " + Mode);
         Request();
         Changed.Set();
@@ -725,7 +674,6 @@ static class ConsoleNetwork
                 child = process;
                 childStarted = Environment.TickCount64;
                 proxy.Target = target;
-                address = proxy.Address;
                 done = want;
             }
         }
@@ -827,12 +775,14 @@ static class ConsoleNetwork
             var started = Environment.TickCount64;
             // CON-371: the light probe and the AI addresses, through the route, in parallel; never the proxy or a server
             string[] ai;
-            try { ai = NetworkCheck.Addresses(cfg.Str("network_probe_ai", "https://api.anthropic.com/,https://chatgpt.com/")); }
-            catch (ArgumentException) { ai = ["https://api.anthropic.com/", "https://chatgpt.com/"]; }
+            try { ai = NetworkCheck.Addresses(cfg.Str("network_probe_ai", NetworkCheck.Defaults)); }
+            catch (ArgumentException) { ai = NetworkCheck.Addresses(NetworkCheck.Defaults); }
+            var behind = last is { Ok: true } ? Task.FromResult(vpn) : NetworkPing.Vpn();   // CON-438: asked only before and beside a problem
             NetworkCheck.Result result;
             try { result = NetworkCheck.Run(route, cfg.Str("network_probe"), ai, (int)Math.Clamp(cfg.Long("network_timeout", 5), 1, 60)); }
-            catch (Exception e) { result = new(false, 0, e.GetType().Name); }
-            var ok = result.Ok;
+            catch (Exception e) { result = new(false, 0, e.GetType().Name, []); }
+            var inside = behind.GetAwaiter().GetResult();
+            var ok = result.Passes;   // CON-373: only the tunnel itself is retried or stopped, never for an AI's answer
             var why = result.Why;
             var deadline = started + interval * 1000d;
             lock (Gate)
@@ -840,7 +790,7 @@ static class ConsoleNetwork
                 var now = Environment.TickCount64 / 1000d;
                 if (current == revision && stopped == null)
                 {
-                    var before = recovery.State;
+                    var before = (State, last?.Programs, vpn);
                     var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry());
                     if (ok)
                     {
@@ -849,8 +799,10 @@ static class ConsoleNetwork
                         lastWhy = "";
                     }
                     else lastWhy = why;
-                    if (recovery.State != before || !ok)
-                        NetworkLog.Write("check", $"{(ok ? "passed" : "failed (" + why + ")")} in {Environment.TickCount64 - started} ms, state {recovery.State}");
+                    var settled = last is not { Ok: true };
+                    (last, vpn) = (result, inside);
+                    if (before != (State, result.Programs, vpn) || !ok)
+                        NetworkLog.Write("check", $"{(ok ? "passed" : "failed (" + why + ")")} in {Environment.TickCount64 - started} ms, state {State}; {result.Programs}{(vpn ? "; inside a system VPN" : "")}");
                     if (retry && recovery.Attempt > MaxDead)
                     {
                         // CON-373: the tunnel carried nothing after `network_dead` tries: stop, closed, with the reason
@@ -864,6 +816,8 @@ static class ConsoleNetwork
                         Request();
                     }
                     deadline = Math.Min(deadline, Environment.TickCount64 + recovery.Wait(now, interval) * 1000);
+                    // one slow answer of an AI address after a good check is asked again soon, like a miss of the tunnel
+                    if (ok && !result.Ok && !settled) deadline = Math.Min(deadline, Environment.TickCount64 + Retry()[0] * 1000d);
                 }
             }
             Changed.WaitOne((int)Math.Max(0, deadline - Environment.TickCount64));

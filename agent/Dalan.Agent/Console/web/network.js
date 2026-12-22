@@ -12,13 +12,23 @@ const netOld = id => !!network.old?.includes(id);
 const netLacks = p => p.program && (!netVersion(p.program) || netOld(p.program)) ? p.program : "";
 const netActive = () => network.profiles.find(p => p.id === network.active);
 const netFull = () => network.max > 0 && network.profiles.length >= network.max;
-const networkTone = state => ({ green: "ok", orange: "warn", blocked: "warn", retrying: "warn", red: "bad", failed: "bad" })[state] || "idle";
+const networkTone = state => ({ green: "ok", orange: "warn", blocked: "warn", retrying: "warn", partial: "warn", noai: "bad", red: "bad", failed: "bad" })[state] || "idle";
+/** CON-440: the programs whose own addresses are checked through the tunnel. */
+const NET_AI = { claude: "Claude", codex: "Codex" };
 /** CON-359: a lost route says which try runs ("Retrying (attempt 3)"). CON-371: Connected says its ms, only after a
  *  check through the tunnel passed. */
-const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.num(Math.max(1, network.attempt || 0)) })
+const networkLabel = state => state === "partial" ? t("net_partial", { name: NET_AI[(network.ai || []).find(x => x.state === "ok")?.name] || "" })
+  : state === "retrying" ? t("net_retrying", { n: L.num(Math.max(1, network.attempt || 0)) })
   : state === "green" && network.ms != null ? t("net_green_ms", { ms: L.num(network.ms) }) : t("net_" + state);
 /** CON-371, CON-373: why no traffic passes (the probe's host and a short reason), or why the route stopped. */
 function networkWhy(state) {
+  const why = networkProblem(state);
+  return why && network.vpn ? why + " " + t("netVpn") : why;   // CON-438: only beside a problem
+}
+function networkProblem(state) {
+  if (state === "partial" || state === "noai")
+    return [...(network.ai || []).filter(x => x.state !== "ok").map(x =>
+      t("netAi_" + x.state, { name: NET_AI[x.name] || x.name, host: x.host, code: L.num(x.code) })), t("netAiNext")].join(" ");
   const r = network.reason, program = netProgramName(netActive()?.program);
   if (state === "failed" && r) return r.dead ? t("netDeadWhy", { n: L.num(r.count || 0), why: r.line || "?" })
     : t("netStoppedWhy", { program, n: L.num(r.count || 0), code: r.code == null ? "-" : L.num(r.code) }) + (r.line ? " \u2068" + r.line + "\u2069" : "");
@@ -66,7 +76,7 @@ function networkPaint() {
   if (reason) {
     const why = networkWhy(state);
     reason.hidden = !why;
-    reason.classList.toggle("bad", state === "failed");
+    reason.classList.toggle("bad", state === "failed" || state === "noai");
     if (reason.textContent !== why) reason.textContent = why;
   }
   netPingPaint();
@@ -94,6 +104,7 @@ function netPingView(id) {
   if (r.state === "run") return h("span", { class: "net-ping run", "aria-busy": "true" }, h("span", { class: "dot", "aria-hidden": true }), t("netPing_run"));
   if (r.state === "ok") return h("span", { class: "net-ping " + (r.tone || "good") },
     h("span", { class: "dot", "aria-hidden": true }), h("bdi", { dir: "ltr" }, L.num(r.ms) + " ms"), " · " + t("netPing_" + (r.tone || "good")));
+  if (r.state === "vpn") return h("span", { class: "net-ping vpn" }, h("span", { class: "dot", "aria-hidden": true }), t("netPing_vpn"));
   return h("span", { class: "net-ping bad" }, h("span", { class: "dot", "aria-hidden": true }),
     t("netPingWhy_" + (["timeout", "refused", "dns", "unreachable", "system", "profile"].includes(r.why) ? r.why : "failed")));
 }

@@ -55,11 +55,12 @@ function renderGallery() {
   S.usage = had;
   // CON-345: the connections list from the same row factory, inert (a sample changes nothing)
   const hadNet = { ...network, pings: network.pings };
-  Object.assign(network, { active: "g1", pings: { g1: { state: "ok", ms: 120, tone: "good" }, g2: { state: "bad", why: "timeout" } }, state: "green", attempt: 3, ms: 120, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
+  Object.assign(network, { active: "g1", pings: { g1: { state: "ok", ms: 120, tone: "good" }, g2: { state: "fail", why: "timeout" }, g4: { state: "vpn" } },
+    ai: [{ name: "claude", state: "ok", host: "api.anthropic.com", code: 405 }, { name: "codex", state: "region", host: "chatgpt.com", code: 403 }], state: "green", attempt: 3, ms: 120, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
     { id: "g2", name: "Office", type: "v2ray", kind: "shadowsocks" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" },
     { id: "g4", name: label("Needs Xray", "نیازمند Xray"), type: "v2ray", kind: "vless", program: "xray" }], version: "1.14.10", xray: "", own: ["sing-box"] }); // CON-433: g4 waits for its program
   const netRows = network.profiles.map(networkRow);
-  const netPills = ["off", "green", "orange", "blocked", "retrying", "red", "failed", "noanswer"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
+  const netPills = ["off", "green", "partial", "noai", "orange", "blocked", "retrying", "red", "failed", "noanswer"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
   // CON-426, CON-433: a program's row: the install's button while it runs, and one that is not installed
   const hadProgram = netProgram;
   netProgram = { program: "sing-box", id: "download", percent: 42 };

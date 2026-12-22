@@ -85,7 +85,8 @@ sealed class Cfg(JsonObject raw)
         ["free_models"] = J.Arr(["*instant*"]),  // CON-351: never wait for a usage limit (* matches any text): the GPT Instant family
         ["codex_sandbox"] = "workspace-write",
         ["network_probe"] = "https://www.gstatic.com/generate_204",
-        ["network_probe_ai"] = "https://api.anthropic.com/,https://chatgpt.com/",  // CON-371: each must answer through the route (any status)
+        // CON-437: the programs' own API addresses; each must answer through the route and not refuse it (403, 451)
+        ["network_probe_ai"] = NetworkCheck.Defaults,
         ["network_dead"] = 5,              // CON-373: failed retries with no passed check before the route stops
         ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_retry"] = "2,5,10,30,60",
         ["network_download_mb"] = 128, ["network_install_timeout"] = 120, ["network_stall_timeout"] = 30, ["network_confirm"] = 120,
