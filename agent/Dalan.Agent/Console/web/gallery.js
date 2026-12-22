@@ -76,6 +76,8 @@ function renderGallery() {
     card(label("Programs", "برنامه‌ها"), programs),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
+    card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",
+      category: "tests", needs: ["tests"], phase: "red", wait: "capacity", after: [label("Contract", "قرارداد")], reset: soon } })),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into four threads.", "کار را به چهار ترد دادم.")),

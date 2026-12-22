@@ -2300,3 +2300,18 @@ dialog.files-sheet { padding: var(--space-m); }
 .chip.file-chip .file-name { font-size: var(--console-text-12); font-weight: 500; }
 .chip.file-chip .icon-btn, .chip.file-chip .tiny { flex: none; }
 @media (max-width: 30em) { .file-actions { inline-size: 100%; } }
+
+/* CON-413, CON-414. Keep disclosure separate from the button that opens the thread. */
+.route-detail, .route-policy, .route-section, .route-lines, .route-fields > * { min-inline-size: 0; overflow-wrap: anywhere; }
+:is(.route-policy, .route-section, .route-detail) > summary {
+  cursor: pointer; padding-block: var(--space-s); font-weight: 500; text-align: start;
+}
+:is(.route-policy, .route-section, .route-detail) > summary:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: calc(-1 * var(--console-focus)); }
+.route-detail { color: var(--muted); font-size: var(--console-text-12); }
+.thread-card > .route-detail { position: relative; z-index: 1; margin-block-start: var(--space-s); }  /* above the card's open layer, like its PRs */
+.route-lines, .route-fields { display: grid; gap: var(--space-s); }
+.route-section { border-block-end: var(--console-border) solid var(--line); padding-block: var(--space-s); }
+.route-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.route-fields select, .route-section select { inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; }
+.route-rule { display: flex; gap: var(--space-s); align-items: center; justify-content: space-between; }
+.route-policy .route-lines { margin-block-start: var(--space-s); }

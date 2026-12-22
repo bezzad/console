@@ -569,6 +569,25 @@ function stepList(th, where, limit) {
     open ? t("showLess") : t("showMore", { n: L.num(steps.length - limit) })) : null);
 }
 /** One thread's card in the column (or the popover). */
+function routeDetail(th) {
+  const r = th.route;
+  if (!r) return null;
+  S.routeOpen ||= new Set();
+  const detail = h("details", { class: "route-detail", open: S.routeOpen.has(th.id) },
+    h("summary", {}, t("routing"), r.wait ? " · " + t("route_" + r.wait) : ""),
+    h("div", { class: "route-lines note" },
+      h("bdi", {}, [r.engine, r.model, r.effort, r.account].filter(Boolean).join(" · ")),
+      r.category || r.tier ? h("span", {}, [r.category && t("cat_" + r.category), r.tier && t("route_" + r.tier)].filter(Boolean).join(" · ")) : null,
+      r.needs?.length ? h("span", {}, r.needs.map(x => t("skill_" + x)).join(" · ")) : null,
+      r.after?.length ? h("span", {}, t("routeAfter"), " ", h("bdi", {}, r.after.join(" · "))) : null,
+      r.phase ? h("span", {}, t("route_" + r.phase)) : null,
+      r.escalations ? h("span", {}, t("routeUp"), " ", L.num(r.escalations)) : null,
+      r.transfer ? h("span", {}, t("routeMove"), " ", h("bdi", { dir: "ltr" }, r.transfer)) : null,
+      r.reset || th.resume_next ? h("span", {}, t("routeCheck"), " ", h("bdi", {}, new Date(r.reset || th.resume_next).toLocaleString(L.lang))) : null));
+  detail.addEventListener("toggle", () => { if (detail.open) S.routeOpen.add(th.id); else S.routeOpen.delete(th.id); });
+  return detail;
+}
+
 function threadCard(th) {
   const g = groupOf(th), { total, pct } = stepCount(th), r = currentTask(th);
   const on = !!th.sid && (th.sid === S.sid || th.sid === S.paneSid);
@@ -585,7 +604,7 @@ function threadCard(th) {
       total && g !== "resolved" && g !== "cancelled" ? stepMeter(pct) : null, note),
     acts.length ? h("span", { class: "thread-card-acts" }, ...acts) : null,
     th.prs?.length ? h("span", { class: "thread-prs" }, ...th.prs.map((p) => prPill(p, "link"))) : null,  // CON-222: its own pull requests
-    total ? stepList(th, "card", 4) : null);
+    routeDetail(th), total ? stepList(th, "card", 4) : null);
   if (acts.length) el.style.setProperty("--acts", String(acts.length));  // the title keeps clear of them (no style attribute: CSP)
   return el;
 }

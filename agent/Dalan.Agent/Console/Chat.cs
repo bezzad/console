@@ -298,13 +298,14 @@ sealed partial class Chat : Hub
     }
 
     /// <summary>CON-123: a thread's turn ended: its state, and its main session is told (off this chat's lock).</summary>
-    void ThreadTurnEnded(bool error, string? reason = null, string? codexAccount = null)
+    void ThreadTurnEnded(bool error, string? reason = null, string? codexAccount = null, long tokens = 0)
     {
         if (ThreadId is not { } id || !threadTurn || Closed || Threads.ShuttingDown) return;
         threadTurn = false;
         var (reply, q, c, until) = (lastReply, asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
         var worker = (Engine, codexAccount ?? Account);
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, until, reason, worker));
+        var (dispatch, seen) = (lease, marks);
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -360,9 +361,10 @@ sealed partial class Chat : Hub
         var a = new List<string> { claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + (orchestrator ? "\n\n" + Threads.Rule : "") + "\n\n" + memo };
         // CON-90: a local model gets a small prompt; the full one (tools, MCP, skills, CLAUDE.md: 30k+ tokens) froze a CPU for hours
+        var (model, effort) = (planning?.Model ?? Model, planning?.Effort ?? Effort);
         if (Model.StartsWith(Accounts.Local)) a.AddRange(["--bare", "--model", Model[Accounts.Local.Length..]]);
-        else if (Model is { Length: > 0 } and not "default") a.AddRange(["--model", Model]);
-        if (Accounts.ClaudeEfforts.Contains(Effort)) a.AddRange(["--effort", Effort]);
+        else if (model is { Length: > 0 } and not "default") a.AddRange(["--model", model]);
+        if (Accounts.ClaudeEfforts.Contains(effort)) a.AddRange(["--effort", effort]);
         if (Mode != "default") a.AddRange(["--permission-mode", Mode]);
         if (Sid != null) a.AddRange(["--resume", Sid]);
         else if (Fork != null) a.AddRange(["--resume", Fork, "--fork-session"]);
@@ -594,6 +596,7 @@ sealed partial class Chat : Hub
                             asked |= q;
                         }
                         if (!attachmentReceipt && (text.Length > 0 || note.Length > 0)) lastReply = (text + note).Trim();
+                        if (ThreadId != null) marks += Threads.Marks(text);  // CON-409: every marker of the turn, not only the last reply's
                         PrWatch.Scan(cfg, Sid, text);  // CON-92
                         if (text.Length > 0 || orders.Hands.Count > 0 || react != null || attached != null)
                             Emit(new JsonObject { ["t"] = "assistant", ["text"] = text, ["react"] = react, ["files"] = attached,
@@ -688,7 +691,9 @@ sealed partial class Chat : Hub
         if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
         edited = false;
         if (!isError && FlushAttachmentResults()) return;  // CON-382: finish the attachment exchange before the task
-        ThreadTurnEnded(isError, "Claude ended the turn with an error");
+        var usage = o.O("usage");
+        ThreadTurnEnded(isError, "Claude ended the turn with an error", tokens: usage.Long("input_tokens") +
+            usage.Long("cache_read_input_tokens") + usage.Long("cache_creation_input_tokens") + usage.Long("output_tokens"));
         MainTurnEnded();
         if (clearAt > 0) ClearEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
@@ -1003,6 +1008,7 @@ sealed partial class Chat : Hub
                 }
                 case "config":
                     Configure(msg);
+                    if (ThreadId != null) Threads.Pin(ThreadId, new Threads.Pick("", ChosenModel, ChosenEffort), Engine);
                     if (!Busy && HasHeld && !IsLimited) ReleaseHeld();  // CON-349: a model that is not limited takes the held messages now
                     break;
                 case "perm": Answer(msg.Str("id"), msg.Bool("allow")); break;
@@ -1013,7 +1019,7 @@ sealed partial class Chat : Hub
                     if (ThreadId is { } tid && threadTurn && Busy)
                     {
                         threadTurn = false;  // the interrupt result must not turn this stop into a failure
-                        Threads.StopTask(tid, interrupted: true);
+                        Threads.StopTask(tid, lease, interrupted: true);
                     }
                     InterruptNow("owner");
                     break;
@@ -1099,6 +1105,7 @@ sealed partial class Chat : Hub
             return false;
         }
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
+        PlanTurn(text, from);
         (Busy, compacted) = (true, false);
         if (limitedModel == Engine + "/" + Model) (limited, limitedUntil) = (false, null);  // CON-348: another model's limit is kept for it
         (pendingDelta, privateDelta) = ("", false);
@@ -1106,7 +1113,8 @@ sealed partial class Chat : Hub
         attachmentCount = 0;
         if (ThreadId != null && !receipt)  // CON-123
         {
-            (threadTurn, asked, lastReply) = (true, false, "");
+            (threadTurn, asked, lastReply, marks) = (true, false, "", "");
+            lease = Threads.LeaseOf(ThreadId);  // the dispatch this turn belongs to ("" for the owner's own turn)
             Progress();
         }
         if (!quiet && show) { Emit(shown); Unrecorded(shown, agentText); }
@@ -1565,8 +1573,9 @@ sealed partial class Chat : Hub
         var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", summarize ? "read-only" : cfg.CodexSandbox };
         if (summarize) argv.Add("--ephemeral");
         else foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r])).Append(Files.Root)) argv.AddRange(["--add-dir", r]);  // CON-384
-        if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
-        if (Accounts.CodexEfforts.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
+        var (model, effort) = summarize ? (Model, Effort) : (planning?.Model ?? Model, planning?.Effort ?? Effort);
+        if (model is { Length: > 0 } and not "default") argv.AddRange(["-m", model]);
+        if (Accounts.CodexEfforts.Contains(effort)) argv.AddRange(["-c", $"model_reasoning_effort={effort}"]);
         if (!summarize && CodexThread() is { } th) argv.AddRange(["resume", th]);
         argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
@@ -1663,6 +1672,7 @@ sealed partial class Chat : Hub
         var reply = "";
         string? failed = null;
         var quota = false;
+        long tokens = 0;
         DateTimeOffset? reset = null;
         string? line;
         while ((line = p.StandardOutput.ReadLine()) != null)
@@ -1672,6 +1682,7 @@ sealed partial class Chat : Hub
             Progress();
             var item = o.O("item");
             var kind = item.Str("type") is { Length: > 0 } k ? k : item.Str("item_type");
+            if (t == "turn.completed") tokens = o.O("usage").Long("input_tokens") + o.O("usage").Long("output_tokens");
             if (t == "thread.started" && o.Str("thread_id").Length > 0)
             {
                 var key = CodexKey;
@@ -1717,6 +1728,7 @@ sealed partial class Chat : Hub
                     asked |= q;
                 }
                 if (!attachmentReceipt && (reply.Length > 0 || note.Length > 0)) lastReply = (reply + note).Trim();
+                if (ThreadId != null) marks += Threads.Marks(reply);
                 PrWatch.Scan(cfg, Sid, reply);  // CON-92
                 if (reply.Length > 0 || orders.Hands.Count > 0 || attached != null)
                     Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply, ["files"] = attached,
@@ -1768,7 +1780,7 @@ sealed partial class Chat : Hub
                 : "Codex reported a turn error";
             if (code != 0 || failed != null || !FlushAttachmentResults())
             {
-                ThreadTurnEnded(code != 0 || failed != null, reason, account);
+                ThreadTurnEnded(code != 0 || failed != null, reason, account, tokens);
                 FlushTells();  // CON-94
             }
         }
@@ -1809,7 +1821,7 @@ sealed partial class Chat : Hub
         }
         Audit.Write("chat_closed", ("sid", Sid), ("why", why));
         Emit(new JsonObject { ["t"] = "closed", ["why"] = why });
-        if (ThreadId is { } tid && !why.StartsWith("start failed:", StringComparison.Ordinal)) Threads.StopTask(tid);  // CON-140: its card follows at once
+        if (ThreadId is { } tid && !why.StartsWith("start failed:", StringComparison.Ordinal)) Threads.StopTask(tid, lease);  // CON-140: its card follows at once
     }
 
     // ---- open / registry ------------------------------------------------------------------------------------------------

@@ -590,6 +590,7 @@ static partial class Api
             }
             changed["account_order"] = order;
         }
+        if (RouteSettings.Read(r.Cfg, data, changed) is { Length: > 0 } problem) { r.Error(400, problem); return; }
         if (!ModelSettings(r, data, changed)) return;  // CON-74
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
@@ -637,7 +638,7 @@ static partial class Api
             changed["switch_carry"] = data.Str("switch_carry");
         }
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
-        if (changed.Any(kv => kv.Key.StartsWith("resume_") || kv.Key is "projects" or "thread_idle")) Resume.Poke();  // CON-228: look again with the new numbers
+        Resume.Poke();  // CON-228: look again with the new numbers
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
         r.Reply(200, State(r));
@@ -804,6 +805,7 @@ static partial class Api
                 ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait, ["max_files"] = cfg.UploadMaxFiles,
             },
             ["time_gap"] = cfg.TimeGap,
+            ["routing"] = RouteSettings.State(cfg),
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122
             {
                 ["parallel"] = cfg.ParallelThreads, ["idle"] = cfg.ThreadIdle, ["engine"] = cfg.ThreadEngine, ["mode"] = cfg.ThreadMode, ["limit_warn"] = cfg.ThreadLimitWarn,

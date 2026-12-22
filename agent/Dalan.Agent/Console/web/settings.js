@@ -44,7 +44,7 @@ function parentPart() {
         prefs.set("mode", v); if (!S.cwd) S.mode = v; renderPicks(); toast(t("saved")); }, { id: "main-mode", "aria-label": t("permissions") }))));
 }
 /** CON-121, CON-183, CON-378: "Child threads": the switch for threads at all, the engine of a thread whose hand names no model,
-    the threads' permissions and the near-limit report (kept on the PC). A thread's model and effort come from its main session. */
+    the threads' permissions and the near-limit report (kept on the PC). Routing uses the saved policy. */
 function threadPart(m) {
   const d = S.st.thread_defaults || { parallel: true, engine: "claude", mode: "acceptEdits", limit_warn: 90 };
   const engine = enginesOn(m).includes(d.engine) ? d.engine : "claude";
@@ -81,6 +81,75 @@ async function saveModels(body, focusKey) {
   } catch (e) { toast(e.message, "error"); renderModelsCard(); }
   if (focusKey) $(`#card-models [data-key="${CSS.escape(focusKey)}"]`)?.focus();
 }
+/** CON-414. Edit a single rule at a time. Keep rule order, including project-specific preferences. */
+function routePolicy(models) {
+  const p = S.st.routing;
+  if (!p) return [];
+  const ids = [...new Set([...models.claude, ...models.codex])].filter(x => x !== "default");
+  const tiers = ["cheap", "standard", "strong"].map(x => [x, t("route_" + x)]);
+  const any = ["", t("routeAny")];
+  const options = xs => xs.map(x => [x, x]);
+  const named = (prefix, xs) => xs.map(x => [x, t(prefix + x)]);
+  const save = (key, value) => saveModels({ [key]: value }, "routing");
+  const numeric = (key, range) => {
+    const label = t("route_" + key);
+    const input = h("input", { type: "number", min: range[0], max: range[1], step: 1, name: key,
+      dir: "ltr", "aria-label": label, required: true, value: String(p[key]) });
+    input.onchange = () => { if (input.reportValidity()) save(key, input.valueAsNumber); };
+    return setField("chart", label, "", h("span", { class: "set-unit" }, input));
+  };
+  const section = (name, ...children) => h("details", { class: "route-section", open: S.routeSection === name,
+    ontoggle: e => { if (e.target.open) S.routeSection = name; else if (S.routeSection === name) S.routeSection = ""; } },
+    h("summary", {}, t(name)), ...children);
+  const ruleList = h("div", { class: "route-lines" });
+  const projects = (S.st.projects || []).map(x => x.name);
+  if (!projects.includes(S.routeProject)) S.routeProject = "";
+  const renderRules = () => {
+    const project = S.routeProject, list = (project ? p.project_route_rules[project] : p.route_rules) || [];
+    const update = rows => project ? save("project_route_rules", { ...p.project_route_rules, [project]: rows }) : save("route_rules", rows);
+    const rule = (r, i) => h("div", { class: "route-rule" },
+      h("bdi", {}, [r.category === "*" ? t("routeAny") : t("cat_" + r.category), t("route_" + r.mode), r.engine, r.model,
+        r.need && t("skill_" + r.need), r.tier && t("route_" + r.tier)].filter(Boolean).join(" · ")),
+      iconButton("trash", t("remove"), () => update(list.filter((_, j) => i !== j))));
+    const draft = { category: "*", mode: "preferred" };
+    const pick = (key, label, opts) => field(t(label), choice(opts, draft[key] || "", v => { draft[key] = v; }));
+    ruleList.replaceChildren(...list.map(rule), h("div", { class: "route-fields" },
+      pick("category", "routeCategory", [["*", t("routeAny")], ...named("cat_", p.categories)]),
+      pick("mode", "routeMode", [["preferred", t("route_preferred")], ["required", t("route_required")]]),
+      pick("engine", "engine", [any, ...options(["claude", "codex"])]), pick("model", "routeModel", [any, ...options(ids)]),
+      pick("tier", "routeTier", [any, ...tiers]), pick("need", "routeSkill", [any, ...named("skill_", p.skills)])),
+      button({ class: "small", onclick: () => update([...list, draft]) }, t("add")));
+  };
+  renderRules();
+  const ratings = h("div", { class: "route-lines" });
+  const rate = id => {
+    if (!id) return;
+    const checks = p.skills.map(skill => {
+      const box = h("input", { type: "checkbox", value: skill, checked: (p.model_caps[id] || p.effective?.[id]?.skills || []).includes(skill) });
+      return h("label", { class: "check" }, box, h("span", {}, t("skill_" + skill)));
+    });
+    const tier = choice([["", t("routeUnrated")], ...tiers], p.model_tiers[id] ?? p.effective?.[id]?.tier ?? "", () => {});
+    ratings.replaceChildren(field(t("routeTier"), tier), h("p", { class: "note" }, t("routeVerify")),
+      h("div", { class: "route-fields" }, ...checks), button({ class: "small", onclick: () => {
+        const skills = [...ratings.querySelectorAll("input:checked")].map(x => x.value);
+        saveModels({ model_tiers: { ...p.model_tiers, [id]: tier.value }, model_caps: { ...p.model_caps, [id]: skills } }, "routing");
+      } }, t("save")));
+  };
+  rate(ids[0]);
+  return [h("details", { class: "route-policy model-section", open: !!S.routePolicy,
+    ontoggle: e => { S.routePolicy = e.target.open; } },
+    h("summary", { "data-key": "routing" }, t("routing")),
+    h("div", { class: "set-box" },
+      setSwitch("threads", "route_auto", "routeAuto", "routeAutoNote", p.route_auto, box => save("route_auto", box.checked)),
+      setSwitch("bot", "route_planning", "routePlanning", "routePlanningNote", p.route_planning, box => save("route_planning", box.checked)),
+      setField("bot", t("routeMissing"), "", choice(tiers, p.route_missing, v => save("route_missing", v), { "aria-label": t("routeMissing") }))),
+    section("routeRules", field(t("routeScope"), choice([["", t("routeGlobal")], ...options(projects)], S.routeProject,
+      v => { S.routeProject = v; renderRules(); })), ruleList),
+    section("routeRatings", field(t("routeModel"), choice(options(ids), ids[0], rate)), ratings),
+    section("routeQuota", h("div", { class: "set-box" }, numeric("thread_max", [1, 20]),
+      ...Object.entries(p.ranges).map(([key, range]) => numeric(key, range)))))];
+}
+
 function renderModelsCard() {
   const el = $("#card-models"); if (!el) return;
   const m = S.st.models, all = m.all || { claude: m.claude, codex: m.codex }, custom = m.custom || { claude: [], codex: [] };
@@ -135,7 +204,7 @@ function renderModelsCard() {
     modelFilter = filter.value;
     $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
   } });
-  el.replaceChildren(pageHead(t("models")), parentPart(), threadPart(m),
+  el.replaceChildren(pageHead(t("models")), parentPart(), threadPart(m), ...routePolicy(m),
     h("section", { class: "model-section" }, h("h3", { class: "set-group-title" }, t("availableModels")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part)));
   drawIcons(el);
 }

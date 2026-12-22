@@ -45,10 +45,10 @@ static partial class CodexAccounts
 
     /// <summary>CON-290: the GPT models the signed-in Codex accounts offer: each one's own models_cache.json (what Codex last
     /// read from OpenAI for that sign-in), the listed ones only, in Codex's order, each once.</summary>
-    public static List<string> Offered(JsonObject? efforts = null)
+    public static List<string> Offered(JsonObject? efforts = null, string? account = null)
     {
         var res = new List<string>();
-        foreach (var a in List().Where(a => a.Bool("ready")))
+        foreach (var a in List().Where(a => a.Bool("ready") && (account == null || a.Str("name") == account)))
         {
             var home = a.Str("name") == PC ? PcHome : Home(a.Str("name"));
             string text;

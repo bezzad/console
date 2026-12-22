@@ -92,16 +92,15 @@ static class Resume
                 Audit.Write("main_resumed", ("sid", m.Key), ("project", m.Project), ("account", m.Account), ("try", m.Tries + 1), ("by", "scheduler"));
                 if (!Chat.Tell(cfg, m.Key, said)) Audit.Write("main_resume_failed", ("sid", m.Key));
             }
-            var queued = false;
             foreach (var t in Threads.Limited())
             {
                 if (projects.FirstOrDefault(p => p.Name == t.Project) is { AutoResume: false }) continue;
                 var (go, kept) = Judge(cfg, now, t, Cap);
                 if (!go) { Keep(t, kept, Threads.SetResume); continue; }
-                queued |= Threads.Requeue(t, now + Backoff(cfg, t.Tries + 1));
+                Threads.Requeue(t, now + Backoff(cfg, t.Tries + 1));
             }
-            if (queued) Threads.Schedule(cfg);  // priority, prerequisites and thread_max as for any queued task
         }
+        Threads.Schedule(cfg); // also recheck quota waits, escalations and cross-engine failover
     }
 
     /// <summary>Save what the look changed and say it once in the audit log.</summary>

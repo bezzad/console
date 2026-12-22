@@ -1,0 +1,143 @@
+using System.Text.Json.Nodes;
+
+namespace Dalan.WebConsole;
+
+/// <summary>CON-404: an account's band (full, low, mid, high or unknown), its room in percent and the earliest known reset.</summary>
+public sealed record QuotaBand(string Band, double Room, DateTimeOffset? Reset = null);
+
+/// <summary>CON-404, CON-405: the bands and the number of places, from the settings (rule 4). Pure: the time and the
+/// numbers are given, so tests use a fake clock and fake quota.</summary>
+public sealed record QuotaPolicy(int Fresh, int Low, int High, int Margin, int Unknown, int Many, int Two, int OneHigh)
+{
+    internal static QuotaPolicy Of(Cfg cfg)
+    {
+        int Value(string key) => (int)cfg.Raw.Long(key);
+        return new(Value("quota_fresh"), Value("quota_low"), Value("quota_high"), Value("quota_hysteresis"),
+            Value("quota_unknown_slots"), Value("slots_many"), Value("slots_two"), Value("slots_one_high"));
+    }
+
+    /// <summary>The band of one account from its kept numbers (as <see cref="Usage.Judge"/> reads them: a window with no reset
+    /// time is known; a full window needs a reset in the future). Numbers older than `Fresh` seconds, stale or failed are
+    /// unknown, never room. `previous` is the last band, for the hysteresis.</summary>
+    public QuotaBand Read(JsonObject data, DateTimeOffset now, string previous = "")
+    {
+        if (data.ContainsKey("error") || data.ContainsKey("stale")) return new("unknown", 0);
+        if (!DateTimeOffset.TryParse(data.Str("at"), out var at) || at > now.AddMinutes(1) || now - at > TimeSpan.FromSeconds(Fresh))
+            return new("unknown", 0);
+        var room = 100d;
+        var known = 0;
+        DateTimeOffset? reset = null, full = null;
+        foreach (var key in Usage.Windows)
+        {
+            if (data.O(key) is not { } w || w["used"] is not JsonValue) continue;
+            var used = Math.Clamp(w.Num("used"), 0, 100);
+            var end = DateTimeOffset.TryParse(w.Str("resets_at"), out var e) && e > now ? e : (DateTimeOffset?)null;
+            known++;
+            if (used >= 100)
+            {
+                if (end == null) return new("unknown", 0);  // full, with no reset to wait for
+                if (full == null || end > full) full = end;
+                continue;
+            }
+            if (100 - used < room) (room, reset) = (100 - used, end);
+        }
+        if (full != null) return new("full", 0, full);
+        if (known == 0) return new("unknown", 0);
+        var low = Low + (previous is "low" or "full" ? Margin : 0);
+        var high = High + (previous is "low" or "mid" or "full" ? Margin : 0);
+        return new(room < low ? "low" : room <= high ? "mid" : "high", room, reset);
+    }
+
+    /// <summary>CON-405: the places for paid threads from every account's band, never above `ceiling` (`thread_max`).</summary>
+    public int Limit(IReadOnlyList<string> bands, int ceiling)
+    {
+        var good = bands.Count(b => b is "mid" or "high");
+        var places = good switch
+        {
+            >= 3 => Many,
+            2 => Two,
+            1 => bands.Contains("high") ? OneHigh : 1,
+            _ => bands.Contains("low") ? 1 : bands.Contains("unknown") ? Unknown : 0,
+        };
+        return Math.Max(0, Math.Min(ceiling, places));
+    }
+
+    /// <summary>CON-404: how many paid tasks may run on one account in its band at once. A heavy task takes the place alone
+    /// on an account with less than a high band.</summary>
+    public int PerAccount(string band, bool heavy) => band switch
+    {
+        "high" => heavy ? 1 : OneHigh,
+        "mid" or "low" => 1,
+        "unknown" => heavy ? Math.Min(1, Unknown) : Unknown,
+        _ => 0,
+    };
+}
+
+/// <summary>One account the scheduler may give a task: its engine and name, its kept usage numbers, the models it offers
+/// (Codex: its own list; empty: every model of its engine) and what runs on it now.</summary>
+public sealed record QuotaAccount(string Engine, string Name, JsonObject Data, IReadOnlyList<string> Models)
+{
+    public string Key => Engine + "/" + Name;
+    public QuotaBand Quota { get; internal set; } = new("unknown", 0);
+    public int Active { get; set; }
+    public bool Offers(Candidate c) => Engine == c.Engine && (Models.Count == 0 || Models.Contains(c.Model));
+}
+
+/// <summary>CON-404: one pass of the scheduler over every account of every project. The numbers are read before
+/// <see cref="Threads"/> takes its lock (no network call under it); the reservations are the running tasks of the store.</summary>
+public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> accounts)
+{
+    static readonly Dictionary<string, string> Bands = [];  // CON-404: the last band of each account, for the hysteresis
+    public int Limit { get; private set; }
+    public IReadOnlyList<QuotaAccount> Accounts => accounts;
+    public QuotaPolicy Policy => policy;
+
+    internal static QuotaPool Snapshot(Cfg cfg, IReadOnlyList<ModelInfo> models)
+    {
+        var list = new List<QuotaAccount>();
+        if (models.Any(m => m.Engine == "claude" && !m.Free))
+            foreach (var a in Usage.All(cfg, waitSec: 0).OfType<JsonObject>())
+                list.Add(new("claude", a.Str("name"), a, []));
+        if (models.Any(m => m.Engine == "codex" && !m.Free))
+            foreach (var a in CodexUsage.All(cfg, waitSec: 0).OfType<JsonObject>())
+                if (a.Str("error") != "not_ready") list.Add(new("codex", a.Str("name"), a, CodexAccounts.Offered(null, a.Str("name"))));
+        return new(QuotaPolicy.Of(cfg), list);
+    }
+
+    /// <summary>Read each account's band at `now` and count the paid tasks that run on it (`running`: engine/account keys).</summary>
+    public void Begin(DateTimeOffset now, int ceiling, IEnumerable<string> running)
+    {
+        var counts = running.CountBy(x => x).ToDictionary();
+        lock (Bands)
+        {
+            foreach (var key in Bands.Keys.Except(accounts.Select(a => a.Key)).ToArray()) Bands.Remove(key);
+            foreach (var a in accounts)
+            {
+                a.Quota = policy.Read(a.Data, now, Bands.GetValueOrDefault(a.Key, ""));
+                Bands[a.Key] = a.Quota.Band;
+                a.Active = counts.GetValueOrDefault(a.Key);
+            }
+        }
+        Limit = policy.Limit(accounts.Select(x => x.Quota.Band).ToArray(), ceiling);
+    }
+
+    /// <summary>CON-404, CON-406: the accounts that can take `c` now, best first: the pinned one only; else the preferred one
+    /// (the main chat's, CON-224), then the most room per task. `finishing`: the task goes on (only such work may use an
+    /// account in the low band); `confirmed`: only known room (a failover); `free`: a free or local model needs no room.</summary>
+    public IEnumerable<QuotaAccount> Eligible(Candidate c, string pin, string preferred, bool finishing, bool confirmed, bool heavy, bool free,
+        string avoid = "") =>
+        accounts.Where(a => a.Offers(c) && (pin == "" || a.Name == pin) && a.Key != avoid
+                && (free || (a.Quota.Band != "full" && (finishing || a.Quota.Band != "low") && (!confirmed || a.Quota.Band != "unknown")
+                    && a.Active < policy.PerAccount(a.Quota.Band, heavy))))
+            .OrderByDescending(a => a.Name == preferred).ThenByDescending(a => a.Quota.Room / (1 + a.Active))
+            .ThenBy(a => a.Active).ThenBy(a => a.Name, StringComparer.Ordinal);
+
+    /// <summary>Why a task waits for room, in words for its card: each account's band and its running tasks (no numbers
+    /// that are not shown elsewhere, never a token).</summary>
+    public string Describe() => string.Join(", ", accounts.Select(a => $"{a.Engine} {a.Name}: {a.Quota.Band}" + (a.Active > 0 ? $" ({a.Active} running)" : ""))
+        .DefaultIfEmpty("no account")) + $"; {Limit} place{(Limit == 1 ? "" : "s")}";
+
+    /// <summary>The earliest known reset of a full account of `engine` (any engine when ""), for the wait's reason.</summary>
+    public DateTimeOffset? NextReset(string engine = "") =>
+        accounts.Where(a => a.Quota.Band == "full" && (engine == "" || a.Engine == engine)).Min(a => a.Quota.Reset);
+}

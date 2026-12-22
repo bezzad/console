@@ -170,7 +170,7 @@ static class Usage
     public static string FullWindowOf(string name) =>
         Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") ? Windows.FirstOrDefault(k => c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
 
-    static readonly string[] Windows = ["seven_day", "five_hour"];
+    internal static readonly string[] Windows = ["seven_day", "five_hour"];
 
     /// <summary>CON-378: the fullest window of the account from the numbers kept now (never a read): its key, percent used and
     /// reset; ("", 0, "") when none is known or its reset has passed.</summary>

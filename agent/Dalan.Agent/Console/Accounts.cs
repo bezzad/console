@@ -205,9 +205,9 @@ static partial class Accounts
 
     /// <summary>What the page's pickers offer: each engine's models that are on (Claude's with the local ones) and efforts;
     /// for ⚙︎ Models (CON-74) also the full lists, the custom ones and what is off.</summary>
-    public static JsonObject Models(Cfg cfg)
+    public static JsonObject Models(Cfg cfg, bool localModels = true, int cacheSec = 0)
     {
-        var local = LocalModels(cfg);
+        List<string> local = !localModels ? [] : cacheSec > 0 ? CachedLocal(cfg, cacheSec) : LocalModels(cfg);
         var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(local).ToList();
         var efforts = new JsonObject();
         var codex = DefaultCodex.Concat(CodexAccounts.Offered(efforts)).Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();  // CON-290
@@ -276,6 +276,19 @@ static partial class Accounts
         if (model.StartsWith(Local, StringComparison.Ordinal)) return enginesOff.Contains("ollama") || off.Strings("claude").Contains(model);
         var engine = EngineOf(cfg, model, "");
         return off.Strings("claude").Contains(model) || off.Strings("codex").Contains(model) || (engine.Length > 0 && enginesOff.Contains(engine));
+    }
+
+    sealed record LocalHit(double At, List<string> Models);
+    static volatile LocalHit localCache = new(0, []);
+
+    /// <summary>CON-402: the local models at most `seconds` old, so the scheduler never waits for Ollama on each pass.</summary>
+    static List<string> CachedLocal(Cfg cfg, int seconds)
+    {
+        var hit = localCache;
+        if (Sessions.Now - hit.At < seconds) return hit.Models;
+        var fresh = LocalModels(cfg);
+        localCache = new(Sessions.Now, fresh);
+        return fresh;
     }
 
     static List<string> LocalModels(Cfg cfg)
