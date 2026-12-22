@@ -90,6 +90,12 @@ function renderGallery() {
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
     card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",
       category: "tests", needs: ["tests"], phase: "red", wait: "capacity", after: [label("Contract", "قرارداد")], reset: soon } })),
+    // CON-442: a thread's card names its model: reported, chosen by the router (Claude, Codex), not chosen yet, not recorded
+    card(label("Thread models", "مدل تردها"), h("div", { id: "gallery-models", class: "gallery-threads", inert: true },
+      ...[["working", "claude-opus-5-5", label("Fix the login page", "درست کردن صفحهٔ ورود")], ["queued", "claude-sonnet-5-5", label("Write the tests", "نوشتن تست‌ها")],
+        ["queued", "gpt-6.2-sol", label("Write the texts", "نوشتن متن‌ها")], ["queued", null, label("Pick the colours", "انتخاب رنگ‌ها")],
+        ["done", null, label("An old thread", "یک ترد قدیمی")]]
+        .map(([state, model, title], i) => threadCard({ id: "gallery-model" + i, state, model, title })))),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into four threads.", "کار را به چهار ترد دادم.")),

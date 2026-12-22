@@ -7,7 +7,7 @@ namespace Dalan.WebConsole;
 /// task turns running with a new lease, so it is never given twice), then started outside the lock.</summary>
 static partial class Threads
 {
-    static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room"];
+    static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next"];
 
     /// <summary>What the scheduler reads about a thread before it takes the lock (session lookups read files).</summary>
     sealed record Look((string Engine, string Account)? Target, string Engine, string Account, bool Busy);
@@ -68,20 +68,27 @@ static partial class Threads
         return (pin, engine);
     }
 
+    /// <summary>CON-401..CON-403: the router's plan for a task now, with its pin, and the fitting models in order.</summary>
+    static (TaskSpec Spec, Pick Pin, List<ModelInfo> Models, RoutePlan Plan, IEnumerable<Candidate> List) Fitting(Cfg cfg, JsonObject t, JsonObject k, Look look, List<ModelInfo> models)
+    {
+        var spec = TaskSpec.FromJson(k["spec"]);
+        var (pin, engine) = PinOf(t, k, look);
+        models = WithPin(cfg, models, pin.Model, engine);
+        var plan = Plan(cfg, t.Str("project"), spec with { Engine = engine.Length > 0 ? engine : spec.Engine }, models, pin, (int)k.Long("escalations"), look.Engine);
+        IEnumerable<Candidate> list = plan.Candidates;
+        if (k.Str("model").Length > 0)  // a task that goes on keeps its model while it fits (no needless handoff)
+            list = list.OrderByDescending(c => c.Model == k.Str("model") && c.Engine == k.Str("engine"));
+        return (spec, pin, models, plan, list);
+    }
+
     /// <summary>CON-401..CON-404, CON-410: the model, effort and account a task starts on now, or why it cannot.
     /// `confirmed` asks for known room (a failover); `avoid` is the account a limit stopped.</summary>
     static bool CandidateFor(Cfg cfg, JsonObject t, JsonObject k, Look look, QuotaPool pool, List<ModelInfo> models,
         out (Candidate Choice, string Account, ModelInfo Model, string Reason) result, out string why, bool confirmed = false, string avoid = "")
     {
         result = default;
-        var spec = TaskSpec.FromJson(k["spec"]);
-        var (pin, engine) = PinOf(t, k, look);
-        models = WithPin(cfg, models, pin.Model, engine);
-        var plan = Plan(cfg, t.Str("project"), spec with { Engine = engine.Length > 0 ? engine : spec.Engine }, models, pin, (int)k.Long("escalations"), look.Engine);
+        (var spec, var pin, models, var plan, var list) = Fitting(cfg, t, k, look, models);
         why = plan.Refused.Length > 0 ? plan.Refused : "capacity";
-        IEnumerable<Candidate> list = plan.Candidates;
-        if (k.Str("model").Length > 0)  // a task that goes on keeps its model while it fits (no needless handoff)
-            list = list.OrderByDescending(c => c.Model == k.Str("model") && c.Engine == k.Str("engine"));
         var heavy = spec.Workload == "large" || spec.Scope == "large";
         var finishing = k.Bool("resume");
         foreach (var c in list)
@@ -194,6 +201,8 @@ static partial class Threads
                 if (!model.Free) { paidCount++; if (pool.Accounts.FirstOrDefault(a => a.Engine == c.Engine && a.Name == account) is { } used) used.Active++; }
                 if (handoff) reports.Add((t.Str("parent"), $"\"{title}\" goes on with {c.Engine} ({c.Model}) after a handoff."));
             }
+            foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "queued").ToList())  // CON-442: what each waiting task would run on now
+                if (looks.TryGetValue(id, out var look) && Get(id) is { } t && Choose(cfg, id, t, k, look, models)) changes.Add(id);
         }
         foreach (var (id, task) in launch)
         {

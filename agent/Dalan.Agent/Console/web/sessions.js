@@ -9,11 +9,6 @@ async function loadSessions() {
 }
 /* ---- CON-107..CON-111: the session card (A3.1a) ---- */
 const PROVIDERS = { claude: "Claude", codex: "Codex", ollama: "Ollama" };
-/** A model's short name: a Claude model's family ("Opus"), else its own name without ":latest". */
-function modelName(m) {
-  const c = /^(?:claude-)?(opus|sonnet|haiku|fable)\b/i.exec(m);
-  return c ? c[1][0].toUpperCase() + c[1].slice(1).toLowerCase() : m.replace(/^ollama:/, "").replace(/:latest$/, "");
-}
 /** CON-175: the card's last line: the session's own account, then when it was last used. */
 function accountLine(s) {
   const acct = s.provider === "ollama" ? t("localAcct") : s.ai_account ? (s.ai_account === "pc" ? (s.provider === "codex" ? "Codex" : "Claude") : s.ai_account) : "";
@@ -41,7 +36,7 @@ function projectSig(name) {
 function sessChips(s) {
   const chip = (text, title, cls = "") => h("span", { class: "sess-badge " + cls, dir: "auto", title }, h("bdi", {}, text));
   const out = [];
-  if (s.ai_model) out.push(chip(modelName(s.ai_model), t("aiModel") + ": " + s.ai_model, "model"));
+  if (s.ai_model) out.push(chip(shortModel(s.ai_model).replace(/:latest$/, ""), t("aiModel") + ": " + s.ai_model, "model"));
   else if (PROVIDERS[s.provider]) out.push(chip(PROVIDERS[s.provider], t("aiProvider") + ": " + PROVIDERS[s.provider], "model"));
   const src = s.source || "other";
   out.push(chip(sourceName(src), t("sourceFilter") + ": " + sourceName(src), "app"));

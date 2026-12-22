@@ -514,7 +514,7 @@ sealed partial class Chat : Hub
         {
             case "system" when o.Str("subtype") == "init":
                 if (o.Str("session_id") is { Length: > 0 } sid && Sid == null) Adopt(sid);
-                if (o.Str("model") is { Length: > 0 } rm && rm != realModel) { realModel = rm; Emit(State()); }  // CON-133
+                if (o.Str("model") is { Length: > 0 } rm && rm != realModel) { realModel = rm; ModelNames.Learn(Model, rm); Emit(State()); }  // CON-133, CON-443
                 Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid, ["model"] = o["model"]?.DeepClone(), ["cwd"] = o["cwd"]?.DeepClone(), ["mode"] = o["permissionMode"]?.DeepClone() });
                 break;
             case "system" when o.Str("subtype") == "status":  // CON-99: Claude works on a compact, or it failed

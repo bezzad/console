@@ -15,7 +15,6 @@ const threadsCol = () => WIDE.matches && !PANE && inChat() && !!shownThreads().l
 const chatQuery = (extra) => ({ sid: S.sid || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
 
 function modelLabel(m) {
-  if (m === "default") return t("default");
   if (m.startsWith("ollama:")) return "💻 " + m.slice(7) + " (local)";
   return m.replace(/^claude-/, "");
 }
@@ -32,13 +31,24 @@ const REACT_MARK = /[ \t]*\[\[console:react[ \t]*([^\]\r\n]{0,16})\]\]/g;
 const quickReaction = (e) => { const k = String(e || "").trim().replace(/\uFE0F/g, ""); return k ? QUICK_REACTIONS.find((q) => q.replace(/\uFE0F/g, "") === k) || null : null; };
 /** The reaction an answer's raw text gives the owner's last message (the last valid marker), else null. */
 const reactionIn = (raw) => [...String(raw || "").matchAll(REACT_MARK)].map((m) => quickReaction(m[1])).filter(Boolean).pop() || null;
-/** CON-120: a model's short name: claude-opus-5-5 is "Opus 5.5"; the default and local models by their own words. */
+/** CON-120, CON-442: a model's readable name: claude-opus-5-5 is "Opus 5.5"; an alias by the full name Claude reported for
+    it (the console's model list keeps it), else its family alone ("Opus"); a local model by its own name; none chosen says so. */
 function shortModel(m) {
-  if (!m || m === "default") return t("defaultModel");
+  if (!m || m === "default") return t("modelNone");
+  m = S.st?.models?.names?.[m] || m;
+  if (/^(opus|sonnet|haiku|fable)$/.test(m)) return m[0].toUpperCase() + m.slice(1);
   if (m.startsWith("ollama:")) return m.slice(7);
   const x = m.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?(\[1m\])?$/);
   if (x) return `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? "." + x[3] : ""}${x[4] ? " 1M" : ""}`;
   return /^gpt-/.test(m) ? "GPT-" + m.slice(4) : modelLabel(m);  // CON-290: gpt-6.2-sol is "GPT-6.2-sol"
+}
+/** CON-442: a thread's model; with none known: not chosen yet, or, once the thread ended, not recorded. */
+const threadModel = (th) => th.model || !["done", "failed", "stopped", "cancelled"].includes(th.state) ? shortModel(th.model) : t("modelLost");
+/** CON-133, CON-442: the open chat's model: what the engine reported for the chosen one, else (a thread) its last answer's. */
+function chatModelName() {
+  const me = S.mainSid ? (S.threads || []).find((x) => x.sid === S.sid) : null;
+  const known = S.cwd ? [S.realModel, me?.model].find((x) => x && (S.model === "default" || x.startsWith(`claude-${S.model}-`))) : null;
+  return known ? shortModel(known) : me && S.model === "default" ? threadModel(me) : shortModel(S.model);
 }
 const usesAccount = () => S.engine === "claude" && !S.model.startsWith("ollama:");
 /* CON-64: on Codex the chip is the chat's Codex account */
@@ -402,9 +412,7 @@ function modelChip() {
   const b = $("#chat-model");
   $("#model-anchor").hidden = !S.st?.models;
   if ($("#model-anchor").hidden) { popModel(false); return; }
-  // CON-133: no strong model is known: once Claude says which model it runs, the chip shows that one
-  const real = S.model === "default" && S.cwd && S.realModel ? S.realModel : null;
-  const name = real ? shortModel(real) : shortModel(S.model);
+  const name = chatModelName();
   b.replaceChildren(icon(isLocal(S.model) ? "monitor" : onCodex() ? "code" : "bot", 16), h("span", { class: "acct-label", dir: "auto" }, name), icon("down", 13));
   b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${name}`;
   b.setAttribute("aria-label", b.title);
@@ -582,7 +590,7 @@ function routeDetail(th) {
   const detail = h("details", { class: "route-detail", open: S.routeOpen.has(th.id) },
     h("summary", {}, t("routing"), r.wait ? " · " + t("route_" + r.wait) : ""),
     h("div", { class: "route-lines note" },
-      h("bdi", {}, [r.engine, r.model, r.effort, r.account].filter(Boolean).join(" · ")),
+      h("bdi", {}, [r.engine, r.model && shortModel(r.model), r.effort, r.account].filter(Boolean).join(" · ")),
       r.category || r.tier ? h("span", {}, [r.category && t("cat_" + r.category), r.tier && t("route_" + r.tier)].filter(Boolean).join(" · ")) : null,
       r.needs?.length ? h("span", {}, r.needs.map(x => t("skill_" + x)).join(" · ")) : null,
       r.after?.length ? h("span", {}, t("routeAfter"), " ", h("bdi", {}, r.after.join(" · "))) : null,
@@ -604,7 +612,7 @@ function threadCard(th) {
   const el = h("article", { class: "thread-card" + (on ? " selected" : "") + (acts.length ? " has-acts" : ""), "data-thread": th.id, "data-group": g, "data-state": th.state },
     button({ class: "thread-card-open", "aria-label": `${th.title}, ${threadWord(th)}`, "aria-current": on ? "true" : null, onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
       h("span", { class: "thread-card-title" }, h("span", { class: "status-" + g }, icon(GROUP_ICON[g], 17)), h("span", { class: "thread-card-name", dir: "auto" }, th.title)),
-      h("span", { class: "thread-card-meta" }, h("bdi", {}, th.model ? shortModel(th.model) : t("defaultModel")),
+      h("span", { class: "thread-card-meta" }, h("bdi", {}, threadModel(th)),
         h("span", { class: "thread-card-when" }, ...[total ? t("pct", { n: L.num(pct) }) : "", th.updated ? L.ago(th.updated) : ""].filter(Boolean)
           .flatMap((x, i) => i ? [" · ", h("bdi", {}, x)] : [h("bdi", {}, x)]))),
       total && g !== "resolved" && g !== "cancelled" ? stepMeter(pct) : null, note),
@@ -1977,7 +1985,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !msgMenu
   });
 })();
 /** CON-101, CON-420: where a chat went: the model and the account. */
-const movedName = (m) => [m.model && shortModel(m.model), m.engine === "codex" ? codexLabel(m.account) : acctLabel(m.account)].filter(Boolean).join(" · ");
+const movedName = (m) => [m.model && m.model !== "default" && shortModel(m.model), m.engine === "codex" ? codexLabel(m.account) : acctLabel(m.account)].filter(Boolean).join(" · ");
 const movedText = (m) => "↪ " + t(m.why === "limit" ? "movedLimit" : "movedNear", { name: `${ENGINE_NAME[m.engine] || m.engine} · ${movedName(m)}` });
 /* ---- CON-277: Delete. A message held while the account is at its limit (it has not run) leaves the queue: Claude never gets
    it. One that already ran is only taken out of this chat, in this browser; the session's history keeps it. Both ask first. ---- */

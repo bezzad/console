@@ -221,6 +221,7 @@ static partial class Accounts
         {
             ["claude"] = J.Arr(claudeOn), ["codex"] = J.Arr(codexOn),
             ["strong"] = new JsonObject { ["claude"] = Routing.Strong(claudeOn, tiers), ["codex"] = Routing.Strong(codexOn, tiers) },  // CON-419: a main session's first model
+            ["names"] = Store.Doc.O("model_names").DeepClone(),  // CON-443: the full names Claude reported for its aliases
             ["all"] = new JsonObject { ["claude"] = J.Arr(claude), ["codex"] = J.Arr(codex) },
             ["custom"] = new JsonObject { ["claude"] = J.Arr(cfg.Raw.Strings("claude_models")), ["codex"] = J.Arr(cfg.Raw.Strings("codex_models")) },
             ["off"] = new JsonObject { ["claude"] = J.Arr(Off("claude")), ["codex"] = J.Arr(Off("codex")) },

@@ -382,11 +382,17 @@ static partial class Sessions
         return i;
     }
 
-    /// <summary>A model name worth showing: not empty, not "default", not a Claude alias of the console's own.</summary>
-    static string? Known(string? m) => m is { Length: > 0 } and not "default" and not "<synthetic>" ? m : null;
+    static string? Known(string? m) => ModelNames.Known(m);
 
     /// <summary>CON-107: the model the session's last taken message ran on (the only record of a Codex session's model).</summary>
     public static string? ModelOf(string? sid) => sid != null && Store.Doc.O("session_models").Str(sid) is { Length: > 0 } m ? m : null;
+
+    /// <summary>CON-442: the model of the session's last answer, from its transcript (Claude's or Codex's), or null.</summary>
+    public static string? LastModel(string sid)
+    {
+        try { return FileOf(sid) is { } p ? Known(Info(p).Str("model")) : null; }
+        catch (IOException) { return null; }
+    }
 
     public static string? EffortOf(string sid) => Store.Doc.O("session_efforts").Str(sid) is { Length: > 0 } e ? e : null;
 

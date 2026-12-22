@@ -906,6 +906,7 @@ static partial class Threads
             if (task == null) return;
             SaveTask(id, task.Str("id"), k =>
             {
+                k.Remove("next");  // CON-442: the router chooses again with the new pin
                 if (setup.Model is { Length: > 0 }) k["pin_model"] = setup.Model;
                 if (setup.Effort is { Length: > 0 }) k["pin_effort"] = setup.Effort;
                 if (setup.Account is { Length: > 0 }) { k["pin_account"] = setup.Account; k["pin_engine"] = engine; }
@@ -1172,12 +1173,20 @@ static partial class Threads
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
     public static void Changed(string id)
     {
-        if (Item(id) is not { } ev) return;
+        if (Card(id) is not { } ev) return;
         ev["t"] = "thread";
         Chat.Notice(ev.Str("parent"), ev);
     }
 
-    /// <summary>One thread for the page: a running one says its live state; one stopped mid-turn says stopped. A thread
+    /// <summary>One thread for the page, with the model it names (CON-442: that may read its transcript, so only here).</summary>
+    static JsonObject? Card(string id)
+    {
+        var item = Item(id);
+        if (item != null) item["model"] = ModelOf(id);
+        return item;
+    }
+
+    /// <summary>One thread and its state: a running one says its live state; one stopped mid-turn says stopped. A thread
     /// with no running task says its queue's state: queued, blocked, stopped, failed or cancelled (CON-143..CON-145).</summary>
     static JsonObject? Item(string id)
     {
@@ -1205,7 +1214,7 @@ static partial class Threads
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
             ["resume_next"] = state == "limited" && t.Str("resume_next").Length > 0 && !t.Bool("resume_held") ? t.Str("resume_next") : null,  // CON-228: when the console looks again
             ["account"] = OwnAccount(t), ["engine"] = EngineOf(t),  // CON-325, CON-327: the account of its own engine
-            ["model"] = ModelOf(id, sid), ["updated"] = t.Num("updated"),
+            ["updated"] = t.Num("updated"),
             ["steps"] = t.A("steps").DeepClone(),  // CON-161: its own checklist
             ["prs"] = sid.Length > 0 ? PrWatch.Of(sid) : new JsonArray(),  // CON-222: its pull requests show on its card
         };
@@ -1215,6 +1224,7 @@ static partial class Threads
     {
         if (k == null) return null;
         var spec = k.O("spec");
+        var (engine, model, effort) = SetupOf(t, k);
         var after = k.Strings("after").Select(edge => AllTasks().FirstOrDefault(x => x.Task.Str("id") == edge))
             .Select(x => x.Task == null ? "?" : Get(x.Id).Str("title"));
         return new JsonObject
@@ -1222,18 +1232,10 @@ static partial class Threads
             ["category"] = spec.Str("category"), ["needs"] = spec["needs"]?.DeepClone(), ["after"] = J.Arr(after),
             ["reason"] = k.Str("route"), ["wait"] = k.Str("wait"), ["wait_why"] = k.Str("wait_why"), ["reset"] = k.Str("reset", k.Str("retry_at")),
             ["tier"] = k.Long("tier") is var tn && tn is > 0 and < 4 ? Routing.Tiers[tn] : "",
-            ["engine"] = k.Str("engine", t.Str("engine")), ["account"] = k.Str("account", OwnAccount(t)),
-            ["model"] = k.Str("model", t.Str("model")), ["effort"] = k.Str("effort", t.Str("effort")),
+            ["engine"] = engine, ["account"] = k.Str("account", OwnAccount(t)),
+            ["model"] = ModelNames.Known(model) ?? "", ["effort"] = effort,
             ["phase"] = k.Str("phase"), ["escalations"] = k.Long("escalations"), ["transfer"] = k.Str("transfer")
         };
-    }
-
-    /// <summary>The model a thread runs: the one its Claude says, else the one it was opened with; null for the default.</summary>
-    static string? ModelOf(string id, string sid)
-    {
-        static string? Known(string? m) => m is { Length: > 0 } and not "default" and not "<synthetic>" ? m : null;
-        var live = sid.Length > 0 ? Live(id, sid) : null;
-        return Known(live?.RealModel) ?? Known(live?.Model) ?? Known(sid.Length > 0 ? Sessions.ModelOf(sid) : null);
     }
 
     /// <summary>CON-134: does a thread work now (starting, working, or waiting for a permission)?</summary>
@@ -1332,7 +1334,7 @@ static partial class Threads
         return new JsonObject
         {
             ["main"] = main, ["main_title"] = Sessions.Find(cfg, main)?.Str("title"),
-            ["threads"] = new JsonArray(ids.Select(Item).Where(i => i != null).ToArray<JsonNode?>()),
+            ["threads"] = new JsonArray(ids.Select(Card).Where(i => i != null).ToArray<JsonNode?>()),
             ["thread_max"] = cfg.ThreadSlots,  // CON-147, CON-232: one when they run one after another
         };
     }
