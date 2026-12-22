@@ -1178,6 +1178,7 @@ function clearEvent(ev) {
     Object.assign(S, { clearing: false, clearEl: null, compactEl: null, stream: null, tools: {}, perms: {}, lastAt: 0 });
     $("#messages").replaceChildren();
     addSummary(ev.summary || {});
+    chatScroll.toEnd();
     toast(t("cleared"), "ok");
   } else {
     S.clearing = false; S.clearEl?.remove(); S.clearEl = null;
@@ -1327,10 +1328,8 @@ document.addEventListener("visibilitychange", usageTick);
 /* ---- messages ---- */
 function add(html, cls) {
   const box = $("#messages"); $(".empty", box)?.remove();
-  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const el = document.createElement("div"); el.className = cls; el.innerHTML = html; box.append(el);
   msgHead(el);
-  if (near) box.scrollTop = box.scrollHeight;
   return el;
 }
 /* ---- CON-186: the approved design's conversation: a heading (mark, You or Dalan, the hour) over the first message of each
@@ -1475,7 +1474,6 @@ function streamText(ev) {
   if (!S.stream) S.stream = add("", "msg assistant");
   S.stream.dataset.raw = (S.stream.dataset.raw || "") + ev.text;
   S.stream.innerHTML = md(unmark(S.stream.dataset.raw));
-  const box = $("#messages"); if (box.scrollHeight - box.scrollTop - box.clientHeight < 200) box.scrollTop = box.scrollHeight;
 }
 /** CON-99: the compact's line (CON-221: the prototype's line database icon, never a button-like glyph): "Compacting the chat…" while it works, then the tokens before and after, in place. */
 function compactLine(ev) {
@@ -1496,7 +1494,9 @@ function onEvent(ev) {
       if (ev.lost > S.lastSeq && S.sid) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
       break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
-    case "state": S.busy = ev.busy; if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
+    case "state": S.busy = ev.busy;
+      if (ev.busy) chatScroll.turnStart(); else if (!ev.n) chatScroll.turnEnd();  // CON-441: a numbered "not busy" also comes while Claude starts for this answer
+      if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
       if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own setup; the app's stored default stays as it is
       if ("real_model" in ev) S.realModel = ev.real_model || null;  // CON-133: the model Claude says it runs
       if (ev.effort) S.liveEffort = ev.effort;
@@ -1517,7 +1517,9 @@ function onEvent(ev) {
     case "user": { if (ev.qid && $$(".msg.user").some((x) => x.dataset.qid === ev.qid)) break;  // CON-277: a held message, seen already
       queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from, ev.files); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
       if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
-      $("#messages").scrollTop = 1e9; break; }
+      if (!ev.queued) chatScroll.turnStart();
+      if (ev.from !== "console") chatScroll.toEnd();  // CON-441: the owner's own message; a thread's report moves nothing
+      break; }
     case "ack": acked(ev); break;  // CON-113
     case "unqueued": heldDone(ev); break;  // CON-277
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
@@ -1550,13 +1552,13 @@ function onEvent(ev) {
     case "thread": threadEvent(ev); break;  // CON-123
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
-    case "done": S.busy = false; S.thinking = false; S.stream = null; chatBar();
+    case "done": chatScroll.turnEnd(); S.busy = false; S.thinking = false; S.stream = null; chatBar();
       if (!ev.error) { spend(ev); if (!$("#ctx-pop").hidden) fillCtx(); }
       if (!(ev.error && ev.shown)) add(ev.error ? `⚠ ${esc(ev.subtype)} ${esc(ev.text || "")}` : doneLine(ev), "note" + (ev.error ? " bad" : ""));  // CON-114; CON-280: a failure shown once
       loadUsage(false); break;
     case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
-    case "exit": S.busy = false; chatBar(); if (ev.code) add(`${esc(t("exited", { code: ev.code }))}<pre dir="ltr">${esc(ev.stderr || "")}</pre>`, "note bad"); break;
+    case "exit": chatScroll.turnEnd(); S.busy = false; chatBar(); if (ev.code) add(`${esc(t("exited", { code: ev.code }))}<pre dir="ltr">${esc(ev.stderr || "")}</pre>`, "note bad"); break;
     case "closed": note(t("closedHere")); S.closing = true; break;
     case "error": if (S.queued) { S.queued = null; sendButton(); }  // CON-273: a waiting message that could not go stays in the box
       if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
@@ -1634,13 +1636,14 @@ function goHome(view) {
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
-  $("#messages").innerHTML = ""; store.set("last", null);
+  $("#messages").innerHTML = ""; chatScroll.reset(); store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
 }
 $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
-const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine });
-async function openSession(s) {
+const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine }, chatScroll.save());
+/** place: where the reader was (CON-441), when the same chat is drawn again. */
+async function openSession(s, place) {
   closeSessionPanels();
   if (s.id !== S.sid) closePane();  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
@@ -1655,6 +1658,7 @@ async function openSession(s) {
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   $("#messages").innerHTML = "";
+  if (!place) chatScroll.reset();
   S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
   show("chat");
   renderPicks();
@@ -1688,7 +1692,7 @@ async function openSession(s) {
         else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
         else if (it.kind === "summary") addSummary(it);  // CON-274
       }
-      $("#messages").scrollTop = 1e9;  // CON-191: no "Session continues" line, as the approved design (m235 C8)
+      if (place) chatScroll.restore(place); else chatScroll.toEnd();  // CON-191: no "Session continues" line, as the approved design (m235 C8)
       resumeParked(s, hist.items);  // CON-317
       putBack(s, hist.items);
       // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost

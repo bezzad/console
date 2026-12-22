@@ -28,6 +28,7 @@ function show(view, how) {
   if (LISTS.includes(view)) S.list = view;
   S.list ||= "projects";
   if (desk() && LISTS.includes(view)) view = "chat";  // CON-162: on a desktop the list is a column beside the conversation
+  const again = S.view === view;
   S.view = view;
   const side = desk() && view === "chat" ? S.list : null;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view && v !== side;
@@ -43,7 +44,7 @@ function show(view, how) {
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
   if (view === "term") openTerm();
-  if (view === "chat") { renderHome(); setTimeout(() => $("#messages").scrollTop = 1e9, 0); }
+  if (view === "chat") { renderHome(); setTimeout(() => chatScroll.shown(again)); }
   usageRing(); drawThreads();  // CON-119: the header's account and threads follow the page
   const hash = view === "settings" && S.setPage ? "settings/" + S.setPage : side && LISTS.includes(asked) ? asked : view;
   if (how === "tab") history.replaceState(null, "", "#" + hash);  // CON-154: a tab is never a step Back returns to

@@ -373,7 +373,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 .chip[aria-checked="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
 .chip:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
 .list { display: flex; flex-direction: column; gap: var(--space-s); }
-.messages { flex: 1; padding: var(--space-m) var(--space-m) var(--space-s); display: flex; flex-direction: column; gap: var(--console-size-10); overflow-x: hidden; }
+.messages { flex: 1; padding: var(--space-m) var(--space-m) var(--space-s); display: flex; flex-direction: column; gap: var(--console-size-10); overflow-x: hidden; overflow-anchor: none; }  /* CON-441: scroll.js keeps the place, the same in every browser */
 .messages > * { min-width: 0; max-width: 100%; }
 .msg { max-width: 100%; min-width: 0; unicode-bidi: plaintext; text-align: start; overflow-wrap: anywhere; }
 .msg img, .msg video, .msg svg { max-width: 100%; height: auto; }
