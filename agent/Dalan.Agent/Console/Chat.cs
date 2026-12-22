@@ -305,8 +305,8 @@ sealed partial class Chat : Hub
         threadTurn = false;
         var (reply, q, c, until) = (lastReply, asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
         var worker = (Engine, codexAccount ?? Account);
-        var (dispatch, seen) = (lease, marks);
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen));
+        var (dispatch, seen, given) = (lease, marks, string.Join("\n", handed));
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -600,6 +600,7 @@ sealed partial class Chat : Hub
                             (text, var q) = Threads.TakeAsk(text);
                             asked |= q;
                         }
+                        text = Files.HideWorkingPaths(text);
                         if (!attachmentReceipt && (text.Length > 0 || note.Length > 0)) lastReply = (text + note).Trim();
                         if (ThreadId != null) marks += Threads.Marks(text);  // CON-409: every marker of the turn, not only the last reply's
                         PrWatch.Scan(cfg, Sid, text);  // CON-92
@@ -1096,8 +1097,9 @@ sealed partial class Chat : Hub
         if (text.Length == 0 && pics.Count == 0 && stored.Count == 0) return false;
         var agentText = stored.Count == 0 ? text : (text.Length > 0 ? text + "\n\n" : "") + string.Join("\n", stored.Select(Files.AttachedLine));
         if (!Busy && !receipt && nextSetup is { } next) Configure(next);  // CON-104: the setup picked while it was answering
-        var head = text.Length > 500 ? text[..500] : text;
-        var shown = new JsonObject { ["t"] = "user", ["text"] = text, ["from"] = from };
+        var seen = from == "console" ? Files.HideWorkingPaths(text) : text;  // CON-423: a thread's report names working copies
+        var head = seen.Length > 500 ? seen[..500] : seen;
+        var shown = new JsonObject { ["t"] = "user", ["text"] = seen, ["from"] = from };
         var (shownImages, shownFiles) = ShowLinks(links);
         if (shownImages.Count > 0) shown["images"] = shownImages;
         if (shownFiles.Count > 0) shown["files"] = shownFiles;
@@ -1127,6 +1129,7 @@ sealed partial class Chat : Hub
         if (ThreadId != null && !receipt)  // CON-123
         {
             (threadTurn, asked, lastReply, marks) = (true, false, "", "");
+            handed.Clear();
             lease = Threads.LeaseOf(ThreadId);  // the dispatch this turn belongs to ("" for the owner's own turn)
             Progress();
         }
@@ -1588,7 +1591,7 @@ sealed partial class Chat : Hub
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Cwd,
             StandardOutputEncoding = System.Text.Encoding.UTF8, StandardInputEncoding = new System.Text.UTF8Encoding(false),
         };
-        var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", summarize ? "read-only" : cfg.CodexSandbox };
+        var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd };
         if (summarize) argv.Add("--ephemeral");
         else foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r])).Append(Files.Root)) argv.AddRange(["--add-dir", r]);  // CON-384
         if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
@@ -1598,6 +1601,12 @@ sealed partial class Chat : Hub
         argv.Add("-");
         argv.InsertRange(1, CodexAccounts.Env(psi.Environment, CodexAccount));  // CON-62: a named account runs in its own folder
         var home = psi.Environment.TryGetValue("CODEX_HOME", out var h) && h is { Length: > 0 } ? h : CodexAccounts.PcHome;
+        if (!summarize && ThreadId != null && CodexGit.Fits(cfg))  // CON-422
+        {
+            argv.InsertRange(1, CodexGit.Args([Cwd, .. cfg.ProjectRoots(Cwd, Project)], home));
+            CodexGit.Env(psi.Environment, Cwd);
+        }
+        else argv.InsertRange(1, ["-s", summarize ? "read-only" : cfg.CodexSandbox]);
         if (CodexAccounts.DeadGateway(home) is { } gw)  // CON-278: a local gateway that is off: straight to OpenAI this turn
         {
             argv.InsertRange(1, ["-c", "model_provider=\"openai\""]);
@@ -1744,6 +1753,7 @@ sealed partial class Chat : Hub
                     (reply, var q) = Threads.TakeAsk(reply);
                     asked |= q;
                 }
+                reply = Files.HideWorkingPaths(reply);
                 if (!attachmentReceipt && (reply.Length > 0 || note.Length > 0)) lastReply = (reply + note).Trim();
                 if (ThreadId != null) marks += Threads.Marks(reply);
                 PrWatch.Scan(cfg, Sid, reply);  // CON-92

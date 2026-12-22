@@ -186,7 +186,7 @@ static partial class Threads
     /// belonged to ("" for the owner's own turn in a thread's chat with no task); `marks` are the console lines of the whole
     /// turn (a TDD red may come before the last reply).</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string lease,
-        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "")
+        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "")
     {
         if (ShuttingDown) return;
         string parent, title, result = "";
@@ -241,6 +241,7 @@ static partial class Threads
         }
         Schedule(cfg);
         if (retry && !escalated) return;  // CON-161: a nudge is between the console and the worker
-        Report(cfg, parent, $"The thread \"{title}\" {result}" + (reply.Length > 0 && !retry ? $" Its last reply:\n{Cut(reply, 2000)}" : ""));
+        Report(cfg, parent, $"The thread \"{title}\" {result}" + (reply.Length > 0 && !retry ? $" Its last reply:\n{Cut(reply, 2000)}" : "")
+            + (files.Length > 0 ? $"\nThe owner has its files in this chat. Your copies, to read or to name in another thread's task:\n{files}" : ""));  // CON-423
     }
 }

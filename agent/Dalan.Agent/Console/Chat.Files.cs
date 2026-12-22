@@ -6,6 +6,7 @@ namespace Dalan.WebConsole;
 sealed partial class Chat
 {
     readonly List<string> attachmentResults = new();
+    readonly List<string> handed = new();  // CON-423: the files this thread's turn gave, as its main session reads them
     int attachmentCount;
     bool attachmentReceipt;  // a receipt is part of the same thread task as the answer with files
 
@@ -84,12 +85,13 @@ sealed partial class Chat
     }
 
     /// <summary>CON-382: the attachment lines of an answer are taken out; each file is checked and copied into the store, and the agent
-    /// is told the result of each in its next message. The files (views) that were taken, or null.</summary>
+    /// is told the result of each in its next message. The files (views) that were taken, or null. The text still has its working
+    /// paths: a task for a thread needs them (CON-423), so the caller hides them after it took the orders.</summary>
     (string Text, JsonArray? Files, string Note) TakeAttachments(string text)
     {
         var (rest, asked) = Files.Take(text);
-        if (asked.Count == 0 && !text.Contains(Files.Marker)) return (Files.HideWorkingPaths(text), null, "");
-        if (attachmentReceipt) return (Files.HideWorkingPaths(rest), null, "");
+        if (asked.Count == 0 && !text.Contains(Files.Marker)) return (text, null, "");
+        if (attachmentReceipt) return (rest, null, "");
         var sid = Sid;
         var made = new JsonArray();
         var report = new List<string>();
@@ -123,12 +125,13 @@ sealed partial class Chat
                 {
                     main = Sessions.Latest(main);
                     Files.Bind(entry.Str("id"), main);
+                    if (Files.Share(cfg, entry)) handed.Add(Files.AttachedLine(entry));  // CON-423: the main session reads it too
                     Notice(main, new JsonObject { ["t"] = "assistant", ["text"] = "", ["files"] = new JsonArray((JsonNode)Files.View(entry, title)) });
                 }
             }
         }
         attachmentResults.AddRange(report);
         var note = ThreadId != null && report.Count > 0 ? "\n(Console: " + string.Join(" ", report) + ")" : "";
-        return (Files.HideWorkingPaths(rest), made.Count > 0 ? made : null, note);
+        return (rest, made.Count > 0 ? made : null, note);
     }
 }

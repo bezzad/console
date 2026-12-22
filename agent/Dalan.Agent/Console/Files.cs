@@ -29,7 +29,7 @@ static partial class Files
         "report, document or archive, give the file itself: make it, then put a line " + Marker + " {\"path\": \"/absolute/path/report.pdf\", " +
         "\"name\": \"report.pdf\"} on its own line in your answer (one line per file). A local path alone is not enough. The console " +
         "checks the file and tells you in its next message if it was registered or refused and why; say a file was given only after " +
-        "it confirms, and answer that message with one short line and no marker. Only files inside the project folders can be " +
+        "it confirms, and answer that message with one short line and no marker. Only files inside the project folders and their git worktrees can be " +
         "attached, never keys, secrets or files of other programs. A file the owner sends comes as a line \"Attached file: <path>\": read it from that path.";
 
     static readonly object Gate = new();
@@ -193,7 +193,29 @@ static partial class Files
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    static long StoredSize(JsonObject m) => m.Long("size") * (m.Str("dir") == "in" ? 2 : 1);
+    static long StoredSize(JsonObject m) => m.Long("size") * (HasCopy(m) ? 2 : 1);
+
+    /// <summary>Does the agents' folder hold a copy of it: an upload, or a thread's file its main session was given.</summary>
+    static bool HasCopy(JsonObject m) => m.Str("dir") == "in" || m.Bool("shared");
+
+    /// <summary>CON-423: a working copy of a thread's file, so its main session (and the threads it hands work to) can read it
+    /// after the thread's worktree is gone. The owner's download stays the protected original.</summary>
+    public static bool Share(Cfg cfg, JsonObject m)
+    {
+        try
+        {
+            Paths.Dir(Path.Combine(Root, m.Str("id")));
+            File.Copy(OriginalOf(m), PathOf(m));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        lock (Gate)
+        {
+            m["shared"] = true;
+            Write(m);
+        }
+        Prune(cfg, m.Str("id"));
+        return true;
+    }
 
     /// <summary>CON-381: files older than files_keep_days go, then the oldest while the store is over files_total_mb. `keep` stays.</summary>
     public static void Prune(Cfg cfg, string? keep = null)
@@ -246,7 +268,7 @@ static partial class Files
         return (Line().Replace(text, "").Trim(), asked);
     }
 
-    static readonly string[] SecretDirs = [".ssh", ".gnupg", ".aws", ".kube"];
+    public static readonly string[] SecretDirs = [".ssh", ".gnupg", ".aws", ".kube"];
     static readonly string[] SecretNames = [".env", "auth.json", "credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc", ".npmrc", ".pypirc"];  // by prefix
     static readonly string[] SecretExt = [".pem", ".key", ".kdbx", ".p12", ".pfx"];
 
@@ -292,16 +314,22 @@ static partial class Files
             return (null, "not allowed: a secret or a program's own file");
         if (Programs.Under(real, Root, win))
         {
-            var id = Path.GetFileName(Path.GetDirectoryName(real));
-            if (Get(id) is not { } upload || !IsChatUpload(upload, sid, false) ||
-                !real.Equals(PathOf(upload), win ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                return (null, "not allowed: the upload belongs to a different chat");
+            // CON-423: a stored file has a folder named by its id; anything else here is a file an agent wrote itself (this
+            // folder is one of the few a Codex sandbox may write)
+            var id = Path.GetRelativePath(Root, real).Split(Path.DirectorySeparatorChar)[0];
+            if (Id().IsMatch(id))
+            {
+                if (Get(id) is not { } stored) return (null, "not allowed: the stored file is gone or was never registered");
+                if (!real.Equals(PathOf(stored), win ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    return (null, "not allowed: it is not the stored file: copy it into the project folder first");
+                if (!OfFamily(stored, sid)) return (null, "not allowed: the upload belongs to a different chat");
+            }
         }
         else
         {
             var allowed = cfg.ProjectRoots(cwd, project).Append(cwd).Concat(cfg.AttachDirs).Select(ResolveFile);
-            if (!allowed.Any(a => Programs.Under(real, a, win)))
-                return (null, "outside the allowed folders (the project folders and attach_dirs)");
+            if (!allowed.Any(a => Programs.Under(real, a, win)) && !InWorktree(cfg, cwd, project, real))
+                return (null, "outside the allowed folders (the project folders, their git worktrees and attach_dirs)");
         }
         FileInfo info;
         try { info = new FileInfo(real); } catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return (null, "cannot read it"); }
@@ -309,6 +337,23 @@ static partial class Files
         if (info.Length == 0) return (null, "the file is empty");
         if (info.Length > cfg.AttachMb * 1024 * 1024) return (null, $"bigger than {cfg.AttachMb} MB (attach_mb)");
         return (real, "");
+    }
+
+    /// <summary>CON-423: a thread works in its own git worktree, often outside the project folder (/tmp): a file inside a
+    /// worktree of the project's repository is the project's too. Never a worktree that holds the home folder.</summary>
+    static bool InWorktree(Cfg cfg, string cwd, string? project, string real)
+    {
+        var win = OperatingSystem.IsWindows();
+        return cfg.ProjectRoots(cwd, project).Append(cwd).SelectMany(GitDirs.Worktrees)
+            .Any(tree => Programs.Under(real, tree, win) && !Programs.Under(Policy.Real(Paths.User), tree, win));
+    }
+
+    /// <summary>CON-423: a main session and its threads give each other's files; another project's chat never does.</summary>
+    static bool OfFamily(JsonObject m, string sid)
+    {
+        var main = Threads.ParentOf(sid) is { Length: > 0 } p ? Sessions.Latest(p) : sid;
+        if (IsChatUpload(m, sid, false) || IsChatUpload(m, main, false)) return true;
+        return HasCopy(m) && m.A("sids").Any(s => Threads.ParentOf(Sessions.Latest(s.Text())) is { Length: > 0 } of && Sessions.Latest(of) == main);
     }
 
     [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
@@ -460,7 +505,8 @@ static partial class Files
         foreach (var it in items.OfType<JsonObject>())
         {
             var text = it.Str("text");
-            if (it.Str("kind") == "user" && !text.StartsWith("[Console thread]"))
+            if (it.Str("kind") == "user" && text.StartsWith("[Console thread]")) it["text"] = HideWorkingPaths(text);
+            else if (it.Str("kind") == "user")
             {
                 var (rest, files) = TakeAttached(text);
                 if (files != null)
@@ -489,7 +535,7 @@ static partial class Files
     // ---- serving -------------------------------------------------------------------------------------------------------
     public static bool IsChatUpload(JsonObject m, string? sid, bool allowDraft)
     {
-        if (m.Str("dir") != "in") return false;
+        if (!HasCopy(m)) return false;
         lock (Gate)
         {
             var chats = m.A("sids");

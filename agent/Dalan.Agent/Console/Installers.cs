@@ -36,7 +36,7 @@ static partial class Installers
     static string? Find(Cfg cfg, string id) => id == "claude" ? Proc.Claude(cfg) : Proc.Codex(cfg);
 
     /// <summary>The program's version ("2.1.3"), read once per file change.</summary>
-    static string Version(string path)
+    public static string Version(string path)
     {
         DateTime when;
         try { when = File.GetLastWriteTimeUtc(path); }

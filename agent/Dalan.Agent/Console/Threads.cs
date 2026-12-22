@@ -1190,13 +1190,13 @@ static partial class Threads
         else if (run == null && tasks.LastOrDefault()?.Str("state") is ("cancelled" or "stopped" or "failed") and var last) state = last;
         return new JsonObject
         {
-            ["id"] = id, ["parent"] = t.Str("parent"), ["title"] = t.Str("title"), ["task"] = t.Str("task"), ["sid"] = sid.Length > 0 ? sid : null,
+            ["id"] = id, ["parent"] = t.Str("parent"), ["title"] = t.Str("title"), ["task"] = Files.HideWorkingPaths(t.Str("task")), ["sid"] = sid.Length > 0 ? sid : null,
             ["state"] = state, ["summary"] = t.Str("summary"), ["created"] = t.Num("created"),
             ["priority"] = (run ?? waiting ?? tasks.LastOrDefault())?.Str("priority"),
             ["route"] = Details(t, run ?? waiting ?? tasks.LastOrDefault()),
             ["tasks"] = new JsonArray(tasks.Select(k => (JsonNode?)new JsonObject
             {
-                ["id"] = k.Str("id"), ["task"] = Cut(k.Str("task"), 300), ["priority"] = k.Str("priority"), ["created"] = k.Long("created"),
+                ["id"] = k.Str("id"), ["task"] = Cut(Files.HideWorkingPaths(k.Str("task")), 300), ["priority"] = k.Str("priority"), ["created"] = k.Long("created"),
                 ["state"] = k == run ? TaskState(state) : k.Str("state") == "queued" && WaitsFor(k) != null ? "blocked" : k.Str("state"), ["waits_for"] = k.Str("state") == "queued" ? WaitsFor(k) : null,
             }).ToArray()),
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
