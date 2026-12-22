@@ -5,7 +5,8 @@ namespace Dalan.WebConsole;
 
 // CON-338. Never pass an imported document through to sing-box. In particular it cannot
 // supply listeners, files, DNS, routing, detours, insecure TLS, plugins or management APIs.
-// CON-358: a link's other parameters (spx, extra, padding, ...) are ignored, never refused.
+// CON-358: a link's parameters that nothing uses are ignored, never refused. CON-432: `extra`, `spx`, `pqv` and
+// `encryption` are kept for XHTTP only, which Xray runs.
 public static class TunnelProfile
 {
     static string Decode(string value)
@@ -33,7 +34,8 @@ public static class TunnelProfile
         var o = new JsonObject();
         foreach (var pair in u.Query.TrimStart('?').Split('&'))
             if (pair.Split('=', 2) is [var k, var v] && k is "security" or "flow" or "type" or "host" or "path"
-                or "fp" or "sni" or "pbk" or "sid" or "serviceName" or "alpn" or "plugin" or "mode" or "headerType")
+                or "fp" or "sni" or "pbk" or "sid" or "serviceName" or "alpn" or "plugin" or "mode" or "headerType"
+                or "extra" or "spx" or "pqv" or "encryption")
                 o[k] = Uri.UnescapeDataString(v);
         if (o.ContainsKey("plugin")) throw new InvalidDataException();
         o["protocol"] = u.Scheme;
@@ -54,7 +56,9 @@ public static class TunnelProfile
 
     static bool Supported(JsonObject p) => p.Str("protocol", p.Str("type")) is "ss" or "shadowsocks" or "vmess" or "vless" or "trojan";
 
-    public static JsonObject Parse(string input)
+    /// <summary>`extraKb` and `extraDecodes` bound an XHTTP link's `extra` (CON-432); `dropped` hears how many of its
+    /// options were left out.</summary>
+    public static JsonObject Parse(string input, int extraKb = 16, int extraDecodes = 2, Action<int>? dropped = null)
     {
         var text = input.Trim();
         var src = text.StartsWith('{') ? J.Obj(text) ?? throw new InvalidDataException() : Link(text);
@@ -137,6 +141,24 @@ public static class TunnelProfile
                 }
                 if (net == "xhttp" && options.Str("mode", transport.Str("mode", o.Str("mode"))) is { Length: > 0 } mode) tr["mode"] = mode;
             }
+            if (net == "xhttp")
+            {
+                // Xray's JSON may hold the options in `extra` or beside the path; an empty `extra=` is none
+                var extra = options["extra"] ?? (options.Count > 0 ? options : o["extra"]);
+                if (extra is JsonObject || extra.Text().Length > 0)
+                {
+                    var known = XrayProfile.Extra(extra!, extraKb, extraDecodes, out var left);
+                    if (known.Count > 0) tr["extra"] = known;
+                    if (left > 0) dropped?.Invoke(left);
+                }
+                if (protocol == "vless" && user.Str("encryption") is { Length: > 0 } encryption and not "none") result["encryption"] = encryption;
+                if (result.O("tls")["reality"] is JsonObject kept)
+                {
+                    var given = stream.O("realitySettings");
+                    if (given.Str("spiderX", o.Str("spx")) is { Length: > 0 } spider) kept["spider_x"] = spider;
+                    if (given.Str("mldsa65Verify", o.Str("pqv")) is { Length: > 0 } verify) kept["mldsa65_verify"] = verify;
+                }
+            }
             result["transport"] = tr;
         }
         else if (net == "quic") result["transport"] = new JsonObject { ["type"] = "quic" };
@@ -147,19 +169,20 @@ public static class TunnelProfile
         return result;
     }
 
-    /// <summary>CON-358, CON-365: the reason a sing-box check refused an outbound: a transport it lacks by name, else
-    /// "refused" with sing-box's own words (<see cref="Refusal"/>), "profile" when it said nothing.</summary>
+    /// <summary>CON-358, CON-365: the reason a check refused an outbound: a transport the program lacks by name, else
+    /// "refused" with its own words (<see cref="Refusal"/>), "profile" when it said nothing.</summary>
     public static string CheckError(string text, JsonObject outbound) =>
-        text.Contains("unknown transport type", StringComparison.OrdinalIgnoreCase)
-            ? outbound.O("transport").Str("type") == "xhttp" ? "xhttp" : "transport"
+        text.Contains("unknown transport type", StringComparison.OrdinalIgnoreCase) ? "transport"
             : Refusal(text, outbound).Length > 0 ? "refused" : "profile";
 
-    /// <summary>CON-365: sing-box's last error line, without its level prefix, with the server, id, keys and path masked
-    /// (CON-363), so the page can say what sing-box did not accept.</summary>
+    /// <summary>CON-365: the program's last error line, without its level prefix, with the server, id, keys and path masked
+    /// (CON-363), so the page can say what it did not accept.</summary>
     public static string Refusal(string text, JsonObject outbound)
     {
-        var line = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-        line = System.Text.RegularExpressions.Regex.Replace(line, @"^(FATAL|ERROR|WARN|INFO)\[\d+\]\s*", "");
+        var lines = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var line = lines.LastOrDefault(x => x.StartsWith("Failed to start:")) ?? lines.LastOrDefault() ?? "";   // Xray's own form
+        line = System.Text.RegularExpressions.Regex.Replace(line,
+            @"^((FATAL|ERROR|WARN|INFO)\[\d+\]\s*|Failed to start: (main: failed to load config files: \[stdin:\] > )?)", "");
         var (hosts, secrets) = Private(outbound);
         var clean = NetworkLog.Clean(line, hosts, secrets);
         return clean.Length > 200 ? clean[..200] + "…" : clean;
@@ -170,9 +193,11 @@ public static class TunnelProfile
     {
         var tls = o.O("tls");
         var tr = o.O("transport");
-        string[] hosts = [o.Str("server"), tls.Str("server_name"), tr.Str("host"), tr.O("headers").Str("Host"), .. tr.Strings("host")];
+        var (extraHosts, extraSecrets) = XrayProfile.Private(tr.O("extra"));
+        string[] hosts = [o.Str("server"), tls.Str("server_name"), tr.Str("host"), tr.O("headers").Str("Host"), .. tr.Strings("host"), .. extraHosts];
         string[] secrets = [o.Str("uuid"), o.Str("password"), tls.O("reality").Str("public_key"), tls.O("reality").Str("short_id"),
-            tr.Str("path") is { Length: > 1 } path ? path : "", tr.Str("service_name")];
+            tls.O("reality").Str("spider_x") is { Length: > 1 } spider ? spider : "", tls.O("reality").Str("mldsa65_verify"), o.Str("encryption"),
+            tr.Str("path") is { Length: > 1 } path ? path : "", tr.Str("service_name"), .. extraSecrets];
         return (hosts.Where(x => x.Length > 0).ToArray(), secrets.Where(x => x.Length > 0).ToArray());
     }
 

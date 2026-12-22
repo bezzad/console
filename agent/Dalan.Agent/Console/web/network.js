@@ -1,7 +1,14 @@
 /* CON-338..341, CON-345..347. The browser gets only state, names and types, and the short-lived approval steps. */
 "use strict";
 
-const network = { mode: "off", state: "off", attempt: 0, version: "", active: "", profiles: [], max: 0 };
+const network = { mode: "off", state: "off", attempt: 0, version: "", xray: "", own: [], active: "", profiles: [], max: 0 };
+/** CON-431, CON-433: the programs that carry connections. The console picks one from the link; the page only names it. */
+const NET_PROGRAMS = { "sing-box": "sing-box", xray: "Xray" };
+const netProgramName = id => NET_PROGRAMS[id] || "sing-box";
+const netVersion = id => (id === "xray" ? network.xray : network.version) || "";
+/** The program a connection waits for, or "". */
+const netLacks = p => p.program && !netVersion(p.program) ? p.program : "";
+const netActive = () => network.profiles.find(p => p.id === network.active);
 const netFull = () => network.max > 0 && network.profiles.length >= network.max;
 const networkTone = state => ({ green: "ok", orange: "warn", blocked: "warn", retrying: "warn", red: "bad", failed: "bad" })[state] || "idle";
 /** CON-359: a lost route says which try runs ("Retrying (attempt 3)"). CON-371: Connected says its ms, only after a
@@ -10,11 +17,11 @@ const networkLabel = state => state === "retrying" ? t("net_retrying", { n: L.nu
   : state === "green" && network.ms != null ? t("net_green_ms", { ms: L.num(network.ms) }) : t("net_" + state);
 /** CON-371, CON-373: why no traffic passes (the probe's host and a short reason), or why the route stopped. */
 function networkWhy(state) {
-  const r = network.reason;
+  const r = network.reason, program = netProgramName(netActive()?.program);
   if (state === "failed" && r) return r.dead ? t("netDeadWhy", { n: L.num(r.count || 0), why: r.line || "?" })
-    : t("netStoppedWhy", { n: L.num(r.count || 0), code: r.code == null ? "-" : L.num(r.code) }) + (r.line ? " \u2068" + r.line + "\u2069" : "");
+    : t("netStoppedWhy", { program, n: L.num(r.count || 0), code: r.code == null ? "-" : L.num(r.code) }) + (r.line ? " \u2068" + r.line + "\u2069" : "");
   if ((state === "blocked" || state === "retrying") && network.why)
-    return t(network.mode === "system" ? "netNoTrafficSystem" : "netNoTraffic", { why: network.why });
+    return t(network.mode === "system" ? "netNoTrafficSystem" : "netNoTraffic", { program, why: network.why });
   return "";
 }
 function networkPill(state) {
@@ -22,13 +29,14 @@ function networkPill(state) {
     h("span", { class: "dot", "aria-hidden": true }), h("span", {}, networkLabel(state)));
 }
 /** CON-347: the server's reason in words (net_password, net_key, ...), else the general failure. */
-const NET_REASONS = ["xhttp", "transport", "password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system",
+const NET_REASONS = ["extra", "inuse", "transport", "password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system",
   "refused", "need", "busy", "slow", "stalled", "timeout", "github", "remote_port", "remote_download", "remote_install", "remote_service"];
-/** CON-365: the reason in words; sing-box's own (cleaned) words or the error's name follow it when the console sent one. */
+/** CON-365: the reason in words; the program's own (cleaned) words or the error's name follow it when the console sent one. */
 const networkError = e => {
   const code = String(e?.message || "").replace(/^net_/, ""), detail = String(e?.detail || "");
-  if (code === "refused") return t("netErr_refused", { why: detail || "?" });
-  const text = NET_REASONS.includes(code) ? t("netErr_" + code) : t("netFailed");
+  const program = netProgramName(e?.program);
+  if (code === "refused") return t("netErr_refused", { program, why: detail || "?" });
+  const text = NET_REASONS.includes(code) ? t("netErr_" + code, { program }) : t("netFailed");
   return detail && code !== "slow" ? text + " (" + detail + ")" : text;
 };
 /** CON-364: a network call never holds the page: after `NET_WAIT` it ends with "the console did not answer". */
@@ -97,7 +105,7 @@ function netPingPaint() {
 const netPinging = () => Object.values(network.pings || {}).some(r => r.state === "run");
 
 /** The Settings list's value: the active connection's name, or Off. */
-const networkValue = () => network.profiles.find(p => p.id === network.active)?.name || networkLabel("off");
+const networkValue = () => netActive()?.name || networkLabel("off");
 
 let networkBusy = 0, networkSoon = 0;   // CON-364: short actions on their way; a long install never counts
 async function networkPoll() {
@@ -106,7 +114,7 @@ async function networkPoll() {
   try {
     const info = await netApi();
     if (networkBusy || !info.mode) return;
-    const changed = info.active !== network.active || info.version !== network.version ||
+    const changed = info.active !== network.active || info.version !== network.version || info.xray !== network.xray ||
       JSON.stringify(info.profiles) !== JSON.stringify(network.profiles);
     Object.assign(network, info);
     if (changed && !netForm && $("#card-network") && !$("#card-network").contains(document.activeElement)) renderNetwork();
@@ -194,48 +202,51 @@ async function netReceipt(body, paint) {
   return result;
 }
 
-// CON-426: the local install shows its step on its own button, like Check for update (CON-53). The step outlives a redraw
-// of Settings, and a page opened while it runs reads it from the status.
-let netProgram = null;      // { id: "download" | "install", percent } while it runs
+// CON-426, CON-433: a local install shows its step on its own buttons (the program's row, a connection's row), like Check
+// for update (CON-53). The step outlives a redraw of Settings, and a page opened while it runs reads it from the status.
+let netProgram = null;      // { program, id: "download" | "install", percent } while it runs
 let netProgramOwn = false;  // this page started it and follows its receipt
-const netProgramOf = steps => steps?.find(x => x.state === "run") || { id: "download" };
-function netProgramButton() {
-  const b = button({ id: "network-install", class: "small update-btn", onclick: netProgramStart }, icon("download", 16),
+const netProgramOf = (program, steps) => ({ ...(steps?.find(x => x.state === "run") || { id: "download" }), program });
+function netProgramButton(program, props = {}) {
+  const b = button({ ...props, class: "small update-btn net-program", "data-program": program, onclick: () => netProgramStart(program) }, icon("download", 16),
     h("span", { class: "update-text", "aria-live": "polite" }));
-  netProgramPaint(b);
+  netProgramPaintOne(b);
   return b;
 }
-function netProgramPaint(b = $("#network-install")) {
-  if (!b) return;
-  const run = netProgram, percent = run?.id === "download" ? run.percent ?? -1 : -1;
-  b.disabled = !!run;
+function netProgramPaintOne(b) {
+  const program = b.dataset.program, run = netProgram?.program === program ? netProgram : null, percent = run?.id === "download" ? run.percent ?? -1 : -1;
+  b.disabled = !!netProgram;   // one install at a time
   b.classList.toggle("busy", !!run);
   if (run) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
   b.style.setProperty("--p", run?.id === "install" ? "100%" : Math.max(0, percent) + "%");
-  b.querySelector(".update-text").textContent = !run ? t(network.version ? "netUpdate" : "netInstall")
+  b.querySelector(".update-text").textContent = !run ? t(netVersion(program) ? "netUpdate" : "netInstall", { program: netProgramName(program) })
     : t(run.id === "install" ? "netLocalInstalling" : "netDownloading") + (percent >= 0 ? ` ${L.num(percent)}${L.lang === "fa" ? "٪" : "%"}` : "");
+}
+function netProgramPaint() {
+  for (const b of document.querySelectorAll("#card-network .net-program")) netProgramPaintOne(b);
+  for (const b of document.querySelectorAll("#card-network .net-remove")) b.disabled = !!netProgram;
 }
 /** From the status: a run that another page (or this one before a reload) started. Its end shows in the log. */
 function netProgramFollow(info) {
   if (netProgramOwn) return;
-  const runs = !!info.busy && !info.steps?.some(x => x.id === "service"), ran = !!netProgram;
-  if (!runs && !ran) return;
-  netProgram = runs ? netProgramOf(info.steps) : null;
+  const ran = !!netProgram;
+  if (!info.program && !ran) return;
+  netProgram = info.program ? netProgramOf(info.program, info.steps) : null;
   netProgramPaint();
-  if (runs) { clearTimeout(networkSoon); networkSoon = setTimeout(networkPoll, 1000); }
+  if (info.program) { clearTimeout(networkSoon); networkSoon = setTimeout(networkPoll, 1000); }
   else netLogLoad();
 }
 
-async function netProgramStart() {
+async function netProgramStart(program) {
   if (netProgram) return;
   if (netRun && !netRun.done) { toast(t("netErr_busy"), "error"); return; }
   let said = "";
   netProgramOwn = true;
-  netProgram = { id: "download" };
+  netProgram = netProgramOf(program);
   netProgramPaint();
   try {
-    const info = await netReceipt({ action: network.version ? "update" : "install" }, (steps, lines) => {
-      if (steps?.some(x => x.state === "run")) netProgram = netProgramOf(steps);
+    const info = await netReceipt({ action: netVersion(program) ? "update" : "install", program }, (steps, lines) => {
+      if (steps?.some(x => x.state === "run")) netProgram = netProgramOf(program, steps);
       netProgramPaint();
       if (lines && said !== (said = lines.join("\n"))) netLogLoad();   // each new line of the run shows in the log
     });
@@ -251,6 +262,30 @@ async function netProgramStart() {
     netProgramPaint();
     netLogLoad();
   }
+}
+
+/** CON-434: Remove of the console's own copy. In use: only a word that says so. Else it asks and names who needs it. */
+async function netProgramRemove(trigger, program) {
+  const name = netProgramName(program), users = network.profiles.filter(p => p.program === program), used = users.find(p => p.id === network.active);
+  if (used) {
+    await dialog([h("p", { dir: "auto" }, t("netRemoveUsed", { program: name, name: used.name }))], [{ value: "", label: t("close") }]);
+    return;
+  }
+  const names = users.map(p => "\u2068" + p.name + "\u2069").join(L.lang === "fa" ? "، " : ", ");
+  if (!await ask([t("netRemoveAsk", { program: name }), users.length && t("netRemoveNeeds", { program: name, names })].filter(Boolean), t("netRemove"), true)) return;
+  if (await networkAction(trigger, () => netApi({ action: "remove", program }), "netRemoved")) renderNetwork();
+}
+
+/** CON-433: one row per program: its version, or that it is missing; Install or Update, and Remove for the console's own copy. */
+function netProgramRow(program) {
+  const name = netProgramName(program), version = netVersion(program);
+  const remove = network.own?.includes(program) && button({ class: "small danger net-remove", disabled: !!netProgram,
+    onclick: () => netProgramRemove(remove, program) }, icon("trash", 16), t("netRemove"));
+  const row = setField("box", version ? name + " " + version : t("netMissing", { program: name }), t("netRuns_" + program) + " " + t("netLocal"),
+    h("span", { class: "net-acts" }, netProgramButton(program, program === "sing-box" ? { id: "network-install" } : {}), remove));
+  row.classList.add("set-stack");
+  row.dataset.programRow = program;
+  return row;
 }
 
 async function networkCommand(body) {
@@ -278,7 +313,7 @@ async function networkAction(trigger, run, done = "saved", long = false) {
     if (info?.mode) {
       Object.assign(network, info);
       networkPaint();
-      toast(t(done));
+      toast(typeof done === "function" ? done(info) : t(done));
     }
     return info;
   } catch (e) { toast(networkError(e), "error"); }
@@ -456,6 +491,7 @@ async function networkScan(input, note) {
 
 /** CON-362: what the pasted text is, before Continue. null when empty; { ok, text } or { ok: false, why }. Only the kind
  *  and the reason are shown, never a part of the link. The server still checks it in full (CON-338). */
+const netProgramFor = transport => /^(xhttp|splithttp)$/i.test(transport || "") ? "xray" : "sing-box";   // CON-431
 const NET_KINDS = { vless: "VLESS", vmess: "VMess", trojan: "Trojan", ss: "Shadowsocks", shadowsocks: "Shadowsocks" };
 function netDetect(raw) {
   const text = String(raw || "").trim();
@@ -465,7 +501,7 @@ function netDetect(raw) {
     try { json = JSON.parse(text); } catch { return { ok: false, why: t("netWhy_json") }; }
     const list = Array.isArray(json?.outbounds) ? json.outbounds : [json];
     const out = list.find(o => o && NET_KINDS[String(o.protocol || o.type || "").toLowerCase()]);
-    return out ? { ok: true, text: t("netIs_json", { kind: NET_KINDS[String(out.protocol || out.type).toLowerCase()] }) }
+    return out ? { ok: true, program: netProgramFor(out.streamSettings?.network || out.transport?.type), text: t("netIs_json", { kind: NET_KINDS[String(out.protocol || out.type).toLowerCase()] }) }
       : { ok: false, why: t("netWhy_outbound") };
   }
   if (/\s/.test(text)) return { ok: false, why: t("netWhy_one") };
@@ -475,14 +511,14 @@ function netDetect(raw) {
   if (!kind) return { ok: false, why: t("netWhy_scheme", { scheme: scheme.slice(0, 20) }) };
   const rest = text.slice(scheme.length + 3);
   const hostPort = /^[^@\s/?#]+@(\[[0-9a-f:.]+\]|[^\s:/?#@[\]]+):\d{1,5}(?:[/?#]|$)/i;
-  let whole = hostPort.test(rest);
+  let whole = hostPort.test(rest), program = netProgramFor(/[?&]type=([a-z]+)/i.exec(rest)?.[1]);
   if (scheme === "vmess") {
-    try { const v = JSON.parse(atob(rest.split("#")[0].replace(/-/g, "+").replace(/_/g, "/"))); whole = !!(v?.add && v?.port); }
+    try { const v = JSON.parse(atob(rest.split("#")[0].replace(/-/g, "+").replace(/_/g, "/"))); whole = !!(v?.add && v?.port); program = netProgramFor(v?.net); }
     catch { whole = false; }
   } else if (scheme === "ss" && !rest.split("#")[0].includes("@")) {
     try { whole = /^[^:]+:.*@.+:\d+$/.test(atob(rest.split(/[#?]/)[0].replace(/-/g, "+").replace(/_/g, "/"))); } catch { whole = false; }
   }
-  return whole ? { ok: true, text: t("netIs_link", { kind }) } : { ok: false, why: t("netWhy_broken", { kind }) };
+  return whole ? { ok: true, program, text: t("netIs_link", { kind }) } : { ok: false, why: t("netWhy_broken", { kind }) };
 }
 /** The line under the field: a green pill with what it is, or a red one and the reason. */
 function netDetectView(result) {
@@ -503,7 +539,15 @@ async function networkEdit(trigger, profile) {
   const detect = h("div", { id: "network-detect", class: "net-detect", role: "status", "aria-live": "polite" });
   const qrNote = h("p", { id: "network-qr-note", class: "note bad", role: "alert", hidden: true });
   const scan = button({ id: "network-scan", class: "small", onclick: () => networkScan(link, qrNote) }, icon("camera", 16), t("netScan"));
-  const recognize = () => detect.replaceChildren(...netDetectView(netDetect(link.value)));
+  // CON-433: what this connection needs and is not installed; a link for Xray is saved all the same
+  const need = h("p", { id: "network-need", class: "note", role: "status" });
+  const needs = () => {
+    const program = kind.value === "v2ray" && (netDetect(link.value)?.program || profile?.program) || "sing-box";
+    need.hidden = kind.value === "system" || !!netVersion(program);
+    need.classList.toggle("bad", program !== "xray");
+    need.textContent = need.hidden ? "" : t(program === "xray" ? "netNeedLater" : "netMissing", { program: netProgramName(program) });
+  };
+  const recognize = () => { detect.replaceChildren(...netDetectView(netDetect(link.value))); needs(); };
   link.addEventListener("input", recognize);
   const address = h("input", { id: "network-address", dir: "ltr", autocomplete: "off", spellcheck: "false", placeholder: "root@203.0.113.7" });
   const parts = h("div", { class: "net-form" });
@@ -516,7 +560,8 @@ async function networkEdit(trigger, profile) {
       type === "v2ray" && qrNote,
       type === "ssh" && field(t("netAddress"), address, t("netServer")),
       type === "system" && h("p", { class: "note" }, t("netSystem")),
-      (type !== "system") && !network.version && h("p", { class: "note bad" }, t("netNeed"))].filter(Boolean));
+      need].filter(Boolean));
+    needs();
   }
   draw();
   const go = await networkStage(t(profile ? "netEdit" : "netNew"), [field(t("netName"), name), field(t("netType"), kind), parts],
@@ -541,12 +586,14 @@ async function networkEdit(trigger, profile) {
   const info = await networkAction(trigger, () => setup
     ? networkLogin(values.address, values.name || values.address)
     : netApi({ action: "save", id: profile?.id || "", name: values.name, type: values.type, profile: values.profile }),
-  profile ? "saved" : "netAdded", setup);
+  // CON-433: a new link whose program is missing is in the list, not in use
+  profile ? "saved" : (info => { const last = info.profiles?.at(-1), lacks = last && last.id !== info.active && netLacks(last);
+    return lacks ? t("netAddedNeeds", { program: netProgramName(lacks) }) : t("netAdded"); }), setup);
   if (info) renderNetwork();
 }
 
 function networkRow(p) {
-  const on = p.id === network.active;
+  const on = p.id === network.active, lacks = netLacks(p);
   const use = button({ class: "small", "data-act": "use", onclick: async () => {
     if (await networkAction(use, () => netApi({ action: "use", id: on ? "" : p.id }), on ? "netStopped" : "netUsed")) renderNetwork();
   } }, t(on ? "netStop" : "netUse"));
@@ -568,11 +615,19 @@ function networkRow(p) {
     h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", { dir: "auto" }, p.name))),
     h("span", { class: "net-meta" }, netKindBadge(p), netPingView(p.id), state),
     on && h("p", { class: "note net-reason", role: "alert", hidden: true }),
-    h("span", { class: "net-acts" }, ping, edit, remove, reset, use));
+    // CON-433: a connection that waits for its program says so, with the install beside it in place of Use
+    lacks && h("div", { class: "net-need" }, h("p", { class: "note" }, t("netNeeds", { program: netProgramName(lacks) })), netProgramButton(lacks)),
+    h("span", { class: "net-acts" }, ping, edit, remove, reset, (on || !lacks) && use));
 }
 
 function netHead(pingAll, add) {
   return h("div", { class: "set-row net-head" }, h("span", { class: "net-acts" }, pingAll, add));
+}
+
+function netPrograms() {
+  const section = devSection(t("netProgram"), ...Object.keys(NET_PROGRAMS).map(netProgramRow));
+  section.classList.add("net-programs");
+  return section;
 }
 
 function renderNetwork() {
@@ -602,7 +657,7 @@ function renderNetwork() {
     h("section", { class: "set-sec" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("netList"))),
       h("div", { class: "set-box net-sec" }, head, h("div", { id: "network-flow", class: "net-flow", hidden: true }), list,
         h("p", { class: "note dev-list-note net-scope" }, t("netScope")))),
-    devSection(t("netProgram"), setField("box", network.version ? "sing-box " + network.version : t("netNeed"), t("netLocal"), netProgramButton())), report);
+    netPrograms(), report);
   networkPaint();
   netDraw();
   netLogLoad();

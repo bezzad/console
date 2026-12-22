@@ -21,7 +21,7 @@ static class NetworkSsh
         public readonly Task<string> Errors = errors;
         public void Dispose()
         {
-            SingBox.Stop(Process);
+            NetworkEngine.Stop(Process);
             if (known != null) File.Delete(known);
         }
     }
@@ -259,7 +259,7 @@ static class NetworkSsh
             if (OperatingSystem.IsWindows()) pipe.WaitForPipeDrain();
             return session;
         }
-        catch { SingBox.Stop(p); throw; }
+        catch { NetworkEngine.Stop(p); throw; }
         finally { if (known.Length > 0) File.Delete(known); File.Delete(identity); }
     }
 

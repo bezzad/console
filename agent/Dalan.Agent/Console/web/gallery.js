@@ -56,9 +56,16 @@ function renderGallery() {
   // CON-345: the connections list from the same row factory, inert (a sample changes nothing)
   const hadNet = { ...network, pings: network.pings };
   Object.assign(network, { active: "g1", pings: { g1: { state: "ok", ms: 120, tone: "good" }, g2: { state: "bad", why: "timeout" } }, state: "green", attempt: 3, ms: 120, profiles: [{ id: "g1", name: label("Home VPS", "سرور خانه"), type: "ssh" },
-    { id: "g2", name: "Office", type: "v2ray", kind: "shadowsocks" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" }] });
+    { id: "g2", name: "Office", type: "v2ray", kind: "shadowsocks" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" },
+    { id: "g4", name: label("Needs Xray", "نیازمند Xray"), type: "v2ray", kind: "vless", program: "xray" }], version: "1.14.10", xray: "", own: ["sing-box"] }); // CON-433: g4 waits for its program
   const netRows = network.profiles.map(networkRow);
   const netPills = ["off", "green", "orange", "blocked", "retrying", "red", "failed", "noanswer"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
+  // CON-426, CON-433: a program's row: the install's button while it runs, and one that is not installed
+  const hadProgram = netProgram;
+  netProgram = { program: "sing-box", id: "download", percent: 42 };
+  const netPrograms = Object.keys(NET_PROGRAMS).map(netProgramRow);
+  netProgram = hadProgram;
+  for (const b of netPrograms.flatMap(row => [...row.querySelectorAll("[id]")])) b.removeAttribute("id");
   Object.assign(network, hadNet);
   const levels = ["low", "medium", "high", "xhigh", "max"];
   const sample = effortPicker(levels, "medium", value => sample.showLevel(value));
@@ -70,18 +77,13 @@ function renderGallery() {
     { id: "service", state: "error", why: t("netErr_systemd") }, { id: "check", state: "wait", why: "" }] };
   const netSteps = netStepsView();
   netRun = hadRun;
-  const hadProgram = netProgram;
-  netProgram = { id: "download", percent: 42 };   // CON-426: the local install's button while it runs
-  const netBusy = netProgramButton();
-  netBusy.removeAttribute("id");
-  netProgram = hadProgram;
   const netSample = h("div", { class: "set-box net-sec", inert: true },
     netHead(button({ class: "small" }, icon("pulse", 16), t("netPing")),
       button({ class: "small primary" }, icon("plus", 16), t("netNew"))),
-    h("ul", { class: "rows net-list" }, ...netRows), netSteps,
-    setField("box", "sing-box 1.14.10", t("netLocal"), netBusy));
+    h("ul", { class: "rows net-list" }, ...netRows), netSteps);
+  const netProgramsSample = h("div", { class: "set-box net-programs", inert: true }, ...netPrograms);
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
-    card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), netSample), card(select, chooser),
+    card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), netSample, netProgramsSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),

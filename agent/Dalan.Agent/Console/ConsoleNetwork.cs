@@ -7,8 +7,8 @@ using System.Text.RegularExpressions;
 
 namespace Dalan.WebConsole;
 
-/// <summary>CON-428: sing-box colours its output even when no terminal reads it.</summary>
-public static partial class SingBoxText
+/// <summary>CON-428: sing-box colours its output even when no terminal reads it. Xray (CON-431) passes the same cleaning.</summary>
+public static partial class EngineText
 {
     [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]?|\x1b")]
     private static partial Regex Codes();
@@ -157,8 +157,8 @@ static class ConsoleNetwork
     static int crashes;
     static JsonObject? stopped;
     static volatile string lastLine = "";
-    static string knownVersion = "", knownFile = "";
-    static DateTime knownStamp;
+    static NetworkEngine engine = NetworkEngine.SingBox;   // CON-431: the program of `child`, or of the last one
+    static readonly Dictionary<string, (string File, DateTime Stamp, string Version)> known = [];
     static JsonObject Saved => Store.Doc.O("network");
     static JsonObject? Find(JsonObject saved, string id) =>
         id.Length == 0 ? null : saved.A("profiles").OfType<JsonObject>().FirstOrDefault(p => p.Str("id") == id);
@@ -191,7 +191,7 @@ static class ConsoleNetwork
             "install_timeout" => (10, 900), "stall_timeout" => (5, 300), "reality_port" => (1, 65535), "profiles" => (0, int.MaxValue),
             "crashes" => (1, 100), "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
             "ping_timeout" => (1, 30), "ping_parallel" => (1, 20), "ping_good" => (1, 10000), "ping_slow" => (1, 60000),
-            "stop_timeout" => (1, 120), "dead" => (1, 100),
+            "stop_timeout" => (1, 120), "dead" => (1, 100), "extra_kb" => (1, 256), "extra_decodes" => (0, 5),
             "probe_ai" when value.Length == 0 || NetworkCheck.Addresses(value).Length > 0 => (0, 0),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
@@ -210,22 +210,22 @@ static class ConsoleNetwork
         Audit.Write("network_option", ("option", key));
     }
 
-    static string Version()
+    static string Version(NetworkEngine program)
     {
         lock (VersionGate)
         {
-            var file = SingBox.Binary ?? "";
+            var file = program.Binary ?? "";
             var stamp = file.Length > 0 ? File.GetLastWriteTimeUtc(file) : default;
-            if (file != knownFile || stamp != knownStamp)
+            if (!known.TryGetValue(program.Id, out var last) || file != last.File || stamp != last.Stamp)
             {
-                knownVersion = SingBox.Installed();
-                knownFile = file;
-                knownStamp = stamp;
-                NetworkLog.Write("sing-box", knownVersion.Length > 0 ? "found version " + knownVersion : "not installed");
+                known[program.Id] = last = (file, stamp, program.Installed());
+                NetworkLog.Write(program.Id, last.Version.Length > 0 ? "found version " + last.Version : "not installed");
             }
-            return knownVersion;
+            return last.Version;
         }
     }
+
+    static bool Missing(NetworkEngine program) => Version(program).Length == 0;
 
     static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 0), 0, int.MaxValue);
     static int MaxDead => (int)Math.Clamp(Cfg.Load().Raw.Long("network_dead", 5), 1, 100);
@@ -240,7 +240,10 @@ static class ConsoleNetwork
 
     static JsonObject Status() => new()
     {
-        ["mode"] = Mode, ["state"] = State, ["version"] = Version(),
+        ["mode"] = Mode, ["state"] = State,
+        // CON-433, CON-434: each program's version, "" when missing; `own` are the console's copies, which it can remove
+        ["version"] = Version(NetworkEngine.SingBox), ["xray"] = Version(NetworkEngine.Xray),
+        ["own"] = J.Arr(NetworkEngine.All.Where(e => e.Own).Select(e => e.Id)), ["program"] = Busy ? jobProgram : "",
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
         ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
         ["ms"] = Mode == "off" || recovery.State != "green" ? null : Interlocked.Read(ref lastMs),
@@ -291,7 +294,7 @@ static class ConsoleNetwork
     // check a long install without resending the action. Never keep a login body in a job.
     static readonly object Jobs = new();
     static Task<JsonObject?>? job;
-    static string receipt = "", owner = "";
+    static string receipt = "", owner = "", jobProgram = "";   // CON-433: the program an install works on, "" for an SSH setup
     static bool Busy => job is { IsCompleted: false };
 
     static JsonObject Dispatch(Request r, JsonObject? data)
@@ -306,7 +309,7 @@ static class ConsoleNetwork
             return new JsonObject();
         }
         if (action == "log")
-            return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000)).Select(SingBoxText.PlainLogged).ToArray()) };
+            return new JsonObject { ["lines"] = J.Arr(NetworkLog.Tail((int)Math.Clamp(r.Cfg.Raw.Long("network_log_lines", 200), 10, 2000)).Select(EngineText.PlainLogged).ToArray()) };
         lock (Jobs)
         {
             if (action == "progress")
@@ -319,13 +322,15 @@ static class ConsoleNetwork
                 return done;
             }
             // CON-364: an install or an SSH setup runs alone, but Stop, Use, New, Edit and Delete never wait for it
-            if (Busy && action is "install" or "update" or "confirm" or "host" or "login" or "cancel") throw new NetworkException("busy");
+            if (Busy && action is "install" or "update" or "remove" or "confirm" or "host" or "login" or "cancel") throw new NetworkException("busy");
             if (action is "install" or "update" or "confirm")
             {
-                if (action == "confirm" ? Version().Length == 0 : (action == "install") != (Version().Length == 0)) throw new InvalidDataException();
+                var program = action == "confirm" ? NetworkEngine.SingBox : NetworkEngine.Find(data.Str("program", "sing-box"));
+                if (Missing(program) != (action == "install")) throw new InvalidDataException();
                 owner = Auth.Csrf(r.Cookie!);
                 receipt = Guid.NewGuid().ToString("N");
-                var input = new JsonObject { ["action"] = action, ["id"] = data.Str("id") };
+                jobProgram = action == "confirm" ? "" : program.Id;
+                var input = new JsonObject { ["action"] = action, ["id"] = data.Str("id"), ["program"] = program.Id };
                 NetworkSteps.Start(action == "confirm" ? ["download", "install", "service", "check"] : ["download", "install"]);
                 NetworkSteps.Run("download");
                 job = Task.Run<JsonObject?>(() =>
@@ -340,7 +345,7 @@ static class ConsoleNetwork
         if (action is "host" or "login" or "cancel")
         {
             // CON-364: an SSH question may take seconds (connect, sign in); it holds no network lock
-            if (action != "cancel" && Version().Length == 0) throw new InvalidDataException();
+            if (action != "cancel" && Missing(NetworkEngine.SingBox)) throw new InvalidDataException();
             if (action == "host") Room();
             NetworkLog.Write("ssh", action);
             var result = NetworkSsh.Step(action, data, r);
@@ -363,7 +368,9 @@ static class ConsoleNetwork
         catch (NetworkException e)
         {
             NetworkLog.Write("action", $"{data.Str("action")} failed: {e.Code} {e.Detail}".Trim());
-            r.Reply(400, new JsonObject { ["error"] = "net_" + e.Code, ["detail"] = e.Detail });
+            var reply = new JsonObject { ["error"] = "net_" + e.Code, ["detail"] = e.Detail };
+            if (e.Program.Length > 0) reply["program"] = e.Program;
+            r.Reply(400, reply);
         }
         catch (Exception e)
         {
@@ -378,27 +385,15 @@ static class ConsoleNetwork
         var action = data.Str("action");
         if (action is "install" or "update")
         {
-            NetworkLog.Write("sing-box", action + " started");
-            try { SingBox.Install(r.Cfg, Commit); }
+            var program = NetworkEngine.Find(data.Str("program"));
+            NetworkLog.Write(program.Id, action + " started");
+            try { program.Install(r.Cfg, staged => Commit(program, staged)); }
             catch (Exception e)
             {
-                NetworkLog.Write("sing-box", $"{action} failed: {(e is NetworkException n ? $"{n.Code} {n.Detail}".Trim() : e.GetType().Name)}");
+                NetworkLog.Write(program.Id, $"{action} failed: {(e is NetworkException n ? $"{n.Code} {n.Detail}".Trim() : e.GetType().Name)}");
                 throw;
             }
-            void Commit(string staged)
-            {
-                // CON-370: the worker ends the running sing-box (no lock held while it waits), then the file is replaced
-                lock (Gate) { paused = true; Request(); }
-                try
-                {
-                    var until = Environment.TickCount64 + StopWait + 1000;
-                    while (Volatile.Read(ref done) != Volatile.Read(ref wanted) && Environment.TickCount64 < until) Thread.Sleep(50);
-                    SingBox.Replace(staged);
-                    lock (VersionGate) knownFile = "";
-                }
-                finally { lock (Gate) { paused = false; Restart(); } }
-            }
-            NetworkLog.Write("sing-box", action + " done");
+            NetworkLog.Write(program.Id, action + " done");
             Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
             return Status();
         }
@@ -409,6 +404,44 @@ static class ConsoleNetwork
         lock (Edits) Save((JsonObject)Saved.DeepClone(), result.Str("id"));
         Audit.Write("network", ("user", r.User), ("action", action), ("mode", Mode));
         return Status();
+    }
+
+    /// <summary>Puts the checked file in place. CON-370: when the route runs on this program the worker ends it first (no
+    /// lock held while it waits) and starts it again after; a route on the other program is not touched (CON-433).</summary>
+    static void Commit(NetworkEngine program, string staged)
+    {
+        bool uses;
+        lock (Gate)
+        {
+            uses = Active is { } used && NetworkEngine.Of(used) == program;
+            if (uses) { paused = true; Request(); }
+        }
+        try
+        {
+            Settle();
+            program.Replace(staged);
+            lock (VersionGate) known.Remove(program.Id);
+        }
+        finally { if (uses) lock (Gate) { paused = false; Restart(); } }
+    }
+
+    /// <summary>Waits until the worker has done what was last asked, at most the wait for a program's end.</summary>
+    static void Settle()
+    {
+        var until = Environment.TickCount64 + StopWait + 1000;
+        while (Volatile.Read(ref done) != Volatile.Read(ref wanted) && Environment.TickCount64 < until) Thread.Sleep(50);
+    }
+
+    /// <summary>CON-434: removes the console's own copy, never one on PATH, and never the program of the connection in use:
+    /// Claude and Codex would go direct without the owner's word. Under `Edits`, so no Use comes between.</summary>
+    static void Remove(NetworkEngine program)
+    {
+        if (Active is { } used && NetworkEngine.Of(used) == program) throw new NetworkException("inuse", program: program.Id);
+        if (!program.Own) throw new InvalidDataException();
+        Settle();
+        program.Remove();
+        lock (VersionGate) known.Remove(program.Id);
+        NetworkLog.Write(program.Id, "removed");
     }
 
     static JsonObject Change(Request r, JsonObject data)
@@ -432,6 +465,9 @@ static class ConsoleNetwork
                 var gone = Find(saved, data.Str("id")) ?? throw new NetworkException("failed");
                 list.Remove(gone);
                 Save(saved, saved.Str("active") == gone.Str("id") ? "" : saved.Str("active"));
+                break;
+            case "remove":
+                Remove(NetworkEngine.Find(data.Str("program")));
                 break;
             case "reset" when Mode != "off":
                 lock (Gate) Restart();
@@ -465,7 +501,13 @@ static class ConsoleNetwork
             if (profile.Str("type") != "v2ray") throw new InvalidDataException();
             var scheme = link.StartsWith('{') ? "json" : link.Split("://")[0].ToLowerInvariant();
             NetworkLog.Write("link", $"read a {(scheme.Length <= 12 && scheme.All(char.IsAsciiLetterOrDigit) ? scheme : "unknown")} link");
-            try { profile["outbound"] = TunnelProfile.Parse(link); }
+            var raw = Cfg.Load().Raw;
+            try
+            {
+                profile["outbound"] = TunnelProfile.Parse(link, (int)Math.Clamp(raw.Long("network_extra_kb", 16), 1, 256),
+                    (int)Math.Clamp(raw.Long("network_extra_decodes", 2), 0, 5),
+                    n => NetworkLog.Write("link", $"left out {n} option{(n == 1 ? "" : "s")} of extra"));
+            }
             catch (NetworkException e) { NetworkLog.Write("link", "not usable: " + e.Code); throw; }
             catch (Exception e) { NetworkLog.Write("link", "not readable: " + e.GetType().Name); throw new NetworkException("profile"); }
             NetworkLog.Write("link", TunnelProfile.Describe(profile.O("outbound")));
@@ -474,8 +516,10 @@ static class ConsoleNetwork
             else profile.Remove("source");
         }
         NetworkLog.Write("action", added ? "new " + profile.Str("type") : "edit " + profile.Str("type"));
-        // A new one becomes the route once it passes its check; an edit keeps the route where it is.
-        Save(saved, added ? profile.Str("id") : saved.Str("active"));
+        // A new one becomes the route once it passes its check; an edit keeps the route where it is. CON-433: a new XHTTP
+        // link without Xray is only kept, its row offers the install.
+        var waits = NetworkEngine.Of(profile) == NetworkEngine.Xray && Missing(NetworkEngine.Xray);
+        Save(saved, added && !waits ? profile.Str("id") : saved.Str("active"));
     }
 
     static Uri SystemProxy()
@@ -502,25 +546,26 @@ static class ConsoleNetwork
         if (restart && type is ("ssh" or "v2ray"))
         {
             var outbound = Outbound(profile!);
-            if (Version().Length == 0) throw new NetworkException("need");
+            var program = NetworkEngine.Of(profile!)!;
+            if (Missing(program)) throw new NetworkException("need", program: program.Id);
             if (outbound.Count == 0) throw new NetworkException("profile");
             var started = Environment.TickCount64;
-            try { using var check = SingBox.Run(TunnelProfile.Config(outbound, FreePort(), Direct), true); }
-            catch (SingBoxRefused e)
+            try { program.Check(program.Config(outbound, FreePort(), Direct)); }
+            catch (EngineRefused e)
             {
-                var text = SingBoxText.Plain(e.Text);
+                var text = EngineText.Plain(e.Text);
                 var detail = TunnelProfile.Refusal(text, outbound);
-                NetworkLog.Write("config", "sing-box refused the config: " + detail);
+                NetworkLog.Write("config", $"{program.Id} refused the config: {detail}");
                 var code = TunnelProfile.CheckError(text, outbound);
-                // CON-358: a transport it lacks has its own sentence; sing-box's words stay in the log
-                throw new NetworkException(code, code is "xhttp" or "transport" ? "" : detail);
+                // CON-358: a transport it lacks has its own sentence; the program's words stay in the log
+                throw new NetworkException(code, code == "transport" ? "" : detail, program.Id);
             }
             catch (Exception e)
             {
-                NetworkLog.Write("config", "sing-box check did not run: " + e.GetType().Name);
-                throw new NetworkException("profile", e.GetType().Name);
+                NetworkLog.Write("config", $"{program.Id} check did not run: {e.GetType().Name}");
+                throw new NetworkException("profile", e.GetType().Name, program.Id);
             }
-            NetworkLog.Write("config", $"sing-box accepted the config in {Environment.TickCount64 - started} ms");
+            NetworkLog.Write("config", $"{program.Id} accepted the config in {Environment.TickCount64 - started} ms");
         }
         else if (restart && type == "system") _ = SystemProxy();
         Store.Update(d => { d["network"] = saved; });
@@ -591,6 +636,7 @@ static class ConsoleNetwork
         int want;
         string mode;
         JsonObject? outbound = null;
+        NetworkEngine? next = null;
         bool run;
         lock (Gate)
         {
@@ -601,21 +647,25 @@ static class ConsoleNetwork
             if (proxy != null) proxy.Target = null;
             mode = Mode;
             run = !paused && stopped == null && mode != "off";
-            if (run && mode != "system") outbound = Outbound(Active!).DeepClone().AsObject();
+            if (run && mode != "system")
+            {
+                outbound = Outbound(Active!).DeepClone().AsObject();
+                next = NetworkEngine.Of(Active!);
+            }
         }
         // 1. the old one ends, and the worker waits for its end; no lock is held meanwhile
         foreach (var p in new[] { leftover, old })
         {
             if (p == null) continue;
-            if (p == old) NetworkLog.Write("sing-box", "stopped by the console");
-            if (SingBox.End(p, StopWait)) { if (p == leftover) leftover = null; continue; }
+            if (p == old) NetworkLog.Write(engine.Id, "stopped by the console");
+            if (NetworkEngine.End(p, StopWait)) { if (p == leftover) leftover = null; continue; }
             leftover = p;
-            NetworkLog.Write("sing-box", $"the old sing-box did not end in {StopWait / 1000} s; no new start");
+            NetworkLog.Write(engine.Id, $"the old {engine.Id} did not end in {StopWait / 1000} s; no new start");
             lock (Gate)
             {
                 if (want != wanted) return true;
                 done = want;
-                lastLine = "the old sing-box did not end";
+                lastLine = $"the old {engine.Id} did not end";
                 crashes = MaxCrashes - 1;
                 Crashed(-1);
             }
@@ -628,6 +678,7 @@ static class ConsoleNetwork
             return true;
         }
         // 2. then the new one starts, still with no lock
+        if (next != null) engine = next;
         Process? process = null;
         var reading = Task.CompletedTask;
         Uri target;
@@ -638,12 +689,13 @@ static class ConsoleNetwork
             {
                 var port = FreePort();
                 var (hosts, secrets) = TunnelProfile.Private(outbound!);
-                NetworkLog.Write("sing-box", $"start {TunnelProfile.Describe(outbound!)} local port {port}");
-                process = SingBox.Run(TunnelProfile.Config(outbound!, port, Direct), false, line =>
+                var source = engine.Id;
+                NetworkLog.Write(engine.Id, $"start {TunnelProfile.Describe(outbound!)} local port {port}");
+                process = engine.Run(engine.Config(outbound!, port, Direct), line =>
                 {
-                    var clean = NetworkLog.Clean(SingBoxText.Plain(line), hosts, secrets);
+                    var clean = NetworkLog.Clean(EngineText.Plain(line), hosts, secrets);
                     lastLine = clean;
-                    NetworkLog.Write("sing-box", clean);
+                    NetworkLog.Write(source, clean);
                 }, out reading);
                 target = new Uri($"http://127.0.0.1:{port}");
             }
@@ -651,7 +703,7 @@ static class ConsoleNetwork
         catch (Exception e)
         {
             var why = e is NetworkException n ? n.Code : e.GetType().Name;
-            NetworkLog.Write("sing-box", "did not start: " + why);
+            NetworkLog.Write(engine.Id, "did not start: " + why);
             lock (Gate)
                 if (want == wanted)
                 {
@@ -679,8 +731,8 @@ static class ConsoleNetwork
         {
             if (process != null)
             {
-                NetworkLog.Write("sing-box", "stopped a start that is no longer wanted");
-                if (!SingBox.End(process, StopWait)) leftover = process;
+                NetworkLog.Write(engine.Id, "stopped a start that is no longer wanted");
+                if (!NetworkEngine.End(process, StopWait)) leftover = process;
             }
             return true;
         }
@@ -704,9 +756,9 @@ static class ConsoleNetwork
             var code = -1;
             try { code = process.ExitCode; } catch (Exception) { }
             child = null;
-            SingBox.Stop(process);   // it has ended: no wait
+            NetworkEngine.Stop(process);   // it has ended: no wait
             if (proxy != null) proxy.Target = null;
-            NetworkLog.Write("sing-box", $"exited with code {code} after {(Environment.TickCount64 - childStarted) / 1000d:0.#} s");
+            NetworkLog.Write(engine.Id, $"exited with code {code} after {(Environment.TickCount64 - childStarted) / 1000d:0.#} s");
             Crashed(code);
         }
     }
@@ -720,7 +772,7 @@ static class ConsoleNetwork
         {
             stopped = new JsonObject { ["count"] = crashes, ["code"] = code, ["line"] = lastLine };
             Request();   // the worker makes sure nothing runs
-            NetworkLog.Write("route", $"stopped after {crashes} failed starts of sing-box in a row");
+            NetworkLog.Write("route", $"stopped after {crashes} failed starts of {engine.Id} in a row");
         }
         else recovery.Lost(Environment.TickCount64 / 1000d, Retry()); // CON-359: no wait for misses
         Changed.Set();
@@ -748,7 +800,7 @@ static class ConsoleNetwork
             Restart();
         }
         // CON-364: the console's own exit never waits for sing-box
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); SingBox.Kill(child); SingBox.Kill(leftover); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { proxy?.Dispose(); NetworkEngine.Kill(child); NetworkEngine.Kill(leftover); };
         new Thread(Route) { IsBackground = true, Name = "network-route" }.Start();
         new Thread(Watch) { IsBackground = true, Name = "network" }.Start();
     }

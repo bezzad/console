@@ -42,7 +42,7 @@ async function api(path, body) {
     : { headers: { Accept: "application/json" } });
   const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (r.status === 401 || (r.redirected && new URL(r.url).pathname !== new URL(rel(path).split("?")[0], location.href).pathname)) { location.reload(); throw new Error("reload"); }  // login expired (here or at the gateway)
-  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail });  // CON-365: a reason's detail
+  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail, program: data.program });  // CON-365, CON-431: a reason's detail and its program
   return data;
 }
 

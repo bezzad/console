@@ -2234,12 +2234,16 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-on .status-pill { color: var(--text); border-color: var(--brand); }
 .net-on .status-pill .dot { background: var(--brand); }
 .net-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--console-space-xs); margin-inline-start: auto; }
-.net-row .net-meta, .net-reason { grid-column: 2 / -1; }
+.net-row .net-meta, .net-reason, .net-need { grid-column: 2 / -1; }
 .net-row .net-acts { grid-column: 3; grid-row: 1; }
 @media (max-width: 40em) {
   .net-list > .net-row { grid-template-columns: auto minmax(0, 1fr); }
-  .net-row .net-meta, .net-row .net-acts, .net-reason { grid-column: 1 / -1; grid-row: auto; }
+  .net-row .net-meta, .net-row .net-acts, .net-reason, .net-need { grid-column: 1 / -1; grid-row: auto; }
 }
+/* CON-433: what a connection waits for, with its install button after the words; a program row's buttons start under its words */
+.net-need { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); min-inline-size: 0; }
+.net-need .note { margin: 0; flex: 1 1 var(--console-size-240); min-inline-size: 0; }
+.net-programs .net-acts { margin-inline-start: 0; justify-content: flex-start; }
 /* CON-368: the connection's kind: an icon tile in the kind's colour and a small label beside the ping (CON-369) */
 .net-kind-icon { flex: none; display: inline-grid; place-items: center; inline-size: var(--console-size-32); block-size: var(--console-size-32); border-radius: var(--radius-s); color: var(--k); background: color-mix(in srgb, var(--k) 14%, transparent); }
 [data-kind=vless] { --k: var(--project-green); }

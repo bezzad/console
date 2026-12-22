@@ -92,12 +92,13 @@ sealed class Cfg(JsonObject raw)
         ["network_reality_host"] = "www.microsoft.com", ["network_reality_port"] = 443,
         ["network_profiles"] = 0,          // CON-424: unlimited unless explicitly capped
         ["network_direct"] = "dalanet.ir,dalans.ir",  // CON-345: hosts (and subdomains) that never use the route
-        ["network_crashes"] = 5,           // CON-366: sing-box exits in a row (no passed check) before the route stops
+        ["network_extra_kb"] = 16, ["network_extra_decodes"] = 2,  // CON-432: an XHTTP link's `extra`: its size; the URL decodes after the first
+        ["network_crashes"] = 5,           // CON-366: sing-box or Xray exits in a row (no passed check) before the route stops
         ["network_log_kb"] = 512, ["network_log_files"] = 3,  // CON-363: the network report turns over at this size, this many files
         ["network_log_lines"] = 200,       // CON-363: the last lines the network page shows
         ["network_ping_timeout"] = 3, ["network_ping_parallel"] = 4,  // CON-369: seconds per ping, pings at a time
         ["network_ping_good"] = 300, ["network_ping_slow"] = 800,     // CON-369: under good ms is good, under slow ms is fair
-        ["network_stop_timeout"] = 15,     // CON-370: seconds to wait for the old sing-box to end before a new one starts
+        ["network_stop_timeout"] = 15,     // CON-370: seconds to wait for the old sing-box or Xray to end before a new one starts
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)

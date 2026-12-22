@@ -3,11 +3,13 @@ using System.Text.Json.Nodes;
 namespace Dalan.WebConsole;
 
 /// <summary>CON-345, CON-347: a reason the page can name. Never carries OpenSSH's own text.</summary>
-public sealed class NetworkException(string code, string detail = "") : Exception(code)
+public sealed class NetworkException(string code, string detail = "", string program = "") : Exception(code)
 {
     public string Code { get; } = code;
-    /// <summary>CON-365: a cleaned short reason (sing-box's own words, an exception's name), never a link or secret.</summary>
+    /// <summary>CON-365: a cleaned short reason (the program's own words, an exception's name), never a link or secret.</summary>
     public string Detail { get; } = detail;
+    /// <summary>CON-431: the program the reason is about (<see cref="NetworkEngine.Id"/>), or "".</summary>
+    public string Program { get; } = program;
 }
 
 /// <summary>CON-352, CON-367: the steps of the running install, in order: waiting, running, done or failed with a reason
@@ -123,9 +125,11 @@ public static class NetworkProfiles
         return new JsonObject { ["profiles"] = list, ["active"] = active };
     }
 
-    /// <summary>What the browser may see: id, name, type and kind (CON-368). No server, key, link or password.</summary>
+    /// <summary>What the browser may see: id, name, type, kind (CON-368) and the program it runs on (CON-431). No server,
+    /// key, link or password.</summary>
     public static JsonArray Public(JsonObject doc) => new(doc.A("profiles").OfType<JsonObject>()
-        .Select(p => (JsonNode)new JsonObject { ["id"] = p.Str("id"), ["name"] = p.Str("name"), ["type"] = p.Str("type"), ["kind"] = Kind(p) }).ToArray());
+        .Select(p => (JsonNode)new JsonObject { ["id"] = p.Str("id"), ["name"] = p.Str("name"), ["type"] = p.Str("type"), ["kind"] = Kind(p),
+            ["program"] = NetworkEngine.Of(p)?.Id ?? "" }).ToArray());
 
     /// <summary>CON-368: ssh, system, json (an imported JSON config) or the link's protocol: vless, vmess, trojan, shadowsocks.</summary>
     public static string Kind(JsonObject p) => p.Str("type") switch
