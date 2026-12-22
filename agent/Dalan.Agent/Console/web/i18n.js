@@ -399,7 +399,7 @@ const TEXTS = {
     now: "الان", justNow: "همین الان", minAgo: "{n} دقیقه پیش", hourAgo: "{n} ساعت پیش", dayAgo: "{n} روز پیش",
     leftD: "{d} روز و {h} ساعت", leftH: "{h} ساعت و {m} دقیقه", leftM: "{m} دقیقه",
     // CON-99..CON-103: saving tokens
-    clearChat: "خلاصه و پاک‌سازی", clearAsk: "متن دیده‌شده‌ی این گفت‌وگو با یک خلاصه جایگزین می‌شود. همین سشن ادامه پیدا می‌کند و لینک تردها می‌ماند.", clearOk: "خلاصه و پاک‌سازی",
+    clearChat: "خلاصه و پاک‌سازی", clearAsk: "این گفت‌وگو خلاصه و پاک‌سازی شود؟", clearWhat: "متن دیده‌شده با یک خلاصه جایگزین می‌شود و پیام‌های قبلی دیگر به حافظه‌ی مدل برنمی‌گردند. همین سشن ادامه پیدا می‌کند و لینک تردها می‌ماند.", clearCost: "هزینه: کل کانتکست یک‌بار دیگر خوانده می‌شود و توکنِ آن از سقف مصرف اکانت کم می‌شود.", clearSize: "حجم کانتکست الان:", clearSizeUnknown: "حجم کانتکست الان معلوم نیست.", clearOk: "خلاصه و پاک‌سازی",
     clearBusy: "صبر کنید تا پاسخ تمام شود.", clearing: "در حال خلاصه کردن گفت‌وگو…", cleared: "گفت‌وگو خلاصه شد.", clearFailed: "خلاصه نشد. گفت‌وگو همان‌طور ماند.",
     sumTitle: "خلاصه‌ی گفت‌وگو", sumOpen: "کارهای باز یا منتظر", sumDecisions: "تصمیم‌های شما که هنوز برقرارند", sumQuestions: "پرسش‌های بی‌پاسخ",
     sumOlder: "{n} ترد انجام‌شده‌ی قدیمی‌تر", sumEmpty: "چیز بازی نمانده است.", sum_done: "انجام شد", sum_working: "در حال کار", sum_waiting: "منتظر", sum_stopped: "متوقف",
@@ -822,7 +822,7 @@ const TEXTS = {
     now: "now", justNow: "just now", minAgo: "{n} min ago", hourAgo: "{n} h ago", dayAgo: "{n} d ago",
     leftD: "{d}d {h}h", leftH: "{h}h {m}m", leftM: "{m}m",
     // CON-99..CON-103: saving tokens
-    clearChat: "Summarize and clear", clearAsk: "The visible text of this chat will be replaced by a summary. The same session goes on and thread links stay.", clearOk: "Summarize and clear",
+    clearChat: "Summarize and clear", clearAsk: "Summarize and clear this chat?", clearWhat: "The visible text is replaced by a summary, and the earlier messages cannot be brought back into the model's memory. The same session goes on and thread links stay.", clearCost: "Cost: the whole context is read once more, and its tokens count against your account's usage limit.", clearSize: "Context now:", clearSizeUnknown: "The context size now is unknown.", clearOk: "Summarize and clear",
     clearBusy: "Wait until the answer ends.", clearing: "Summarizing the chat…", cleared: "Chat summarized.", clearFailed: "Not summarized. The chat stays as it was.",
     sumTitle: "Chat summary", sumOpen: "Open or waiting tasks", sumDecisions: "Your decisions that still apply", sumQuestions: "Unanswered questions",
     sumOlder: "{n} older done threads", sumEmpty: "Nothing is left open.", sum_done: "done", sum_working: "working", sum_waiting: "waiting", sum_stopped: "stopped",

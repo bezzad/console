@@ -90,7 +90,8 @@ function renderGallery() {
     // CON-272, CON-274: the Summarize and clear button (idle and busy) and the summary block of a cleared chat
     card(label("Summarize and clear", "خلاصه و پاک‌سازی"), h("div", { class: "gallery-controls gallery-clear" },
       button({ class: "ctx-btn clear-btn", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "false" }, icon("sweep")),
-      button({ class: "ctx-btn clear-btn waiting", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "true", "aria-disabled": "true" }, icon("sweep"))),
+      button({ class: "ctx-btn clear-btn waiting", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "true", "aria-disabled": "true" }, icon("sweep")),
+      button({ id: "gallery-clear-ask", onclick: () => clearQuestion(50000) }, label("Open the question", "باز کردن سؤال"))),  // CON-417
       demoSummary(label)),
     // CON-132: Claude's question form, with the same factory as a chat
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },

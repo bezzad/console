@@ -282,9 +282,10 @@ function dialog(body, buttons, cls = "") {
     document.body.append(d); d.showModal();
   });
 }
-/** Yes or no: true when the step's own button was pressed. danger: that button is red (it removes something). */
+/** Yes or no: true when the step's own button was pressed. danger: that button is red (it removes something).
+    text: one paragraph, or a list of them (strings, or ready nodes). Cancel is first, so it has the focus. */
 async function ask(text, ok, danger = false) {
-  return (await dialog([h("p", { dir: "auto" }, text)],
+  return (await dialog([].concat(text).map((x) => x instanceof Node ? x : h("p", { dir: "auto" }, x)),
     [{ value: "", label: t("cancel") }, { value: "ok", label: ok || t("ok"), cls: danger ? "danger" : "primary" }])) === "ok";
 }
 /** A text the user types (or pastes): the text, or "" when cancelled. */

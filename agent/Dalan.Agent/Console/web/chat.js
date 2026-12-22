@@ -1149,11 +1149,15 @@ function clearButton() {
   b.setAttribute("aria-busy", S.clearing ? "true" : "false");
   b.setAttribute("aria-disabled", S.busy || S.clearing ? "true" : "false");
 }
+/** CON-417: the question before a summary: what happens, what it costs, the context's size (used: tokens, or nothing
+    when unknown). No price: the console has no honest estimate. */
+const clearQuestion = (used) => ask([t("clearAsk"), t("clearWhat"), t("clearCost"),
+  used ? h("p", {}, t("clearSize") + " ", h("bdi", { dir: "ltr" }, tokens(used)), " " + t("compactTokens")) : t("clearSizeUnknown")], t("clearOk"), true);
 async function confirmClear() {
   if (S.clearing) return;
   if (S.busy) { toast(t("clearBusy"), "info"); return; }
   const sid = S.sid;
-  if (!await ask(t("clearAsk"), t("clearOk"))) return;
+  if (!await clearQuestion(onCodex() ? null : S.ctx?.used)) return;
   if (sid !== S.sid || S.clearing || S.busy) return;
   S.clearing = true; clearButton();  // busy at once; the console's events confirm it
   send({ t: "clear" });
@@ -2097,6 +2101,8 @@ $("#composer").onsubmit = async (e) => {
     if (await confirmClear() && input.value.trim() === text) { input.value = ""; input.oninput(); }
     return;
   }
+  // CON-417: Claude's own /compact costs the same, so it asks too; Cancel keeps the text in the box
+  if (S.sid && !S.reply && !images.length && text === "/compact" && !await clearQuestion(S.ctx?.used)) return;
   sendMessage(withReply(text), images);
   S.reply = null; drawReply();  // CON-155: the reply goes with this message only
 };
