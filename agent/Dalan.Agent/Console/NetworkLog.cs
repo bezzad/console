@@ -10,6 +10,8 @@ namespace Dalan.WebConsole;
 public static partial class NetworkLog
 {
     static readonly object Gate = new();
+    /// <summary>CON-365: the most of one line that holds a program's whole refusal.</summary>
+    public const int WholeLine = 2000;
     /// <summary>Set when the console's network starts; until then (a CLI command, a test) nothing is written.</summary>
     public static bool On { get => on; set => on = value; }
     static volatile bool on;
@@ -39,8 +41,8 @@ public static partial class NetworkLog
     private static partial Regex V6();
 
     /// <summary>A line without secrets: the given hosts masked and secrets (an id, a key, a path) cut, then any link,
-    /// UUID, long token or IP address; control characters gone and at most 300 characters.</summary>
-    public static string Clean(string text, IEnumerable<string>? hosts = null, IEnumerable<string>? secrets = null)
+    /// UUID, long token or IP address; control characters gone and at most `max` characters.</summary>
+    public static string Clean(string text, IEnumerable<string>? hosts = null, IEnumerable<string>? secrets = null, int max = 300)
     {
         var s = text ?? "";
         foreach (var secret in (secrets ?? []).Where(x => x.Length >= 3).OrderByDescending(x => x.Length))
@@ -53,7 +55,7 @@ public static partial class NetworkLog
         s = V4().Replace(s, m => $"{m.Groups[1].Value}.{m.Groups[2].Value}.*.*");
         s = V6().Replace(s, m => m.Value.Contains("::") || m.Value.Count(c => c == ':') >= 4 ? m.Value.TrimStart('[').Split(':')[0] + ":*" : m.Value);
         s = new string(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
-        return s.Length > 300 ? s[..300] + "…" : s;
+        return s.Length > max ? s[..max] + "…" : s;
     }
 
     static (long Bytes, int Files) Limits()
@@ -67,11 +69,11 @@ public static partial class NetworkLog
     }
 
     /// <summary>One line: `2026-12-20 14:30:01.123 +03:30 step text`. A failure to write never stops the network.</summary>
-    public static void Write(string step, string text, IEnumerable<string>? hosts = null, IEnumerable<string>? secrets = null)
+    public static void Write(string step, string text, IEnumerable<string>? hosts = null, IEnumerable<string>? secrets = null, int longest = 300)
     {
         if (!On) return;
         var (max, files) = Limits();
-        Append(File, $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} {step} {Clean(text, hosts, secrets)}", max, files);
+        Append(File, $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} {step} {Clean(text, hosts, secrets, longest)}", max, files);
     }
 
     /// <summary>Appends a line; at `max` bytes the file turns over: x → x.1 → … → x.(files-1), the oldest goes.</summary>

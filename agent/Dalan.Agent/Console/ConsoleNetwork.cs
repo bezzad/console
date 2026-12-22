@@ -226,6 +226,8 @@ static class ConsoleNetwork
     }
 
     static bool Missing(NetworkEngine program) => Version(program).Length == 0;
+    /// <summary>CON-436: installed, but too old for the config the console writes.</summary>
+    static bool Old(NetworkEngine program) => System.Version.TryParse(Version(program), out var version) && version < program.Oldest;
 
     static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 0), 0, int.MaxValue);
     static int MaxDead => (int)Math.Clamp(Cfg.Load().Raw.Long("network_dead", 5), 1, 100);
@@ -243,6 +245,7 @@ static class ConsoleNetwork
         ["mode"] = Mode, ["state"] = State,
         // CON-433, CON-434: each program's version, "" when missing; `own` are the console's copies, which it can remove
         ["version"] = Version(NetworkEngine.SingBox), ["xray"] = Version(NetworkEngine.Xray),
+        ["old"] = J.Arr(NetworkEngine.All.Where(Old).Select(e => e.Id)),
         ["own"] = J.Arr(NetworkEngine.All.Where(e => e.Own).Select(e => e.Id)), ["program"] = Busy ? jobProgram : "",
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
         ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
@@ -517,8 +520,8 @@ static class ConsoleNetwork
         }
         NetworkLog.Write("action", added ? "new " + profile.Str("type") : "edit " + profile.Str("type"));
         // A new one becomes the route once it passes its check; an edit keeps the route where it is. CON-433: a new XHTTP
-        // link without Xray is only kept, its row offers the install.
-        var waits = NetworkEngine.Of(profile) == NetworkEngine.Xray && Missing(NetworkEngine.Xray);
+        // link without Xray, or with one that is too old (CON-436), is only kept; its row offers the install or update.
+        var waits = NetworkEngine.Of(profile) == NetworkEngine.Xray && (Missing(NetworkEngine.Xray) || Old(NetworkEngine.Xray));
         Save(saved, added && !waits ? profile.Str("id") : saved.Str("active"));
     }
 
@@ -548,17 +551,16 @@ static class ConsoleNetwork
             var outbound = Outbound(profile!);
             var program = NetworkEngine.Of(profile!)!;
             if (Missing(program)) throw new NetworkException("need", program: program.Id);
+            if (Old(program)) throw new NetworkException("old", program: program.Id);
             if (outbound.Count == 0) throw new NetworkException("profile");
             var started = Environment.TickCount64;
             try { program.Check(program.Config(outbound, FreePort(), Direct)); }
             catch (EngineRefused e)
             {
                 var text = EngineText.Plain(e.Text);
-                var detail = TunnelProfile.Refusal(text, outbound);
-                NetworkLog.Write("config", $"{program.Id} refused the config: {detail}");
-                var code = TunnelProfile.CheckError(text, outbound);
-                // CON-358: a transport it lacks has its own sentence; the program's words stay in the log
-                throw new NetworkException(code, code == "transport" ? "" : detail, program.Id);
+                NetworkLog.Write("config", $"{program.Id} refused the config: {TunnelProfile.Refusal(text, outbound)}", longest: NetworkLog.WholeLine);
+                // CON-365: the page gets the reason's name; the program's words stay in the log
+                throw new NetworkException(TunnelProfile.CheckError(text, outbound), program: program.Id);
             }
             catch (Exception e)
             {

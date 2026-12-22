@@ -6,8 +6,10 @@ const network = { mode: "off", state: "off", attempt: 0, version: "", xray: "", 
 const NET_PROGRAMS = { "sing-box": "sing-box", xray: "Xray" };
 const netProgramName = id => NET_PROGRAMS[id] || "sing-box";
 const netVersion = id => (id === "xray" ? network.xray : network.version) || "";
-/** The program a connection waits for, or "". */
-const netLacks = p => p.program && !netVersion(p.program) ? p.program : "";
+/** CON-436: installed, but too old for the console. */
+const netOld = id => !!network.old?.includes(id);
+/** The program a connection waits for (not installed, or too old), or "". */
+const netLacks = p => p.program && (!netVersion(p.program) || netOld(p.program)) ? p.program : "";
 const netActive = () => network.profiles.find(p => p.id === network.active);
 const netFull = () => network.max > 0 && network.profiles.length >= network.max;
 const networkTone = state => ({ green: "ok", orange: "warn", blocked: "warn", retrying: "warn", red: "bad", failed: "bad" })[state] || "idle";
@@ -30,14 +32,13 @@ function networkPill(state) {
 }
 /** CON-347: the server's reason in words (net_password, net_key, ...), else the general failure. */
 const NET_REASONS = ["extra", "inuse", "transport", "password", "nopassword", "key", "unreachable", "hostkey", "os", "systemd", "python", "sudo", "exists", "limit", "profile", "system",
-  "refused", "need", "busy", "slow", "stalled", "timeout", "github", "remote_port", "remote_download", "remote_install", "remote_service"];
-/** CON-365: the reason in words; the program's own (cleaned) words or the error's name follow it when the console sent one. */
+  "refused", "need", "old", "busy", "slow", "stalled", "timeout", "github", "remote_port", "remote_download", "remote_install", "remote_service"];
+/** CON-365: the reason in words, with the error's name when the console sent one. A program's own words are only in Log. */
 const networkError = e => {
   const code = String(e?.message || "").replace(/^net_/, ""), detail = String(e?.detail || "");
   const program = netProgramName(e?.program);
-  if (code === "refused") return t("netErr_refused", { program, why: detail || "?" });
   const text = NET_REASONS.includes(code) ? t("netErr_" + code, { program }) : t("netFailed");
-  return detail && code !== "slow" ? text + " (" + detail + ")" : text;
+  return detail && code !== "slow" && code !== "refused" ? text + " (" + detail + ")" : text;
 };
 /** CON-364: a network call never holds the page: after `NET_WAIT` it ends with "the console did not answer". */
 const NET_WAIT = 20000;
@@ -543,9 +544,9 @@ async function networkEdit(trigger, profile) {
   const need = h("p", { id: "network-need", class: "note", role: "status" });
   const needs = () => {
     const program = kind.value === "v2ray" && (netDetect(link.value)?.program || profile?.program) || "sing-box";
-    need.hidden = kind.value === "system" || !!netVersion(program);
+    need.hidden = kind.value === "system" || (!!netVersion(program) && !netOld(program));
     need.classList.toggle("bad", program !== "xray");
-    need.textContent = need.hidden ? "" : t(program === "xray" ? "netNeedLater" : "netMissing", { program: netProgramName(program) });
+    need.textContent = need.hidden ? "" : t(netOld(program) ? "netErr_old" : program === "xray" ? "netNeedLater" : "netMissing", { program: netProgramName(program) });
   };
   const recognize = () => { detect.replaceChildren(...netDetectView(netDetect(link.value))); needs(); };
   link.addEventListener("input", recognize);
@@ -588,7 +589,7 @@ async function networkEdit(trigger, profile) {
     : netApi({ action: "save", id: profile?.id || "", name: values.name, type: values.type, profile: values.profile }),
   // CON-433: a new link whose program is missing is in the list, not in use
   profile ? "saved" : (info => { const last = info.profiles?.at(-1), lacks = last && last.id !== info.active && netLacks(last);
-    return lacks ? t("netAddedNeeds", { program: netProgramName(lacks) }) : t("netAdded"); }), setup);
+    return lacks ? t(netOld(lacks) ? "netErr_old" : "netAddedNeeds", { program: netProgramName(lacks) }) : t("netAdded"); }), setup);
   if (info) renderNetwork();
 }
 
@@ -616,7 +617,7 @@ function networkRow(p) {
     h("span", { class: "net-meta" }, netKindBadge(p), netPingView(p.id), state),
     on && h("p", { class: "note net-reason", role: "alert", hidden: true }),
     // CON-433: a connection that waits for its program says so, with the install beside it in place of Use
-    lacks && h("div", { class: "net-need" }, h("p", { class: "note" }, t("netNeeds", { program: netProgramName(lacks) })), netProgramButton(lacks)),
+    lacks && h("div", { class: "net-need" }, h("p", { class: "note" }, t(netOld(lacks) ? "netErr_old" : "netNeeds", { program: netProgramName(lacks) })), netProgramButton(lacks)),
     h("span", { class: "net-acts" }, ping, edit, remove, reset, (on || !lacks) && use));
 }
 

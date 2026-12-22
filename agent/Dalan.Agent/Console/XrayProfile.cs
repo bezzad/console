@@ -161,18 +161,18 @@ public static partial class XrayProfile
         if (tr["extra"] is JsonObject extra) xhttp["extra"] = extra.Copy();
         stream["xhttpSettings"] = xhttp;
 
-        var server = new JsonObject { ["address"] = o.Str("server"), ["port"] = o.Long("server_port") };
-        if (type == "trojan") server["password"] = o.Str("password");
+        // CON-435: the flat form; v26.12.22 refuses the nested `vnext` and `servers`
+        var settings = new JsonObject { ["address"] = o.Str("server"), ["port"] = o.Long("server_port") };
+        if (type == "trojan") settings["password"] = o.Str("password");
         else
         {
-            var user = new JsonObject { ["id"] = o.Str("uuid") };
-            if (type == "vmess") user["security"] = o.Str("security", "auto");
+            settings["id"] = o.Str("uuid");
+            if (type == "vmess") settings["security"] = o.Str("security", "auto");
             else
             {
-                user["encryption"] = o.Str("encryption", "none");
-                Put(user, "flow", o.Str("flow"));
+                settings["encryption"] = o.Str("encryption", "none");
+                Put(settings, "flow", o.Str("flow"));
             }
-            server["users"] = new JsonArray(user);
         }
         var config = new JsonObject
         {
@@ -180,9 +180,7 @@ public static partial class XrayProfile
             ["inbounds"] = new JsonArray(new JsonObject { ["listen"] = "127.0.0.1", ["port"] = port, ["protocol"] = "mixed" }),
             ["outbounds"] = new JsonArray(new JsonObject
             {
-                ["tag"] = "proxy", ["protocol"] = type,
-                ["settings"] = new JsonObject { [type == "trojan" ? "servers" : "vnext"] = new JsonArray(server) },
-                ["streamSettings"] = stream
+                ["tag"] = "proxy", ["protocol"] = type, ["settings"] = settings, ["streamSettings"] = stream
             })
         };
         if (direct is { Count: > 0 })
@@ -190,7 +188,7 @@ public static partial class XrayProfile
             config.A("outbounds").Add((JsonNode)new JsonObject { ["tag"] = "direct", ["protocol"] = "freedom" });
             config["routing"] = new JsonObject
             {
-                ["rules"] = new JsonArray(new JsonObject { ["type"] = "field", ["domain"] = J.Arr(direct.Select(h => "domain:" + h)), ["outboundTag"] = "direct" })
+                ["rules"] = new JsonArray(new JsonObject { ["domain"] = J.Arr(direct.Select(h => "domain:" + h)), ["outboundTag"] = "direct" })
             };
         }
         return config;

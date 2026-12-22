@@ -67,7 +67,9 @@ public static class TunnelProfile
         var protocol = o.Str("protocol", o.Str("type"));
         if (protocol == "ss") protocol = "shadowsocks";
         var settings = o.O("settings");
-        var server = settings.A("vnext").Concat(settings.A("servers")).OfType<JsonObject>().FirstOrDefault() ?? o;
+        // CON-435: Xray's JSON holds the server in a list (its old form) or directly in `settings`
+        var server = settings.A("vnext").Concat(settings.A("servers")).OfType<JsonObject>().FirstOrDefault() ??
+            (settings.ContainsKey("address") ? settings : o);
         var user = server.A("users").OfType<JsonObject>().FirstOrDefault() ?? server;
         var host = server.Str("address", server.Str("server", server.Str("add")));
         var port = server.Long("server_port", server.Long("port"));
@@ -113,7 +115,7 @@ public static class TunnelProfile
             if (useReality)
                 t["reality"] = new JsonObject
                 {
-                    ["enabled"] = true, ["public_key"] = options.Str("publicKey", reality.Str("public_key", o.Str("pbk"))),
+                    ["enabled"] = true, ["public_key"] = options.Str("publicKey", options.Str("password", reality.Str("public_key", o.Str("pbk")))),
                     ["short_id"] = options.Str("shortId", reality.Str("short_id", o.Str("sid")))
                 };
             if (o.Str("alpn") is { Length: > 0 } alpn) t["alpn"] = J.Arr(alpn.Split(','));
@@ -121,7 +123,7 @@ public static class TunnelProfile
             result["tls"] = t;
         }
         var transport = o.O("transport");
-        var net = stream.Str("network", transport.Str("type", o.Str("net")));
+        var net = stream.Str("method", stream.Str("network", transport.Str("type", o.Str("net"))));
         if (net == "splithttp") net = "xhttp";
         if (net is "ws" or "http" or "httpupgrade" or "grpc" or "xhttp")
         {
@@ -176,7 +178,7 @@ public static class TunnelProfile
             : Refusal(text, outbound).Length > 0 ? "refused" : "profile";
 
     /// <summary>CON-365: the program's last error line, without its level prefix, with the server, id, keys and path masked
-    /// (CON-363), so the page can say what it did not accept.</summary>
+    /// (CON-363), for the log.</summary>
     public static string Refusal(string text, JsonObject outbound)
     {
         var lines = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -184,8 +186,7 @@ public static class TunnelProfile
         line = System.Text.RegularExpressions.Regex.Replace(line,
             @"^((FATAL|ERROR|WARN|INFO)\[\d+\]\s*|Failed to start: (main: failed to load config files: \[stdin:\] > )?)", "");
         var (hosts, secrets) = Private(outbound);
-        var clean = NetworkLog.Clean(line, hosts, secrets);
-        return clean.Length > 200 ? clean[..200] + "…" : clean;
+        return NetworkLog.Clean(line, hosts, secrets, NetworkLog.WholeLine);
     }
 
     /// <summary>CON-363: the parts of an outbound that never reach a log or a page: hosts (masked) and secrets (cut).</summary>

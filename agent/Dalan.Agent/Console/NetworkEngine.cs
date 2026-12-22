@@ -114,7 +114,8 @@ public sealed class NetworkEngine
         Asset = (os, cpu, _) => NetworkRelease.XrayAsset(os, cpu),
         Entry = (_, file) => file,
         VersionOf = line => line.Split(' ') is ["Xray", var v, ..] ? v : "",
-        CheckArgs = ["run", "-test", "-c", "stdin:"], RunArgs = ["run", "-c", "stdin:"], Config = XrayProfile.Config
+        CheckArgs = ["run", "-test", "-c", "stdin:"], RunArgs = ["run", "-c", "stdin:"], Config = XrayProfile.Config,
+        Oldest = new Version(26, 10, 21)   // the oldest stable release that reads every field of XrayProfile.Config
     };
     public static readonly NetworkEngine[] All = [SingBox, Xray];
 
@@ -127,6 +128,9 @@ public sealed class NetworkEngine
     public required string[] CheckArgs { get; init; }
     public required string[] RunArgs { get; init; }
     public required Func<JsonObject, int, IReadOnlyList<string>?, JsonObject> Config { get; init; }
+
+    /// <summary>CON-436: an older version needs an update first.</summary>
+    public Version Oldest { get; init; } = new(0, 0);
 
     NetworkEngine() { }
 
