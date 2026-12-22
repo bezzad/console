@@ -1,4 +1,4 @@
-/* CON-352: the model default positions the needle only. Keep "default" on the wire until the owner picks a level. */
+/* CON-352: a chat with no level of its own shows the model's level on the needle; the picker offers only real levels (CON-419). */
 "use strict";
 
 const effortLabel = (level) => t("effort_" + level);
@@ -35,8 +35,8 @@ function effortChip() {
   const b = $("#btn-effort"), pop = $("#effort-pop"), { levels, normal } = effortScale();
   b.hidden = levels.length < 2;
   if (b.hidden) { popEffort(false); return; }
-  const auto = !levels.includes(S.effort), level = auto ? normal : S.effort;
-  b.title = [t("reasoningEffort"), auto && effortLabel("default"), effortLabel(level)].filter(Boolean).join(" · ");
+  const level = levels.includes(S.effort) ? S.effort : normal;
+  b.title = t("reasoningEffort") + " · " + effortLabel(level);
   b.setAttribute("aria-label", b.title);
   b.dataset.level = level;
   b.replaceChildren(effortGauge(levels, level));
@@ -56,19 +56,17 @@ function effortPicker(levels, normal, pick) {
   const range = h("input", { type: "range", min: 0, max: levels.length - 1, step: 1, "aria-label": t("reasoningEffort") });
   const dots = levels.map(() => h("span", { "aria-hidden": "true" }));
   const labels = levels.map(level => button({ class: "effort-level", onclick: () => pick(level) }, effortLabel(level)));
-  const reset = button({ class: "small effort-reset", onclick: () => pick("default") }, effortLabel("default"));
   const current = h("strong");
   const panel = h("div", { class: "effort-picker" },
     h("div", { class: "pop-head" }, h("span", {}, t("reasoningEffort")), current),
     h("div", { class: "effort-track" }, ...dots, range),
-    h("div", { class: "effort-labels" }, ...labels), reset);
+    h("div", { class: "effort-labels" }, ...labels));
   panel.style.setProperty("--steps", levels.length);
   panel.showLevel = (value) => {
     const auto = !levels.includes(value), level = auto ? normal : value;
     range.value = String(levels.indexOf(level));
     current.textContent = effortLabel(level);
-    range.setAttribute("aria-valuetext", (auto ? effortLabel("default") + " · " : "") + effortLabel(level));
-    reset.setAttribute("aria-pressed", String(auto));
+    range.setAttribute("aria-valuetext", effortLabel(level));
     labels.forEach((label, i) => {
       label.setAttribute("aria-pressed", String(!auto && levels[i] === level));
       dots[i].classList.toggle("selected", levels[i] === level);

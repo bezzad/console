@@ -58,6 +58,7 @@ static partial class Threads
         needs (required code, reasoning, frontend, tests, docs, persian or verified image), preferred (optional skills), complexity and risk (low, medium or high),
         scope and workload (small, medium or large), accept, touches (relative paths or * for integration), why, priority and after (titles).
         Plan all independent tasks now. The console picks model, effort, account and start time. Use preferred_model and preferred_effort for preferences.
+        Strong models run medium effort for normal work and high for hard or risky work; ask for xhigh or max only when high was not enough.
         Only pin engine, "account", "model" or "effort" for a hard requirement. Read the actual names with [[console:usage]] on its own line.
         Example of a pin only if listed for photo work: "model": "sol", "effort": "high".
         Example split: API contract, then tests with after ["Contract"], then backend and frontend after ["Tests"], Persian copy after ["Frontend"],

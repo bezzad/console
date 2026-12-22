@@ -199,6 +199,7 @@ static class Store
         foreach (var k in new[] { "config", "secrets", "accounts", "titles", "session_projects", "session_accounts", "session_engines", "codex_threads", "codex_accounts", "session_codex_accounts", "pr_watch", "session_parents", "session_origins", "session_models", "session_efforts", "threads", "session_sources", "project_mains", "resume", "session_clears", "session_reactions" })
             if (d[k] is not JsonObject) d[k] = new JsonObject();
         if (d["archived"] is not JsonArray) d["archived"] = new JsonArray();
+        if (d["main_moves"] is not JsonArray) d["main_moves"] = new JsonArray();  // CON-420
         if (d["pinned"] is not JsonArray) d["pinned"] = new JsonArray();  // CON-156
         if (d["memory"] is not JsonArray) d["memory"] = new JsonArray();  // CON-33
         // CON-142: no default model or effort is kept any more: the old ones are dropped (saved with the next change)

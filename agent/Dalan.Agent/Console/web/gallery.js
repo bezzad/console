@@ -87,6 +87,10 @@ function renderGallery() {
         { id: "g6", state: "limited", limited_until: soon, title: label("Review tests", "مرور تست‌ها") }], document.documentElement.dir || "ltr"),
       h("div", { class: "msg assistant", dir: "auto" }, label("The docs need one more change.", "مستندات یک تغییر دیگر می‌خواهد.")),
       refGroup("followup", [{ id: "g3", state: "done", title: label("Update the docs", "به‌روزرسانی مستندات") }], document.documentElement.dir || "ltr"))),
+    // CON-420: the main session's own move, near and at a limit (the same line as a chat)
+    card(label("The main session moved", "جابه‌جایی جلسه‌ی اصلی"), h("div", { id: "gallery-moved", class: "gallery-messages messages" },
+      ...[{ why: "near", engine: "claude", model: "opus", account: "work" }, { why: "limit", engine: "codex", model: "gpt-6.3-astra", account: "personal" }]
+        .map((m) => h("div", { class: "note", dir: "auto" }, movedText(m))))),
     // CON-272, CON-274: the Summarize and clear button (idle and busy) and the summary block of a cleared chat
     card(label("Summarize and clear", "خلاصه و پاک‌سازی"), h("div", { class: "gallery-controls gallery-clear" },
       button({ class: "ctx-btn clear-btn", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "false" }, icon("sweep")),

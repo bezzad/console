@@ -388,18 +388,25 @@ function limitPill(b, lim, at) {
 }
 /* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
 /** The models an engine offers (the local ones are in the account menu, CON-75). */
-const engineModels = (e) => (S.st?.models?.[e] || ["default"]).filter((m) => !isLocal(m));
+const engineModels = (e) => (S.st?.models?.[e] || []).filter((m) => m !== "default" && !isLocal(m));  // CON-419
+/** CON-419: the engine's strong model, as the console rates it ("default" only when it knows none). */
+const strongModel = (e) => S.st?.models?.strong?.[e] || "default";
+/** CON-419: what a new chat of this engine starts on: the local default (CON-75), else the strong model. */
+function firstModel(e) {
+  const kept = prefs.get("model." + e, "default");
+  return kept !== "default" && (S.st?.models?.[e] || []).includes(kept) ? kept : strongModel(e);
+}
 /** CON-290: the engines whose models the menu lists: every engine that is on, and always the chat's own. */
 const menuEngines = () => ["claude", "codex"].filter((e) => e === S.engine || (S.st?.models && enginesOn(S.st.models).includes(e)));
 function modelChip() {
   const b = $("#chat-model");
   $("#model-anchor").hidden = !S.st?.models;
   if ($("#model-anchor").hidden) { popModel(false); return; }
-  // CON-133: "default" is Claude's own pick; once Claude says which model it runs, the chip shows that one
+  // CON-133: no strong model is known: once Claude says which model it runs, the chip shows that one
   const real = S.model === "default" && S.cwd && S.realModel ? S.realModel : null;
   const name = real ? shortModel(real) : shortModel(S.model);
   b.replaceChildren(icon(isLocal(S.model) ? "monitor" : onCodex() ? "code" : "bot", 16), h("span", { class: "acct-label", dir: "auto" }, name), icon("down", 13));
-  b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${real ? `${t("defaultModel")} · ${name}` : name}`;
+  b.title = `${t(S.cwd ? "chatModel" : "newModel")}: ${name}`;
   b.setAttribute("aria-label", b.title);
 }
 /** CON-294: the menu reads the models again from the console each time it opens, so a model turned off on another device,
@@ -424,18 +431,17 @@ function popModel(open, fresh) {
   const row = (m, kind) => {
     const local = kind === "local";
     const on = local ? m === S.model : kind === S.engine && m === S.model && !isLocal(S.model);
-    const sub = kind === S.engine && m === "default" && S.cwd && S.realModel ? shortModel(S.realModel) : null;  // CON-133: what the default runs
     return button({ class: "selection-row model-option" + (on ? " selected" : ""), "data-model": m, "data-engine": local ? "claude" : kind, "aria-pressed": String(on), title: local ? localName(m) : m,
       onclick: (e) => { e.stopPropagation(); if (local) pickChoice("chat", m); else pickEngineModel(kind, m); } },
       icon(local ? "monitor" : kind === "codex" ? "code" : "bot", 16),
-      h("span", { class: "acct-label row-copy", dir: "ltr" }, local ? localName(m) : shortModel(m), sub ? h("small", { class: "note" }, sub) : null),
+      h("span", { class: "acct-label row-copy", dir: "ltr" }, local ? localName(m) : shortModel(m)),
       on ? icon("check", 16) : null);
   };
   const group = (name, ic, items) => h("div", { class: "model-engine-group", role: "group", "aria-label": name },
     h("div", { class: "model-engine-title" }, icon(ic, 14), h("span", {}, name)), ...items);
   const locals = localModels();  // CON-310: in a Codex chat too (a pick brings it back to Claude)
   pop.replaceChildren(...[h("div", { class: "pop-head" }, h("h2", { id: "model-title", class: "model-menu-title" }, t("engineModel"))),
-    ...menuEngines().map((e) => group(ENGINE_NAME[e], e === "codex" ? "code" : "bot", engineModels(e).map((m) => row(m, e)))),
+    ...menuEngines().filter((e) => engineModels(e).length).map((e) => group(ENGINE_NAME[e], e === "codex" ? "code" : "bot", engineModels(e).map((m) => row(m, e)))),
     locals.length ? group(t("localModels"), "monitor", locals.map((m) => row(m, "local"))) : null,
     button({ class: "model-manage", onclick: (e) => { e.stopPropagation(); closeSessionPanels(); S.setPage = "models"; setFromList = false; show("settings"); } },
       icon("cog", 16), h("span", {}, t("manageModels")))].filter(Boolean));  // replaceChildren would write "null"
@@ -952,22 +958,21 @@ function pickChoice(scope, name) {
   if (isLocal(S.model)) chatModel(S.chatCloud || cloudDefault());  // back to Claude on the picked account
   pickAccount(name);
 }
-/** CON-97: a Codex chat goes back to Claude (the app's default Claude model) on the picked account. */
+/** CON-97: a Codex chat goes back to Claude (the model it had, else the strong one) on the picked account. */
 function backToClaude(name) {
   if (S.busy) { toast(t("stopFirst"), "error"); return; }
   S.engine = "claude";
-  S.liveEffort = null;
   chatModel(S.chatCloud || cloudDefault());
   pickAccount(name);
 }
-/** CON-271: a Claude chat moves to Codex on the picked account (Codex's default model); the console carries the chat so
+/** CON-271: a Claude chat moves to Codex on the picked account (Codex's strong model); the console carries the chat so
     far to Codex (CON-63). An open chat waits for the console's state (CON-95); a new one only keeps the pick. */
 function toCodex(name, model) {
   if (S.busy) { toast(t("stopFirst"), "error"); return; }
   if (!isLocal(S.model)) S.chatCloud = S.model;  // Back to Claude returns to this model
   if (!S.cwd) {
-    S.engine = "codex"; S.codexAccount = name; S.liveEffort = null;
-    chatModel(model || prefs.get("model.codex", "default"));
+    S.engine = "codex"; S.codexAccount = name;
+    chatModel(model || strongModel("codex"));
     toast(t("codexSet", { name: codexLabel(name) }), "info");
     return;
   }
@@ -975,8 +980,8 @@ function toCodex(name, model) {
   S.switching = { name: "codex:" + name, codex: true, model, tries: 0 };
   sendSwitch();
 }
-/** The Claude model the app's default runs on when its choice is a local model. */
-const cloudDefault = () => { const m = prefs.get("model.claude", "default"); return isLocal(m) ? prefs.get("model.cloud", "default") : m; };
+/** The Claude model of a chat that comes back from Codex or a local model. */
+const cloudDefault = () => { const m = prefs.get("model.cloud", "default"); return m === "default" ? strongModel("claude") : m; };
 /** This chat's model: kept on the chat (S.liveModel), never in the app's stored default. */
 function chatModel(m) {
   S.realModel = null;
@@ -1018,7 +1023,7 @@ function sendSwitch() {
   sw.tries++;
   if (sw.codex) {  // CON-271: the Codex account first, then the engine; the state that says both answers it
     send({ t: "codex_account", name: codexName(sw.name) });
-    send({ t: "config", engine: "codex", model: sw.model || prefs.get("model.codex", "default"), effort: prefs.get("effort.codex", "default"), mode: S.mode });
+    send({ t: "config", engine: "codex", model: sw.model || strongModel("codex"), effort: S.effort, mode: S.mode });
   } else send({ t: "account", name: sw.name });
   clearTimeout(sw.timer);
   sw.timer = setTimeout(() => {
@@ -1535,7 +1540,8 @@ function onEvent(ev) {
     case "title": S.title = ev.title; if (S.sid) store.set("last", { id: S.sid, cwd: S.cwd, title: S.title }); chatBar(); toast(t("renamed"), "ok"); break;  // CON-136
     case "notice": ev.kind === "info" ? note("ℹ " + ev.text) : note("⚠ " + ev.text, true); break;  // CON-138; CON-278: an info notice is not red
     case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
-      note("↪ " + t("carried", { name: acctLabel(ev.account), n: L.num(ev.chars) })); break;
+      note("↪ " + t("carried", { name: movedName(ev), n: L.num(ev.chars) })); break;
+    case "moved": note(movedText(ev)); break;  // CON-420: the main session's own move; its state follows
     case "permission": addPerm(ev); break;
     case "permission_done": permDone(ev); break;
     case "question": addQuestion(ev); break;  // CON-132
@@ -1677,7 +1683,8 @@ async function openSession(s) {
         else if (it.kind === "result") addResult(it);
         else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
         else if (it.kind === "done") { spend(it); add(doneLine(it), "note turn-line"); }  // CON-130: the same line as a live turn
-        else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: acctLabel(it.account) }));  // CON-101
+        else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: movedName(it) }));  // CON-101
+        else if (it.kind === "moved") note(movedText(it));  // CON-420
         else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
         else if (it.kind === "summary") addSummary(it);  // CON-274
       }
@@ -1965,6 +1972,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !msgMenu
     openMsgMenu(el, key ? { x: document.documentElement.dir === "rtl" ? b.right - 16 : b.left + 16, y: b.top + 16 } : { x: e.clientX, y: e.clientY }, key);
   });
 })();
+/** CON-101, CON-420: where a chat went: the model and the account. */
+const movedName = (m) => [m.model && shortModel(m.model), m.engine === "codex" ? codexLabel(m.account) : acctLabel(m.account)].filter(Boolean).join(" · ");
+const movedText = (m) => "↪ " + t(m.why === "limit" ? "movedLimit" : "movedNear", { name: `${ENGINE_NAME[m.engine] || m.engine} · ${movedName(m)}` });
 /* ---- CON-277: Delete. A message held while the account is at its limit (it has not run) leaves the queue: Claude never gets
    it. One that already ran is only taken out of this chat, in this browser; the session's history keeps it. Both ask first. ---- */
 function markHeld(el, qid) {

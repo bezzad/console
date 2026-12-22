@@ -504,13 +504,28 @@ static partial class Sessions
         for (string? at = sid; at != null && seen.Add(at) && seen.Count <= 10; child = at, at = ParentOf(at))
         {
             var part = Items(at);
-            if (child != null) part.Add(new JsonObject { ["kind"] = "carried", ["account"] = Store.Doc.O("session_accounts").Str(child) });
+            if (child != null) part.Add(new JsonObject { ["kind"] = "carried", ["account"] = Store.Doc.O("session_accounts").Str(child), ["model"] = Known(ModelOf(child)) });
             items.InsertRange(0, part);
+        }
+        foreach (var m in Store.Doc.A("main_moves").OfType<JsonObject>().Where(m => seen.Contains(m.Str("sid"))))  // CON-420: where the main session moved
+        {
+            var line = (JsonObject)m.DeepClone();
+            line["kind"] = "moved";
+            items.Insert(items.FindLastIndex(i => i.Num("at") > 0 && i.Num("at") <= m.Num("at")) + 1, line);
         }
         var cleared = items.FindLastIndex(i => i.Str("kind") == "summary");  // CON-272: nothing from before a clear
         if (cleared > 0) items.RemoveRange(0, cleared);
         return new JsonArray(items.TakeLast(limit).ToArray<JsonNode?>());
     }
+
+    /// <summary>CON-420: keep a move of a main session for its history (the last 100 of all sessions).</summary>
+    public static void AddMove(string sid, JsonObject move) => Store.Update(d =>
+    {
+        move["sid"] = sid;
+        var all = (JsonArray)d["main_moves"]!;
+        all.Add((JsonNode)move);
+        while (all.Count > 100) all.RemoveAt(0);
+    });
 
     /// <summary>CON-272: the session was summarized and cleared at this time (unix seconds): its first compact after it
     /// starts the visible chat again.</summary>

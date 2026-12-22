@@ -9,18 +9,16 @@ function renderPicks() {
   const m = S.st?.models; if (!m) return;
   const on = enginesOn(m);
   if (!on.includes(S.engine)) S.engine = on[0] || "claude";
-  const ms = m[S.engine] || ["default"];
-  // a chat keeps its own model and effort (an open one, or the new one's own pick); else the app's default (CON-75)
-  // CON-133: a chat's own model is real even when it is not in the menu (a thread's `claude-opus-5-5`); only a stored default falls back
-  S.model = S.liveModel || prefs.get("model." + S.engine, "default"); if (!ms.includes(S.model) && S.model !== S.liveModel) S.model = "default";
+  // a chat keeps its own model and effort (an open one, or the new one's own pick); else the local default (CON-75) or the
+  // engine's strong model on medium effort, never "default" (CON-419). CON-133: a chat's own model is real even when it is not in the menu
+  S.model = S.liveModel || firstModel(S.engine);
   const levels = effortLevels(S.engine, S.model);
-  S.effort = S.liveEffort || prefs.get("effort." + S.engine, "default");
+  S.effort = S.liveEffort || "medium";
   if (levels.length < 2 || !levels.includes(S.effort)) S.effort = "default";
   // the header shows the app's default for new sessions, in short ("🤖 Claude · opus · high"); never a chat's own pick
   const de = on.includes(prefs.get("engine", "claude")) ? prefs.get("engine", "claude") : on[0] || "claude";
-  const dm = prefs.get("model." + de, "default"), dx = prefs.get("effort." + de, "default");
-  const setup = [`${MODE_ICON[prefs.get("mode", "auto")] || ""} ${ENGINE_NAME[de]}`,
-    dm !== "default" && (m[de] || []).includes(dm) && modelLabel(dm), dx !== "default" && dx].filter(Boolean).join(" · ");
+  const dm = firstModel(de);
+  const setup = [`${MODE_ICON[prefs.get("mode", "auto")] || ""} ${ENGINE_NAME[de]}`, dm !== "default" && modelLabel(dm)].filter(Boolean).join(" · ");
   $("#top-setup").textContent = setup;
   chatBar(); usageRing();
   if (S.view === "settings") renderModelsCard();
@@ -141,7 +139,6 @@ function routePolicy(models) {
     h("summary", { "data-key": "routing" }, t("routing")),
     h("div", { class: "set-box" },
       setSwitch("threads", "route_auto", "routeAuto", "routeAutoNote", p.route_auto, box => save("route_auto", box.checked)),
-      setSwitch("bot", "route_planning", "routePlanning", "routePlanningNote", p.route_planning, box => save("route_planning", box.checked)),
       setField("bot", t("routeMissing"), "", choice(tiers, p.route_missing, v => save("route_missing", v), { "aria-label": t("routeMissing") }))),
     section("routeRules", field(t("routeScope"), choice([["", t("routeGlobal")], ...options(projects)], S.routeProject,
       v => { S.routeProject = v; renderRules(); })), ruleList),
@@ -154,12 +151,12 @@ function renderModelsCard() {
   const el = $("#card-models"); if (!el) return;
   const m = S.st.models, all = m.all || { claude: m.claude, codex: m.codex }, custom = m.custom || { claude: [], codex: [] };
   const off = m.off || { claude: [], codex: [] }, enginesOff = m.engines_off || [];
-  const isLocal = (x) => x.startsWith("ollama:");
+  const isLocal = (x) => x.startsWith("ollama:"), real = (x) => x !== "default";  // CON-419
   // a part per engine: the local models run through Claude but are turned on and off as their own engine
   const parts = [
-    { id: "claude", name: "Claude", list: all.claude.filter((x) => !isLocal(x)), custom: true },
+    { id: "claude", name: "Claude", list: all.claude.filter((x) => real(x) && !isLocal(x)), custom: true },
     { id: "ollama", name: t("localModels"), list: all.claude.filter(isLocal), custom: false, store: "claude" },
-    { id: "codex", name: "Codex", list: all.codex, custom: true },
+    { id: "codex", name: "Codex", list: all.codex.filter(real), custom: true },
   ].filter((p) => p.id === "claude" || (p.id === "ollama" ? p.list.length > 0 : m.codex_installed));
   const offOf = (p) => off[p.store || p.id] || [];
   // CON-294: Claude and the local models share one store: a part's change keeps the other part's offs
@@ -167,17 +164,16 @@ function renderModelsCard() {
   const matches = (x) => !modelFilter || x.toLowerCase().includes(modelFilter.toLowerCase()) || modelLabel(x).toLowerCase().includes(modelFilter.toLowerCase());
   const part = (p) => {
     const engineOn = !enginesOff.includes(p.id), offs = offOf(p);
-    const choosable = p.list.filter((x) => x !== "default");
-    const onCount = p.list.filter((x) => x === "default" || !offs.includes(x)).length;
+    const onCount = p.list.filter((x) => !offs.includes(x)).length;
     const engineBox = h("input", { type: "checkbox", class: "switch", "data-key": "engine:" + p.id, "aria-label": t("engineOn", { engine: p.name }), onchange: () =>
       saveModels({ engines_off: engineBox.checked ? enginesOff.filter((x) => x !== p.id) : [...enginesOff, p.id] }, "engine:" + p.id) });
     engineBox.checked = engineOn;
-    const allOff = choosable.length > 0 && choosable.every((x) => offs.includes(x));
+    const allOff = p.list.length > 0 && p.list.every((x) => offs.includes(x));
     const row = (x) => {
       const key = `model:${p.id}:${x}`;
-      const box = h("input", { type: "checkbox", class: "switch", "data-key": key, "aria-label": modelLabel(x), disabled: x === "default" || !engineOn, onchange: () =>
+      const box = h("input", { type: "checkbox", class: "switch", "data-key": key, "aria-label": modelLabel(x), disabled: !engineOn, onchange: () =>
         saveModels(setOff(p, box.checked ? offs.filter((y) => y !== x) : [...offs, x]), key) });
-      box.checked = x === "default" || !offs.includes(x);
+      box.checked = !offs.includes(x);
       return h("div", { class: "model-row", "data-model": x, hidden: !matches(x) },
         h("span", { class: "model-name" }, h("bdi", {}, modelLabel(x)), x !== modelLabel(x) && h("small", { class: "mono", dir: "ltr" }, x)),
         p.custom && custom[p.id].includes(x) && iconButton("trash", t("removeModel"), () =>
@@ -194,7 +190,7 @@ function renderModelsCard() {
       h("div", { class: "model-head" },
         h("h3", { class: "model-engine" }, p.name),
         h("small", { class: "note" }, t("modelsOn", { n: L.num(onCount), m: L.num(p.list.length) })),
-        choosable.length > 0 && button({ class: "small", disabled: !engineOn, onclick: () => saveModels(setOff(p, allOff ? [] : choosable)) },
+        p.list.length > 0 && button({ class: "small", disabled: !engineOn, onclick: () => saveModels(setOff(p, allOff ? [] : p.list)) },
           t(allOff ? "allModelsOn" : "allModelsOff")),
         h("label", { class: "check" }, h("span", {}, t("engineSwitch")), engineBox)),
       h("div", { class: "model-list" }, ...p.list.map(row)),

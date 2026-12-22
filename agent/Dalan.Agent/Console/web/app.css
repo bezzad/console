@@ -518,8 +518,7 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .effort-track input::-moz-range-thumb { width: var(--space-m); height: var(--space-m); border: 0; }
 .effort-track:has(:focus-visible) { outline: var(--console-focus) solid var(--brand); border-radius: var(--radius-s); }
 .button.effort-level { min-inline-size: 0; padding: 0; border: 0; background: transparent; font-size: var(--console-text-12); overflow-wrap: anywhere; }
-.button.effort-level[aria-pressed="true"], .button.effort-reset[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); }
-.button.effort-reset { inline-size: 100%; margin-block-start: var(--space-s); }
+.button.effort-level[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); }
 .composer .popover { inset-block-start: auto; inset-block-end: calc(100% + var(--space-s)); inset-inline-start: auto; inset-inline-end: 0;
   max-block-size: min(var(--console-size-480), calc(100dvh - var(--console-size-220))); overflow: auto; overscroll-behavior: contain;
   border-radius: var(--pop-radius); box-shadow: var(--shadow-popover); }

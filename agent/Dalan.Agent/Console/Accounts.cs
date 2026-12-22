@@ -216,9 +216,11 @@ static partial class Accounts
         List<string> Off(string engine) => off.Strings(engine).Where(m => m != "default").Distinct().ToList();
         List<string> On(List<string> all, string engine) => all.Where(m => !Off(engine).Contains(m)
             && !(enginesOff.Contains("ollama") && m.StartsWith(Local, StringComparison.Ordinal))).ToList();
+        var (claudeOn, codexOn, tiers) = (On(claude, "claude"), On(codex, "codex"), Routing.TiersOf(cfg));
         return new JsonObject
         {
-            ["claude"] = J.Arr(On(claude, "claude")), ["codex"] = J.Arr(On(codex, "codex")),
+            ["claude"] = J.Arr(claudeOn), ["codex"] = J.Arr(codexOn),
+            ["strong"] = new JsonObject { ["claude"] = Routing.Strong(claudeOn, tiers), ["codex"] = Routing.Strong(codexOn, tiers) },  // CON-419: a main session's first model
             ["all"] = new JsonObject { ["claude"] = J.Arr(claude), ["codex"] = J.Arr(codex) },
             ["custom"] = new JsonObject { ["claude"] = J.Arr(cfg.Raw.Strings("claude_models")), ["codex"] = J.Arr(cfg.Raw.Strings("codex_models")) },
             ["off"] = new JsonObject { ["claude"] = J.Arr(Off("claude")), ["codex"] = J.Arr(Off("codex")) },

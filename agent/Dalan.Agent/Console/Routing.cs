@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 
 namespace Dalan.WebConsole;
@@ -177,40 +176,52 @@ public static class Routing
         return true;
     }
 
-    /// <summary>CON-403: the lowest tier and the effort a task's size asks for: the larger of complexity and risk (a large
-    /// scope one tier more); high complexity with high risk asks xhigh.</summary>
+    /// <summary>CON-403, CON-421: the lowest tier and the effort a task's size asks for, by category: the larger of complexity
+    /// and risk gives both (low, medium or high). A large scope or design work asks a stronger model, not more effort.
+    /// Never xhigh or max: those come only from an escalation or by name.</summary>
     public static (int Tier, string Effort) Size(TaskSpec s)
     {
         var level = Math.Max(Array.IndexOf(Levels, s.Complexity), Array.IndexOf(Levels, s.Risk)) + 1;
         if (level == 0) level = s.Category is "edit" or "docs" ? 1 : 2;
-        if (s.Category == "architecture") level = 3;
-        var tier = Math.Min(3, level + (s.Scope == "large" ? 1 : 0));
-        return (tier, s.Complexity == "high" && s.Risk == "high" ? "xhigh" : Levels[tier - 1]);
+        var tier = s.Category == "architecture" ? 3 : Math.Min(3, level + (s.Scope == "large" ? 1 : 0));
+        return (tier, Levels[level - 1]);
     }
 
-    /// <summary>CON-416: a plain guess of a main-session turn's size, from its words and length (`short` and `long`
-    /// characters, from the settings): critical design work is strong, fixes are standard, a short line is cheap.</summary>
-    public static TaskSpec Planning(string text, int shortText = 80, int longText = 1200)
-    {
-        bool Has(params string[] words) => words.Any(w => w.All(char.IsAscii)
-            ? Regex.IsMatch(text, $@"\b{Regex.Escape(w)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-            : text.Contains(w, StringComparison.Ordinal));
-        if (Has("architecture", "scheduler", "concurrency", "critical", "security", "migration", "معماری", "زمان‌بند", "هم‌زمانی", "امنیت", "حیاتی", "مهاجرت"))
-            return TaskSpec.None with { Category = "architecture", Complexity = "high", Risk = "high" };
-        if (Has("api", "fix", "bug", "implement", "refactor", "باگ", "پیاده", "اصلاح", "رفع"))
-            return TaskSpec.None with { Category = "feature", Complexity = "medium" };
-        return TaskSpec.None with { Category = "edit", Complexity = text.Length < shortText ? "low" : text.Length > longText ? "high" : "medium" };
-    }
+    /// <summary>CON-421: a strong model runs at medium or above.</summary>
+    static string Floor(int tier, string effort) => tier == 3 && effort == "low" ? "medium" : effort;
 
-    /// <summary>The effort a model runs: the asked one when it knows it, else the nearest higher one, else its highest; "default"
-    /// for a model with no efforts (free or local).</summary>
+    /// <summary>The effort a model runs: the asked one when it knows it, else the nearest higher one up to high (xhigh and max
+    /// only when they were asked), else its highest below; "default" for a model with no efforts (free or local).</summary>
     public static string EffortFor(ModelInfo m, string effort)
     {
-        if (m.Efforts.Count == 0) return "default";
         if (m.Efforts.Contains(effort)) return effort;
         var want = Array.IndexOf(Efforts, effort);
-        var higher = m.Efforts.Where(e => Array.IndexOf(Efforts, e) > want).OrderBy(e => Array.IndexOf(Efforts, e)).FirstOrDefault();
-        return higher ?? m.Efforts.OrderBy(e => Array.IndexOf(Efforts, e)).Last();
+        var known = m.Efforts.Select(e => Array.IndexOf(Efforts, e)).Where(i => i >= 0 && i <= Math.Max(want, Array.IndexOf(Efforts, "high"))).Order().ToList();
+        return known.Count == 0 ? "default" : Efforts[known.FirstOrDefault(i => i > want, known[^1])];
+    }
+
+    /// <summary>CON-419: the strong model of a list, in its own order: the first one rated strong, never a local or free one;
+    /// "default" when none is known.</summary>
+    public static string Strong(IEnumerable<string> models, IReadOnlyList<(string Pattern, string Tier)> tiers) =>
+        models.FirstOrDefault(m => m != "default" && !m.StartsWith(Accounts.Local, StringComparison.Ordinal) && !Accounts.IsFree(m) && TierOf(m, tiers) == 3) ?? "default";
+
+    /// <summary>CON-419: the strong model of an engine that is on (Codex: one its account offers).</summary>
+    internal static string Strong(Cfg cfg, string engine, string codexAccount = "")
+    {
+        var models = Accounts.Models(cfg, localModels: false).Strings(engine);
+        var offered = engine == "codex" && codexAccount.Length > 0 ? CodexAccounts.Offered(null, codexAccount) : [];
+        return Strong(models.Where(m => offered.Count == 0 || offered.Contains(m)), TiersOf(cfg));
+    }
+
+    internal static List<(string Pattern, string Tier)> TiersOf(Cfg cfg) => cfg.Raw.O("model_tiers").Select(kv => (kv.Key, kv.Value.Text())).ToList();
+
+    /// <summary>CON-419: the model and effort of a main session, never "default": the engine's strong model, on medium effort
+    /// where the model has it.</summary>
+    internal static (string Model, string Effort) MainSetup(Cfg cfg, string engine, string model, string effort, string codexAccount)
+    {
+        if (model is "" or "default") model = Strong(cfg, engine, codexAccount);
+        effort = Accounts.EffortFor(engine, model, effort);
+        return (model, effort == "default" ? Accounts.EffortFor(engine, model, "medium") : effort);
     }
 
     /// <summary>CON-401..CON-403, CON-411: the fitting models of a task, the cheapest that is enough first. `pinModel` and
@@ -232,6 +243,7 @@ public static class Routing
         var (tier, effort) = fixedPolicy ? (Math.Max(1, TierOf(missing)), "medium") : Size(spec);
         tier = Math.Max(tier, hard.Select(r => r.Tier).DefaultIfEmpty().Max());
         if (Array.IndexOf(Efforts, spec.PreferredEffort) > Array.IndexOf(Efforts, effort)) effort = spec.PreferredEffort;
+        effort = Floor(pinned ? catalog.FirstOrDefault(m => m.Id == pinModel)?.Tier ?? tier : tier, effort);
         for (var i = 0; i < steps; i++)  // CON-411: effort up to high, then the next tier, then the effort again
         {
             var e = Array.IndexOf(Efforts, effort);
@@ -248,7 +260,7 @@ public static class Routing
         var capable = engineOk.Where(m => needs.All(m.Caps.Contains)).ToList();
         var list = capable.Where(m => (pinned || m.Tier >= tier || (m.Tier == 0 && Named(m))) && (m.Tier > 0 || pinned || Named(m))
                 && hard.All(r => Match(r, m)) && (!lockedEffort || m.Efforts.Contains(pinEffort) || m.Efforts.Count == 0))
-            .Select(m => (Info: m, Effort: lockedEffort && m.Efforts.Count > 0 ? pinEffort : EffortFor(m, effort)))
+            .Select(m => (Info: m, Effort: lockedEffort && m.Efforts.Count > 0 ? pinEffort : EffortFor(m, Floor(m.Tier, effort))))
             .OrderBy(x => Prefer(x.Info)).ThenByDescending(x => x.Info.Id == spec.PreferredModel)
             .ThenByDescending(x => spec.Preferred.Count(x.Info.Caps.Contains))
             .ThenByDescending(x => home != "" && x.Info.Engine == home)  // the thread's own engine (`thread_engine`) first
@@ -332,7 +344,7 @@ public static class Routing
     internal static List<ModelInfo> Catalog(Cfg cfg, bool localModels = true, int cacheSec = 0)
     {
         var models = Accounts.Models(cfg, localModels, cacheSec);
-        var tiers = cfg.Raw.O("model_tiers").Select(kv => (kv.Key, kv.Value.Text())).ToList();
+        var tiers = TiersOf(cfg);
         var caps = cfg.Raw.O("model_caps").Select(kv => (kv.Key, (IReadOnlyList<string>)((kv.Value as JsonArray) ?? []).Select(x => x.Text()).ToList())).ToList();
         var enginesOff = models.Strings("engines_off");
         var res = new List<ModelInfo>();
@@ -364,7 +376,7 @@ public static class Routing
     /// `claude-sonnet-5-5`; the setup check already accepted it): rated by `model_tiers` and `model_caps` like the others.</summary>
     internal static ModelInfo Named(Cfg cfg, string engine, string id, int order)
     {
-        var tier = TierOf(id, cfg.Raw.O("model_tiers").Select(kv => (kv.Key, kv.Value.Text())).ToList());
+        var tier = TierOf(id, TiersOf(cfg));
         var caps = cfg.Raw.O("model_caps").Select(kv => (kv.Key, (IReadOnlyList<string>)((kv.Value as JsonArray) ?? []).Select(x => x.Text()).ToList())).ToList();
         var local = id.StartsWith(Accounts.Local, StringComparison.Ordinal);
         var free = local || Accounts.IsFree(id);

@@ -291,6 +291,7 @@ sealed partial class Chat : Hub
         lock (Gate)
         {
             if (Closed) return false;
+            MoveIfNear();  // CON-420
             if (Busy || (withQueue && IsLimited)) { tells.Add(text); queueDue |= withQueue; }
             else Send(text + (withQueue && Sid != null ? Threads.QueueText(cfg, Sid) : ""), [], "console");
             return true;
@@ -314,7 +315,12 @@ sealed partial class Chat : Hub
     {
         if (ThreadId != null || Project is not { } project || Sid is not { } sid) return;
         var (limit, until, account) = (IsLimited && orchestrator, limitedUntil, Engine == "codex" ? "codex:" + CodexAccount : Account);  // CON-350: a Codex quota is read on its Codex account
-        ThreadPool.QueueUserWorkItem(_ => { if (limit) Resume.Pause(sid, project, account, until); else Resume.Clear(sid); });
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (!limit) { Resume.Clear(sid); return; }
+            Resume.Pause(sid, project, account, until);
+            MoveOnLimit();  // CON-420: another account may have room now; else it waits
+        });
     }
 
     /// <summary>CON-145: stop the turn that runs now (the owner's Stop, or the main session's stop of a thread). The
@@ -361,10 +367,9 @@ sealed partial class Chat : Hub
         var a = new List<string> { claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio", "--settings", settings!, "--append-system-prompt", EndPrompt + (orchestrator ? "\n\n" + Threads.Rule : "") + "\n\n" + memo };
         // CON-90: a local model gets a small prompt; the full one (tools, MCP, skills, CLAUDE.md: 30k+ tokens) froze a CPU for hours
-        var (model, effort) = (planning?.Model ?? Model, planning?.Effort ?? Effort);
         if (Model.StartsWith(Accounts.Local)) a.AddRange(["--bare", "--model", Model[Accounts.Local.Length..]]);
-        else if (model is { Length: > 0 } and not "default") a.AddRange(["--model", model]);
-        if (Accounts.ClaudeEfforts.Contains(effort)) a.AddRange(["--effort", effort]);
+        else if (Model is { Length: > 0 } and not "default") a.AddRange(["--model", Model]);  // CON-418: only what the chat shows
+        if (Accounts.ClaudeEfforts.Contains(Effort)) a.AddRange(["--effort", Effort]);
         if (Mode != "default") a.AddRange(["--permission-mode", Mode]);
         if (Sid != null) a.AddRange(["--resume", Sid]);
         else if (Fork != null) a.AddRange(["--resume", Fork, "--fork-session"]);
@@ -987,11 +992,13 @@ sealed partial class Chat : Hub
                             Emit(State());
                             break;
                         }
+                        // CON-420: Codex takes one message per turn, so this one waits for the cut turn that goes on
+                        var after = said.Length + msg.A("images").Count > 0 && !said.StartsWith('/') && MoveIfNear() && Engine == "codex";
                         // CON-152: the project chat the owner writes in is the project's main session, without a question
                         if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
                             Threads.SetMain(Project, me, "opened");
                         var links = msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList();
-                        var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Hold(id, said, links) || Send(said, links);
+                        var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Hold(id, said, links, after) || Send(said, links);
                         // CON-112: only the owner's own message, once it is taken, brings an archived session back
                         if (ok && Sid is { } back && Sessions.Archived().Contains(back))
                         {
@@ -1007,7 +1014,9 @@ sealed partial class Chat : Hub
                     break;
                 }
                 case "config":
+                    var ran = (Engine, Chosen);
                     Configure(msg);
+                    stay |= (Engine, Chosen) != ran;  // CON-420
                     if (ThreadId != null) Threads.Pin(ThreadId, new Threads.Pick("", ChosenModel, ChosenEffort), Engine);
                     if (!Busy && HasHeld && !IsLimited) ReleaseHeld();  // CON-349: a model that is not limited takes the held messages now
                     break;
@@ -1038,12 +1047,17 @@ sealed partial class Chat : Hub
                     var cn = msg.Str("name");
                     if (!CodexAccounts.Exists(cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown Codex account {cn}" }); break; }
                     SwitchCodexAccount(cn);
+                    stay = true;
                     break;
                 }
                 case "account":
                     var name = msg.Str("name");
                     if (!Accounts.Exists(name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown account {name}" });
-                    else SwitchAccount(name);  // CON-32: this session only; the app's default stays
+                    else
+                    {
+                        SwitchAccount(name);  // CON-32: this session only; the app's default stays
+                        stay = true;
+                    }
                     break;
             }
         }
@@ -1105,7 +1119,6 @@ sealed partial class Chat : Hub
             return false;
         }
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
-        PlanTurn(text, from);
         (Busy, compacted) = (true, false);
         if (limitedModel == Engine + "/" + Model) (limited, limitedUntil) = (false, null);  // CON-348: another model's limit is kept for it
         (pendingDelta, privateDelta) = ("", false);
@@ -1153,14 +1166,16 @@ sealed partial class Chat : Hub
 
     /// <summary>CON-277: the account is at its limit with a known reset: the owner's message waits for it instead of running
     /// (and failing) now. True when it is held; it goes by itself once the limit resets (<see cref="ReleaseHeld"/>).</summary>
-    bool Hold(string id, string text, List<string> links)
+    bool Hold(string id, string text, List<string> links, bool wait = false)
     {
-        if (!IsLimited || !DateTimeOffset.TryParse(limitedUntil, out var at) || (text.Length == 0 && links.Count == 0)) return false;
+        var moving = wait || (nextAccount != null && nextBy == "limit");  // CON-420: it goes on the new account, after the compact
+        DateTimeOffset at = default;
+        if ((text.Length == 0 && links.Count == 0) || (!moving && !(IsLimited && DateTimeOffset.TryParse(limitedUntil, out at)))) return false;
         if (id.Length == 0) id = "q" + Guid.NewGuid().ToString("N")[..12];
         held.Add((id, text, links));
         Emit(HeldEvent(id, text, links));
-        Audit.Write("prompt_held", ("sid", Sid), ("id", id), ("until", limitedUntil));
-        Wake(at);
+        Audit.Write("prompt_held", ("sid", Sid), ("id", id), ("until", moving ? "account switch" : limitedUntil));
+        if (!moving) Wake(at);
         return true;
     }
 
@@ -1191,10 +1206,10 @@ sealed partial class Chat : Hub
                 Wake(at);  // a new limit came: wait for its reset (with no reset time known, they go now and the turn says why)
                 return;
             }
-            var all = held.ToList();
-            held.Clear();
-            foreach (var m in all)
+            foreach (var m in held.ToList())
             {
+                if (Busy && Engine == "codex") return;  // Codex takes one message per turn: the rest go after it
+                held.Remove(m);
                 var ok = Send(m.Text, m.Links, show: false);
                 Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = m.Id, ["sent"] = ok });
             }
@@ -1283,6 +1298,7 @@ sealed partial class Chat : Hub
         }
         engine = Accounts.EngineOf(cfg, model, engine);  // CON-291: the picked model decides the engine
         var effort = Accounts.EffortFor(engine, model, msg.Str("effort", ChosenEffort));
+        if (ThreadId == null) (model, effort) = Routing.MainSetup(Cfg.Load(), engine, model, effort, CodexAccount);  // CON-419: never "default"
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
         if (Busy)
         {
@@ -1331,7 +1347,7 @@ sealed partial class Chat : Hub
             if (name == Account) { nextAccount = null; Emit(State()); return; }
             if (Busy && codex == null) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
             var c = Cfg.Load();
-            var plain = by is "thread_start" or "thread_owner" or "thread_main";  // CON-376: the main session's setup too  // CON-224, CON-327: the thread's task is its next turn: nothing is sent before it
+            var plain = by is "thread_start" or "thread_owner" or "thread_main" or "main_engine";  // CON-376: the main session's setup too  // CON-224, CON-327: the thread's task is its next turn: nothing is sent before it
             var carry = !plain && Engine == "claude" && Sid != null && (c.SwitchCarry == "text" || (c.SwitchCarry == "auto" && LimitHere));
             // CON-100: first a compact on the old account, while its cache is warm; the switch follows its answer
             if (!plain && !carry && c.CompactBeforeSwitch && Compact("switch")) { (nextAccount, nextBy) = (name, by); Emit(State()); return; }
@@ -1342,6 +1358,7 @@ sealed partial class Chat : Hub
             Audit.Write("account_switch", ("sid", Sid), ("old", Account), ("new", name), ("by", by), ("resumed", LimitHere));
             Account = name;
             Sessions.SetAccount(Sid, name);
+            if (by == "limit") Moved(LimitHere);  // CON-420
             var resume = !plain && LimitHere && Engine == "claude";
             (limited, limitedUntil, lastTurn) = (false, null, 0);  // CON-100: the new account's cache is not warm
             if (Sid != null) Resume.Clear(Sid);  // CON-228: the owner moved it to another account (and it goes on there)
@@ -1479,7 +1496,8 @@ sealed partial class Chat : Hub
         Sessions.Release(old);
         Resume.Clear(old);  // CON-228: the carry moves it to a new session on the new account
         (Account, Sid, Fork, parent, carrying, limited, limitedUntil, ctx[0], lastTurn) = (name, null, null, old, true, false, null, 0, 0);
-        Emit(new JsonObject { ["t"] = "carried", ["from"] = old, ["account"] = name, ["chars"] = text.Length });
+        if (by == "limit") Audit.Write("main_moved", ("sid", old), ("engine", Engine), ("account", name), ("model", Model), ("why", by));  // CON-420: the line under it says where
+        Emit(new JsonObject { ["t"] = "carried", ["from"] = old, ["account"] = name, ["model"] = Model, ["chars"] = text.Length });
         try { Start(); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"cannot start claude: {e.Message}" }); return true; }
         var threads = orchestrator ? Threads.Brief(old) : "";  // CON-135: the threads come along, even when the text was cut
@@ -1573,9 +1591,8 @@ sealed partial class Chat : Hub
         var argv = new List<string> { "exec", "--json", "--skip-git-repo-check", "-C", Cwd, "-s", summarize ? "read-only" : cfg.CodexSandbox };
         if (summarize) argv.Add("--ephemeral");
         else foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r])).Append(Files.Root)) argv.AddRange(["--add-dir", r]);  // CON-384
-        var (model, effort) = summarize ? (Model, Effort) : (planning?.Model ?? Model, planning?.Effort ?? Effort);
-        if (model is { Length: > 0 } and not "default") argv.AddRange(["-m", model]);
-        if (Accounts.CodexEfforts.Contains(effort)) argv.AddRange(["-c", $"model_reasoning_effort={effort}"]);
+        if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
+        if (Accounts.CodexEfforts.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
         if (!summarize && CodexThread() is { } th) argv.AddRange(["resume", th]);
         argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
@@ -1781,6 +1798,7 @@ sealed partial class Chat : Hub
             if (code != 0 || failed != null || !FlushAttachmentResults())
             {
                 ThreadTurnEnded(code != 0 || failed != null, reason, account, tokens);
+                if (quota && ThreadId == null) ThreadPool.QueueUserWorkItem(_ => MoveOnLimit());  // CON-420
                 FlushTells();  // CON-94
             }
         }
@@ -1883,9 +1901,15 @@ sealed partial class Chat : Hub
         if (sid == null && Accounts.IsOff(cfg, model0)) model0 = "default";  // CON-297: a new chat or thread never starts on a model that is off
         var engine0 = Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude");
         var effort0 = setup.Str("effort", "default");  // CON-142: no default effort; a thread brings its main chat's (CON-375)
-        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, engine0, model0,
-            Accounts.EffortFor(engine0, model0, effort0), setup.Str("mode") is { Length: > 0 } md ? md : "default", project)
-            { Fork = source, ThreadId = thread ?? (source == null ? Threads.OfSid(sid) : null) };  // CON-125: a thread stays a thread
+        var tid = thread ?? (source == null ? Threads.OfSid(sid) : null);  // CON-125: a thread stays a thread
+        effort0 = Accounts.EffortFor(engine0, model0, effort0);
+        if (tid == null)
+        {
+            (model0, effort0) = Routing.MainSetup(cfg, engine0, model0, effort0, codexAccount);  // CON-419: a main session has no "default"
+            Sessions.SetModel(sid, model0, effort0);  // and an old kept one is replaced
+        }
+        var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, engine0, model0, effort0,
+            setup.Str("mode") is { Length: > 0 } md ? md : "default", project) { Fork = source, ThreadId = tid };
         if (sid != null) lock (All) All[sid] = c;
         // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)

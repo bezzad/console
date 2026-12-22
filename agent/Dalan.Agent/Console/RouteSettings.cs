@@ -12,14 +12,14 @@ static class RouteSettings
         ["queue_aging"] = (1800, 1, 604800), ["route_escalate_max"] = (2, 0, 5), ["route_min_samples"] = (5, 2, 1000),
         ["route_history"] = (500, 10, 10000), ["route_cooldown"] = (60, 0, 86400), ["route_nudges"] = (2, 0, 10),
         ["route_fix_tries"] = (2, 0, 10), ["route_start_tries"] = (3, 1, 10), ["route_catalog_cache"] = (60, 0, 3600),
-        ["route_plan_short"] = (80, 1, 10000), ["route_plan_long"] = (1200, 2, 100000)
+        ["main_limit_switch"] = (95, 0, 100)  // CON-420: the used percent at which the main session moves; 0: never by itself
     };
 
     internal static JsonObject Defaults()
     {
         var o = new JsonObject
         {
-            ["route_auto"] = true, ["route_planning"] = true, ["route_missing"] = "standard", ["model_tiers"] = Routing.DefaultTiers(),
+            ["route_auto"] = true, ["route_missing"] = "standard", ["model_tiers"] = Routing.DefaultTiers(),
             ["model_caps"] = new JsonObject(), ["route_rules"] = Routing.DefaultRules(), ["project_route_rules"] = new JsonObject()
         };
         foreach (var (key, range) in Numbers) o[key] = range.Initial;
@@ -51,7 +51,7 @@ static class RouteSettings
                 error = value is JsonValue v && v.TryGetValue(out long n) && n >= range.Low && n <= range.High ? "" : "outside range";
             else error = key switch
             {
-                "route_auto" or "route_planning" => value is JsonValue b && b.TryGetValue(out bool _) ? "" : "expected a switch",
+                "route_auto" => value is JsonValue b && b.TryGetValue(out bool _) ? "" : "expected a switch",
                 "route_missing" => Routing.TierOf(value.Text()) != 0 ? "" : "unknown tier",
                 "route_rules" => Routing.CheckRules(value),
                 "project_route_rules" => value is JsonObject projects && projects.Count <= 200 && projects.All(pair =>
@@ -62,7 +62,6 @@ static class RouteSettings
             changed[key] = value?.DeepClone();
         }
         long Get(string key) => changed.Long(key, cfg.Raw.Long(key));
-        if (Get("quota_low") >= Get("quota_high") || Get("quota_high") + Get("quota_hysteresis") >= 100) return "check quota thresholds";
-        return Get("route_plan_short") >= Get("route_plan_long") ? "route_plan_short must be below route_plan_long" : "";
+        return Get("quota_low") >= Get("quota_high") || Get("quota_high") + Get("quota_hysteresis") >= 100 ? "check quota thresholds" : "";
     }
 }
