@@ -2270,6 +2270,7 @@ button.react-chip.mine:hover, button.react-chip.mine:focus-visible { background:
 .net-report .set-sec-head { flex-wrap: wrap; }
 #card-network .set-box > .set-row, #card-network .dev-list-note { padding-inline: var(--space-m); }
 .net-acts .icon-btn, .net-row .net-ping-one { flex: none; width: var(--console-size-32); height: var(--console-size-32); min-height: var(--console-size-32); }
+.net-power[data-state="stop"], .net-power[data-state="stop"]:hover { color: var(--danger); }  /* CON-444 */
 .net-scope { margin: 0; }
 .net-stage { max-inline-size: none; }
 .net-steps .rows li { padding-block: var(--space-s); }

@@ -60,6 +60,14 @@ function renderGallery() {
     { id: "g2", name: "Office", type: "v2ray", kind: "shadowsocks" }, { id: "g3", name: label("System proxy", "پروکسی سیستم"), type: "system" },
     { id: "g4", name: label("Needs Xray", "نیازمند Xray"), type: "v2ray", kind: "vless", program: "xray" }], version: "1.14.10", xray: "", own: ["sing-box"] }); // CON-433: g4 waits for its program
   const netRows = network.profiles.map(networkRow);
+  // CON-444: the one button of a connection in each state: play, waiting for the console's answer, connecting, stop
+  const netPowers = [["off", ""], ["off", "start"], ["orange", ""], ["green", ""]].map(([state, move]) => {
+    Object.assign(network, { active: state === "off" ? "" : "g1", state });
+    if (move) netMoves.set("g1", move);
+    const b = netPowerButton("g1");
+    netMoves.delete("g1");
+    return b;
+  });
   const netPills = ["off", "green", "partial", "noai", "orange", "blocked", "retrying", "red", "failed", "noanswer"].map(networkPill); // CON-359: "Retrying (attempt 3)"; CON-371: ms, "No traffic"
   // CON-426, CON-433: a program's row: the install's button while it runs, and one that is not installed
   const hadProgram = netProgram;
@@ -84,7 +92,7 @@ function renderGallery() {
     h("ul", { class: "rows net-list" }, ...netRows), netSteps);
   const netProgramsSample = h("div", { class: "set-box net-programs", inert: true }, ...netPrograms);
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
-    card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), netSample, netProgramsSample), card(select, chooser),
+    card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), h("div", { class: "gallery-controls net-acts", inert: true }, ...netPowers), netSample, netProgramsSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),

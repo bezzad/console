@@ -79,7 +79,46 @@ function networkPaint() {
     reason.classList.toggle("bad", state === "failed" || state === "noai");
     if (reason.textContent !== why) reason.textContent = why;
   }
+  for (const b of document.querySelectorAll("#network-list .net-power")) netPowerPaint(b);
   netPingPaint();
+}
+
+/** CON-444: the one button of a connection: play, connecting (a press cancels) or a red stop, always from the console's
+ *  status. `netMoves` holds a press whose answer is on its way: "start" or "stop" by the connection's id. */
+const netMoves = new Map();
+function netPowerState(id) {
+  const move = netMoves.get(id);
+  if (move) return move === "start" ? "connecting" : "stop";
+  if (id !== network.active || network.state === "failed") return "play";
+  return ["orange", "retrying"].includes(network.state) ? "connecting" : "stop";
+}
+function netPowerPaint(b) {
+  const id = b.dataset.id, state = netPowerState(id), moving = netMoves.has(id);
+  const name = t({ play: "netStart", stop: "netStop", connecting: moving ? "net_orange" : "netCancel" }[state]);
+  b.disabled = moving;
+  if (moving || state === "connecting") b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+  if (b.title !== name) { b.title = name; b.setAttribute("aria-label", name); }
+  if (b.dataset.state === state) return;
+  b.dataset.state = state;
+  b.replaceChildren(state === "connecting" ? h("span", { class: "task-mark running", "aria-hidden": true }) : icon(state));
+}
+async function netPowerPress(id) {
+  const start = netPowerState(id) === "play";
+  // a stopped route is still the active one: `use` would leave it as it is, `reset` starts it from zero
+  const body = !start ? { action: "use", id: "" } : id === network.active ? { action: "reset" } : { action: "use", id };
+  netMoves.set(id, start ? "start" : "stop");
+  networkPaint();
+  const info = await networkAction(null, () => netApi(body), start ? "netUsed" : "netStopped");
+  netMoves.delete(id);
+  if (!info) { networkPaint(); return; }
+  renderNetwork();
+  if (start) { clearTimeout(networkSoon); networkSoon = setTimeout(networkPoll, 1000); }   // the check's result follows
+}
+function netPowerButton(id) {
+  const b = iconButton("play", "", () => netPowerPress(id), "net-power");
+  b.dataset.id = id;
+  netPowerPaint(b);
+  return b;
 }
 
 /** CON-368: each connection's kind as an icon (drawn in the page, rule 7), a colour and a label. Only the kind comes
@@ -313,7 +352,7 @@ async function networkCommand(body) {
   }
 }
 
-/** Runs one action with its button busy; every result ends in a toast. CON-364: another action (Stop, New, Use) is
+/** Runs one action with its button busy; every result ends in a toast. CON-364: another action (stop, New, start) is
  *  never refused because one is on its way; only the same button waits. A long one (install, SSH setup) is `long`. */
 async function networkAction(trigger, run, done = "saved", long = false) {
   if (trigger?.getAttribute("aria-busy")) return;
@@ -606,9 +645,6 @@ async function networkEdit(trigger, profile) {
 
 function networkRow(p) {
   const on = p.id === network.active, lacks = netLacks(p);
-  const use = button({ class: "small", "data-act": "use", onclick: async () => {
-    if (await networkAction(use, () => netApi({ action: "use", id: on ? "" : p.id }), on ? "netStopped" : "netUsed")) renderNetwork();
-  } }, t(on ? "netStop" : "netUse"));
   // CON-369: this connection's ping; it runs in the console's background and its result follows in the status
   const ping = iconButton("pulse", t("netPing"), async () => {
     if (await networkAction(ping, () => netApi({ action: "ping", id: p.id }), "netPinging")) networkSoon = setTimeout(networkPoll, 1000);
@@ -618,7 +654,6 @@ function networkRow(p) {
     if (!await ask(t("netDeleteAsk", { name: p.name }), t("delete"), true)) return;
     if (await networkAction(remove, () => netApi({ action: "delete", id: p.id }), "netDeleted")) renderNetwork();
   }, "danger net-delete");
-  const reset = on && button({ class: "small net-reset", onclick: () => networkAction(reset, () => netApi({ action: "reset" })) }, t("netReset"));
   // CON-427: only whether it is in use; the route's state is the badge of the page's head
   const state = h("span", { class: "status-pill idle" },
     h("span", { class: "dot", "aria-hidden": true }), h("span", {}, t(on ? "netInUse" : "netIdle")));
@@ -627,9 +662,9 @@ function networkRow(p) {
     h("span", { class: "set-label" }, h("span", { class: "dev-name" }, h("bdi", { dir: "auto" }, p.name))),
     h("span", { class: "net-meta" }, netKindBadge(p), netPingView(p.id), state),
     on && h("p", { class: "note net-reason", role: "alert", hidden: true }),
-    // CON-433: a connection that waits for its program says so, with the install beside it in place of Use
+    // CON-433: a connection that waits for its program says so, with the install beside it in place of play
     lacks && h("div", { class: "net-need" }, h("p", { class: "note" }, t(netOld(lacks) ? "netErr_old" : "netNeeds", { program: netProgramName(lacks) })), netProgramButton(lacks)),
-    ping, h("span", { class: "net-acts" }, edit, remove, reset, (on || !lacks) && use));
+    ping, h("span", { class: "net-acts" }, edit, remove, (on || !lacks) && netPowerButton(p.id)));
 }
 
 function netHead(pingAll, add) {
