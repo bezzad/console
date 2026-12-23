@@ -1723,7 +1723,7 @@ const input = $("#input");
    the reply bar and the tools stay), at least one line; past that it scrolls inside, and the caret's line stays in sight. */
 input.oninput = () => {
   const kb = document.body.classList.contains("kb"), seen = window.visualViewport?.height || innerHeight;
-  input.style.height = "auto"; input.style.minHeight = "";
+  input.style.minHeight = "";
   let cap = Math.round(seen * (kb ? 0.25 : 0.4));
   const view = input.closest(".view"), zone = input.closest(".composer-zone");
   const log = zone && [...zone.parentElement.querySelectorAll(":scope > .scroll")].find((el) => el.getClientRects().length);
@@ -1734,7 +1734,12 @@ input.oninput = () => {
     cap = Math.max(Math.ceil(line), Math.min(cap, Math.floor(room)));
     if (cap < parseFloat(cs.minHeight)) input.style.minHeight = cap + "px";
   }
+  // CON-445: keep the composer's space while measuring. Otherwise the temporary one-line box
+  // enlarges #messages and the browser clamps its scrollTop, even when the final height is unchanged.
+  zone.style.height = getComputedStyle(zone).height;
+  input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, cap) + "px";
+  zone.style.height = "";
   caretInSight();
 };
 /** CON-293: scroll the box so the caret's line is inside it (setting the height above resets the box's scroll). */
