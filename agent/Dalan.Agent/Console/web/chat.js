@@ -1313,7 +1313,7 @@ $("#usage-pop").onclick = (e) => e.stopPropagation();
 async function loadUsage(fresh) {
   try { S.usage = await api("/api/usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); }
   usageRing();
-  if (S.view === "settings") renderAccounts();
+  if (S.view === "settings" && !acctTyping()) renderAccounts();
   if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // the server is still reading
 }
 /** CON-301: the Codex accounts' quotas, read by the console from `codex app-server`, apart from Claude's; only while a
@@ -1323,7 +1323,7 @@ async function loadCodexUsage(fresh) {
   clearTimeout(S.codexUsageTimer);
   try { S.codexUsage = await api("/api/codex-usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); return; }
   usageRing();
-  if (S.view === "settings") renderAccounts();
+  if (S.view === "settings" && !acctTyping()) renderAccounts();
   if (S.codexUsage.some((a) => a.error === "…")) S.codexUsageTimer = setTimeout(() => loadCodexUsage(false), 4000);  // still reading
 }
 /** True while a Codex quota is on the screen: a Codex chat's header (CON-312), the account menu or AI accounts. */

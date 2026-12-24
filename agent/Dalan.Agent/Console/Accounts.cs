@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -26,12 +27,12 @@ static partial class Accounts
 
     public static bool ValidName(string? n) => n != null && NameRe().IsMatch(n);
 
-    /// <summary>[{name, label, added, note}] (never the token); pc first.</summary>
+    /// <summary>[{name, label, added, note, plan_end, plan_repeat}] (never the token); pc first.</summary>
     public static JsonArray List()
     {
         var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own sign-in" });
         foreach (var (name, v) in Store.Doc.O("accounts").OrderBy(kv => kv.Key, StringComparer.Ordinal))
-            res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note") });
+            res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"), ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat") });
         return res;
     }
 
@@ -44,24 +45,47 @@ static partial class Accounts
         if (!ValidName(name) || name == PC) throw new ArgumentException("name: letters, digits, _ . - (1-40), not 'pc'");
         token = Dashes().Replace(Invisible().Replace(token ?? "", ""), "-");  // CON-86: a pasted token often wraps or carries marks
         if (!TokenRe().IsMatch(token)) throw new ArgumentException("token: paste the sk-ant-… line `claude setup-token` prints");
-        Store.Update(d => ((JsonObject)d["accounts"]!)[name] = new JsonObject
+        Store.Update(d =>
         {
-            ["token"] = token, ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note, 200), ["label"] = CleanLabel(label),
+            var old = d.O("accounts").O(name);
+            ((JsonObject)d["accounts"]!)[name] = new JsonObject
+            {
+                ["token"] = token, ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note, 200), ["label"] = CleanLabel(label),
+                ["plan_end"] = old.Str("plan_end"), ["plan_repeat"] = old.Str("plan_repeat"),  // CON-447: a new token keeps them
+            };
         });
     }
 
     static string CleanLabel(string? label) => Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80);
 
-    /// <summary>CON-45: change an account's display name and note (null = keep); never its id or token.</summary>
-    public static void Edit(string name, string? label, string? note)
+    /// <summary>CON-45, CON-447: change an account's display name, note and plan end (null = keep); never its id or token.</summary>
+    public static void Edit(string name, string? label, string? note, string? planEnd = null, string? planRepeat = null)
     {
         if (name == PC || !Exists(name)) throw new ArgumentException($"no account {name} to edit");
+        CheckPlan(planEnd, planRepeat);
         Store.Update(d =>
         {
             var a = (JsonObject)((JsonObject)d["accounts"]!)[name]!;
             if (label != null) a["label"] = CleanLabel(label);
             if (note != null) a["note"] = Cut(note.Trim(), 200);
+            SetPlan(a, planEnd, planRepeat);
         });
+    }
+
+    /// <summary>CON-447: the plan end the owner typed for an account of either engine: a real date or "", and its repeat.</summary>
+    public static void CheckPlan(string? end, string? repeat)
+    {
+        if (end is { Length: > 0 } && !(DateOnly.TryParseExact(end, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day.Year is >= 2000 and <= 2099))
+            throw new ArgumentException("plan_end: a date as YYYY-MM-DD from 2000 to 2099, or empty");
+        if (repeat is not (null or "" or "month" or "year")) throw new ArgumentException("plan_repeat: month, year or empty");
+    }
+
+    /// <summary>CON-447: write a checked plan end (null = keep); with no date there is no repeat.</summary>
+    public static void SetPlan(JsonObject account, string? end, string? repeat)
+    {
+        if (end != null) account["plan_end"] = end;
+        if (repeat != null) account["plan_repeat"] = repeat;
+        if (account.Str("plan_end").Length == 0) account["plan_repeat"] = "";
     }
 
     static string Cut(string? s, int n) => (s ?? "").Length > n ? s![..n] : s ?? "";

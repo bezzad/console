@@ -30,7 +30,7 @@ static partial class CodexAccounts
     static string Root => Path.Combine(Paths.Home, "codex");
     public static string Home(string name) => Path.Combine(Root, name);
 
-    /// <summary>[{name, label, added, note, ready}]; pc first. ready: its folder has a sign-in.</summary>
+    /// <summary>[{name, label, added, note, plan_end, plan_repeat, ready}]; pc first. ready: its folder has a sign-in.</summary>
     public static JsonArray List()
     {
         var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own codex login", ["ready"] = true });
@@ -38,6 +38,7 @@ static partial class CodexAccounts
             res.Add((JsonNode)new JsonObject
             {
                 ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"),
+                ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),  // CON-447
                 ["ready"] = File.Exists(Path.Combine(Home(name), "auth.json")),
             });
         return res;
@@ -108,9 +109,14 @@ static partial class CodexAccounts
     static void Save(string name, string label, string note)
     {
         CodexUsage.Forget(name);  // CON-299: a new sign-in never shows an older read
-        Store.Update(d => ((JsonObject)d["codex_accounts"]!)[name] = new JsonObject
+        Store.Update(d =>
         {
-            ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note.Trim(), 200), ["label"] = Clean(label),
+            var old = d.O("codex_accounts").O(name);
+            ((JsonObject)d["codex_accounts"]!)[name] = new JsonObject
+            {
+                ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note.Trim(), 200), ["label"] = Clean(label),
+                ["plan_end"] = old.Str("plan_end"), ["plan_repeat"] = old.Str("plan_repeat"),  // CON-447: a new sign-in keeps them
+            };
         });
     }
 
@@ -367,14 +373,16 @@ static partial class CodexAccounts
     }
 
     /// <summary>CON-65: change the display name and note (null = keep).</summary>
-    public static void Edit(string name, string? label, string? note)
+    public static void Edit(string name, string? label, string? note, string? planEnd = null, string? planRepeat = null)
     {
         if (name == PC || !Exists(name)) throw new ArgumentException($"no Codex account {name} to edit");
+        Accounts.CheckPlan(planEnd, planRepeat);
         Store.Update(d =>
         {
             var a = (JsonObject)((JsonObject)d["codex_accounts"]!)[name]!;
             if (label != null) a["label"] = Clean(label);
             if (note != null) a["note"] = Cut(note.Trim(), 200);
+            Accounts.SetPlan(a, planEnd, planRepeat);
         });
     }
 

@@ -211,6 +211,51 @@ function renderModelsCard() {
 /* The forms are built once and only re-attached: the usage refresh redraws the card every 20 s, and a rebuilt form lost
    its text and closed under the owner's fingers. */
 let acctForms = null;
+/* CON-448: the plan end the owner typed. Days are counted as whole calendar days of this device (day numbers in UTC, so no
+   clock change moves them); a repeat counts from the typed date, and a month without that day uses its last one. */
+const DAY = 86400e3;
+function planOf(a, now = new Date()) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(a.plan_end || ""); if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+  const at = (k) => Date.UTC(y, mo + k, Math.min(d, new Date(Date.UTC(y, mo + k + 1, 0)).getUTCDate())) / DAY;
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / DAY;
+  const step = { month: 1, year: 12 }[a.plan_repeat];
+  let k = 0;
+  if (step && at(0) < today) {
+    k = Math.floor(((now.getFullYear() - y) * 12 + now.getMonth() - mo) / step) * step;
+    if (at(k) < today) k += step;
+  }
+  return { day: at(k), left: at(k) - today, next: k > 0, today };
+}
+/** A day number in the page's calendar and digits; the year only when it is not this year. */
+function planDate(day, today) {
+  const say = (n, o) => new Date(n * DAY).toLocaleDateString(L.lang === "fa" ? "fa-IR" : "en-GB", { ...o, timeZone: "UTC" });
+  const year = say(day, { year: "numeric" }) !== say(today, { year: "numeric" });
+  return say(day, { day: "numeric", month: "long", ...(year && { year: "numeric" }) });
+}
+/** CON-448, CON-449: a card's line: the date, the days left and who entered it; from the warning day on also in words. */
+function planLine(a) {
+  const p = planOf(a);
+  if (!p) return h("p", { class: "note acct-plan" }, icon("calendar", 16), h("span", {}, t("planNone")));
+  const from = S.st?.plan_warn_days ?? 7, warn = from > 0 && p.left <= from, d = planDate(p.day, p.today);
+  const whole = (s) => s.replaceAll(" ", "\u00a0");  // "6 days left" never breaks over two lines
+  const words = p.left < 0 ? [t("planEnded"), d]
+    : [warn && t("planSoon"), t(p.next ? "planNext" : "planEnds", { d }), whole(p.left > 1 ? t("planDays", { n: L.num(p.left) }) : t(p.left ? "planDay" : "planToday"))];
+  return h("p", { class: "note acct-plan" + (warn ? " warn" : "") }, icon(warn ? "gauge" : "calendar", 16), h("span", {}, [...words, whole(t("planByYou"))].filter(Boolean).join(" · ")));
+}
+/** CON-449: from how many days before the end the cards warn (kept on the PC). */
+function planWarnRow() {
+  const days = h("input", { type: "number", name: "plan_warn_days", min: 0, max: 60, step: 1, required: true, dir: "ltr", "aria-label": t("planWarn"), value: String(S.st.plan_warn_days ?? 7) });
+  days.onchange = async () => {
+    if (!days.reportValidity()) return;
+    try { S.st = { ...S.st, ...await api("/api/settings", { plan_warn_days: days.valueAsNumber }) }; toast(t("saved")); }
+    catch (e) { toast(e.message, "error"); }
+    renderAccounts();
+  };
+  return h("div", { class: "set-box" }, setField("calendar", t("planWarn"), t("planWarnNote"), h("span", { class: "set-unit" }, days, h("span", {}, t("daysUnit")))));
+}
+/** CON-447: the owner is in a field of this page: the usage refresh waits, a redraw would close the date picker. */
+const acctTyping = () => !!document.activeElement?.closest?.("#card-accounts :is(.acct-form, .set-unit)");
 function accountForms() {
   if (acctForms) return acctForms;
   const keyField = h("div", { class: "span-2", "data-for": "claude" },
@@ -255,23 +300,36 @@ function accountForms() {
     h("div", { class: "actions" },
       button({ type: "submit", class: "primary" }, t("add")),
       button({ type: "button", onclick: () => { add.hidden = true; } }, t("cancel"))));
+  // CON-447: the plan end; the browser's date field is Gregorian, so in Persian the Solar Hijri date is under it
+  const planEnd = h("input", { type: "date", name: "plan_end", min: "2000-01-01", max: "2099-12-31", dir: "ltr", "aria-label": t("planEnd"), oninput: () => planSync() });
+  const planRepeat = choice(["", "month", "year"].map((v) => [v, t("planRepeat_" + v)]), "", () => {}, { name: "plan_repeat" });
+  const planLocal = h("small", { class: "note" });
+  const planSync = () => {
+    const p = L.lang === "fa" && planOf({ plan_end: planEnd.value });
+    planLocal.textContent = p ? t("planLocal", { d: planDate(p.day, p.today) }) : ""; planLocal.hidden = !p;
+    const none = !planEnd.value && !planEnd.validity.badInput;  // a half typed date is empty too, and keeps its repeat
+    planRepeat.disabled = none; if (none) planRepeat.value = "";
+  };
   const edit = h("form", { class: "add-form edit-form acct-form", hidden: true, onsubmit: async (e) => {
     e.preventDefault();
     const codex = edit.dataset.provider === "codex";
     try {
-      S.st = { ...S.st, ...await api(codex ? "/api/codex-accounts/edit" : "/api/accounts/edit", { name: edit.dataset.name, label: edit.elements.label.value.trim(), note: edit.elements.note.value.trim() }) };
+      S.st = { ...S.st, ...await api(codex ? "/api/codex-accounts/edit" : "/api/accounts/edit", { name: edit.dataset.name, label: edit.elements.label.value.trim(), note: edit.elements.note.value.trim(), plan_end: planEnd.value, plan_repeat: planRepeat.value }) };
       edit.hidden = true; toast(t("saved")); renderAccounts();
     } catch (err) { toast(err.message, "error"); }
   } },
     h("h3", { class: "set-group-title" }, t("editAccount"), " ", h("bdi", { class: "edit-title", dir: "auto" })),
     h("div", { class: "form-grid" },
       field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
-      field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))),
+      field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" })),
+      h("div", { class: "field" }, h("span", { class: "field-label" }, t("planEnd")),
+        h("span", { class: "plan-date" }, planEnd, iconButton("x", t("planClear"), () => { planEnd.value = ""; planSync(); planEnd.focus(); })), planLocal),
+      field(t("planRepeat"), planRepeat, t("planRepeatNote"))),
     h("div", { class: "actions" },
       button({ type: "submit", class: "primary" }, t("save")),
       button({ type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
   const login = h("div", { class: "login-box", hidden: true, role: "status" });
-  return (acctForms = { add, edit, login });
+  return (acctForms = { add, edit, login, planSync });
 }
 function renderAccounts() {
   const el = $("#card-accounts"); if (!el) return;
@@ -279,9 +337,10 @@ function renderAccounts() {
   const accts = byName(S.st.accounts || [], "claude"), def = S.st.default_account || "pc";
   const codexAccts = codexThere() ? byName(S.st.codex_accounts || [], "codex") : [], codexDef = S.st.default_codex_account || "pc";
   const de = defaultEngine();  // CON-321: one default account for both engines
-  const { add, edit, login } = accountForms();
+  const { add, edit, login, planSync } = accountForms();
   const openEdit = (provider, a) => {
     edit.dataset.name = a.name; edit.dataset.provider = provider; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
+    edit.elements.plan_end.value = a.plan_end || ""; edit.elements.plan_repeat.value = a.plan_repeat || ""; planSync();
     edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; add.hidden = true; edit.elements.label.focus();
   };
   /* one card per account: its pick (CON-321: the one default, of either engine), note, the two limit bars, then Edit and Remove */
@@ -301,6 +360,7 @@ function renderAccounts() {
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
+      planLine(a),
       bars ? h("div", { class: "acct-meters" }, ...usage) : usage.length ? h("div", { class: "acct-usage" }, ...usage) : null,
       full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
       h("div", { class: "acct-tools" },
@@ -323,7 +383,7 @@ function renderAccounts() {
     h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
     accts.length || codexAccts.length ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     sortable(h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))), saveOrder),
-    add, edit, login,
+    add, edit, login, accts.length || codexAccts.length ? planWarnRow() : null,
     h("div", { class: "set-foot-note" }, icon("gauge", 16), h("p", {}, t("accountsFoot")))].filter(Boolean));
   drawIcons(el);
   drawPrograms();

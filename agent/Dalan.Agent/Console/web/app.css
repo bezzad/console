@@ -2128,6 +2128,11 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .acct-check .icon { color: inherit; }  /* not the grey of .acct-pick: hidden while off, readable on the brand circle */
 .acct-card.on .acct-check { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
 .acct-note { margin: 0; color: var(--muted); font-size: var(--console-text-13); line-height: 1.6; overflow-wrap: anywhere; }
+/* CON-448, CON-449: when the plan ends; .note.warn colours the warning, its icon and words say it too */
+.acct-plan { display: flex; align-items: flex-start; gap: var(--console-space-xs); margin: 0; font-size: var(--console-text-13); line-height: 1.6; }
+.acct-plan .icon { block-size: 1lh; }  /* the drawing sits in the middle of the first line */
+.plan-date { display: flex; align-items: center; gap: var(--space-s); }
+.plan-date input { flex: 1; min-inline-size: 0; }
 .acct-grid { margin-block-end: var(--space-m); }
 .acct-form { gap: var(--space-m); padding: var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
 .acct-form[hidden] { display: none; }

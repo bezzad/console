@@ -391,6 +391,10 @@ const TEXTS = {
     acctPopNew: "سشن جدید با این اکانت شروع می‌شود.", defaultPopNote: "فقط سشن‌های جدید با این شروع می‌شوند. سشن‌های باز همان که دارند را نگه می‌دارند.", defaultSet: "سشن‌های جدید با {name} شروع می‌شوند.",
     localModel: "مدل محلی", localNote: "بدون محدودیت مصرف", codexGroup: "Codex (GPT)",
     
+    planEnd: "تاریخ پایان پلن", planClear: "پاک کردن تاریخ", planLocal: "به تقویم شمسی: {d}", planRepeat: "تکرار", planRepeat_: "ندارد", planRepeat_month: "ماهانه", planRepeat_year: "سالانه",
+    planRepeatNote: "اگر هر بار خودتان تمدید می‌کنید، «ندارد» را انتخاب کنید.", planEnds: "پایان پلن: {d}", planNext: "پایان بعدی طبق تکرار: {d}", planEnded: "پلن تمام شده", planSoon: "نزدیک پایان",
+    planToday: "همین امروز", planDay: "۱ روز مانده", planDays: "{n} روز مانده", planByYou: "واردشده توسط شما", planNone: "تاریخ پایان ثبت نشده",
+    planWarn: "هشدار پایان پلن", planWarnNote: "کارت حساب از این تعداد روز پیش از پایان پلن هشدار می‌دهد. صفر یعنی خاموش.", daysUnit: "روز",
     defaultSet: "اکانت پیش‌فرض: {name}", addAccount: "افزودن حساب هوش مصنوعی", accountName: "نام (شناسه)", accountLabel: "نام نمایشی", accountNote: "توضیحات", token: "توکن",
     tokenNote: "با claude setup-token بسازید؛ فقط روی همین PC نگه داشته می‌شود.", accountAdded: "اکانت اضافه شد.",
     removeAccountAsk: "اکانت {name} حذف شود؟",
@@ -829,6 +833,10 @@ const TEXTS = {
     acctPopNew: "The new session starts with this account.", defaultPopNote: "Only new sessions start with this. Open sessions keep what they have.", defaultSet: "New sessions start with {name}.",
     localModel: "local model", localNote: "No usage limit", codexGroup: "Codex (GPT)",
     
+    planEnd: "Plan end date", planClear: "Clear the date", planLocal: "Solar Hijri: {d}", planRepeat: "Repeat", planRepeat_: "None", planRepeat_month: "Monthly", planRepeat_year: "Yearly",
+    planRepeatNote: "Choose None if you renew by hand.", planEnds: "Plan ends {d}", planNext: "Next end by the repeat: {d}", planEnded: "Plan ended", planSoon: "Ends soon",
+    planToday: "Today", planDay: "1 day left", planDays: "{n} days left", planByYou: "Entered by you", planNone: "No end date set",
+    planWarn: "Plan end warning", planWarnNote: "The account card warns from this many days before the plan ends. 0 turns it off.", daysUnit: "days",
     defaultSet: "Default account: {name}", addAccount: "Add AI account", accountName: "Name (id)", accountLabel: "Display name", accountNote: "Note", token: "Token",
     tokenNote: "Make it with claude setup-token; it is kept on this PC only.", accountAdded: "Account added.",
     removeAccountAsk: "Remove the account {name}?",

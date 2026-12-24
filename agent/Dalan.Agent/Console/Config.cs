@@ -102,6 +102,7 @@ sealed class Cfg(JsonObject raw)
         ["network_stop_timeout"] = 15,     // CON-370: seconds to wait for the old sing-box or Xray to end before a new one starts
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
+        ["plan_warn_days"] = 7,            // CON-449: days before a plan's end from which its account card warns; 0 = off
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)
         ["ollama"] = "",
         ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
@@ -265,6 +266,8 @@ sealed class Cfg(JsonObject raw)
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     /// <summary>CON-378: percent of a window at which a working thread's account is told to its main session (0 = off).</summary>
     public int ThreadLimitWarn => (int)Math.Clamp(Raw.Long("thread_limit_warn", 90), 0, 100);
+    /// <summary>CON-449: days before a plan's end from which its account card warns (0 = off).</summary>
+    public int PlanWarnDays => (int)Math.Clamp(Raw.Long("plan_warn_days", 7), 0, 60);
     public string MainMode => Chat.Modes.Contains(Raw.Str("main_mode")) ? Raw.Str("main_mode") : "auto";  // CON-251
     public string ThreadMode => Chat.Modes.Contains(Raw.Str("thread_mode")) ? Raw.Str("thread_mode") : "acceptEdits";
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");

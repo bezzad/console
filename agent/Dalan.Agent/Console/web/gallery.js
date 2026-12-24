@@ -50,6 +50,7 @@ function renderGallery() {
   S.usage = [{ name: "gwork", five_hour: { used: 34, resets_at: soon }, seven_day: { used: 61, resets_at: soon } },
     { name: "gfull", five_hour: { used: 100, resets_at: soon }, seven_day: { used: 72, resets_at: soon } }];
   const pill = (name, lim) => { const b = button({ type: "button" }); choiceButton(b, "usage-btn", name, "", t("sessionAccount")); limitPill(b, lim, lim ? limitTime(soon) : null); return b; };
+  const planIso = (n) => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + n)).toISOString().slice(0, 10); };
   const usagePills = h("div", { class: "gallery-controls gallery-usage" }, h("div", { class: "anchor" }, pill("gwork", null)),
     h("div", { class: "anchor" }, pill("gfull", limitNote(soon))));
   S.usage = had;
@@ -94,6 +95,9 @@ function renderGallery() {
   $("#view-gallery > .page").replaceChildren(h("h1", {}, title), card(controls, actions, status),
     card(t("network"), h("div", { class: "gallery-controls" }, ...netPills), h("div", { class: "gallery-controls net-acts", inert: true }, ...netPowers), netSample, netProgramsSample), card(select, chooser),
     card(label("Programs", "برنامه‌ها"), programs),
+    // CON-448, CON-449: the plan end of an account: no date, far, near, today, ended, and by a repeat
+    card(label("Plan end", "پایان پلن"), h("div", { id: "gallery-plan", class: "program-list" }, ...[null, 22, 5, 0, -1].map((n) => planLine({ plan_end: n === null ? "" : planIso(n) })),
+      planLine({ plan_end: planIso(-3), plan_repeat: "month" }))),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
     card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",

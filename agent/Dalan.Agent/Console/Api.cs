@@ -327,7 +327,7 @@ static partial class Api
                     r.Reply(200, State(r));
                     return;
                 case "/api/accounts/edit":
-                    Accounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString());
+                    Accounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString(), data["plan_end"]?.ToString(), data["plan_repeat"]?.ToString());
                     Audit.Write("account_edited", ("user", r.User), ("name", data.Str("name")));
                     r.Reply(200, State(r));
                     return;
@@ -351,7 +351,7 @@ static partial class Api
                     r.Reply(200, State(r));
                     return;
                 case "/api/codex-accounts/edit":
-                    CodexAccounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString());
+                    CodexAccounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString(), data["plan_end"]?.ToString(), data["plan_repeat"]?.ToString());
                     Audit.Write("codex_account_edited", ("user", r.User), ("name", data.Str("name")));
                     r.Reply(200, State(r));
                     return;
@@ -596,7 +596,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
@@ -800,6 +800,7 @@ static partial class Api
             ["switch_wait"] = cfg.SwitchWait,
             ["send_wait"] = cfg.SendWait,
             ["account_order"] = cfg.AccountOrder(),  // CON-303
+            ["plan_warn_days"] = cfg.PlanWarnDays,  // CON-449
             ["upload"] = new JsonObject  // CON-304
             {
                 ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait, ["max_files"] = cfg.UploadMaxFiles,
