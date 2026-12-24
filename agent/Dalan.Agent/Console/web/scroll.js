@@ -111,7 +111,7 @@ const chatScroll = (() => {
   new MutationObserver((list) => {
     for (const m of list) {
       for (const el of m.removedNodes) if (el.nodeType === 1) sizes.unobserve(el);
-      for (const el of m.addedNodes) if (el.nodeType === 1 && el.parentNode === box) sizes.observe(el);
+      for (const el of m.addedNodes) if (el.nodeType === 1 && el.parentNode === box) sizes.observe(el, { box: "border-box" });  // its padding counts too
     }
     settle();
   }).observe(box, { childList: true });

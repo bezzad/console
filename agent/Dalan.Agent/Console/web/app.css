@@ -955,7 +955,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 #view-settings .page { max-inline-size: var(--console-size-640); margin-inline: auto; }
 .set-bar { display: flex; align-items: center; gap: var(--space-s); min-block-size: var(--console-size-44); }
 .set-bar h1 { margin: 0; }
-:dir(rtl) :is(#set-back, #btn-main, .set-row) :is(.icon-back, .icon-next) { transform: scaleX(-1); }
+:dir(rtl) :is(#set-back, #btn-list, #btn-main, .set-row) :is(.icon-back, .icon-next) { transform: scaleX(-1); }
 .set-home { display: flex; flex-direction: column; gap: var(--console-size-24); }
 .set-group { display: flex; flex-direction: column; gap: var(--space-s); }
 /* CON-158: "Settings" heads the menu only on a computer; on a phone it is the page title */
@@ -2125,6 +2125,7 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .acct-card .acct-pick input[type="radio"] { position: absolute; inline-size: var(--console-border); block-size: var(--console-border); opacity: 0; pointer-events: none; }
 .acct-card .acct-pick:has(input:focus-visible) { outline: var(--console-focus) solid var(--focus, var(--brand)); outline-offset: var(--console-size-2); border-radius: var(--radius-m); }
 .acct-check { flex: none; display: grid; place-items: center; inline-size: var(--console-size-20); block-size: var(--console-size-20); border: var(--console-border) solid var(--control-line); border-radius: 50%; color: transparent; }
+.acct-check .icon { color: inherit; }  /* not the grey of .acct-pick: hidden while off, readable on the brand circle */
 .acct-card.on .acct-check { border-color: var(--brand); background: var(--brand); color: var(--on-brand); }
 .acct-note { margin: 0; color: var(--muted); font-size: var(--console-text-13); line-height: 1.6; overflow-wrap: anywhere; }
 .acct-grid { margin-block-end: var(--space-m); }
