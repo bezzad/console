@@ -40,6 +40,7 @@ public static class ConsoleCommand
                                      the pull requests the console watches (CON-92); on/off; seconds between checks (60)
           network KEY VALUE          probe, interval, timeout, failures, retry, download_mb, install_timeout, stall_timeout, confirm, reality_host, reality_port, profiles or direct
           programs | installer claude|codex URL   Claude Code and Codex here; their official installer (CON-281, CON-282)
+          plan-page claude|codex URL|none   the provider's page an account's plan button opens (CON-451)
           shell on | off             the 🐚 Shell tab (a real shell, not bound by the project folders); on by default, also in ⚙︎ Settings
           auth proxy | dalan         who gets in: proxy = the gateway's secret header (default); dalan = Dalan's "Only me,
                                      with my passkey" (it can add no header: local agent + forwarded host + passkey check)
@@ -248,6 +249,10 @@ public static class ConsoleCommand
             case "installer" when args.Length == 2 && Installers.Ids.Contains(args[0]) && Installers.ValidUrl(args[1]):  // CON-282
                 SetCfg(args[0] + "_installer", args[1], c => c[args[0] + "_installer"] = args[1]);
                 Say($"{args[0]} installer {args[1]}");
+                return 0;
+            case "plan-page" when args.Length == 2 && args[0] is ("claude" or "codex") && (args[1] == "none" || Cfg.ValidPage(args[1])):  // CON-451
+                SetCfg("plan_page_" + args[0], args[1] == "none" ? "" : args[1], c => c["plan_page_" + args[0]] = args[1] == "none" ? "" : args[1]);
+                Say($"{args[0]} plan page {args[1]}");
                 return 0;
             case "prs" when args.Length == 0:  // CON-92
                 foreach (var line in PrWatch.Lines()) Say(line);

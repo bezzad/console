@@ -30,7 +30,7 @@ static partial class CodexAccounts
     static string Root => Path.Combine(Paths.Home, "codex");
     public static string Home(string name) => Path.Combine(Root, name);
 
-    /// <summary>[{name, label, added, note, plan_end, plan_repeat, ready}]; pc first. ready: its folder has a sign-in.</summary>
+    /// <summary>[{name, label, added, note, plan_end, plan_repeat, has_plan, ready}]; pc first. ready: its folder has a sign-in.</summary>
     public static JsonArray List()
     {
         var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own codex login", ["ready"] = true });
@@ -39,9 +39,22 @@ static partial class CodexAccounts
             {
                 ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"),
                 ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),  // CON-447
+                ["has_plan"] = !ByKey(name),
                 ["ready"] = File.Exists(Path.Combine(Home(name), "auth.json")),
             });
         return res;
+    }
+
+    /// <summary>CON-450: whether an account is signed in with an API key (no plan), as Codex tells it from its own auth.json:
+    /// the mode, or in an older file a key that is there. Only this yes or no leaves the file.</summary>
+    static bool ByKey(string name)
+    {
+        try
+        {
+            var auth = J.Obj(File.ReadAllText(Path.Combine(Home(name), "auth.json")));
+            return auth.Str("auth_mode") is { Length: > 0 } mode ? mode == "apikey" : auth.Str("OPENAI_API_KEY").Length > 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>CON-290: the GPT models the signed-in Codex accounts offer: each one's own models_cache.json (what Codex last

@@ -243,6 +243,12 @@ function planLine(a) {
     : [warn && t("planSoon"), t(p.next ? "planNext" : "planEnds", { d }), whole(p.left > 1 ? t("planDays", { n: L.num(p.left) }) : t(p.left ? "planDay" : "planToday"))];
   return h("p", { class: "note acct-plan" + (warn ? " warn" : "") }, icon(warn ? "gauge" : "calendar", 16), h("span", {}, [...words, whole(t("planByYou"))].filter(Boolean).join(" · ")));
 }
+/** CON-450: the button to the provider's own plan page: the set address as it is, nothing of the account in it; null
+ *  without a plan (an API key) or an address. */
+function planPage(provider, a) {
+  const url = a.has_plan && S.st?.plan_pages?.[provider];
+  return url ? outLink(url, t("planPage"), { class: "plan-page", "aria-label": `${t("planPage")}: ${a.label || a.name}` }) : null;
+}
 /** CON-449: from how many days before the end the cards warn (kept on the PC). */
 function planWarnRow() {
   const days = h("input", { type: "number", name: "plan_warn_days", min: 0, max: 60, step: 1, required: true, dir: "ltr", "aria-label": t("planWarn"), value: String(S.st.plan_warn_days ?? 7) });
@@ -304,6 +310,7 @@ function accountForms() {
   const planEnd = h("input", { type: "date", name: "plan_end", min: "2000-01-01", max: "2099-12-31", dir: "ltr", "aria-label": t("planEnd"), oninput: () => planSync() });
   const planRepeat = choice(["", "month", "year"].map((v) => [v, t("planRepeat_" + v)]), "", () => {}, { name: "plan_repeat" });
   const planLocal = h("small", { class: "note" });
+  const planSite = h("div", { class: "span-2 plan-site", hidden: true });  // CON-450: filled for the account in the form
   const planSync = () => {
     const p = L.lang === "fa" && planOf({ plan_end: planEnd.value });
     planLocal.textContent = p ? t("planLocal", { d: planDate(p.day, p.today) }) : ""; planLocal.hidden = !p;
@@ -324,12 +331,12 @@ function accountForms() {
       field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" })),
       h("div", { class: "field" }, h("span", { class: "field-label" }, t("planEnd")),
         h("span", { class: "plan-date" }, planEnd, iconButton("x", t("planClear"), () => { planEnd.value = ""; planSync(); planEnd.focus(); })), planLocal),
-      field(t("planRepeat"), planRepeat, t("planRepeatNote"))),
+      field(t("planRepeat"), planRepeat, t("planRepeatNote")), planSite),
     h("div", { class: "actions" },
       button({ type: "submit", class: "primary" }, t("save")),
       button({ type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
   const login = h("div", { class: "login-box", hidden: true, role: "status" });
-  return (acctForms = { add, edit, login, planSync });
+  return (acctForms = { add, edit, login, planSync, planSite });
 }
 function renderAccounts() {
   const el = $("#card-accounts"); if (!el) return;
@@ -337,10 +344,11 @@ function renderAccounts() {
   const accts = byName(S.st.accounts || [], "claude"), def = S.st.default_account || "pc";
   const codexAccts = codexThere() ? byName(S.st.codex_accounts || [], "codex") : [], codexDef = S.st.default_codex_account || "pc";
   const de = defaultEngine();  // CON-321: one default account for both engines
-  const { add, edit, login, planSync } = accountForms();
+  const { add, edit, login, planSync, planSite } = accountForms();
   const openEdit = (provider, a) => {
     edit.dataset.name = a.name; edit.dataset.provider = provider; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
     edit.elements.plan_end.value = a.plan_end || ""; edit.elements.plan_repeat.value = a.plan_repeat || ""; planSync();
+    const site = planPage(provider, a); planSite.hidden = !site; planSite.replaceChildren(...(site ? [site, h("small", { class: "note" }, t("planPageNote"))] : []));
     edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; add.hidden = true; edit.elements.label.focus();
   };
   /* one card per account: its pick (CON-321: the one default, of either engine), note, the two limit bars, then Edit and Remove */
@@ -360,7 +368,7 @@ function renderAccounts() {
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
-      planLine(a),
+      planLine(a), planPage(provider, a),
       bars ? h("div", { class: "acct-meters" }, ...usage) : usage.length ? h("div", { class: "acct-usage" }, ...usage) : null,
       full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
       h("div", { class: "acct-tools" },
@@ -383,6 +391,7 @@ function renderAccounts() {
     h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
     accts.length || codexAccts.length ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     sortable(h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))), saveOrder),
+    [...accts.map((a) => planPage("claude", a)), ...codexAccts.map((a) => planPage("codex", a))].some(Boolean) ? h("p", { class: "note plan-page-note" }, t("planPageNote")) : null,
     add, edit, login, accts.length || codexAccts.length ? planWarnRow() : null,
     h("div", { class: "set-foot-note" }, icon("gauge", 16), h("p", {}, t("accountsFoot")))].filter(Boolean));
   drawIcons(el);

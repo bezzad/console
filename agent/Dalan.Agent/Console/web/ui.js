@@ -34,6 +34,7 @@ function h(tag, props = {}, ...children) {
 /* Line icons (24px grid, 2px stroke, currentColor), drawn in the page: nothing from another host. */
 const ICONS = {
   cog: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  out: '<path d="M14 4h6v6M20 4 10 14M18 14v6H4V6h6"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>',
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
@@ -182,6 +183,10 @@ function button(props = {}, ...children) {
   const { class: variant, ...attributes } = props;
   const content = children.map(child => typeof child === "string" ? h("span", { class: "button-label" }, child) : child);
   return h("button", { type: "button", ...attributes, class: "button" + (variant ? " " + variant : "") }, ...content);
+}
+/** A small button that opens another site in a new tab, with the out glyph (docs/UI.md "Other site"). */
+function outLink(href, label, { class: variant, ...props } = {}) {
+  return h("a", { class: "button small out" + (variant ? " " + variant : ""), href, target: "_blank", rel: "noopener noreferrer", ...props }, h("span", { class: "button-label" }, label), icon("out", 14));
 }
 function setPopover(trigger, panel, open) {
   trigger.setAttribute("aria-expanded", String(open));

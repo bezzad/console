@@ -103,6 +103,8 @@ sealed class Cfg(JsonObject raw)
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
         ["plan_warn_days"] = 7,            // CON-449: days before a plan's end from which its account card warns; 0 = off
+        ["plan_page_claude"] = "https://claude.ai/settings/billing",        // CON-451: the provider's page that shows the plan; "" = no button
+        ["plan_page_codex"] = "https://chatgpt.com/#settings/Billing",
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)
         ["ollama"] = "",
         ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
@@ -268,6 +270,10 @@ sealed class Cfg(JsonObject raw)
     public int ThreadLimitWarn => (int)Math.Clamp(Raw.Long("thread_limit_warn", 90), 0, 100);
     /// <summary>CON-449: days before a plan's end from which its account card warns (0 = off).</summary>
     public int PlanWarnDays => (int)Math.Clamp(Raw.Long("plan_warn_days", 7), 0, 60);
+    /// <summary>CON-451: the provider's plan page an account's button opens ("" = none), as it is set.</summary>
+    public string PlanPage(string engine) => Raw.Str("plan_page_" + engine) is var u && ValidPage(u) ? u : "";
+    public static bool ValidPage(string url) => !url.Any(char.IsWhiteSpace) && Uri.TryCreate(url, UriKind.Absolute, out var u)
+        && u.Scheme == Uri.UriSchemeHttps && u.Host.Length > 0 && u.UserInfo.Length == 0;
     public string MainMode => Chat.Modes.Contains(Raw.Str("main_mode")) ? Raw.Str("main_mode") : "auto";  // CON-251
     public string ThreadMode => Chat.Modes.Contains(Raw.Str("thread_mode")) ? Raw.Str("thread_mode") : "acceptEdits";
     public string CodexSandbox => Raw.Str("codex_sandbox", "workspace-write");

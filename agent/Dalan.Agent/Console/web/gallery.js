@@ -97,7 +97,8 @@ function renderGallery() {
     card(label("Programs", "برنامه‌ها"), programs),
     // CON-448, CON-449: the plan end of an account: no date, far, near, today, ended, and by a repeat
     card(label("Plan end", "پایان پلن"), h("div", { id: "gallery-plan", class: "program-list" }, ...[null, 22, 5, 0, -1].map((n) => planLine({ plan_end: n === null ? "" : planIso(n) })),
-      planLine({ plan_end: planIso(-3), plan_repeat: "month" }))),
+      planLine({ plan_end: planIso(-3), plan_repeat: "month" })),
+      h("div", { class: "gallery-controls" }, outLink("https://example.com/", t("planPage"), { class: "plan-page" }))),  // CON-450
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
     card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",

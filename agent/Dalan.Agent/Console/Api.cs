@@ -801,6 +801,7 @@ static partial class Api
             ["send_wait"] = cfg.SendWait,
             ["account_order"] = cfg.AccountOrder(),  // CON-303
             ["plan_warn_days"] = cfg.PlanWarnDays,  // CON-449
+            ["plan_pages"] = new JsonObject { ["claude"] = cfg.PlanPage("claude"), ["codex"] = cfg.PlanPage("codex") },  // CON-451
             ["upload"] = new JsonObject  // CON-304
             {
                 ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait, ["max_files"] = cfg.UploadMaxFiles,

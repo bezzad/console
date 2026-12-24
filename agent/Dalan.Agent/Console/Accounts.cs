@@ -27,12 +27,13 @@ static partial class Accounts
 
     public static bool ValidName(string? n) => n != null && NameRe().IsMatch(n);
 
-    /// <summary>[{name, label, added, note, plan_end, plan_repeat}] (never the token); pc first.</summary>
+    /// <summary>[{name, label, added, note, plan_end, plan_repeat, has_plan}] (never the token); pc first.</summary>
     public static JsonArray List()
     {
         var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own sign-in" });
         foreach (var (name, v) in Store.Doc.O("accounts").OrderBy(kv => kv.Key, StringComparer.Ordinal))
-            res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"), ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat") });
+            res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"), ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),
+                ["has_plan"] = !v.Str("token").StartsWith("sk-ant-api", StringComparison.Ordinal) });  // CON-450: an API key has no plan
         return res;
     }
 
