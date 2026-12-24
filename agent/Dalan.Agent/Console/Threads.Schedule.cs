@@ -7,7 +7,7 @@ namespace Dalan.WebConsole;
 /// task turns running with a new lease, so it is never given twice), then started outside the lock.</summary>
 static partial class Threads
 {
-    static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next"];
+    static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next", "limit_told"];
 
     /// <summary>What the scheduler reads about a thread before it takes the lock (session lookups read files).</summary>
     sealed record Look((string Engine, string Account)? Target, string Engine, string Account, bool Busy);
@@ -192,6 +192,7 @@ static partial class Threads
                     x[c.Engine == "codex" ? "codex_account" : "account"] = account;
                     x["state"] = "starting";
                     x.Remove("quiet");
+                    x.Remove("closed");  // CON-446: it was started again by hand
                     if (!sent.Bool("resume")) x.Remove("steps");  // CON-161: a new task starts a new checklist
                 });
                 launch.Add((id, sent!));

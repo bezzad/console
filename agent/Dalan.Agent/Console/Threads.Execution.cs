@@ -41,6 +41,8 @@ static partial class Threads
             if (k.Str("transfer").Length > 0) lines.Add("You take over this task from another engine: read the repository and the report above first.");
         }
         if (k.Str("retry") is { Length: > 0 } retry) lines.Add(retry);
+        if (k.Strings("missed") is { Count: > 0 } missed)  // CON-446
+            lines.Add("These messages came while the usage limit was reached and got no answer. Do now what they ask:\n" + string.Join("\n\n", missed));
         if (spec.Tdd) lines.Add(TddRule);
         if (spec.Touches.Count > 0) lines.Add("Change only these paths: " + string.Join(", ", spec.Touches) + ".");
         lines.Add("Work in your own git worktree and branch from the fresh main branch; never switch branches in the shared folder; rebase before you merge and stop on a conflict you cannot resolve.");
@@ -190,14 +192,58 @@ static partial class Threads
         return "";
     }
 
+    /// <summary>CON-446: what a paused later turn is told when it goes on.</summary>
+    const string LaterTurn = "Your task was done, but a usage limit stopped a later turn of this session: a message below, or the end of a " +
+        "background task (see the end of this session). Go on with what that turn was for; do not repeat finished work.";
+
+    /// <summary>CON-446: the task that goes on after a limit stopped a turn, with the message it swallowed: the turn's own task,
+    /// else one that waits to go on already, else a new one in the state of any paused task (running, in a limited thread) with
+    /// the setup of the task that was done. Null when nothing may go on: the last task did not end as done, or the thread was
+    /// closed. The done task is never opened again, so tasks after it neither wait nor start twice. Under the lock.</summary>
+    static JsonObject? Paused(string id, JsonObject? k, string message, (string Engine, string Account)? worker)
+    {
+        var t = Get(id)!;
+        var key = (k ?? TasksOf(t).FirstOrDefault(x => x.Str("state") == "queued" && x.Bool("resume")))?.Str("id");
+        if (key == null)
+        {
+            if (t.Bool("closed") || TasksOf(t).LastOrDefault(x => x.Str("state") != "queued") is not { } last || last.Str("state") != "done") return null;
+            key = "k" + Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5));
+            var next = new JsonObject
+            {
+                ["id"] = key, ["task"] = LaterTurn, ["priority"] = last.Str("priority"), ["after"] = new JsonArray(), ["state"] = "running",
+                ["seq"] = NextSeq(), ["created"] = Sessions.Now, ["started"] = Sessions.Now,
+                ["lease"] = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)),
+            };
+            foreach (var name in new[] { "spec", "pin_model", "pin_effort", "pin_account", "pin_engine", "engine", "account", "model", "effort", "tier", "free", "escalations", "checkpoint" })
+                if (last[name] is { } v) next[name] = v.DeepClone();
+            if (next["spec"] is JsonObject spec) { spec.Remove("tdd"); spec.Remove("id"); }  // its test-first steps are reported already
+            if (worker is { } w) (next["engine"], next["account"]) = (w.Engine, w.Account);
+            Save(id, x =>
+            {
+                var all = (JsonArray)x["tasks"]!;
+                var at = all.TakeWhile(a => a.Str("state") != "queued").Count();
+                all.Insert(at, (JsonNode)next);  // before the tasks that wait
+            });
+        }
+        if (message.Length > 0)
+            SaveTask(id, key, x =>
+            {
+                if (x["missed"] is not JsonArray missed) x["missed"] = missed = [];
+                missed.Add((JsonNode?)Cut(message, 4000));
+                while (missed.Count > 5) missed.RemoveAt(0);
+            });
+        return TasksOf(Get(id)).First(x => x.Str("id") == key);
+    }
+
     /// <summary>CON-123, CON-139, CON-333: one report per turn, outside the chat lock. `lease` is the dispatch the turn
     /// belonged to ("" for the owner's own turn in a thread's chat with no task); `marks` are the console lines of the whole
-    /// turn (a TDD red may come before the last reply); `refused` are the files the console did not accept (CON-430).</summary>
+    /// turn (a TDD red may come before the last reply); `refused` are the files the console did not accept (CON-430);
+    /// `message` is what the turn answered, when it was not its task (CON-446).</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string lease,
-        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "")
+        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "")
     {
         if (ShuttingDown) return;
-        string parent, title, result = "";
+        string parent, title, result = "", pause = "", state = "";
         bool first = false, retry = false, escalated = false;
         lock (Gate)
         {
@@ -209,8 +255,10 @@ static partial class Threads
                 return;
             }
             (parent, title) = (t.Str("parent"), t.Str("title"));
-            var k = lease.Length > 0 ? TasksOf(t).First(x => x.Str("lease") == lease) : null;
-            if (k == null && TasksOf(t).Any(x => x.Str("state") == "running")) return;  // the owner's turn; a task waits for its own
+            var run = TasksOf(t).FirstOrDefault(x => x.Str("state") == "running");
+            // CON-446: two turns may end before the first one's pause is saved: a paused turn that never went on takes both
+            var k = lease.Length > 0 ? TasksOf(t).First(x => x.Str("lease") == lease) : run?.Long("dispatch") == 0 ? run : null;
+            if (k == null && run != null) return;  // the owner's turn; a task waits for its own
             if (k != null)
                 SaveTask(id, k.Str("id"), task =>
                 {
@@ -220,11 +268,18 @@ static partial class Threads
                     task["started"] = Sessions.Now;
                     if (reply.Length > 0) task["checkpoint"] = Cut(reply, 2000);
                     if (!error && !asked && until == null) task["result"] = Cut(reply, 2000);
+                    if (until == null) task.Remove("missed");  // this turn had them in its session
                 });
             if (until != null)
             {
-                first = t.Long("resume_tries") == 0 && t.Str("state") != "limited";  // CON-327: once per pause
-                Note(id, "limited", "", until, worker, publish: false);
+                var task = Paused(id, k, message, worker);
+                first = t.Long("resume_tries") == 0 && t.Str("state") != "limited" && task?.Bool("limit_told") != true;  // CON-327: once per pause
+                if (first && task != null) SaveTask(id, task.Str("id"), x => x["limit_told"] = true);
+                // CON-446: with nothing to go on the thread keeps how it ended
+                state = task == null ? TasksOf(t).LastOrDefault()?.Str("state") is ("stopped" or "cancelled" or "failed") and var ended ? ended : "done"
+                    : task.Str("state") == "running" ? "limited" : "queued";
+                if (state == "limited") pause = task.Str("lease");
+                Note(id, state, state == "limited" ? "" : null, state == "limited" ? until : null, worker, publish: false);
             }
             else
             {
@@ -244,8 +299,8 @@ static partial class Threads
         if (until != null)
         {
             Audit.Write("thread_limited", ("id", id), ("until", until), ("window", Get(id) is { } g ? Usage.FullWindowOf(AccountOf(g)) : ""));  // CON-227
-            if (lease.Length > 0 && Failover(cfg, id, lease)) { Schedule(cfg); return; }  // CON-410
-            if (first) TellLimit(cfg, id, until);
+            if (pause.Length > 0 && Failover(cfg, id, pause)) { Schedule(cfg); return; }  // CON-410
+            if (first) TellLimit(cfg, id, until, state);
             Schedule(cfg);  // CON-143: a paused thread holds its task, not a place
             return;
         }

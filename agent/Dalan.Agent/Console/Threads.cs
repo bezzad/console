@@ -36,7 +36,7 @@ static partial class Threads
         "title names an ended thread, the console makes a new thread and tells you its title.";
 
     /// <summary>CON-323: how the controls are used, and what the memory line is not for.</summary>
-    public const string ControlRule = "continue is only for a stopped or failed task; on a thread that works it does nothing. A " +
+    public const string ControlRule = "continue is only for a stopped or failed task, or one a limit paused; on a thread that works it does nothing. A " +
         "failed task leaves the queue only by cancel. A stopped task that will not go on: cancel it and close its thread, so the " +
         "queue holds no task that never starts. A thread with a question waits for the owner's answer in its own chat: tell the " +
         "owner; a new task for it only waits behind the question. The " + Memory.Marker + " line is only for the owner's own " +
@@ -45,8 +45,12 @@ static partial class Threads
     /// <summary>CON-334: the owner gets the last verified state, also when the worker uses another engine.</summary>
     public const string StatusRule = "Say a thread is running only if its latest thread report or queue confirms it. " +
         "A handoff, an old report or silence is no proof. For a stop, failure or usage limit, tell the owner immediately " +
-        "with the reason, account and reset time when known. Suggest continue for a stopped or failed task, or after " +
-        "the reset for a limit, or switching the thread's account. Say when permission, an answer or a progress check is needed.";
+        "with the reason, account and reset time when known. Suggest continue for a stopped or failed task; for a limit say what " +
+        "its report says comes next, or suggest switching the thread's account. Say when permission, an answer or a progress check is needed.";
+
+    /// <summary>CON-446: Claude's own timers live in its process, and an unwatched chat ends after <see cref="Chat.IdleClose"/>.</summary>
+    public const string WaitRule = "Wait for a limit or a thread by ending your turn, never with a timer or reminder of your session " +
+        "(CronCreate, ScheduleWakeup): a chat nobody watches closes after 30 minutes and they are lost; the console goes on by itself.";
 
     /// <summary>CON-328: a thread removes what it made for its task.</summary>
     public const string CleanupRule = "When your task ends (done, failed or dropped), remove the git worktrees and temporary " +
@@ -80,7 +84,7 @@ static partial class Threads
         "threads at once, and tells you in a new message when a thread is done, has a question or stops, with the queue. " + TopicRule + " " + LiveRule + " To control a thread, put on its own line\n" + ControlMarker +
         " {\"title\": \"<thread title>\", \"action\": \"stop|continue|cancel|close|priority|setup|unblock|escalate\", \"priority\": \"high|normal|low\", \"account\": \"…\", \"model\": \"…\", \"effort\": \"…\"}\n" +
         "stop interrupts its task (continue goes on with it later), cancel drops its task, close ends its process (its history " +
-        "stays; it takes no new task), priority changes a waiting task, setup changes its account, model or effort (" + SetupControlRule + "). " + ControlRule + " " + StatusRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
+        "stays; it takes no new task), priority changes a waiting task, setup changes its account, model or effort (" + SetupControlRule + "). " + ControlRule + " " + StatusRule + " " + WaitRule + " Each thread is told: " + CleanupRule + " Do what the owner asks of the threads with these lines. Short answers and questions you " +
         "answer yourself. A task the owner does with you step by step in the chat (for example: open Kafka and check that the message " +
         "arrives) you do yourself, talking with the owner; everything else goes to threads, and you watch them.";
 
@@ -554,6 +558,21 @@ static partial class Threads
         return true;
     }
 
+    /// <summary>CON-228, CON-446: the owner ended the thread's chat: a task a limit paused is stopped, and no later limit pauses it.</summary>
+    public static void Ended(string id)
+    {
+        const string why = "the owner ended its chat";
+        lock (Gate)
+        {
+            if (Get(id) is not { } t) return;
+            Save(id, x => x["closed"] = true);
+            if (t.Str("state") != "limited" || TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run) return;
+            SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; k["reason"] = why; k["by"] = "owner"; });
+        }
+        Changed(id);
+        ThreadPool.QueueUserWorkItem(_ => ReportStopped(Cfg.Load(), id, why));
+    }
+
     /// <summary>CON-333: a stop from the worker's chat or the loss of the chat itself.</summary>
     public static void StopTask(string id, string lease, bool interrupted = false)
     {
@@ -623,12 +642,18 @@ static partial class Threads
         return $"{(engine == "codex" ? "Codex" : "Claude")} account \"{account}\", {reset}";
     }
 
-    static void TellLimit(Cfg cfg, string id, string until)
+    /// <summary>CON-327: a thread's limit, once per pause, and what really comes next (`state` is the thread's after it).</summary>
+    static void TellLimit(Cfg cfg, string id, string until, string state)
     {
         if (Get(id) is not { } t) return;
+        var next = state == "queued" ? "Its task waits in the queue and goes on when an account has room."
+            : state != "limited" ? "Nothing of it goes on by itself: its task is not running. Send continue for a stopped or failed task, or give a new task."
+            : Cfg.Load().Projects().FirstOrDefault(p => p.Name == t.Str("project")) is { AutoResume: false }
+                ? "It is paused. Automatic resume is off in this project: send continue after the reset, or switch its account."
+            : Time(until) == null ? "It is paused. The console looks again and goes on when the account shows room; if it stays paused, send continue or switch its account."
+            : "It is paused and goes on by itself after the reset, when the account has room; set no timer. To go on sooner, switch its account.";
         Audit.Write("thread_limit_told", ("id", id), ("account", t.Str("limit_account")), ("engine", t.Str("limit_engine")));
-        Report(cfg, t.Str("parent"), $"The thread \"{t.Str("title")}\" hit the usage limit of the {LimitOf(t, until)}. " +
-            "It is paused. Continue after reset or switch its account.");
+        Report(cfg, t.Str("parent"), $"The thread \"{t.Str("title")}\" hit the usage limit of the {LimitOf(t, until)}. " + next);
     }
 
     /// <summary>CON-161: the thread's checklist, read from its own to-do list: Claude's TodoWrite (todos: content, status)
@@ -725,7 +750,11 @@ static partial class Threads
                     chat = Live(id, t.Str("sid"));
                     res = $"\"{title}\" was stopped{(chat?.Busy == true ? " (its turn was interrupted)" : "")}; its history stays. Continue goes on with it.";
                     break;
-                case "continue" when run != null:  // CON-324: only a stopped or failed task goes on
+                case "continue" when run != null && t.Str("state") == "limited":  // CON-324: what a limit paused goes on by hand too
+                    GoOn(id, run);
+                    res = $"\"{title}\" is queued again; it goes on in the same thread when an account has room.";
+                    break;
+                case "continue" when run != null:  // CON-324: only a stopped, failed or paused task goes on
                     res = $"\"{title}\" is {ActiveState(id, t)}: continue is only for a stopped or failed task; nothing changed.";
                     break;
                 case "continue":
@@ -747,6 +776,7 @@ static partial class Threads
                 }
                 case "close":
                     chat = Live(id, t.Str("sid"));
+                    Save(id, x => x["closed"] = true);  // CON-446: a done thread has no other trace of it
                     if (run != null)
                     {
                         SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; k["by"] = by; });

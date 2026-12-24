@@ -118,6 +118,8 @@ sealed partial class Chat : Hub
     bool orchestrator;        // CON-122: this Claude was told it is the orchestrator (threads on, not a thread)
     bool codexLead;           // CON-311: this chat's Codex was told it is the orchestrator
     bool threadTurn, asked;   // CON-123, CON-125: a thread's turn runs; its reply asked the owner
+    bool selfTurn;            // CON-446: this turn of a thread Claude started by itself (a background task ended)
+    string turnText = "";     // CON-446: the message this turn answers: a limit may swallow it
     string lastReply = "";
     string? realModel;        // CON-133: the model Claude says it runs (its init), e.g. for "default"
     public string? RealModel => realModel;
@@ -306,8 +308,9 @@ sealed partial class Chat : Hub
         var (reply, q, c, until) = (ReplyWithFiles(), asked, cfg, IsLimited ? limitedUntil ?? "" : null);  // CON-139
         var worker = (Engine, codexAccount ?? Account);
         var (dispatch, seen, given) = (lease, marks, string.Join("\n", handed));
+        var message = turnText.StartsWith(Threads.Tag, StringComparison.Ordinal) ? "" : turnText;  // CON-446: a task is sent again anyway
         var rejected = refused.Count == 0 ? "" : "its file: " + string.Join(", ", refused.Select(r => $"{r.Key} ({r.Value})"));  // CON-430
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected));
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -331,7 +334,7 @@ sealed partial class Chat : Hub
         lock (Gate)
         {
             if (Closed || !Busy) return;
-            threadTurn = false;  // the queue control has already ended this task and told the parent
+            threadTurn = selfTurn = false;  // the queue control has already ended this task and told the parent
             InterruptNow(by);
         }
     }
@@ -508,6 +511,7 @@ sealed partial class Chat : Hub
         if (t is "stream_event" or "assistant" && !Busy)  // a message sent just as a turn ended: its own turn
         {
             Busy = true;
+            if (ThreadId != null && !threadTurn) (selfTurn, turnText, lease) = (true, "", Threads.LeaseOf(ThreadId));  // CON-446
             Emit(State(true));
         }
         switch (t)
@@ -684,7 +688,9 @@ sealed partial class Chat : Hub
         {
             Limit(limitedUntil ?? Usage.FullResetOf(Account));
             Emit(State(false));
+            threadTurn |= selfTurn;  // CON-446: a limit in Claude's own turn pauses the thread like any other
         }
+        selfTurn = false;
         Health.Ok();
         Emit(new JsonObject
         {
@@ -1033,6 +1039,7 @@ sealed partial class Chat : Hub
                         threadTurn = false;  // the interrupt result must not turn this stop into a failure
                         Threads.StopTask(tid, lease, interrupted: true);
                     }
+                    selfTurn = false;
                     InterruptNow("owner");
                     break;
                 case "clear": Clear(); break;  // CON-272
@@ -1131,7 +1138,7 @@ sealed partial class Chat : Hub
         attachmentCount = 0;
         if (ThreadId != null && !receipt)  // CON-123
         {
-            (threadTurn, asked, lastReply, marks) = (true, false, "", "");
+            (threadTurn, selfTurn, asked, lastReply, marks, turnText) = (true, false, false, "", "", agentText);
             ClearFileResults();
             lease = Threads.LeaseOf(ThreadId);  // the dispatch this turn belongs to ("" for the owner's own turn)
             Progress();
@@ -1828,6 +1835,7 @@ sealed partial class Chat : Hub
             Audit.Write("session_archived", ("user", by), ("sid", Sid));
         }
         if (Sid != null) Resume.Clear(Sid);  // CON-228: the owner ended it: nothing resumes it
+        if (ThreadId != null && by == "owner") Threads.Ended(ThreadId);  // CON-446
         Close($"ended by {by}");
         Emit(new JsonObject { ["t"] = "ended", ["archived"] = archive && Sid != null, ["by"] = by });
     }
