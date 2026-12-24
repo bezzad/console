@@ -1400,13 +1400,13 @@ async function devQr(byHand) {
   if (!devPair || devPair.busy) return;
   Object.assign(devPair, { busy: true, error: "" }); renderDevices();
   try {
-    const made = await devCall("device", {});
+    const made = await devCall("device", { lang: L.lang });
     if (!devPair) return;
     Object.assign(devPair, { url: made.url, svg: made.svg, end: Date.parse(made.expires_at), expired: false });
     clearInterval(devTimer); devTimer = setInterval(devLeft, 1000);
     if (byHand) toast(t("devNewReady"));
   } catch (e) {
-    if (e?.error === "passkey_required") { location.assign("/.dalan/passkey?r=" + encodeURIComponent("/")); return; }
+    if (e?.error === "passkey_required") { location.assign("/.dalan/passkey?lang=" + L.lang + "&r=" + encodeURIComponent("/")); return; }
     if (devPair) devPair.error = devWhy(e);
     toast(devWhy(e), "error");
   } finally { if (devPair) { devPair.busy = false; renderDevices(); devLeft(); } }
