@@ -655,7 +655,7 @@ POST needs its CSRF token in `X-CSRF` and a same-origin `Origin`. Refused reques
 
 A passkey login lasts 24 hours from the passkey check (`Sites:PasskeyLoginHours`, Dalan's admin setting). When it ends, the open
 page goes to the passkey page by itself and comes back to the same view, with the typed text, the files and a message that was
-on its way (CON-474, CON-475). No connection, a stopped computer or an error never sends it there. When the page only has to
+on its way (CON-474, CON-475); Sign out removes them, in every open tab. No connection, a stopped computer or an error never sends it there. When the page only has to
 renew its own cookie, nothing is loaded again (CON-476). `stillSignedIn()` in `net.js` is the one way for every call.
 
 `auth dalan` works the same on Linux, macOS and Windows, and only when the agent runs the console itself (`dalan console

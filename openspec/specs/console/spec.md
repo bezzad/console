@@ -6002,7 +6002,7 @@ When the sign-in is over the console's page SHALL go to the passkey page of its 
 - **THEN** the passkey page stays, with no loop
 
 ### Requirement: CON-475 The box survives the login
-When the page goes to the login (CON-474) it SHALL keep the open chat, the typed text, the reply line, the files and a message that is on its way or held (CON-465), and give them back after it. A message on its way SHALL be taken once: it goes again with the same id, and not when the chat already shows it. What was kept SHALL be removed as the page comes back and by Sign out.
+When the page goes to the login (CON-474) it SHALL keep the open chat, the typed text, the reply line, the files and a message that is on its way or held (CON-465), and give them back after it. A message on its way SHALL be taken once: it goes again with the same id, and not when the chat already shows it. What was kept SHALL be removed as the page comes back, by Sign out, and after 24 hours. After Sign out, another tab that is still open SHALL keep nothing.
 
 #### Scenario: Typed text
 - **WHEN** the session ends while a text is in the box
@@ -6020,6 +6020,11 @@ When the page goes to the login (CON-474) it SHALL keep the open chat, the typed
 #### Scenario: Files
 - **WHEN** the session ends with a photo in the box, up or still going up
 - **THEN** after the passkey the photo is in the box, goes up if it was not up, and goes with the message
+
+#### Scenario: Sign out in another tab
+- **GIVEN** two open tabs, one with a text and a photo in its box
+- **WHEN** the owner signs out in the other tab
+- **THEN** the browser keeps neither the text nor the photo
 
 ### Requirement: CON-476 The console's own cookie never asks for a passkey
 When only the console's own cookie is over (`cookie_ttl`), the page SHALL renew it and go on without loading again. On `localhost`, with no Dalan in front (CON-471), the page SHALL load itself again and never go to a passkey page.

@@ -2203,7 +2203,7 @@ const unsentKey = (s) => s.id || s.sid || "new:" + s.cwd;
 function sendMessage(text, images) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   S.pending = { id, text, images, typed: input.value, files: S.files.slice(), reply: S.reply, key: unsentKey(S), tries: 0 };
-  store.set("unsent", { key: S.pending.key, text: input.value, sent: text });
+  if (!loggedOff()) store.set("unsent", { key: S.pending.key, text: input.value, sent: text });
   sendPending();
 }
 /** Send it and wait send_wait seconds; no ack: a fresh stream and the same message (same id) once more, then give up. */
@@ -2278,6 +2278,9 @@ function putBack(s, items) {
    localStorage under this tab's name, so they also come back when the phone closed the app on the passkey page; files wait
    with their bytes in IndexedDB. Both are removed as the page comes back, and by Sign out. ---- */
 const TRIP_LIFE = 24 * 3600 * 1000;
+/* The sign-in this page belongs to. Sign out empties localStorage, so any other open tab sees that it is over and keeps nothing. */
+if (!store.get("login")) store.set("login", uploadId());
+const LOGIN = store.get("login"), loggedOff = () => store.get("login") !== LOGIN;
 const freshTrips = () => Object.fromEntries(Object.entries(store.get("trips", {})).filter(([, trip]) => Date.now() - trip.at < TRIP_LIFE));
 /** This tab's name; the pane of a thread has its own. A new window with a trip waiting takes over the newest one. */
 function tripName() {
@@ -2306,21 +2309,21 @@ const tripFiles = (mode, run) => new Promise((ok, fail) => {
     } catch (e) { db.close(); fail(e); }
   };
 });
+/** Removes the files no trip waits for. */
+function dropFiles(box, but) {
+  const waiting = new Set([but, ...Object.values(freshTrips()).map((trip) => trip.files)]), keys = box.getAllKeys();
+  keys.onsuccess = () => keys.result.filter((k) => !waiting.has(k)).forEach((k) => box.delete(k));
+}
 /** False when the files cannot be kept: then the page stays and its box says so (CON-466). */
 async function packTrip() {
-  if (!S.st) return true;  // nothing is open yet: a trip that waits stays as it is
+  if (!S.st || loggedOff()) return true;  // nothing is open yet: a trip that waits stays as it is
   let id = null;
   if (S.files.length) {
     id = uploadId();
-    const waiting = new Set(Object.values(freshTrips()).map((trip) => trip.files));
     try {
       const kept = await Promise.all(S.files.map(async ({ name, kind, thumb, image, link, failed, file }) =>  // its bytes: WebKit does not always keep a File
         ({ name, kind, thumb, image, link, failed, file: file && { name: file.name, type: file.type, bytes: await file.arrayBuffer() } })));
-      await tripFiles("readwrite", (box) => {
-        const keys = box.getAllKeys();
-        keys.onsuccess = () => keys.result.filter((k) => k !== id && !waiting.has(k)).forEach((k) => box.delete(k));
-        return box.put(kept, id);
-      });
+      await tripFiles("readwrite", (box) => { dropFiles(box, id); return box.put(kept, id); });
     } catch { signedOut(true); return false; }
   }
   packBox(id);
@@ -2328,6 +2331,7 @@ async function packTrip() {
   return !pane?.packTrip || pane.packTrip();
 }
 function packBox(files) {
+  if (loggedOff()) return;
   const p = S.pending || (S.parked?.key === unsentKey(S) ? S.parked : null), u = store.get("unsent"), typed = input.value;
   const th = S.paneSid && ((S.threads || []).find((x) => x.sid === S.paneSid) || { title: $("#thread-pane iframe")?.title || "" });
   const picks = ["engine", "account", "codexAccount", "model", "effort", "mode"];
@@ -2348,6 +2352,9 @@ addEventListener("pagehide", () => {  // what was typed while the login page was
 /** What waits for this page, once. */
 async function takeTrip() {
   const trips = (tripName(), freshTrips()), trip = trips[tripName()];
+  if (Object.keys(store.get("trips", {})).length > Object.keys(trips).length) {  // one waited too long
+    store.set("trips", trips); tripFiles("readwrite", (box) => { dropFiles(box); return box.count(); }).catch(() => {});
+  }
   if (!trip) return null;
   let files = [];
   if (trip.files) {
