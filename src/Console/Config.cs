@@ -97,6 +97,7 @@ sealed class Cfg(JsonObject raw)
         ["network_direct"] = "dalanet.ir,dalans.ir",  // CON-345: hosts (and subdomains) that never use the route
         ["network_extra_kb"] = 16, ["network_extra_decodes"] = 2,  // CON-432: an XHTTP link's `extra`: its size; the URL decodes after the first
         ["network_crashes"] = 5,           // CON-366: sing-box or Xray exits in a row (no passed check) before the route stops
+        ["audit_page_lines"] = 60, ["audit_refresh"] = 2, ["audit_window"] = 300,  // CON-483: page, seconds, visible history
         ["network_log_kb"] = 512, ["network_log_files"] = 3,  // CON-363: the network report turns over at this size, this many files
         ["network_log_lines"] = 200,       // CON-363: the last lines the network page shows
         ["network_ping_timeout"] = 3, ["network_ping_parallel"] = 4,  // CON-369: seconds per ping, pings at a time

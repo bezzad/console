@@ -784,7 +784,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .login-code-row { display: flex; align-items: center; gap: var(--space-s); }
 .login-code { font: 700 var(--console-size-22)/1.3 var(--mono); letter-spacing: var(--console-size-2-5); user-select: all; }
 .add-form { display: flex; flex-direction: column; gap: var(--console-space-sm); padding-block-start: var(--console-space-sm); border-top: var(--console-border) solid var(--line); }
-.audit { max-height: var(--console-size-320); margin: 0; overflow: auto; font-size: var(--console-text-11-5); line-height: 1.5; white-space: pre-wrap; text-align: left; }
+.audit { max-block-size: min(60dvh, var(--console-size-320)); overflow: auto; }
 
 /* ---- bottom tabs ---- */
 /* CON-188, CON-201: on a phone the navigation is a bar docked to the bottom edge: its background reaches the very edge
@@ -2000,7 +2000,7 @@ dialog.modal.ps-dialog form { flex-direction: row; }
 #usage-pop .usage-meters .meter-head { font-size: var(--console-text-13); }
 #usage-pop .usage-meters .meter-label { color: var(--text); }
 #usage-pop .usage-meters .meter.ok .meter-bar i { background: var(--brand); }
-/* CON-187: the Console page's Application log: its head with Export, the last lines in a box */
+/* CON-363, CON-483: shared network and activity log box */
 .con-log .set-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); }
 .con-log-lines { margin: 0; padding: var(--space-s) var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface);
   font-family: var(--mono); font-size: var(--console-text-12); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }

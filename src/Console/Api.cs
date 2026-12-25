@@ -264,6 +264,12 @@ static partial class Api
             case "/api/file": Files.Serve(r); return;  // CON-385
             case "/api/files": Files.ServeList(r); return;  // CON-387
             case "/api/health": r.Reply(200, Health.Check(cfg, r.Q1("live") == "1")); return;
+            case "/api/audit/page":
+            {
+                var size = int.TryParse(r.Q1("n"), out var count) ? count : cfg.Raw.Long("audit_page_lines", 60);
+                r.Reply(200, Audit.Page((int)Math.Clamp(size, 1, 100), r.Q1("before"), r.Q1("after")));
+                return;
+            }
             case "/api/audit":
                 r.Reply(200, new JsonArray(Audit.Tail(int.TryParse(r.Q1("n"), out var n) ? Math.Clamp(n, 1, 1000) : 100).ToArray<JsonNode?>()));
                 return;
@@ -297,6 +303,26 @@ static partial class Api
                     (string User, Action<JsonObject> On) s;
                     lock (Streams) if (!Streams.TryGetValue(data.Str("id"), out s) || s.User != r.User) { r.Error(410, "stream gone"); return; }
                     foreach (var m in data.A("msgs").OfType<JsonObject>()) s.On(m);
+                    r.Reply(200, new JsonObject { ["ok"] = true });
+                    return;
+                }
+                case "/api/audit/clear":
+                {
+                    var scheme = !cfg.Local && r.H("X-Forwarded-Proto") == "https" ? "https" : "http";
+                    var origin = !cfg.Local && Uri.TryCreate(cfg.PublicUrl, UriKind.Absolute, out var url)
+                        ? url.GetLeftPart(UriPartial.Authority) : $"{scheme}://{r.H("Host")}";
+                    if (r.User != (cfg.Owner.Length > 0 ? cfg.Owner : "owner") ||
+                        !string.Equals(r.H("Origin"), origin, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Deny(r, 403, "owner and same origin required");
+                        return;
+                    }
+                    try { Audit.Clear(r.User); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        r.Error(500, "could not clear the activity log");
+                        return;
+                    }
                     r.Reply(200, new JsonObject { ["ok"] = true });
                     return;
                 }
@@ -833,6 +859,8 @@ static partial class Api
         return new JsonObject
         {
             ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["signed_in"] = SignIn.Json(cfg),  // CON-452
+            ["audit_refresh"] = Math.Clamp(cfg.Raw.Long("audit_refresh", 2), 1, 60),
+            ["audit_window"] = Math.Clamp(cfg.Raw.Long("audit_window", 300), 200, 2000),
             ["workspaces"] = J.Arr(cfg.Roots()),
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
             ["chats_dir"] = Cfg.ChatsDir(),  // CON-181: where a general chat (the Chat tab) runs

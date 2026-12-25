@@ -205,7 +205,7 @@ for (const lang of ["en", "fa"] as const) {
     await page.goto("/console/#settings/console");
     await expect(page.locator("#card-console .con-hero")).toBeVisible();
     await expect(page.locator("#card-console .con-hero .status-pill.ok")).toBeVisible();
-    await expect(page.locator("#card-console .set-sec")).toHaveCount(4);  // CON-187: Application log and Source after the two boxes
+    await expect(page.locator("#card-console .set-sec")).toHaveCount(3);  // CON-187: Source after the two boxes
     await expect(page.locator("#card-console .set-sec").first().locator(".set-row")).toHaveCount(2);
     await expect(page.locator("#card-console .set-sec").nth(1).locator("#btn-hard")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -3593,7 +3593,6 @@ for (const lang of ["en", "fa"] as const) {
   // CON-187: Appearance and Console pages as the approved design
   test(`CON-187 Appearance has theme cards, custom color and Reduce motion; Console has log and source (${lang})`, async ({ page }) => {
     await page.addInitScript(l => { localStorage.setItem("dalan.lang", l); }, lang);
-    await page.route("**/console/api/audit*", route => route.fulfill({ json: [{ t: "2026-12-12T05:00:00Z", event: "login" }] }));
     await page.goto("/console/#settings/appearance");
     const card = page.locator("#card-appearance");
     await expect(card.locator(".theme-opt")).toHaveCount(3);
@@ -3608,7 +3607,8 @@ for (const lang of ["en", "fa"] as const) {
     await expect(page.locator("body")).toHaveClass(/reduce-motion/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.goto("/console/#settings/console");
-    await expect(page.locator("#card-console .con-log-lines")).toContainText("login");
+    await expect(page.locator('#card-console .set-row[data-page="log"]')).toBeVisible();
+    await expect(page.locator("#card-console .con-log-lines")).toHaveCount(0);
     await expect(page.locator('#card-console a.button.out[href^="https://github.com/bezzad/console"]')).toBeVisible();
     await expect(page.locator("body")).toHaveClass(/reduce-motion/);  // kept on this device
   });

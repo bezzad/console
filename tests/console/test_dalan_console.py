@@ -1381,6 +1381,123 @@ serve(d["inbounds"][0]["port"])
         out = cli("audit", "200")[1]
         self.assertIn('"account_added"', out)
         self.assertNotIn(TOKEN, out)
+        h, _ = self.login()
+        self.assertFalse(TOKEN.encode() in self.req("GET", "/api/audit?n=500", h)[2])
+
+    # Rule: CON-483
+    def test_activity_log_pages_read_older_and_new_entries(self):
+        h, _ = self.login()
+
+        def page(**query):
+            status, _, body = self.req("GET", "/api/audit/page?" + urllib.parse.urlencode(query), h)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+
+        latest = page(n=1)
+        self.assertEqual([e["event"] for e in latest["entries"]], ["login"])
+        self.assertTrue(latest["before"])
+        older = page(n=1, before=latest["before"])
+        self.assertEqual(len(older["entries"]), 1)
+        self.assertNotEqual(older["after"], latest["after"])
+        cursor = older["before"]
+        while cursor:
+            batch = page(n=50000, before=cursor)
+            self.assertLessEqual(len(batch["entries"]), 100)
+            self.assertNotEqual(batch["before"], cursor)
+            cursor = batch["before"]
+
+        self.login()
+        fresh = page(n=1, after=latest["after"])
+        self.assertEqual([e["event"] for e in fresh["entries"]], ["login"])
+        self.assertEqual(page(n=1, after=fresh["after"])["entries"], [])
+
+    # Rule: CON-484
+    def test_activity_log_clear_requires_owner_origin_and_csrf_and_records_the_clear(self):
+        h, csrf = self.login()
+        origin = f"http://127.0.0.1:{self.port}"
+        path = "/api/audit/clear"
+        valid = {**h, "Origin": origin, "X-CSRF": csrf, "Content-Type": "application/json"}
+        self.assertEqual(self.req("POST", path, {**valid, "Cookie": ""}, {})[0], 401)
+        self.assertEqual(self.req("POST", path, {**valid, "Origin": "https://evil.example"}, {})[0], 403)
+        self.assertEqual(self.req("POST", path, {**valid, "X-CSRF": ""}, {})[0], 403)
+        self.assertEqual(self.req("POST", path, {**valid, "Origin": ""}, {})[0], 403)
+        self.assertTrue(any(e["event"] == "login" for e in json.loads(self.req("GET", "/api/audit", h)[2])))
+
+        # A failed atomic write must leave the entire old file readable.
+        blocked = CONSOLE / f"audit.sealed.{self.srv.pid}.tmp"
+        blocked.mkdir()
+        try:
+            original = (CONSOLE / "audit.sealed").read_bytes()
+            self.assertEqual(self.req("POST", path, valid, {})[0], 500)
+            self.assertTrue(original == (CONSOLE / "audit.sealed").read_bytes())
+        finally:
+            blocked.rmdir()
+
+        old = json.loads(self.req("GET", "/api/audit/page?n=1", h)[2])
+        self.assertEqual(self.req("POST", path, valid, {"user": "someone else"})[0], 200)
+        code, out = cli("audit", "200")
+        self.assertEqual(code, 0)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([(e["event"], e["user"]) for e in lines], [("audit_cleared", "owner")])
+        self.assertRegex(lines[0]["t"], r"^\d{4}-\d{2}-\d{2}T")
+        sealed = CONSOLE / "audit.sealed"
+        self.assertEqual(stat.S_IMODE(sealed.stat().st_mode), 0o600)
+        self.assertNotIn(b"audit_cleared", sealed.read_bytes())
+        for direction in ("before", "after"):
+            query = urllib.parse.urlencode({direction: old[direction]})
+            page = json.loads(self.req("GET", "/api/audit/page?" + query, h)[2])
+            self.assertTrue(page["reset"])
+            self.assertEqual(page["entries"], lines)
+        self.login()
+        self.assertEqual([e["event"] for e in json.loads(self.req("GET", "/api/audit", h)[2])],
+                         ["audit_cleared", "login"])
+
+    # Rule: CON-484
+    def test_activity_log_clear_keeps_the_lines_written_at_the_same_moment(self):
+        h, csrf = self.login()
+        valid = {**h, "Origin": f"http://127.0.0.1:{self.port}", "X-CSRF": csrf, "Content-Type": "application/json"}
+        stop, started, failed = threading.Event(), {}, []
+
+        def server(name):  # lines of the server, each with its own name
+            i = 0
+            while not stop.is_set() or i < 5:
+                tag, at = f"writer-{name}-{i}", time.monotonic()
+                if self.req("GET", "/", {**self.gw(), "User-Agent": tag})[0] != 200:
+                    failed.append(tag)
+                started[tag] = at
+                i += 1
+                time.sleep(0.005)
+
+        def program():  # lines of another process
+            while not stop.is_set():
+                if cli("enable")[0] != 0:
+                    failed.append("cli")
+
+        writers = [threading.Thread(target=server, args=(n,)) for n in range(3)] + [threading.Thread(target=program)]
+        for w in writers:
+            w.start()
+        try:
+            for _ in range(15):
+                self.assertEqual(self.req("POST", "/api/audit/clear", valid, {})[0], 200)
+                time.sleep(0.05)
+            cleared = time.monotonic()
+            time.sleep(0.3)
+        finally:
+            stop.set()
+            for w in writers:
+                w.join(60)
+        self.assertEqual(failed, [])
+        code, out = cli("audit", "1000")
+        self.assertEqual(code, 0)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([i for i, e in enumerate(lines) if e["event"] == "audit_cleared"], [0])
+        raw = (CONSOLE / "audit.sealed").read_bytes()
+        self.assertEqual(raw.count(b"\n"), len(lines))  # no cut or mixed line
+        kept = [e.get("ua") for e in lines]
+        after = [tag for tag, at in started.items() if at > cleared]
+        self.assertTrue(after)
+        self.assertEqual([tag for tag in after if kept.count(tag) != 1], [])
+        self.assertEqual(list(CONSOLE.glob("audit.sealed.*.tmp")), [])
 
     # -- accounts and settings ------------------------------------------------------------------------------------------
     def test_accounts_never_show_a_token(self):

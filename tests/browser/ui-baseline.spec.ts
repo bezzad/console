@@ -18,6 +18,8 @@ const cases: Example[] = [
   // CON-361, CON-362: the New connection form with its sample, help, Scan and Choose QR photo
   { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
     fill: ["#network-link", "hysteria2://x@example.com:443"], scroll: "#network-scan" },
+  { name: "console", path: "/console/#settings/console", ready: "#card-console .con-hero" },
+  { name: "activity-log", path: "/console/#settings/log", ready: "#card-log .audit" },
   { name: "settings", path: "/console/#settings", ready: "#set-home" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
   { name: "gallery-attach", path: "/console/#gallery", ready: "#gallery-files", scroll: "#gallery-attach" },
@@ -55,7 +57,24 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
       { name: "work", five_hour: { used: 0, resets_at: "2026-12-03T22:00:00Z" }, seven_day: { used: 100, resets_at: "2026-12-04T17:00:00Z" } },
       { name: "personal", five_hour: { used: 12, resets_at: null } },
     ] }));
+    if (entry.name === "activity-log" || entry.name === "console") {
+      const entries = [
+        { t: "2026-12-03T08:12:34Z", event: "login", user: "owner" },
+        { t: "2026-12-03T08:14:00Z", event: "project_main", project: "ArcaneBot" },
+        { t: "2026-12-03T08:17:23Z", event: "account_switch", account: "Work" },
+        { t: "2026-12-03T08:22:05Z", event: "shell_start", user: "owner" },
+        { t: "2026-12-03T08:24:18Z", event: "shell_stop", user: "owner" },
+        { t: "2026-12-03T08:30:42Z", event: "login", user: "owner" },
+      ];
+      await page.route("**/console/api/audit**", route => {
+        const url = new URL(route.request().url());
+        return route.fulfill({ json: url.pathname.endsWith("/page")
+          ? { entries: url.searchParams.has("after") ? [] : entries, after: "last", before: null }
+          : entries.slice(-Number(url.searchParams.get("n"))) });
+      });
+    }
     await page.goto(entry.path);
+    if (entry.name === "activity-log") await expect(page.locator(entry.ready)).toContainText("shell_stop");
     await expect(page.locator(entry.ready).first()).toBeVisible();
     if (entry.active) {
       await page.locator("#input").fill(lang === "fa" ? "چیدمان موبایل را بررسی کن." : "Review the mobile layout.");

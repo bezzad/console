@@ -497,6 +497,13 @@ folder for all projects, then one per project with rules; an open folder shows e
 form below) and Remove (asks inline) (CON-105). **Export all** downloads every rule as one Markdown file; the ↓ of
 a folder downloads only that folder (CON-106).
 
+### Activity log (CON-07, CON-483, CON-484)
+
+Open **Settings → Console → Activity log** for the newest events first. Scroll down for older events. New events appear
+while the page is visible and keep your place when you read history. **Export** downloads the latest 500 scrubbed lines.
+**Clear logs** asks first, then replaces the sealed log with one `audit_cleared` entry giving the owner and time.
+The same entry appears in `console audit`.
+
 ## 2. Commands
 
 | Command | What it does |
@@ -535,7 +542,7 @@ the shell, never the public URL. ⚙︎ Settings is one list (CON-78, CON-158): 
 Project details, Terminal access, sessions outside the allowed folders, names under the bottom tab icons, Context & continuity), **AI accounts** (the
 default is picked there; Codex accounts too), **Models**, **Token history**, **Memory**, **Plugins**, **Devices** (Add a
 device: a phone's QR or a computer's six-digit code inside the console, CON-167; `dalan passkey link` here), **Appearance** (Light, Dark or System,
-CON-79; accent, a custom color by picker or hex, Reduce motion on this device, CON-187), **Language** (interface language, dictation language, a mixed-language preview; CON-166), **Console** (version, restart, Updates with Automatic update, Log, the log's last lines with Export, Source with the build's revision; CON-187), then **Sign out** (CON-80).
+CON-79; accent, a custom color by picker or hex, Reduce motion on this device, CON-187), **Language** (interface language, dictation language, a mixed-language preview; CON-166), **Console** (version, restart, Updates with Automatic update, Activity log, Source with the build's revision; CON-187), then **Sign out** (CON-80).
 On a computer the menu and one page sit side by side. A project's gear in the Projects tab opens that project's own
 block. A row with › opens its page at `#settings/<page>`. Language, theme and
 the two view switches are kept on this device; the top bar has no language or theme button (CON-47). Sign out ends the
@@ -601,6 +608,7 @@ Defaults:
 | `network_profiles`, `network_direct` | 0, dalanet.ir,dalans.ir | Optional connection limit (0 is unlimited); hosts (and subdomains) that never use the route |
 | `network_extra_kb`, `network_extra_decodes` | 16, 2 | The largest `extra` of an XHTTP link in KB (1 to 256); the URL decodes after the first (0 to 5) (CON-432) |
 | `network_crashes` | 5 | sing-box or Xray exits in a row (no passed check) before the route stops (CON-366) |
+| `audit_page_lines`, `audit_refresh`, `audit_window` | 60, 2 s, 300 | Activity log page size (1–100), refresh interval (1–60 s), and rows kept in the browser (200–2000) |
 | `network_log_kb`, `network_log_files`, `network_log_lines` | 512, 3, 200 | The network log's size before it turns over, the files kept, the lines the page shows (CON-363) |
 | `network_ping_timeout`, `network_ping_parallel` | 3 s, 4 | One ping's time limit; pings at a time (CON-369) |
 | `network_ping_good`, `network_ping_slow` | 300, 800 ms | A ping under good is good, under slow fair, else slow (CON-369) |
@@ -734,6 +742,8 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/api/usage/history` | Token history (CON-73): `days` 1, 7, 30 or 90, `engine` all, claude or codex, `source` all or one app (CON-131); totals by kind, per engine, per model, per app, per day, and the chart's series |
 | GET `/api/health` | Claude version check (`?live=1` for a live test) |
 | GET `/api/audit` | The last audit lines |
+| GET `/api/audit/page` | Up to `n` entries, oldest first. Use `before` for history or `after` for new entries. A clear returns the latest page with `reset`. |
+| POST `/api/audit/clear` | Signed-in owner, same origin and CSRF. Atomically replace the sealed audit log with the clear event. |
 | GET `/sse/chat`, `/sse/term` | Event streams of a chat and of a terminal |
 | POST `/api/stream` | The page's messages to its open stream (send, answer a permission, interrupt) |
 | POST `/api/upload` | Upload a file for Claude or Codex to read. Every file is copied into the file store and answers `{id, link, name, size}` (a photo up to `image_mb` also `{image}` for Claude's image block), never a path (CON-54, CON-381). With `id`, `offset` and `total` the body is one piece: `{offset}` until the last piece, HTTP 409 `{offset}` when the console has another offset (CON-304) |
