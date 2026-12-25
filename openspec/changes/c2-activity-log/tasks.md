@@ -9,5 +9,5 @@
 - [x] 2.1 Add bounded audit pages and atomic, owner-authorized clearing.
 - [x] 2.2 Move Export and implement the visible-only log viewer and clear dialog.
 - [x] 2.3 Update the user guide, UI guide, gallery and phone-size CI evidence with fake data.
-- [ ] 2.4 Verify the tests and both directions, themes and narrow layouts in CI.
+- [x] 2.4 Verify the tests and both directions, themes and narrow layouts in CI.
 - [ ] 2.5 Review, merge, archive the change, and check the automatic release.

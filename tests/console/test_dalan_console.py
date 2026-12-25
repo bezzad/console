@@ -1452,6 +1452,53 @@ serve(d["inbounds"][0]["port"])
         self.assertEqual([e["event"] for e in json.loads(self.req("GET", "/api/audit", h)[2])],
                          ["audit_cleared", "login"])
 
+    # Rule: CON-484
+    def test_activity_log_clear_keeps_the_lines_written_at_the_same_moment(self):
+        h, csrf = self.login()
+        valid = {**h, "Origin": f"http://127.0.0.1:{self.port}", "X-CSRF": csrf, "Content-Type": "application/json"}
+        stop, started, failed = threading.Event(), {}, []
+
+        def server(name):  # lines of the server, each with its own name
+            i = 0
+            while not stop.is_set() or i < 5:
+                tag, at = f"writer-{name}-{i}", time.monotonic()
+                if self.req("GET", "/", {**self.gw(), "User-Agent": tag})[0] != 200:
+                    failed.append(tag)
+                started[tag] = at
+                i += 1
+                time.sleep(0.005)
+
+        def program():  # lines of another process
+            while not stop.is_set():
+                if cli("enable")[0] != 0:
+                    failed.append("cli")
+
+        writers = [threading.Thread(target=server, args=(n,)) for n in range(3)] + [threading.Thread(target=program)]
+        for w in writers:
+            w.start()
+        try:
+            for _ in range(15):
+                self.assertEqual(self.req("POST", "/api/audit/clear", valid, {})[0], 200)
+                time.sleep(0.05)
+            cleared = time.monotonic()
+            time.sleep(0.3)
+        finally:
+            stop.set()
+            for w in writers:
+                w.join(60)
+        self.assertEqual(failed, [])
+        code, out = cli("audit", "1000")
+        self.assertEqual(code, 0)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([i for i, e in enumerate(lines) if e["event"] == "audit_cleared"], [0])
+        raw = (CONSOLE / "audit.sealed").read_bytes()
+        self.assertEqual(raw.count(b"\n"), len(lines))  # no cut or mixed line
+        kept = [e.get("ua") for e in lines]
+        after = [tag for tag, at in started.items() if at > cleared]
+        self.assertTrue(after)
+        self.assertEqual([tag for tag in after if kept.count(tag) != 1], [])
+        self.assertEqual(list(CONSOLE.glob("audit.sealed.*.tmp")), [])
+
     # -- accounts and settings ------------------------------------------------------------------------------------------
     def test_accounts_never_show_a_token(self):
         _, st = self.post("/api/accounts/add", {"name": "personal", "token": TOKEN + "\n"})
