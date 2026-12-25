@@ -1766,6 +1766,99 @@ serve(d["inbounds"][0]["port"])
         self.assertFalse(no["ok"])
         s.send({"t": "close"}); s.close(); time.sleep(0.3)
 
+    # Rule: CON-113 CON-317
+    def test_a_taken_id_is_known_after_its_chat_closed_and_after_a_restart(self):
+        for engine, sid in (("claude", "abababab-4920-cccc-dddd-eeeeeeeeeeee"), ("codex", None)):
+            with self.subTest(engine=engine):
+                one, count = f"once-{engine}", lambda: sum("only this one" in str(x.get("prompt") or x.get("message")) for x in (codex_log() if engine == "codex" else fake_log()))
+                for log in ("fake.log", "codex.log"):
+                    (TMP / log).write_text("")
+                if sid:
+                    transcript(sid, WORK, "start")
+                    s, h, _ = self.chat(sid=sid, account="pc")
+                else:
+                    s, h, _ = self.chat(cwd=str(WORK), project="work", engine="codex", model="default", effort="default", mode="default", codex_account="pc")
+                s.until(lambda e: e.get("t") == "state")
+                s.send({"t": "send", "id": one, "text": "plain only this one"})
+                _, seen = s.until(lambda e: e.get("t") == "done")
+                acks = [e for e in seen if e.get("t") == "ack"]
+                if not acks:
+                    acks = [s.until(lambda e: e.get("t") == "ack")[0]]
+                self.assertEqual([(e["id"], e["ok"]) for e in acks], [(one, True)])
+                sid = sid or next(e["sid"] for e in seen if e.get("t") == "init")
+                self.assertEqual(count(), 1)
+                for restart in (False, True):
+                    s.send({"t": "close"}); s.close(); time.sleep(0.3)
+                    if restart:
+                        self.restart_server()
+                    s, h, _ = self.chat(sid=sid, account="pc")
+                    s.until(lambda e: e.get("t") == "state")
+                    s.send({"t": "send", "id": one, "text": "plain only this one"})
+                    self.assertTrue(s.until(lambda e: e.get("t") == "ack" and e.get("id") == one)[0]["ok"])
+                    time.sleep(0.5)
+                    self.assertEqual(count(), 1, f"taken again (restart: {restart})")
+                # the history says which of the asked ids it took
+                self.assertEqual(json.loads(self.req("GET", f"/api/history?sid={sid}&sent={one},never", h)[2])["taken"], [one])
+                s.send({"t": "close"}); s.close(); time.sleep(0.3)
+        self.post("/api/settings", {"main_engine": "claude"})  # CON-321: the Codex pick made Codex the one default
+
+    # Rule: CON-113 CON-492
+    def test_a_changed_message_withdraws_the_one_that_did_not_arrive(self):
+        s, _, _ = self.chat(cwd=str(WORK), account="pc")
+        s.until(lambda e: e.get("t") == "state")
+        (TMP / "fake.log").write_text("")
+        ack = lambda i: s.until(lambda e: e.get("t") == "ack" and e.get("id") == i)
+        said = lambda text: sum(text in json.dumps(x.get("message")) for x in fake_log() if x.get("type") == "user")
+        s.send({"t": "send", "id": "w-new", "instead": ["w-old"], "text": "plain changed words"})
+        self.assertTrue(ack("w-new")[0]["ok"])
+        s.until(lambda e: e.get("t") == "done")
+        s.send({"t": "send", "id": "w-old", "text": "plain first words"})  # late on a slow line
+        no, seen = ack("w-old")
+        self.assertFalse(no["ok"])
+        self.assertEqual([e["t"] for e in seen if e.get("t") in ("user", "error")], [])
+        # one that had arrived stays, and its id is still taken
+        s.send({"t": "send", "id": "w-next", "instead": ["w-new"], "text": "plain next words"})
+        self.assertTrue(ack("w-next")[0]["ok"])
+        s.until(lambda e: e.get("t") == "done")
+        s.send({"t": "send", "id": "w-new", "instead": [], "text": "plain changed words"})
+        self.assertTrue(ack("w-new")[0]["ok"])
+        # the same words with an id of their own are another message
+        s.send({"t": "send", "id": "w-again", "text": "plain next words"})
+        self.assertTrue(ack("w-again")[0]["ok"])
+        s.until(lambda e: e.get("t") == "done")
+        self.assertEqual((said("first words"), said("changed words"), said("next words")), (0, 1, 2))
+        # a refusal is marked, so the page shows a toast; the same id hears it again
+        for _ in range(2):
+            s.send({"t": "send", "id": "w-photo", "text": "with a photo", "images": ["/api/image/gone"]})
+            no, seen = ack("w-photo")
+            self.assertFalse(no["ok"])
+            self.assertEqual([(e.get("unsent"), "photo" in e["text"]) for e in seen if e.get("t") == "error"], [(True, True)])
+        s.send({"t": "close"}); s.close(); time.sleep(0.3)
+
+    # Rule: CON-493
+    def test_a_new_chat_is_one_chat_over_a_dropped_line(self):
+        (TMP / "fake.log").write_text("")
+        said = lambda: sum("first of a new chat" in json.dumps(x.get("message")) for x in fake_log() if x.get("type") == "user")
+        run = lambda s: s.until(lambda e: e.get("t") == "hello")[0]["run"]
+        a, _, _ = self.chat(cwd=str(WORK), account="pc", new="chat-one")
+        first = run(a)
+        a.send({"t": "send", "id": "n-1", "text": "plain first of a new chat"})
+        a.close()  # the line drops: the page heard nothing
+        b, _, _ = self.chat(cwd=str(WORK), account="pc", new="chat-one")
+        self.assertEqual(run(b), first)
+        _, seen = b.until(lambda e: e.get("t") == "ack" and e.get("id") == "n-1")  # from the backlog
+        self.assertEqual(sum(e.get("t") == "user" for e in seen), 1)
+        b.send({"t": "send", "id": "n-1", "text": "plain first of a new chat"})
+        b.until(lambda e: e.get("t") == "ack" and e.get("id") == "n-1")
+        self.assertEqual(said(), 1)
+        c, _, _ = self.chat(cwd=str(WORK), account="pc", new="chat-two")
+        self.assertNotEqual(run(c), first)
+        d, _, _ = self.chat(cwd=str(WORK), account="pc")  # a page of before has no name: a chat of its own, as always
+        self.assertNotIn(run(d), (first, ""))
+        for s in (b, c, d):
+            s.send({"t": "close"}); s.close()
+        time.sleep(0.3)
+
     # Rule: CON-317
     def test_a_message_sent_while_claude_works_stays_in_the_history(self):
         sid = "abababab-3170-cccc-dddd-eeeeeeeeeeee"
