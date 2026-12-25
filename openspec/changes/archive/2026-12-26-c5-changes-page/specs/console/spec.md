@@ -30,8 +30,8 @@ ask no other host.
 ### Requirement: CON-158 Settings as in the approved design
 Settings SHALL have one title, its menu SHALL start at General (then AI accounts, Models, Token history, Memory,
 Plugins, Devices, Network, Appearance, Language, Console, Changes), Updates SHALL be inside Console, Devices SHALL show the real ways to add
-a device, and on a computer the menu and one page SHALL sit side by side. The Settings tab SHALL always open the app's
-settings, never a project's; a project's own settings SHALL open from its gear in the Projects tab, and New project SHALL
+one, and on a computer the menu and one page SHALL sit side by side. The Settings tab SHALL always open the app's
+settings, never a project's; a project's own SHALL open from its gear in the Projects tab, and New project SHALL
 open the form.
 
 #### Scenario: One title
