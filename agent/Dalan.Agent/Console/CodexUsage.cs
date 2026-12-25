@@ -37,12 +37,16 @@ static class CodexUsage
         Good.TryRemove(name, out _);
     }
 
-    /// <summary>[{name, five_hour: {used, resets_at}, seven_day, at, stale?, why?} or {name, error}] for every Codex
-    /// account; error is a short code: "…" (reading), not_ready, signed_out, unsupported, no_limits, timeout, no_codex, failed.</summary>
-    public static JsonArray All(Cfg cfg, bool fresh = false, int waitSec = 8)
+    /// <summary>CON-460: the numbers of an account from its last read, when that read worked; null when they are stale or unknown.</summary>
+    public static JsonObject? Kept(string name) =>
+        Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") && !c.Data.ContainsKey("error") ? c.Data : null;
+
+    /// <summary>[{name, five_hour: {used, resets_at}, seven_day, resets?, at, stale?, why?} or {name, error}] for every Codex
+    /// account, read again when older than `ttl` seconds (codex_usage_ttl); error is a short code: "…" (reading), not_ready, signed_out, unsupported, no_limits, timeout, no_codex, failed.</summary>
+    public static JsonArray All(Cfg cfg, bool fresh = false, int waitSec = 8, long? maxAge = null)
     {
         var accounts = CodexAccounts.List().OfType<JsonObject>().ToList();
-        var ttl = cfg.Raw.Long("codex_usage_ttl", 60);
+        var ttl = maxAge ?? cfg.Raw.Long("codex_usage_ttl", 60);
         var tasks = new List<Task>();
         foreach (var a in accounts)
         {
@@ -64,7 +68,7 @@ static class CodexUsage
     static JsonObject Error(string code) => new() { ["error"] = code };
 
     /// <summary>A window whose reset time has passed is not known any more: never shown as a full or an empty quota.</summary>
-    static bool Passed(JsonObject d) => Windows.Any(k =>
+    static bool Passed(JsonObject d) => CodexResets.Passed(d) || Windows.Any(k =>
         d.O(k) is { } w && w.ContainsKey("resets_at") && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at <= DateTimeOffset.Now);
 
     static JsonObject Shown(JsonObject d)
@@ -73,6 +77,8 @@ static class CodexUsage
         foreach (var k in Windows)
             if (o.O(k) is { } w && w.ContainsKey("resets_at") && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at <= DateTimeOffset.Now)
                 o[k] = new JsonObject { ["expired"] = true };
+        if (CodexResets.Passed(o)) o.Remove("resets");  // CON-460
+        o.O("resets").Remove("credits");  // only for the notice (CON-462)
         return o;
     }
 
@@ -89,7 +95,7 @@ static class CodexUsage
         var gen = Gen.GetValueOrDefault(name);
         JsonObject data;
         Slots.Wait();
-        try { data = Ask(cfg, name, TimeSpan.FromSeconds(Math.Clamp(cfg.Raw.Long("codex_usage_timeout", 15), 3, 120))); }
+        try { data = Ask(cfg, name, TimeSpan.FromSeconds(cfg.CodexUsageTimeout)); }
         catch (Exception e) { Health.Error($"codex usage {name}: {e.GetType().Name}"); data = Error("failed"); }
         finally { Slots.Release(); }
         if (Gen.GetValueOrDefault(name) != gen || !CodexAccounts.Exists(name)) return;  // removed or signed in again meanwhile
@@ -105,13 +111,39 @@ static class CodexUsage
             var stale = (JsonObject)old.Data.DeepClone();  // the last good numbers of this sign-in, with their time
             stale["stale"] = true;
             stale["why"] = data.Str("error");
+            stale.Remove("resets");  // CON-460: old numbers do not say what is free now
             Cache[name] = (now, stale);
         }
         else Cache[name] = (now, data);
     }
 
-    /// <summary>One talk with `codex app-server` on the account. Only short codes leave: never Codex's own message.</summary>
-    static JsonObject Ask(Cfg cfg, string name, TimeSpan timeout)
+    /// <summary>The quota read. CON-460: with free resets the same talk asks once more, now with their details; a failure of
+    /// that leaves the count and the quota.</summary>
+    static JsonObject Ask(Cfg cfg, string name, TimeSpan timeout) => Talk(cfg, name, timeout, ask =>
+    {
+        const string read = "account/rateLimits/read";
+        var r = ask(read, new JsonObject { ["excludeResetCreditDetails"] = true });
+        var light = true;
+        if (r?.O("error") is { Count: > 0 } e && e.Num("code") == -32602)  // an older Codex without the option: once more, plain
+        {
+            r = ask(read, null);
+            light = false;
+        }
+        if (r == null) return Error("failed");
+        if (r.O("error") is { Count: > 0 } err) return Error(Why(err));
+        var result = r.O("result");
+        var data = Parse(result);
+        if (data.ContainsKey("error") || CodexResets.Count(result) == 0) return data;
+        if (light)
+            try { if (ask(read, new JsonObject { ["excludeResetCreditDetails"] = false })?.O("result") is { Count: > 0 } full && full["rateLimitResetCredits"] is JsonObject) result = full; }
+            catch (Exception x) when (x is OperationCanceledException or IOException) { }
+        if (CodexResets.Parse(cfg, name, result) is { } resets) data["resets"] = resets;
+        return data;
+    });
+
+    /// <summary>One talk with `codex app-server` on the account: initialize, initialized, then what `talk` asks (method,
+    /// params → the whole answer, null when Codex ended). Only short codes leave: never Codex's own message.</summary>
+    public static JsonObject Talk(Cfg cfg, string name, TimeSpan timeout, Func<Func<string, JsonObject?, JsonObject?>, JsonObject> talk)
     {
         var codex = cfg.Codex;
         var psi = new ProcessStartInfo(codex)
@@ -156,16 +188,14 @@ static class CodexUsage
             var init = Answer(1);
             if (init == null || init.O("error").Count > 0) return Error("failed");
             Send(new JsonObject { ["method"] = "initialized" });
-            Send(new JsonObject { ["id"] = 2, ["method"] = "account/rateLimits/read", ["params"] = new JsonObject { ["excludeResetCreditDetails"] = true } });
-            var r = Answer(2);
-            if (r?.O("error") is { Count: > 0 } e && e.Num("code") == -32602)  // an older Codex without the option: once more, plain
+            var id = 1;
+            return talk((method, args) =>
             {
-                Send(new JsonObject { ["id"] = 3, ["method"] = "account/rateLimits/read" });
-                r = Answer(3);
-            }
-            if (r == null) return Error("failed");
-            if (r.O("error") is { Count: > 0 } err) return Error(Why(err));
-            return Parse(r.O("result"));
+                var m = new JsonObject { ["id"] = ++id, ["method"] = method };
+                if (args != null) m["params"] = args;
+                Send(m);
+                return Answer(id);
+            });
         }
         catch (OperationCanceledException) { return Error("timeout"); }
         catch (IOException) { return Error("failed"); }  // Codex closed its input

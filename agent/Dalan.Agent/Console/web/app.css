@@ -197,6 +197,13 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 @media (max-width: 40em) { .top-setup { display: none; } }
 .banner { padding: var(--space-s) var(--space-m); border-bottom: var(--console-border) solid var(--line); background: color-mix(in srgb, var(--warn) 18%, var(--surface)); font-size: var(--console-text-13); }
 .banner.error { background: color-mix(in srgb, var(--bad) 20%, var(--surface)); }
+/* CON-462: a free reset that expires soon: the words, then AI accounts and Close, on one centre line */
+.reset-notices { border-block-end: var(--console-border) solid var(--line); background: var(--brand-soft); font-size: var(--console-text-13); }
+.reset-notice { display: flex; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-m); }
+.reset-notice .icon { flex: none; }
+.reset-notice-text { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.reset-notice .button { flex: none; }
+.reset-notice .button.icon-btn { inline-size: var(--control-s); block-size: var(--control-s); min-block-size: var(--control-s); }
 
 main { flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; }  /* CON-275: clip, not a scroller: no focus() or scrollIntoView() can move the views under the menus */
 .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -1387,10 +1394,11 @@ html.pane .top, html.pane nav.tabs { display: none; }
 /* CON-154: on a computer the navigation is a dock at the start side, Settings at its foot; a phone keeps the bottom bar.
    CON-159: a phone on its side (740×360) takes the dock too, so the chat keeps its height */
 @media (min-width: 50em), (orientation: landscape) and (max-height: 30em) and (min-width: 40em) {
-  #app { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  #app { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
   #app > .top { grid-column: 2; grid-row: 1; }
   #app > .banner { grid-column: 2; grid-row: 2; }
-  #app > main { grid-column: 2; grid-row: 3; }
+  #app > .reset-notices { grid-column: 2; grid-row: 3; }
+  #app > main { grid-column: 2; grid-row: 4; }
   /* CON-189: the prototype's dock: 84 wide, 65×62 items with their name always (the phone setting does not apply here),
      the open one on a soft tile with a bar on the wall side */
   #app > nav.tabs { grid-column: 1; grid-row: 1 / -1; flex-direction: column; justify-content: flex-start; gap: var(--console-space-xs); inline-size: var(--console-dock-w);
@@ -2133,9 +2141,10 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 /* CON-448, CON-449: when the plan ends; .note.warn colours the warning, its icon and words say it too */
 .acct-plan { display: flex; align-items: flex-start; gap: var(--console-space-xs); margin: 0; font-size: var(--console-text-13); line-height: 1.6; }
 .acct-plan .icon { block-size: 1lh; }  /* the drawing sits in the middle of the first line */
-/* CON-450: the provider's plan page: as wide as its words, under the plan line; in the edit form its help stands beside it */
+/* CON-450, CON-463, CON-464: the card's own row of actions about its plan and limits, each as wide as its words; it wraps on a phone */
 .button.out .icon-out { color: var(--muted); }
-.acct-card .plan-page { align-self: flex-start; }
+.acct-links { display: flex; flex-wrap: wrap; gap: var(--space-s); }
+.acct-links .button.small { padding-inline: var(--console-size-10); font-size: var(--console-text-13); }  /* a link and a button of the row look the same */
 .plan-site { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
 .plan-site .note { flex: 1 1 14em; }
 .plan-date { display: flex; align-items: center; gap: var(--space-s); }

@@ -202,6 +202,7 @@ static partial class Api
             case "/api/codex-accounts/login": r.Reply(200, CodexAccounts.LoginJson(r.Q1("name"))); return;  // CON-63: the sign-in's state
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
             case "/api/codex-usage": r.Reply(200, CodexUsage.All(cfg, r.Q1("fresh") == "1")); return;  // CON-299
+            case "/api/codex-resets": r.Reply(200, new JsonObject { ["notices"] = CodexResets.Notices(cfg) }); return;  // CON-462
             case "/api/projects/usage":  // CON-168: a project's sessions and threads with their tokens
                 if (cfg.Projects().All(p => p.Name != r.Q1("project"))) { r.Error(404, "no such project"); return; }
                 r.Reply(200, TokenHistory.OfProject(cfg, r.Q1("project")));
@@ -316,7 +317,7 @@ static partial class Api
                 case "/api/usage/refresh":  // CON-320: every Claude and Codex account read again now, at once
                 {
                     var claude = Task.Run(() => Usage.All(cfg, true, Usage.Timeout(cfg) + 2));
-                    var codex = Task.Run(() => CodexUsage.All(cfg, true, (int)Math.Clamp(cfg.Raw.Long("codex_usage_timeout", 15), 3, 120) + 2));
+                    var codex = Task.Run(() => CodexUsage.All(cfg, true, (int)cfg.CodexUsageTimeout + 2));
                     r.Reply(200, new JsonObject { ["claude"] = claude.GetAwaiter().GetResult(), ["codex"] = codex.GetAwaiter().GetResult() });
                     return;
                 }
@@ -371,6 +372,22 @@ static partial class Api
                     r.Reply(200, State(r));
                     return;
                 }
+                case "/api/codex-accounts/reset":  // CON-463: {name, press, confirm}: the owner's confirmed press uses one free reset
+                {
+                    var name = data.Str("name");
+                    if (!AgentProof.FromPage(cfg.Auth.Str("provider", "proxy"), r.H(AgentProof.Header))) { r.Error(403, "only from the console's own site"); return; }
+                    if (!data.Bool("confirm") || !Guid.TryParseExact(data.Str("press"), "D", out _)) { r.Error(400, "a confirmed press is needed"); return; }
+                    if (name == Accounts.PC || !CodexAccounts.List().Any(a => a.Str("name") == name && a.Bool("ready"))) { r.Error(400, "no such signed-in Codex account"); return; }
+                    var end = CodexResets.Redeem(cfg, name, data.Str("press"));
+                    Audit.Write("codex_reset", ("user", r.User), ("name", name), ("outcome", end.Str("outcome")));
+                    r.Reply(200, end);
+                    return;
+                }
+                case "/api/codex-resets/seen":  // CON-462
+                    if (data["keys"] is not JsonArray) { r.Error(400, "keys: a list"); return; }
+                    CodexResets.Seen(data.Strings("keys"));
+                    r.Reply(200, new JsonObject { ["ok"] = true });
+                    return;
                 case "/api/sessions/archive":
                 {
                     var (sid, on) = (data.Str("sid"), data.Bool("archived", true));
@@ -604,7 +621,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("sign_in_ttl", 1L, 3600L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("codex_reset_notice", 0L, 720L), ("codex_reset_check", 60L, 86400L), ("sign_in_ttl", 1L, 3600L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
@@ -811,6 +828,7 @@ static partial class Api
             ["account_order"] = cfg.AccountOrder(),  // CON-303
             ["plan_warn_days"] = cfg.PlanWarnDays,  // CON-449
             ["plan_pages"] = new JsonObject { ["claude"] = cfg.PlanPage("claude"), ["codex"] = cfg.PlanPage("codex") },  // CON-451
+            ["usage_page_claude"] = cfg.UsagePageClaude, ["codex_reset_notice"] = cfg.CodexResetNotice,  // CON-464, CON-462
             ["upload"] = new JsonObject  // CON-304
             {
                 ["chunk_kb"] = cfg.UploadChunkKb, ["tries"] = cfg.UploadTries, ["backoff"] = cfg.UploadBackoff, ["wait"] = cfg.UploadWait, ["max_files"] = cfg.UploadMaxFiles,

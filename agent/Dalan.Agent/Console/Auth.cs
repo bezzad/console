@@ -15,6 +15,10 @@ public static class AgentProof
 
     public static bool Holds(string value) =>
         value.Length == Secret.Length && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(value), Encoding.ASCII.GetBytes(Secret));
+
+    /// <summary>CON-463: true when a request that spends something came through the console's site. Behind Dalan the same OS
+    /// user's own programs also pass the login check (<see cref="Auth"/>), so there it needs the proof.</summary>
+    public static bool FromPage(string provider, string value) => provider != "dalan" || Holds(value);
 }
 
 /// <summary>Who may use the console. The gateway (Dalan) does the real login (passkey); the console checks what it

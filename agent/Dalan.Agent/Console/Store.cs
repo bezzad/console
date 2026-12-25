@@ -196,7 +196,7 @@ static class Store
         var v = d.Long("v", Version);
         if (v > Version) throw new InvalidDataException($"{Paths.Data} is schema v{v}; this binary knows v{Version}: update it");
         d["v"] = Version;
-        foreach (var k in new[] { "config", "secrets", "accounts", "titles", "session_projects", "session_accounts", "session_engines", "codex_threads", "codex_accounts", "session_codex_accounts", "pr_watch", "session_parents", "session_origins", "session_models", "session_efforts", "threads", "session_sources", "project_mains", "resume", "session_clears", "session_reactions", "model_names" })
+        foreach (var k in new[] { "config", "secrets", "accounts", "titles", "session_projects", "session_accounts", "session_engines", "codex_threads", "codex_accounts", "session_codex_accounts", "pr_watch", "session_parents", "session_origins", "session_models", "session_efforts", "threads", "session_sources", "project_mains", "resume", "session_clears", "session_reactions", "model_names", "codex_resets" })
             if (d[k] is not JsonObject) d[k] = new JsonObject();
         if (d["archived"] is not JsonArray) d["archived"] = new JsonArray();
         if (d["main_moves"] is not JsonArray) d["main_moves"] = new JsonArray();  // CON-420

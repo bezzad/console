@@ -249,16 +249,87 @@ function planPage(provider, a) {
   const url = a.has_plan && S.st?.plan_pages?.[provider];
   return url ? outLink(url, t("planPage"), { class: "plan-page", "aria-label": `${t("planPage")}: ${a.label || a.name}` }) : null;
 }
-/** CON-449: from how many days before the end the cards warn (kept on the PC). */
-function planWarnRow() {
-  const days = h("input", { type: "number", name: "plan_warn_days", min: 0, max: 60, step: 1, required: true, dir: "ltr", "aria-label": t("planWarn"), value: String(S.st.plan_warn_days ?? 7) });
-  days.onchange = async () => {
-    if (!days.reportValidity()) return;
-    try { S.st = { ...S.st, ...await api("/api/settings", { plan_warn_days: days.valueAsNumber }) }; toast(t("saved")); }
+/** CON-464: the button to Claude's own usage page, beside the plan page's; the console reads nothing from it. */
+function usagePage(a) {
+  const url = a.has_plan && S.st?.usage_page_claude;
+  return url ? outLink(url, t("usagePage"), { class: "usage-page", "aria-label": `${t("usagePage")}: ${a.label || a.name}` }) : null;
+}
+/** A number the owner sets on this page (kept on the PC): its words, its field with the unit; saved when it is valid. */
+function accountNumber(key, iconName, label, note, unit, max, start) {
+  const input = h("input", { type: "number", name: key, min: 0, max, step: 1, required: true, dir: "ltr", "aria-label": label, value: String(S.st[key] ?? start) });
+  input.onchange = async () => {
+    if (!input.reportValidity()) return;
+    try { S.st = { ...S.st, ...await api("/api/settings", { [key]: input.valueAsNumber }) }; toast(t("saved")); }
     catch (e) { toast(e.message, "error"); }
     renderAccounts();
   };
-  return h("div", { class: "set-box" }, setField("calendar", t("planWarn"), t("planWarnNote"), h("span", { class: "set-unit" }, days, h("span", {}, t("daysUnit")))));
+  return setField(iconName, label, note, h("span", { class: "set-unit" }, input, h("span", {}, unit)));
+}
+/** CON-449: from how many days before the end the cards warn. CON-462: from how many hours before a free Codex reset expires the console says so. */
+const warnRows = (codex) => h("div", { class: "set-box" },
+  accountNumber("plan_warn_days", "calendar", t("planWarn"), t("planWarnNote"), t("daysUnit"), 60, 7),
+  codex ? accountNumber("codex_reset_notice", "refresh", t("resetWarn"), t("resetWarnNote"), t("hoursUnit"), 720, 24) : null);
+
+/* ---- CON-461 to CON-463: the free resets Codex gives an account (never Claude's: the console does not read them) ---- */
+/** The free resets of a Codex account that are known now: {count, expires_at?, redeem}, or null. */
+function resetsOf(name) {
+  const r = usageOf("codex", name)?.resets;
+  return r?.count > 0 && !(Date.parse(r.expires_at) <= Date.now()) ? r : null;
+}
+/** A time in the page's digits and calendar: the hour, with the date when it is not today. */
+function whenText(iso) {
+  const at = Date.parse(iso) / 1000, d = new Date(iso), now = new Date();
+  if (d.toDateString() === now.toDateString()) return hourOf(at);
+  const day = (n) => Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) / DAY;
+  return planDate(day(d), day(now)) + " " + hourOf(at);
+}
+const resetCount = (n) => t(n === 1 ? "resetOne" : "resetMany", { n: L.num(n) });
+/** CON-461: "2 free resets · one until 2 January 11:29": one of several, as Codex may not list them all. */
+function resetLine(r) {
+  const until = r.expires_at && t(r.count === 1 ? "resetUntil" : "resetOneUntil", { t: whenText(r.expires_at) });
+  return h("p", { class: "note acct-plan acct-reset" }, icon("refresh", 16), h("span", {}, [resetCount(r.count), until].filter(Boolean).join(" · ")));
+}
+const resetName = (name) => "\u2068" + codexLabel(name) + "\u2069";  // its own direction: the quotes around a Latin name stay in place in Persian
+const resetRuns = new Set();    // the accounts whose reset runs now, till their usage was read again
+const resetPress = new Map();   // account → the id of a press whose end is not known: the next press is the same request
+const RESET_END = { reset: ["resetDone", "ok"], alreadyRedeemed: ["resetAlready", "ok"], nothingToReset: ["resetNothing", "info"], noCredit: ["resetNone", "error"] };
+/** CON-463: asks, then sends one request for one press; only this button does it. */
+async function useReset(name) {
+  const label = resetName(name), pct = (key) => { const n = usedOf(name, key, "codex"); return n == null ? t("usageUnavailable") : L.num(n) + (L.lang === "fa" ? "٪" : "%"); };
+  if (resetRuns.has(name) || !await ask([t("resetAsk", { name: label }), t("resetAskUsed", { h: pct("five_hour"), w: pct("seven_day") }), t("resetAskUndo")], t("resetUse"), true)) return;
+  if (resetRuns.has(name)) return;
+  if (!resetPress.has(name)) resetPress.set(name, crypto.randomUUID());
+  resetRuns.add(name); renderAccounts();
+  try {
+    const r = await api("/api/codex-accounts/reset", { name, press: resetPress.get(name), confirm: true }), end = RESET_END[r.outcome];
+    if (end) resetPress.delete(name);
+    if (end) toast(t(end[0], { name: label }), end[1]);
+    else if (r.outcome === "busy") toast(t("resetBusy"), "info");
+    else toast(t(r.outcome === "refused" ? "resetRefused" : "resetUnknown"), "error");
+  } catch (e) { toast(e instanceof TypeError || /^HTTP 5/.test(e.message) ? t("resetUnknown") : e.message, "error"); }  // no answer: it may have worked
+  await loadCodexUsage(true);
+  resetRuns.delete(name); renderAccounts();
+}
+function resetButton(name) {
+  const runs = resetRuns.has(name);
+  return button({ class: "small use-reset", disabled: runs, "aria-busy": String(runs), onclick: () => useReset(name) }, icon("refresh", 14), t(runs ? "resetRuns" : "resetUse"));
+}
+/** CON-462: the notice before a free reset expires, on every page till the owner closes it; the closed ones are kept on the PC. */
+let resetNotices = [];
+async function loadResetNotices() {
+  if (PANE || document.hidden || !S.st || !codexThere()) return;
+  try { const { notices = [] } = await api("/api/codex-resets"); if (JSON.stringify(notices) === JSON.stringify(resetNotices)) return; resetNotices = notices; } catch { return; }
+  drawResetNotices();
+}
+function drawResetNotices() {
+  const box = $("#reset-notices"); box.hidden = !resetNotices.length;
+  box.replaceChildren(...resetNotices.map((n) => h("div", { class: "reset-notice" }, icon("refresh", 16),
+    h("span", { class: "reset-notice-text" }, t(n.count === 1 ? "resetSoon" : "resetSoonMany", { n: L.num(n.count), name: resetName(n.name), t: whenText(n.expires_at) })),
+    button({ class: "small", onclick: openAccounts }, t("accounts")),
+    iconButton("x", t("close"), async () => {
+      resetNotices = resetNotices.filter((x) => x !== n); drawResetNotices();
+      try { await api("/api/codex-resets/seen", { keys: n.keys }); } catch (e) { toast(e.message, "error"); }
+    }))));
 }
 /** CON-447: the owner is in a field of this page: the usage refresh waits, a redraw would close the date picker. */
 const acctTyping = () => !!document.activeElement?.closest?.("#card-accounts :is(.acct-form, .set-unit)");
@@ -415,6 +486,8 @@ function renderAccounts() {
   const row = (provider, a) => {
     const codex = provider === "codex", mine = codex ? codexDef : def, on = provider === de && a.name === mine;
     const usage = codex && a.ready === false ? [] : usageParts(a.name, false, provider), bars = usage.length > 1;  // CON-301
+    const resets = codex && a.ready !== false ? resetsOf(a.name) : null;  // CON-461
+    const links = [planPage(provider, a), codex ? (resets?.redeem || resetRuns.has(a.name)) && resetButton(a.name) : usagePage(a)].filter(Boolean);  // CON-450, CON-463, CON-464
     const detail = [a.label && a.label !== a.name ? a.name : "", a.note, a.added, codex && !a.ready ? t("codexNoSignIn") : ""].filter(Boolean).join(" · ");
     const full = (usedOf(a.name, "five_hour", provider) ?? 0) >= 100 || (usedOf(a.name, "seven_day", provider) ?? 0) >= 100;
     const pname = codex ? "Codex" : "Claude";
@@ -428,7 +501,7 @@ function renderAccounts() {
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
-      planLine(a), planPage(provider, a),
+      planLine(a), resets && resetLine(resets), links.length ? h("div", { class: "acct-links" }, ...links) : null,
       bars ? h("div", { class: "acct-meters" }, ...usage) : usage.length ? h("div", { class: "acct-usage" }, ...usage) : null,
       full ? h("p", { class: "acct-limit" }, icon("gauge", 16), h("span", {}, t("limitReachedNote"))) : null,
       h("div", { class: "acct-tools" },
@@ -450,9 +523,9 @@ function renderAccounts() {
       button({ type: "button", "data-icon": "plus", class: "add-account", onclick: () => { if (add.hidden) showAdd(); else { add.hidden = true; drawPrograms(); } } }, t("addAccount"))),
     h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
     sortable(h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))), saveOrder),
-    [...accts.map((a) => planPage("claude", a)), ...codexAccts.map((a) => planPage("codex", a))].some(Boolean) ? h("p", { class: "note plan-page-note" }, t("planPageNote")) : null,
+    [...accts.flatMap((a) => [planPage("claude", a), usagePage(a)]), ...codexAccts.map((a) => planPage("codex", a))].some(Boolean) ? h("p", { class: "note plan-page-note" }, t("planPageNote")) : null,
     add, edit, login, ready,
-    accts.length || codexAccts.length ? planWarnRow() : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
+    accts.length || codexAccts.length ? warnRows(codexAccts.length > 0) : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     h("div", { class: "set-foot-note" }, icon("gauge", 16), h("p", {}, t("accountsFoot")))].filter(Boolean));
   drawIcons(el);
   drawPrograms();

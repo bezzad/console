@@ -106,6 +106,9 @@ sealed class Cfg(JsonObject raw)
         ["plan_warn_days"] = 7,            // CON-449: days before a plan's end from which its account card warns; 0 = off
         ["plan_page_claude"] = "https://claude.ai/settings/billing",        // CON-451: the provider's page that shows the plan; "" = no button
         ["plan_page_codex"] = "https://chatgpt.com/#settings/Billing",
+        ["usage_page_claude"] = "https://claude.ai/settings/usage",         // CON-464: Claude's own usage page; "" = no button
+        ["codex_reset_notice"] = 24,       // CON-462: hours before a free Codex reset expires from which the console says so; 0 = off
+        ["codex_reset_check"] = 900,       // CON-462: seconds between two quota reads for that notice
         ["codex_usage_ttl"] = 60,          // seconds: a Codex account's quota is read again after this (CON-299)
         ["ollama"] = "",
         ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
@@ -275,6 +278,13 @@ sealed class Cfg(JsonObject raw)
     public int PlanWarnDays => (int)Math.Clamp(Raw.Long("plan_warn_days", 7), 0, 60);
     /// <summary>CON-451: the provider's plan page an account's button opens ("" = none), as it is set.</summary>
     public string PlanPage(string engine) => Raw.Str("plan_page_" + engine) is var u && ValidPage(u) ? u : "";
+    /// <summary>CON-464: Claude's own usage page an account's button opens ("" = none), as it is set.</summary>
+    public string UsagePageClaude => Raw.Str("usage_page_claude") is var u && ValidPage(u) ? u : "";
+    /// <summary>CON-462: hours before a free Codex reset expires from which the console shows a notice (0 = off).</summary>
+    public int CodexResetNotice => (int)Math.Clamp(Raw.Long("codex_reset_notice", 24), 0, 720);
+    public long CodexResetCheck => Math.Clamp(Raw.Long("codex_reset_check", 900), 60, 86400);
+    /// <summary>CON-299: seconds one talk with `codex app-server` may take.</summary>
+    public long CodexUsageTimeout => Math.Clamp(Raw.Long("codex_usage_timeout", 15), 3, 120);
     public static bool ValidPage(string url) => !url.Any(char.IsWhiteSpace) && Uri.TryCreate(url, UriKind.Absolute, out var u)
         && u.Scheme == Uri.UriSchemeHttps && u.Host.Length > 0 && u.UserInfo.Length == 0;
     public string MainMode => Chat.Modes.Contains(Raw.Str("main_mode")) ? Raw.Str("main_mode") : "auto";  // CON-251

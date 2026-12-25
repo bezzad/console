@@ -99,6 +99,11 @@ function renderGallery() {
     card(label("Plan end", "پایان پلن"), h("div", { id: "gallery-plan", class: "program-list" }, ...[null, 22, 5, 0, -1].map((n) => planLine({ plan_end: n === null ? "" : planIso(n) })),
       planLine({ plan_end: planIso(-3), plan_repeat: "month" })),
       h("div", { class: "gallery-controls" }, outLink("https://example.com/", t("planPage"), { class: "plan-page" }))),  // CON-450
+    // CON-461, CON-463, CON-464: the free resets of a Codex account: today, one of several on another day, no known expiry
+    card(label("Free reset", "بازنشانی رایگان"), h("div", { id: "gallery-reset", class: "program-list" },
+      ...[{ count: 1, expires_at: soon }, { count: 3, expires_at: new Date(Date.now() + 5 * DAY).toISOString() }, { count: 2 }].map(resetLine)),
+      h("div", { class: "acct-links", inert: true }, outLink("https://example.com/", t("usagePage"), { class: "usage-page" }),
+        button({ class: "small use-reset" }, icon("refresh", 14), t("resetUse")), button({ class: "small use-reset", disabled: true, "aria-busy": "true" }, icon("refresh", 14), t("resetRuns")))),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
     card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",

@@ -173,6 +173,7 @@ function setLanguage(lang) {
   if (S.view === "gallery") renderGallery();
   if (S.view === "settings") renderHistory();
   if (S.tabs) drawTabs();
+  drawResetNotices();
 }
 
 /* ---- the phone keyboard (CON-49): iOS lays it over the page and does not make the page smaller, so the app takes the
@@ -225,6 +226,9 @@ codeCopy($("#messages"));
   networkPoll();
   setInterval(networkPoll, 10000);
   document.addEventListener("visibilitychange", networkPoll);
+  loadResetNotices();  // CON-462: the console itself reads the quota for it only now and then
+  setInterval(loadResetNotices, 60000);
+  document.addEventListener("visibilitychange", loadResetNotices);
   let view = location.hash.slice(1).split("/")[0];
   if (view === "tokens") { location.replace("#settings/tokens"); view = "settings"; }  // CON-170: the old address
   S.setPage = setPageOf();
