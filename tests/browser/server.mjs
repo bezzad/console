@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gateAnswer } from "./passkey-gate.mjs";
 
 const uiRoot = process.env.UI_SOURCE ?? join(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const port = Number(process.env.APP_PORT ?? 4173);
@@ -77,5 +78,6 @@ function consoleAnswer(request, response, path) {
 }
 
 createServer((request, response) => {
-  if (!consoleAnswer(request, response, new URL(request.url, `http://localhost:${port}`).pathname)) response.writeHead(404).end();
+  const path = new URL(request.url, `http://localhost:${port}`).pathname;
+  if (!gateAnswer(request, response, path, consoleAnswers["/console/api/state"]) && !consoleAnswer(request, response, path)) response.writeHead(404).end();
 }).listen(port, "localhost");

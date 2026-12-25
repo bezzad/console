@@ -1457,7 +1457,7 @@ async function signOut() {
   if (!await ask(t("signOutAsk"), t("signOut"), true)) return;
   let next = "./";
   try { next = (await api("/api/logout", {})).next || next; } catch (e) { toast(e.message, "error"); return; }
-  try { localStorage.clear(); sessionStorage.clear(); } catch {}
+  try { localStorage.clear(); sessionStorage.clear(); indexedDB.deleteDatabase("console-trip"); } catch {}
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
     for (const k of await caches?.keys() ?? []) await caches.delete(k);
@@ -1515,6 +1515,7 @@ const devCall = async (path, body) => {
   catch { throw { error: "no_dalan" }; }
   if (!(r.headers.get("content-type") || "").includes("json")) throw { error: "no_dalan" };
   j = await r.json().catch(() => ({}));
+  if (j.error === "passkey_required") stillSignedIn();  // CON-474
   if (!r.ok) throw { error: j.error || (r.status === 404 ? "no_dalan" : "failed") };
   return j;
 };
@@ -1571,7 +1572,7 @@ async function devQr(byHand) {
     clearInterval(devTimer); devTimer = setInterval(devLeft, 1000);
     if (byHand) toast(t("devNewReady"));
   } catch (e) {
-    if (e?.error === "passkey_required") { location.assign("/.dalan/passkey?lang=" + L.lang + "&r=" + encodeURIComponent("/")); return; }
+    if (e?.error === "passkey_required") return;  // the page goes to the login
     if (devPair) devPair.error = devWhy(e);
     toast(devWhy(e), "error");
   } finally { if (devPair) { devPair.busy = false; renderDevices(); devLeft(); } }

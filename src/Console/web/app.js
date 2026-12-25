@@ -208,8 +208,10 @@ addEventListener("resize", () => fitKeyboard()); vv?.addEventListener("resize", 
 async function paneStart() {
   const q = new URLSearchParams(location.search);
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
-  openSession({ id: PANE, title: q.get("title") || "", cwd: q.get("cwd") || null, project: q.get("project") || null,
-    account: q.get("account") || undefined, engine: q.get("engine") || "claude" });
+  const chat = { id: PANE, title: q.get("title") || "", cwd: q.get("cwd") || null, project: q.get("project") || null,
+    account: q.get("account") || undefined, engine: q.get("engine") || "claude" };
+  const trip = await takeTrip();  // CON-475
+  if (trip) unpackTrip(trip, chat); else openSession(chat);
   loadUsage(false);  // CON-329: the pane's pill reads its own account's usage
   if (codexShown()) loadCodexUsage(false);
 }
@@ -229,9 +231,12 @@ codeCopy($("#messages"));
   loadResetNotices();  // CON-462: the console itself reads the quota for it only now and then
   setInterval(loadResetNotices, 60000);
   document.addEventListener("visibilitychange", loadResetNotices);
+  const trip = await takeTrip();  // CON-475: back from the login
+  if (trip?.hash && !location.hash) history.replaceState(null, "", trip.hash);
   let view = location.hash.slice(1).split("/")[0];
   if (view === "tokens") { location.replace("#settings/tokens"); view = "settings"; }  // CON-170: the old address
   S.setPage = setPageOf();
+  if (trip) unpackTrip(trip);  // its chat opens behind the view
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);
   loadPrograms();  // CON-281: the home page offers Claude Code when it is not on this PC

@@ -31,7 +31,8 @@ function fileShareButton(f) {
     try {
       if (navigator.canShare && !file) {
         const response = await fetch(f.link, { credentials: "same-origin" });
-        if (!response.ok) throw new Error("File unavailable");
+        if (loginGone(response, f.link)) stillSignedIn();  // CON-474
+        if (!response.ok || response.redirected) throw new Error("File unavailable");
         file = new File([await response.blob()], f.name, { type: f.mime || "application/octet-stream" });
       }
       const data = file && navigator.canShare({ files: [file] })

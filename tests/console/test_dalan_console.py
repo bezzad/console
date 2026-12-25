@@ -7294,6 +7294,13 @@ class ConsoleBehindDalan:
             subprocess.run([*CMD, *args], env=self.env, capture_output=True, check=True)
         self.agent = subprocess.Popen([BIN, "run"], env=self.env, cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_port(self.port)
+        # The port opens before `dalan` has read the console's `ready`; until then it answers 502 itself. Another host is
+        # refused before the passkey check, so asking changes nothing.
+        end = time.time() + 10
+        while self.ask(host="evil.example")[0] == 502:
+            if time.time() > end:
+                raise AssertionError("dalan never heard that the console is ready")
+            time.sleep(0.05)
 
     def close(self):
         self.agent.terminate()
