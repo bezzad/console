@@ -284,3 +284,51 @@ test("CON-476 with no Dalan in front the page loads itself again and never asks 
   expect(page.url()).toMatch(/\/console\//);
   expect((await world(page)).pages).toBe(0);
 });
+
+/** What this browser keeps for the way back from the login. */
+const kept = (page: Page) => page.evaluate(async () => {
+  const files = await new Promise<number>((ok, fail) => {
+    const open = indexedDB.open("console-trip", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("files");
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const count = open.result.transaction("files").objectStore("files").count();
+      count.onsuccess = () => { open.result.close(); ok(count.result); };
+    };
+  });
+  return { trips: Object.keys(JSON.parse(localStorage.getItem("ac.trips") ?? "{}")).length, files };
+});
+
+test("CON-475 after Sign out another open tab keeps nothing of its box", async ({ page, context }) => {
+  await start(page, { cancel: true });
+  await attach(page);
+  await expect(tile(page).locator("button.photo")).toBeVisible();
+  await page.locator("#input").fill("private words");
+  const other = await context.newPage();
+  await other.route("**/console/api/logout", route => route.fulfill({ json: { next: "#signed-out" } }));
+  await other.goto("/console/#settings");
+  await other.locator("#btn-signout").click();
+  await other.locator("dialog.modal button.danger").click();
+  await expect(other).toHaveURL(/#signed-out$/);
+  await other.close();
+  await change(page, { out: true });
+  await page.waitForURL(/\/\.dalan\/passkey/, { timeout: 20_000 });
+  expect(await kept(page)).toEqual({ trips: 0, files: 0 });
+});
+
+test("CON-475 a box that waited a day is removed as the page opens", async ({ page }) => {
+  await start(page, { chat: false });
+  await kept(page);  // makes the store
+  await page.evaluate(() => new Promise<void>(ok => {
+    localStorage.setItem("ac.trips", JSON.stringify({ old: { at: Date.now() - 25 * 3600 * 1000, text: "private words", files: "f1" } }));
+    const open = indexedDB.open("console-trip", 1);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("files", "readwrite");
+      tx.objectStore("files").put([], "f1");
+      tx.oncomplete = () => { open.result.close(); ok(); };
+    };
+  }));
+  expect(await kept(page)).toEqual({ trips: 1, files: 1 });
+  await page.reload();
+  await expect.poll(() => kept(page)).toEqual({ trips: 0, files: 0 });
+});
