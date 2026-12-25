@@ -24,3 +24,24 @@ ask no other host.
 - **GIVEN** 70 changes
 - **WHEN** the owner opens Settings, then Changes
 - **THEN** the 30 newest show, and the button adds the next 30, then the last 10
+
+## MODIFIED Requirements
+
+### Requirement: CON-158 Settings as in the approved design
+Settings SHALL have one title, its menu SHALL start at General (then AI accounts, Models, Token history, Memory,
+Plugins, Devices, Network, Appearance, Language, Console, Changes), Updates SHALL be inside Console, Devices SHALL show the real ways to add
+a device, and on a computer the menu and one page SHALL sit side by side. The Settings tab SHALL always open the app's
+settings, never a project's; a project's own settings SHALL open from its gear in the Projects tab, and New project SHALL
+open the form.
+
+#### Scenario: One title
+- **WHEN** the owner opens Settings
+- **THEN** the page has one title and General is the first group
+
+#### Scenario: Side by side on a computer
+- **WHEN** the owner opens Settings on a computer from inside a project's chat
+- **THEN** the menu and General sit side by side, General marked as open, no back button, and no project's settings
+
+#### Scenario: A project's gear
+- **WHEN** the owner presses a project's gear in the Projects tab
+- **THEN** Projects opens at that project, its icon button focused
