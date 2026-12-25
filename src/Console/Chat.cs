@@ -194,7 +194,7 @@ sealed partial class Chat : Hub
     string nextBy = "owner";  // CON-224: who asked for the switch that waits for the end of the turn
     JsonObject? nextSetup;  // CON-104: a setup picked while answering: the next message uses it
     string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
-    readonly List<(string Id, string Why)> refused = new();  // CON-113: ids not taken and why; CON-492: withdrawn ones ("")
+    readonly List<(string Id, string Why)> notTaken = new();  // CON-113: ids not taken and why; CON-492: withdrawn ones ("")
     string notSent = "";   // CON-113: why the last message was refused
     string? pageName;      // CON-493: the name its page gave this new chat
     static readonly object Naming = new();
@@ -1289,17 +1289,17 @@ sealed partial class Chat : Hub
     bool Repeated(string id)
     {
         if (Has(id)) { Emit(Ack(id, true, afterClear.Any(m => m.Id == id))); return true; }
-        var i = refused.FindIndex(m => m.Id == id);
+        var i = notTaken.FindIndex(m => m.Id == id);
         if (i < 0) return false;
-        if (refused[i].Why.Length > 0) NotSent(refused[i].Why);
+        if (notTaken[i].Why.Length > 0) NotSent(notTaken[i].Why);
         Emit(Ack(id, false));
         return true;
     }
 
     void Refused(string id, string why)
     {
-        refused.Add((id, why));
-        if (refused.Count > cfg.SendsKept) refused.RemoveAt(0);
+        notTaken.Add((id, why));
+        if (notTaken.Count > cfg.SendsKept) notTaken.RemoveAt(0);
     }
 
     /// <summary>A message is refused: the page shows why as a toast, never as a line of the chat.</summary>
