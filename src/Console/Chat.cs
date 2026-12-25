@@ -194,8 +194,10 @@ sealed partial class Chat : Hub
     string nextBy = "owner";  // CON-224: who asked for the switch that waits for the end of the turn
     JsonObject? nextSetup;  // CON-104: a setup picked while answering: the next message uses it
     string? memo, codexMemo;  // CON-33: the memory text the running Claude, and this chat's Codex thread, were given
-    readonly Dictionary<string, bool> sends = new();  // CON-113: the page's message ids and whether each was taken
-    readonly Queue<string> sendOrder = new();
+    readonly List<(string Id, string Why)> refused = new();  // CON-113: ids not taken and why; CON-492: withdrawn ones ("")
+    string notSent = "";   // CON-113: why the last message was refused
+    string? pageName;      // CON-493: the name its page gave this new chat
+    static readonly object Naming = new();
     readonly Dictionary<string, string> remembers = new();  // CON-34: rules an engine proposed, waiting for the owner
     bool limited;
     string? limitedUntil;  // CON-98: when the account's full limit resets (ISO), when known
@@ -208,7 +210,7 @@ sealed partial class Chat : Hub
     bool noticed;          // CON-138: this turn ended on a limit or error notice, already shown
     double clearAt;        // CON-272: when Summarize and clear started (0: not clearing)
     bool clearDone;        // CON-272, CON-315: Claude's boundary came or the Codex summary was saved
-    readonly Queue<(string Text, List<string> Images)> afterClear = new();  // CON-273: the owner's messages that wait for it
+    readonly Queue<(string Id, string Text, List<string> Images)> afterClear = new();  // CON-273: the owner's messages that wait for it
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
     // CON-277: the owner's messages sent while the account is at its limit: held here, sent when it resets (or the chat moves
     // to another account); until then the owner may delete one, and Claude never gets it
@@ -848,7 +850,7 @@ sealed partial class Chat : Hub
     bool Rename(string name)
     {
         var why = Sessions.Rename(Sid, name);
-        if (why.Length > 0) { Emit(new JsonObject { ["t"] = "error", ["text"] = why }); return false; }
+        if (why.Length > 0) return NotSent(why);
         var title = Sessions.Find(cfg, Sid)?.Str("title") ?? name.Trim();
         Audit.Write("session_renamed", ("sid", Sid), ("title", title));
         Emit(new JsonObject { ["t"] = "title", ["title"] = title });
@@ -1018,44 +1020,36 @@ sealed partial class Chat : Hub
             {
                 case "send":
                 {
-                    // CON-113: one id is taken once; a resent id (its ack was lost) only hears its ack again
                     var id = msg.Str("id");
-                    lock (sends)
+                    if (id.Length > 0 && Repeated(id)) break;
+                    foreach (var old in msg.Strings("instead"))  // CON-492: the owner changed it before it arrived
+                        if (!Has(old)) Refused(old, "");
+                    var said = msg.Str("text").Trim();
+                    var links = msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList();
+                    if (clearAt > 0 && said.Length + links.Count > 0)  // CON-273: it waits for the summary, then goes
                     {
-                        if (id.Length > 0 && sends.TryGetValue(id, out var was)) { Emit(Ack(id, was)); break; }
-                        var said = msg.Str("text").Trim();
-                        if (clearAt > 0 && said.Length + msg.A("images").Count > 0)  // CON-273: it waits for the summary, then goes
-                        {
-                            afterClear.Enqueue((said, msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList()));
-                            if (id.Length > 0)
-                            {
-                                sends[id] = true;
-                                sendOrder.Enqueue(id);
-                                if (sendOrder.Count > 200) sends.Remove(sendOrder.Dequeue());
-                                Emit(new JsonObject { ["t"] = "ack", ["id"] = id, ["ok"] = true, ["queued"] = true });
-                            }
-                            Emit(State());
-                            break;
-                        }
-                        // CON-420: Codex takes one message per turn, so this one waits for the cut turn that goes on
-                        var after = said.Length + msg.A("images").Count > 0 && !said.StartsWith('/') && MoveIfNear() && Engine == "codex";
-                        // CON-152: the project chat the owner writes in is the project's main session, without a question
-                        if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
-                            Threads.SetMain(Project, me, "opened");
-                        var links = msg.A("images").Select(i => i?.ToString() ?? "").Where(i => i.Length > 0).ToList();
-                        var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Hold(id, said, links, after) || Send(said, links);
-                        // CON-112: only the owner's own message, once it is taken, brings an archived session back
-                        if (ok && Sid is { } back && Sessions.Archived().Contains(back))
-                        {
-                            Sessions.SetArchived(back, false);
-                            Audit.Write("session_unarchived", ("sid", back), ("by", "message"));
-                        }
-                        if (id.Length == 0) break;
-                        sends[id] = ok;
-                        sendOrder.Enqueue(id);
-                        if (sendOrder.Count > 200) sends.Remove(sendOrder.Dequeue());
-                        Emit(Ack(id, ok));
+                        afterClear.Enqueue((id, said, links));
+                        if (id.Length > 0) Emit(Ack(id, true, queued: true));
+                        Emit(State());
+                        break;
                     }
+                    // CON-420: Codex takes one message per turn, so this one waits for the cut turn that goes on
+                    var after = said.Length + links.Count > 0 && !said.StartsWith('/') && MoveIfNear() && Engine == "codex";
+                    // CON-152: the project chat the owner writes in is the project's main session, without a question
+                    if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
+                        Threads.SetMain(Project, me, "opened");
+                    notSent = "";
+                    var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Hold(id, said, links, after) || Send(said, links);
+                    // CON-112: only the owner's own message, once it is taken, brings an archived session back
+                    if (ok && Sid is { } back && Sessions.Archived().Contains(back))
+                    {
+                        Sessions.SetArchived(back, false);
+                        Audit.Write("session_unarchived", ("sid", back), ("by", "message"));
+                    }
+                    if (id.Length == 0) break;
+                    if (!ok) Refused(id, notSent);
+                    else if (!Has(id)) Sends.Take(id, cfg.SendsKept);  // a held one is taken when it goes
+                    Emit(Ack(id, ok));
                     break;
                 }
                 case "config":
@@ -1084,6 +1078,7 @@ sealed partial class Chat : Hub
                 {
                     var qid = msg.Str("id");
                     var gone = qid.Length > 0 && held.RemoveAll(m => m.Id == qid) > 0;
+                    if (gone) Refused(qid, "");  // also when it comes again
                     Audit.Write("prompt_unqueued", ("sid", Sid), ("id", qid), ("removed", gone));
                     Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = qid, ["removed"] = gone });
                     break;
@@ -1116,26 +1111,15 @@ sealed partial class Chat : Hub
         // CON-384: and its files (links into the store); each is bound to this chat and its path told to the agent
         var photoLinks = links.Where(l => !Files.IsLink(l)).ToList();
         var photos = photoLinks.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
-        if (photos.Any(p => p.Photo == null))
-        {
-            Emit(new JsonObject { ["t"] = "error", ["text"] = "a photo has expired: attach it again" });
-            return false;
-        }
-        if (links.Count > cfg.UploadMaxFiles)
-        {
-            Emit(new JsonObject { ["t"] = "error", ["text"] = $"at most {cfg.UploadMaxFiles} files in one message (upload_max_files)" });
-            return false;
-        }
+        if (photos.Any(p => p.Photo == null)) return NotSent("a photo has expired: attach it again");
+        if (links.Count > cfg.UploadMaxFiles) return NotSent($"at most {cfg.UploadMaxFiles} files in one message (upload_max_files)");
         var stored = new List<JsonObject>();
         foreach (var l in links)
         {
             var fid = Files.IsLink(l) ? Files.IdOf(l) : Images.FileOf(l);
             if (fid == null && !Files.IsLink(l)) continue;
             if (Files.Get(fid) is not { } fm || !Files.IsChatUpload(fm, Sid, true))
-            {
-                Emit(new JsonObject { ["t"] = "error", ["text"] = "a file is gone: attach it again" });
-                return false;
-            }
+                return NotSent("a file is gone: attach it again");
             stored.Add(fm);
         }
         var pics = photos.Select(p => p.Photo!.Value).ToList();
@@ -1160,11 +1144,7 @@ sealed partial class Chat : Hub
             Sessions.SetModel(Sid, Chosen, ChosenEffort);  // CON-141: never back over a pick that waits for the next message
             return true;
         }
-        if (Busy)
-        {
-            Emit(new JsonObject { ["t"] = "error", ["text"] = "still answering: wait, or stop it (■) first" });
-            return false;
-        }
+        if (Busy) return NotSent("still answering: wait, or stop it (■) first");
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
         (Busy, compacted) = (true, false);
         if (limitedModel == Engine + "/" + Model) (limited, limitedUntil) = (false, null);  // CON-348: another model's limit is kept for it
@@ -1260,6 +1240,7 @@ sealed partial class Chat : Hub
                 if (Busy && Engine == "codex") return;  // Codex takes one message per turn: the rest go after it
                 held.Remove(m);
                 var ok = Send(m.Text, m.Links, show: false);
+                if (ok) Sends.Take(m.Id, cfg.SendsKept);
                 Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = m.Id, ["sent"] = ok });
             }
         }
@@ -1293,7 +1274,41 @@ sealed partial class Chat : Hub
         return items;
     }
 
-    static JsonObject Ack(string id, bool ok) => new() { ["t"] = "ack", ["id"] = id, ["ok"] = ok };
+    static JsonObject Ack(string id, bool ok, bool queued = false)
+    {
+        var o = new JsonObject { ["t"] = "ack", ["id"] = id, ["ok"] = ok };
+        if (queued) o["queued"] = true;
+        return o;
+    }
+
+    // ---- CON-113, CON-492: one message id is taken once ---------------------------------------------------------------
+    /// <summary>The id was taken, or waits here for a limit (CON-277) or a summary (CON-273).</summary>
+    bool Has(string id) => Sends.Taken(id) || held.Any(m => m.Id == id) || afterClear.Any(m => m.Id == id);
+
+    /// <summary>An id that came before (its ack was lost) only hears its answer again; false for a new one.</summary>
+    bool Repeated(string id)
+    {
+        if (Has(id)) { Emit(Ack(id, true, afterClear.Any(m => m.Id == id))); return true; }
+        var i = refused.FindIndex(m => m.Id == id);
+        if (i < 0) return false;
+        if (refused[i].Why.Length > 0) NotSent(refused[i].Why);
+        Emit(Ack(id, false));
+        return true;
+    }
+
+    void Refused(string id, string why)
+    {
+        refused.Add((id, why));
+        if (refused.Count > cfg.SendsKept) refused.RemoveAt(0);
+    }
+
+    /// <summary>A message is refused: the page shows why as a toast, never as a line of the chat.</summary>
+    bool NotSent(string why)
+    {
+        notSent = why;
+        Emit(new JsonObject { ["t"] = "error", ["text"] = why, ["unsent"] = true });
+        return false;
+    }
 
     /// <summary>CON-107: a taken message records the model it ran on (a Codex session's model is known only here).</summary>
     bool Taken(bool ok)
@@ -1492,7 +1507,8 @@ sealed partial class Chat : Hub
         while (!Closed && (!Busy || Engine == "claude") && afterClear.TryDequeue(out var waiting))
         {
             Emit(State());
-            if (!Send(waiting.Text, waiting.Images)) Emit(new JsonObject { ["t"] = "error", ["text"] = "a waiting message was not sent: send it again" });
+            if (!Send(waiting.Text, waiting.Images)) NotSent("a waiting message was not sent: send it again");
+            else if (waiting.Id.Length > 0) Sends.Take(waiting.Id, cfg.SendsKept);
         }
     }
 
@@ -1983,6 +1999,19 @@ sealed partial class Chat : Hub
             return (null, $"cannot start claude: {ex.Message}");
         }
         return (c, "");
+    }
+
+    /// <summary>CON-493: a new chat's page gives it a name until it has its session id: a page of the same user that comes back
+    /// with that name (its line dropped) joins the open chat; any other name opens one.</summary>
+    public static (Chat?, string) OpenNamed(string name, string who, Func<(Chat?, string)> open)
+    {
+        lock (Naming)
+        {
+            lock (Live) if (Live.FirstOrDefault(c => c.pageName == name && c.Who == who && !c.Closed) is { } mine) return (mine, "");
+            var (chat, why) = open();
+            if (chat != null) chat.pageName = name;
+            return (chat, why);
+        }
     }
 
     public static List<Chat> Open() { lock (All) return All.Values.ToList(); }
