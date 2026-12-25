@@ -5804,9 +5804,10 @@ When `resets.redeem` is true the card SHALL have a button that uses one free res
 - **THEN** the same key is sent
 
 ### Requirement: CON-464 A button opens Claude's own usage page
-The card of a Claude account with a subscription plan SHALL have a button, in one row with the plan page's (CON-450), that opens the setting `usage_page_claude` (default `https://claude.ai/settings/usage`) in a new tab. The address SHALL change only on the PC, with `console usage-page claude`, under the rules of CON-451. The console SHALL never read, show or use a reset offer of Claude.
+The card of a Claude account with a subscription plan SHALL have a button, in one row with the plan page's (CON-450), that opens the setting `usage_page_claude` (default `https://claude.ai/settings/usage`) in a new tab. In the installed console the row SHALL have CON-477's button in its place. The address SHALL change only on the PC, with `console usage-page claude`, under the rules of CON-451. The console SHALL never read, show or use a reset offer of Claude.
 
 #### Scenario: Open it
+- **GIVEN** the console in a browser tab
 - **WHEN** the owner presses the button of the Claude account `work`
 - **THEN** Claude's usage settings open in a new tab, and the console stays where it was
 
@@ -6038,3 +6039,24 @@ When only the console's own cookie is over (`cookie_ttl`), the page SHALL renew 
 - **GIVEN** a console opened with `console open`
 - **WHEN** its cookie is over
 - **THEN** the page loads again and shows how to log in
+
+### Requirement: CON-477 The installed console copies the address of Claude's usage page
+In the console installed as an app the button of CON-464 SHALL be "Copy link": it copies the address in `usage_page_claude` as it is and SHALL never open the page. A note beside it SHALL say where to open the address: Safari on an iPhone or iPad, the browser elsewhere. When the copy fails, the address SHALL show in the card, left to right, for the owner to copy.
+
+#### Scenario: On an iPhone
+- **GIVEN** the console opened from an iPhone's home screen
+- **WHEN** the owner presses "Copy link" of the Claude account `work`
+- **THEN** `https://claude.ai/settings/usage` is in the clipboard, a toast says it was copied, and no page opens
+- **AND** the note says "Open it in Safari"
+
+#### Scenario: Installed on another system
+- **GIVEN** the console installed on an Android phone or a computer
+- **THEN** the button is the same and the note says "Open it in your browser"
+
+#### Scenario: The clipboard refuses
+- **WHEN** the browser does not let the page copy
+- **THEN** an error toast says it was not copied, and the card shows the whole address, selected
+
+#### Scenario: A browser tab
+- **GIVEN** the console in a browser tab, on a phone or a computer
+- **THEN** the card has the button of CON-464 and no "Copy link"

@@ -103,7 +103,8 @@ function renderGallery() {
     card(label("Free reset", "بازنشانی رایگان"), h("div", { id: "gallery-reset", class: "program-list" },
       ...[{ count: 1, expires_at: soon }, { count: 3, expires_at: new Date(Date.now() + 5 * DAY).toISOString() }, { count: 2 }].map(resetLine)),
       h("div", { class: "acct-links", inert: true }, outLink("https://example.com/", t("usagePage"), { class: "usage-page" }),
-        button({ class: "small use-reset" }, icon("refresh", 14), t("resetUse")), button({ class: "small use-reset", disabled: true, "aria-busy": "true" }, icon("refresh", 14), t("resetRuns")))),
+        button({ class: "small use-reset" }, icon("refresh", 14), t("resetUse")), button({ class: "small use-reset", disabled: true, "aria-busy": "true" }, icon("refresh", 14), t("resetRuns"))),
+      h("div", { class: "acct-links", inert: true }, ...[true, false].map((ios) => usageCopy({ name: "work" }, "https://example.com/", ios)))),  // CON-477
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
     card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",

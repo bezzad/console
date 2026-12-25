@@ -252,7 +252,22 @@ function planPage(provider, a) {
 /** CON-464: the button to Claude's own usage page, beside the plan page's; the console reads nothing from it. */
 function usagePage(a) {
   const url = a.has_plan && S.st?.usage_page_claude;
-  return url ? outLink(url, t("usagePage"), { class: "usage-page", "aria-label": `${t("usagePage")}: ${a.label || a.name}` }) : null;
+  return url && installedApp() ? usageCopy(a, url) : url ? outLink(url, t("usagePage"), { class: "usage-page", "aria-label": `${t("usagePage")}: ${a.label || a.name}` }) : null;
+}
+/** CON-477: in the installed app Claude refuses the login of the app's own browser: the button copies the address, and the
+ *  note says where to open it. A refused copy shows the address, selected; it stays when the card is drawn again. */
+const usageShown = new Set();
+function usageCopy(a, url, ios = onIos()) {
+  const address = h("code", { class: "program-cmd usage-url", dir: "ltr", tabindex: 0, hidden: !usageShown.has(a.name) }, url);
+  const copy = async () => {
+    if (await copyText(url)) { toast(t("copied")); return; }
+    usageShown.add(a.name); address.hidden = false;
+    address.focus({ preventScroll: true }); getSelection().selectAllChildren(address);
+    toast(t("copyFailed"), "error");
+  };
+  return h("div", { class: "usage-copy" },
+    button({ class: "small", "aria-label": `${t("usageCopy")}: ${url} · ${a.label || a.name}`, onclick: copy }, icon("copy", 14), t("usageCopy")),
+    h("small", { class: "note" }, t(ios ? "usageCopyIos" : "usageCopyOther")), address);
 }
 /** A number the owner sets on this page (kept on the PC): its words, its field with the unit; saved when it is valid. */
 function accountNumber(key, iconName, label, note, unit, max, start) {
@@ -332,7 +347,7 @@ function drawResetNotices() {
     }))));
 }
 /** CON-447: the owner is in a field of this page: the usage refresh waits, a redraw would close the date picker. */
-const acctTyping = () => !!document.activeElement?.closest?.("#card-accounts :is(.acct-form, .set-unit)");
+const acctTyping = () => !!document.activeElement?.closest?.("#card-accounts :is(.acct-form, .set-unit, .usage-url)");
 /** The numbered steps of the guide (CON-456, CON-458): a title and its parts each; a hidden step has no number. */
 const guideSteps = (...items) => h("ol", { class: "guide-steps", role: "list" }, ...items);
 const guideStep = (name, title, ...parts) => h("li", { "data-step": name }, h("b", { class: "guide-title" }, title), ...parts);

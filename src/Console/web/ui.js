@@ -184,6 +184,9 @@ function button(props = {}, ...children) {
   const content = children.map(child => typeof child === "string" ? h("span", { class: "button-label" }, child) : child);
   return h("button", { type: "button", ...attributes, class: "button" + (variant ? " " + variant : "") }, ...content);
 }
+/** CON-477: the page runs as an installed app, not in a browser tab; on an iPhone or iPad (an iPad says it is a Mac). */
+const installedApp = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const onIos = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /** A small button that opens another site in a new tab, with the out glyph (docs/UI.md "Other site"). */
 function outLink(href, label, { class: variant, ...props } = {}) {
   return h("a", { class: "button small out" + (variant ? " " + variant : ""), href, target: "_blank", rel: "noopener noreferrer", ...props }, h("span", { class: "button-label" }, label), icon("out", 14));
