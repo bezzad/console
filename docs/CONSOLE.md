@@ -145,6 +145,9 @@ The console reads the count of an account signed in with ChatGPT from `codex app
 
 **Claude's usage page (CON-464).** A Claude account's card has a button that opens Claude's own usage settings in a new tab. If
 Claude offers you a reset, you see and use it there; the console reads and uses no offer of Claude.
+In the console installed as an app (on a phone's home screen or a computer) the button is **Copy link** and never opens the page:
+on an iPhone Claude refused the login in the app's own browser (CON-477). Paste the address in Safari or your browser. If
+the copy is refused, the address shows in the card, selected.
 `console usage-page claude URL` changes the address, `none` removes the button.
 
 **See the plan on the site (CON-450, CON-451).** The button on an account's card, and in its edit form by the plan end date,

@@ -2154,6 +2154,9 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .button.out .icon-out { color: var(--muted); }
 .acct-links { display: flex; flex-wrap: wrap; gap: var(--space-s); }
 .acct-links .button.small { padding-inline: var(--console-size-10); font-size: var(--console-text-13); }  /* a link and a button of the row look the same */
+/* CON-477: the installed app: the copy button and its note, then the address on its own line when the copy was refused */
+.usage-copy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); min-inline-size: 0; max-inline-size: 100%; }
+.program-cmd.usage-url { flex: 1 0 100%; min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .plan-site { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
 .plan-site .note { flex: 1 1 14em; }
 .plan-date { display: flex; align-items: center; gap: var(--space-s); }
