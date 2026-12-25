@@ -2419,3 +2419,10 @@ dialog.files-sheet { padding: var(--space-m); }
 .account-ready > .icon { color: var(--ok); }
 .account-ready > .icon-x { color: var(--bad); }
 @media (max-width: 40em) { .guide-steps { --step-mark: 1.5rem; } .guide-steps > li { padding-inline-start: calc(var(--step-mark) + var(--space-s)); } }
+
+/* CON-488: the changes, one row each: the title, then its version, day and Fix mark */
+.chg-list { list-style: none; margin: 0 0 var(--space-m); padding: 0; }
+.chg-row { display: flex; flex-direction: column; gap: var(--console-space-1, .25rem); padding: .875rem 1.25rem; }
+.chg-row + .chg-row { border-block-start: var(--console-border) solid var(--line); }
+.chg-title { overflow-wrap: anywhere; text-align: start; }
+.chg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); margin: 0; }

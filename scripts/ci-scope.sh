@@ -8,7 +8,7 @@ while IFS= read -r file; do
   [ -n "$file" ] || continue
   any=true
   case "$file" in
-    scripts/build.sh) program=true ;;
+    scripts/build.sh|deploy/version.sh|deploy/changelog.mjs) program=true ;;
     *.md|openspec/*|docs/*|LICENSE|.claude/*|.agents/*) ;;
     scripts/*|deploy/*|tests/delivery/*|.github/workflows/release.yml|.github/workflows/ui-test.yml) ;;  # the part that always runs tests them
     src/Console/web/*|src/Console/ui/*) program=true page=true ;;

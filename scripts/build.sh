@@ -16,6 +16,10 @@ if [ -n "${CONSOLE_VERSION:-}" ]; then
   [[ "$CONSOLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "CONSOLE_VERSION is not like 2.230.0: $CONSOLE_VERSION"
   versioned=(-p:Version="$CONSOLE_VERSION" -p:IncludeSourceRevisionInInformationalVersion=false)
 fi
+# CON-487: the list of changes the program carries, from the whole history.
+[ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] || fail "the history is not whole: the list of changes needs all of it (git fetch --unshallow)"
+mkdir -p "$root/src/Console/obj"
+bash "$root/deploy/version.sh" "$root" HEAD --list | node "$root/deploy/changelog.mjs" "$root/docs/OLD-CHANGES.md" > "$root/src/Console/obj/changelog.json"
 dotnet publish "$root/src/Console/Console.csproj" -c Release -r "$rid" -o "$out" -p:CopyOutputSymbolsToPublishDirectory=false ${versioned[@]+"${versioned[@]}"}
 file=console; case "$rid" in win-*) file=console.exe ;; esac
 [ -f "$out/$file" ] || fail "no console file"

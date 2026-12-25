@@ -49,6 +49,7 @@ history of this repository, under `agent/`. Later changes are in the [releases](
 - 2026-12-20 · 2.183.0 · Console: the header's logo, name and usage pill share one centre line in the installed app (m328, CON-342) (Dalan PR 667)
 - 2026-12-20 · 2.182.0 · Console: scoped network tunnel for Claude and Codex, verified sing-box install (m327) (Dalan PR 665)
 - 2026-12-20 · 2.181.0 · Console: a cancelled prerequisite no longer blocks the queue (m326, CON-144, CON-337) (Dalan PR 661)
+- 2026-12-19 · - · Test: CON-270 waits for the plugins row redraw before measuring (Dalan PR 649)
 - 2026-12-19 · 2.181.0 · Console: a limited pill shows its reset hour beside the clock (m325, CON-336) (Dalan PR 660)
 - 2026-12-19 · 2.179.0 · Report stopped, limited and inactive console workers to their parent (m324, CON-333 to CON-335) (Dalan PR 658)
 - 2026-12-19 · 2.178.0 · Console: own usage pill per pane in the split; usage is "used" on every engine (m323, CON-329..CON-332) (Dalan PR 652)
@@ -125,12 +126,12 @@ history of this repository, under `agent/`. Later changes are in the [releases](
 - 2026-12-12 · 2.109.0 · Project session is main by default; the main session delegates but does chat-like tasks itself (m243, CON-152, CON-122) (Dalan PR 504)
 - 2026-12-12 · 2.109.0 · Console: find claude outside the service's PATH and say what is missing (Dalan PR 502)
 - 2026-12-12 · 2.105.0 · Console chat list cards (Dalan PR 501)
-- 2026-12-12 · 2.104.0 · Merge Dalan pull request 500 from bezzad/console-v2-projects-page
-- 2026-12-12 · 2.103.0 · Merge Dalan pull request 499 from bezzad/console-v2-controls-look
+- 2026-12-12 · 2.104.0 · Console v2: projects page and New project dialog as in the prototype (Dalan PR 500)
+- 2026-12-12 · 2.103.0 · Console v2: buttons, fields, desktop menu and logo as in the prototype (Dalan PR 499)
 - 2026-12-12 · 2.102.0 · Console v2: floating bottom navigation on phones (Dalan PR 497)
-- 2026-12-12 · 2.101.0 · Merge Dalan pull request 496 from bezzad/console-v2-appearance-console
-- 2026-12-12 · 2.101.0 · Merge Dalan pull request 495 from bezzad/console-v2-chat-messages
-- 2026-12-12 · 2.99.0 · Merge Dalan pull request 494 from bezzad/console-v2-custom-plugins
+- 2026-12-12 · 2.101.0 · Console v2: Appearance and Console page like the approved design (Dalan PR 496)
+- 2026-12-12 · 2.101.0 · Console v2: chat messages like the approved design (Dalan PR 495)
+- 2026-12-12 · 2.99.0 · Console v2: Add custom plugin (remote MCP, local MCP, AI plugin) (Dalan PR 494)
 - 2026-12-12 · 2.98.0 · Console v2: Plugins page with the built-in catalog per project (Dalan PR 493)
 - 2026-12-12 · 2.97.0 · Console v2: Settings General and Models like the approved design (Dalan PR 492)
 - 2026-12-12 · 2.96.0 · Console v2: the Chat tab holds general chats only (m227) (Dalan PR 490)
@@ -245,6 +246,7 @@ history of this repository, under `agent/`. Later changes are in the [releases](
 - 2026-12-03 · 2.0.0 · Console: name the shell command dalan console; old consoles removed from ArcaneBot (m100 7.1) (Dalan PR 271)
 - 2026-12-03 · 2.0.0 · Console: each session its own AI account (Dalan PR 267)
 - 2026-12-03 · 2.0.0 · Console chat: copy button on code blocks and project badge on the title (Dalan PR 266)
+- 2026-12-02 · 2.0.0 · Console setup test: fix a fake-server race; clearer network error (Dalan PR 264)
 - 2026-12-02 · 2.0.0 · Console: turn it on from Dalan with one command (m117) (Dalan PR 262)
 - 2026-12-02 · 2.0.0 · Docs: dalan console user guide; archive m116 (Dalan PR 261)
 - 2026-12-02 · 2.0.0 · dalan console: the tested web console inside the agent (m116) (Dalan PR 260)

@@ -170,7 +170,7 @@ async function audit(page: Page) {
   });
 }
 
-const SET_PAGES = ["general", "models", "accounts", "memory", "folders", "plugins", "tokens", "devices", "network", "appearance", "language", "console", "log"];
+const SET_PAGES = ["general", "models", "accounts", "memory", "folders", "plugins", "tokens", "devices", "network", "appearance", "language", "console", "changes", "log"];
 
 for (const lang of ["fa", "en"] as const) for (const width of [320, 768, 1280]) for (const theme of ["light", "dark"] as const) {
   if (theme === "dark" && width === 768) continue;
