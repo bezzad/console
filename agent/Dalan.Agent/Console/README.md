@@ -3,6 +3,7 @@
 A web page for AI chat and a terminal on this PC (chat and terminal), inside the agent file (CON-01): no package,
 the page (`web/`) embedded. `dalan console help` lists the commands; the user guide is `docs/CONSOLE.md`. Rules: `openspec/specs/console/spec.md`.
 Tests: `tests/console/run` (black-box, a fake `claude`; run as a normal user, the console refuses root).
+The code is frozen here (DEL-24): `docs/CONSOLE.md`, "The freeze", says how to lift that for an urgent fix.
 Nothing here names the agent (ARC-07); `agent/Dalan.Console` builds the same code as the program `console` (CON-470).
 
 ```sh
