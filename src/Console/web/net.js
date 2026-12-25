@@ -38,33 +38,68 @@ function prefsMove() {
 const rel = (path) => path.replace(/^\//, "");
 
 const loginGone = (r, path) => r.status === 401 || (r.redirected && new URL(r.url).pathname !== new URL(rel(path).split("?")[0], location.href).pathname);
-async function api(path, body) {
+const callError = (r, data) => Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail, program: data.program });  // CON-365, CON-431: a reason's detail and its program
+/** again: the second and last try, after a new sign-in cookie or csrf token. */
+async function api(path, body, again = false) {
   const r = await fetch(rel(path), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify(body) }
     : { headers: { Accept: "application/json" } });
   const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (loginGone(r, path)) {  // login expired (here or at the gateway)
-    if (S.files.length) { signedOut(true); throw new Error(t("signInWait")); }  // CON-466
-    location.reload(); throw new Error("reload");
+    if (!again && await stillSignedIn()) return api(path, body, true);
+    throw r.redirected || r.headers.get("Dalan-Error") === "passkey_required" ? new Error(t("signInWait")) : callError(r, data);
   }
+  if (r.status === 403 && body && !again && await freshCsrf() === "new") return api(path, body, true);
   if (S.signedOut) freshCsrf().then(() => retryNow());  // CON-466: signed in again in another tab
-  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail, program: data.program });  // CON-365, CON-431: a reason's detail and its program
+  if (!r.ok) throw callError(r, data);
   return data;
 }
 
+/* ---- CON-474: the end of the sign-in, one way for every call: a 401 or a redirect only makes the page ask its own address,
+   and only the gate's redirect to the passkey page is the end. Then the page goes there, once, with what the box holds
+   (CON-475), and the gate brings it back. No answer, a 5xx or a refusal by the console itself is never the end. ---- */
+const PASSKEY = "/.dalan/passkey";
+const ASK_MS = 15000, LEAVE_MS = 20000;  // a question a sleeping phone left hanging; a load that never came
+let asking = null, left = 0;
+/** True: the page may make its call again (its answer renewed the console's cookie). Else the call failed, or the page leaves. */
+function stillSignedIn() { return asking ||= askSignIn().finally(() => { asking = null; }); }
+async function askSignIn() {
+  const stop = new AbortController(), limit = setTimeout(() => stop.abort(), ASK_MS), home = new URL("./", location.href);
+  try {
+    const r = await fetch("./", { cache: "no-store", signal: stop.signal });
+    r.body?.cancel().catch(() => {});
+    if (r.redirected && new URL(r.url).pathname !== home.pathname) { await leave(new URL(r.url).pathname === PASSKEY); return false; }
+    // CON-471: with no Dalan in front there is no page to go to; the console says how to log in
+    if (r.status === 401 && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { await leave(false); return false; }
+    return r.ok && !!await freshCsrf(true);
+  } catch { return false; } finally { clearTimeout(limit); }
+}
+/** To the passkey page and back to this view (else the page loads itself again). Never a second load while one is on its way,
+    and never from the background: a phone stops it half way. */
+async function leave(passkey) {
+  if (PANE) { parent.leave?.(passkey); return; }  // CON-153: the whole page goes, not the thread's frame
+  if (document.hidden || Date.now() - left < LEAVE_MS) return;
+  left = Date.now();
+  if (!await packTrip()) { left = 0; return; }  // CON-466
+  if (passkey) location.replace(PASSKEY + "?lang=" + L.lang + "&r=" + encodeURIComponent(new URL("./", location.href).pathname + location.hash));
+  else location.reload();
+}
+addEventListener("pageshow", (e) => { if (e.persisted) { left = 0; checkPage(); } });
+
 /** CON-466: the sign-in ended while files wait in the message box: the box says so, and the page is not loaded again. */
 function signedOut(on) { if (!!S.signedOut === on) return; S.signedOut = on; renderAttach(); }
-/** CON-466: the csrf token as the console has it now; true when it changed (after a new sign-in). */
-async function freshCsrf() {
+/** CON-466: the csrf token as the console has it now: "new" (after a new sign-in), "same", or "" when it cannot be read.
+    asked: the sign-in was just asked about, so it is not asked again. */
+async function freshCsrf(asked = false) {
   try {
     const r = await fetch(rel("/api/state"), { headers: { Accept: "application/json" } });
-    if (loginGone(r, "/api/state")) { signedOut(true); return false; }
+    if (loginGone(r, "/api/state")) return !asked && await stillSignedIn() ? "new" : "";
     const csrf = r.ok ? (await r.json()).csrf : null;
-    if (!csrf) return false;
+    if (!csrf) return "";
     const changed = csrf !== S.st?.csrf;
     if (S.st) S.st = { ...S.st, csrf };
     signedOut(false);
-    return changed;
-  } catch { return false; }  // no connection: the caller waits and asks again
+    return changed ? "new" : "same";
+  } catch { return ""; }  // no connection: the caller waits and asks again
 }
 
 /* A connection shaped like a WebSocket, made of an event stream (down) and POSTs (up): Dalan relays no visitor
@@ -82,10 +117,15 @@ function socket(path, q) {
   c.pump = async () => {
     if (c.busy || c.readyState !== 1 || !c.out.length) return;
     c.busy = true; const msgs = c.out; c.out = [];
+    const later = () => { c.out = msgs.concat(c.out); setTimeout(() => { c.busy = false; c.pump(); }, 1000); };
     try {
       const r = await fetch("api/stream", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify({ id: c.id, msgs }) });
-      if (r.status === 410 || r.status === 401) c.close();
-    } catch { c.out = msgs.concat(c.out); setTimeout(() => { c.busy = false; c.pump(); }, 1000); return; }
+      if (r.status === 401 || r.status === 403) {  // CON-474: nothing was taken; the same messages go again, once
+        if (!c.refused && (r.status === 401 ? await stillSignedIn() : await freshCsrf())) { c.refused = true; later(); return; }
+        c.close();
+      } else if (r.status === 410) c.close();
+      else c.refused = false;
+    } catch { later(); return; }
     c.busy = false; c.pump();
   };
   c.send = (s) => { if (c.readyState > 1) return; c.out.push(JSON.parse(s)); c.pump(); };
@@ -163,7 +203,7 @@ async function putFile(file, { progress, waits, tries = 0, up = {} } = {}) {
         if (e.final || up.gone) throw e;
         fails++;
         if (tries && fails >= tries) throw e;
-        if (e.signIn && await freshCsrf()) continue;
+        if (e.signIn && fails < 3 && await freshCsrf() === "new") continue;
         step = Math.max(PIECE_LEAST, step / 2);
         wait(true);
         if (e.cut) fails = 0;
@@ -186,7 +226,7 @@ async function putFile(file, { progress, waits, tries = 0, up = {} } = {}) {
 const pasteName = (x, i = 0) => x.name && x.name !== "image.png" ? x
   : new File([x], `paste-${Date.now()}-${i}.${(x.type.split("/")[1] || "bin").replace(/[^\w]/g, "")}`, { type: x.type });
 
-/* Reload the page when a new build is out or the login has expired (api() reloads on 401 or a gateway redirect).
+/* Reload the page when a new build is out; the same call finds out that the login has expired (CON-474).
    Checked every minute, when the page comes back to the front, and when a stream drops. A new build waits while
    something is typed in the message box, so no draft is lost. */
 const BUILD = document.querySelector('meta[name="build"]')?.content;
@@ -202,5 +242,5 @@ async function checkPage() {
   } catch {}
 }
 setInterval(checkPage, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) checkPage(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { checking = 0; checkPage(); } });  // CON-474: at once
 addEventListener("online", checkPage);

@@ -2274,6 +2274,109 @@ function putBack(s, items) {
   input.value = u.text; input.oninput();
 }
 
+/* ---- CON-475: the trip to the login and back (CON-474). The open chat, the text and the message on its way wait in
+   localStorage under this tab's name, so they also come back when the phone closed the app on the passkey page; files wait
+   with their bytes in IndexedDB. Both are removed as the page comes back, and by Sign out. ---- */
+const TRIP_LIFE = 24 * 3600 * 1000;
+const freshTrips = () => Object.fromEntries(Object.entries(store.get("trips", {})).filter(([, trip]) => Date.now() - trip.at < TRIP_LIFE));
+/** This tab's name; the pane of a thread has its own. A new window with a trip waiting takes over the newest one. */
+function tripName() {
+  let tab = null;
+  try {
+    tab = sessionStorage.getItem("ac.tab");
+    if (!tab) {
+      sessionStorage.setItem("ac.tab", tab = uploadId());
+      const trips = freshTrips(), [old] = Object.keys(trips).filter((k) => !k.includes(":")).sort((a, b) => trips[b].at - trips[a].at);
+      if (old) store.set("trips", Object.fromEntries(Object.entries(trips).map(([k, trip]) => [k.split(":")[0] === old ? tab + k.slice(old.length) : k, trip])));
+    }
+  } catch { /* no storage: nothing is kept */ }
+  return tab + (PANE ? ":" + PANE : "");
+}
+const tripFiles = (mode, run) => new Promise((ok, fail) => {
+  setTimeout(() => fail(new Error("storage")), 5000);  // a phone's storage may not answer at all
+  const open = indexedDB.open("console-trip", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("files");
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    try {
+      const tx = db.transaction("files", mode), got = run(tx.objectStore("files"));
+      tx.oncomplete = () => { db.close(); ok(got.result); };
+      tx.onabort = () => { db.close(); fail(tx.error); };
+    } catch (e) { db.close(); fail(e); }
+  };
+});
+/** False when the files cannot be kept: then the page stays and its box says so (CON-466). */
+async function packTrip() {
+  if (!S.st) return true;  // nothing is open yet: a trip that waits stays as it is
+  let id = null;
+  if (S.files.length) {
+    id = uploadId();
+    const waiting = new Set(Object.values(freshTrips()).map((trip) => trip.files));
+    try {
+      const kept = await Promise.all(S.files.map(async ({ name, kind, thumb, image, link, failed, file }) =>  // its bytes: WebKit does not always keep a File
+        ({ name, kind, thumb, image, link, failed, file: file && { name: file.name, type: file.type, bytes: await file.arrayBuffer() } })));
+      await tripFiles("readwrite", (box) => {
+        const keys = box.getAllKeys();
+        keys.onsuccess = () => keys.result.filter((k) => k !== id && !waiting.has(k)).forEach((k) => box.delete(k));
+        return box.put(kept, id);
+      });
+    } catch { signedOut(true); return false; }
+  }
+  packBox(id);
+  const pane = PANE ? null : otherPane();
+  return !pane?.packTrip || pane.packTrip();
+}
+function packBox(files) {
+  const p = S.pending || (S.parked?.key === unsentKey(S) ? S.parked : null), u = store.get("unsent"), typed = input.value;
+  const th = S.paneSid && ((S.threads || []).find((x) => x.sid === S.paneSid) || { title: $("#thread-pane iframe")?.title || "" });
+  const picks = ["engine", "account", "codexAccount", "model", "effort", "mode"];
+  store.set("trips", { ...freshTrips(), [tripName()]: {
+    at: Date.now(), hash: location.hash, list: S.list, from: S.from, files, text: typed, reply: S.reply, held: !!S.held?.here,
+    chat: S.cwd ? { id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine } : null,
+    picks: S.sid ? null : Object.fromEntries(picks.map((k) => [k, S[k]])),
+    pane: th ? { sid: S.paneSid, title: th.title, account: th.account, engine: th.engine } : null,
+    // a chat with no id yet has no history to look in, so its message waits in the box instead (never twice)
+    pending: p && S.sid ? { id: p.id, text: p.text, images: p.images, typed: p.typed, reply: p.reply, key: p.key, files: p.files.map((f) => S.files.indexOf(f)) } : null,
+    unsent: !p && !!typed && u?.key === unsentKey(S) && u.text === typed } });
+}
+addEventListener("pagehide", () => {  // what was typed while the login page was loading
+  if (!left || !S.st) return;
+  const trip = freshTrips()[tripName()];
+  if (trip) packBox(trip.files);
+});
+/** What waits for this page, once. */
+async function takeTrip() {
+  const trips = (tripName(), freshTrips()), trip = trips[tripName()];
+  if (!trip) return null;
+  let files = [];
+  if (trip.files) {
+    try {
+      files = await tripFiles("readwrite", (box) => { const got = box.get(trip.files); box.delete(trip.files); return got; }) || [];
+      for (const f of files) if (f.file) f.file = new File([f.file.bytes], f.file.name, { type: f.file.type });
+    } catch { /* the text still comes back */ }
+  }
+  delete trips[tripName()]; store.set("trips", trips);
+  return { ...trip, files };
+}
+/** The box as it was, and its chat (chat: the pane's own). A message on its way is parked, so the opening chat sends it with
+    its own id, or not at all when its history already has it (CON-317). */
+async function unpackTrip(trip, chat = trip.chat) {
+  S.list = trip.list; S.from = trip.from;
+  S.files = trip.files; for (const f of S.files) if (!f.image && !f.link && !f.failed) sendUp(f);
+  if (trip.pending) S.parked = { ...trip.pending, files: trip.pending.files.map((i) => S.files[i]).filter(Boolean), tries: 0 };
+  if (trip.picks) { Object.assign(S, trip.picks); renderPicks(); }
+  if (!trip.unsent) input.value = trip.text;  // else the opening chat puts it back, unless it was taken (CON-113)
+  renderAttach();
+  if (chat) await openSession(chat);
+  if (trip.unsent && !store.get("unsent")) { S.files = []; renderAttach(); }
+  else if (trip.unsent && !input.value) input.value = trip.text;
+  S.reply = S.pending || !input.value && !S.files.length ? null : trip.reply; drawReply();
+  input.oninput();
+  if (trip.held) { S.held = {}; hold(true); goHeld(); }
+  if (trip.pane && WIDE.matches && S.sid) openPane(trip.pane);
+}
+
 /* ---- CON-114: when a message was said ---- */
 const timeLang = () => (L.lang === "fa" ? "fa-IR" : "en-GB");
 const hourOf = (at) => new Date(at * 1000).toLocaleTimeString(timeLang(), { hour: "2-digit", minute: "2-digit" });

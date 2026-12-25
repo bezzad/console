@@ -333,29 +333,19 @@ test("CON-465 a photo the restarted console no longer has goes up again, and the
   await expect(page.locator("#input")).toHaveValue("");
 });
 
-test("CON-466 an expired sign-in keeps the page and its photo, and the upload goes on after it", async ({ page }) => {
-  let signedIn = false;
-  await page.route("**/console/api/upload**", route => signedIn && route.request().headers()["x-csrf"] === "new" ? taken(route)
-    : route.fulfill(signedIn ? { status: 403, json: { error: "bad csrf token" } } : { status: 401, json: { error: "login_required" } }));
+// The end of the passkey session with a file in the box: consoleSignIn.spec.ts.
+test("CON-466 an upload refused for an old csrf token reads the new one and goes on, on the same page", async ({ page }) => {
+  let renewed = false, refused = 0;
   await openChat(page);
-  let out = true;
-  await page.route("**/console/api/build", route => out ? route.fulfill({ status: 401, json: { error: "login_required" } }) : route.fallback());
+  await page.route("**/console/api/upload**", route => route.request().headers()["x-csrf"] === "new" ? taken(route)
+    : (refused++, route.fulfill({ status: 403, json: { error: "bad csrf token" } })));
   await page.route("**/console/api/state", async route => {
-    if (out) return route.fulfill({ status: 401, json: { error: "login_required" } });
-    const st = await (await route.fetch()).json(); await route.fulfill({ json: { ...st, csrf: "new" } });
+    const st = await (await route.fetch()).json(); renewed = true; await route.fulfill({ json: { ...st, csrf: "new" } });
   });
   await page.evaluate("window.samePage = true");
   await attach(page);
-  await expect(waitLine(page)).toContainText("Sign in again");
-  await expect(waitLine(page).locator("a.button")).toHaveAttribute("target", "_blank");
-  await page.evaluate("checking = 0; checkPage()");  // the page's own check meets the same 401
-  await page.waitForTimeout(400);
-  expect(await page.evaluate("window.samePage")).toBe(true);
-  await expect(tile(page)).toHaveCount(1);
-  out = false; signedIn = true;  // signed in in the other tab, and back
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(tile(page).locator("button.photo")).toBeVisible();
-  await expect(waitLine(page)).toHaveCount(0);
+  expect([renewed, refused]).toEqual([true, 1]);
   expect(await page.evaluate("window.samePage")).toBe(true);
   await calm(page);
 });
