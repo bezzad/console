@@ -1,0 +1,16 @@
+bin/
+obj/
+out/
+*-out/
+node_modules/
+playwright-report/
+test-results*/
+__pycache__/
+*.user
+.vs/
+.idea/
+.vscode/
+
+# A key is never committed.
+*.pem
+*.key

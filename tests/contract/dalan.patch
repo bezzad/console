@@ -1,0 +1,39 @@
+diff --git a/agent/Dalan.Agent/Program.cs b/agent/Dalan.Agent/Program.cs
+index 33386f4e..507c5029 100644
+--- a/agent/Dalan.Agent/Program.cs
++++ b/agent/Dalan.Agent/Program.cs
+@@ -149,7 +149,7 @@ static async Task<int> SetupAsync(string[] args)
+ 
+         return proof;
+     });
+-    var (port, project) = await ConsoleProgram.PrepareAsync(Environment.ProcessPath!, ["console"], ready.Site.Url, Environment.CurrentDirectory);
++    var (port, project) = await ConsoleProgram.PrepareAsync(TestConsole.File, TestConsole.Command, ready.Site.Url, Environment.CurrentDirectory);
+     config = ConsoleSetup.WithConsole(config, ready.Site.Name, port, tunnel, ConsoleSetup.Authority(ready.Site.Url));
+     file.Save(config);
+     Console.WriteLine($"The console site is {ready.Site.Url} (only you, with your passkey).");
+@@ -242,7 +242,7 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
+     // AGT-38: the console site's program. Its end for an update (CON-53) ends this process too, with that code (AGT-39).
+     var consoleSite = sites.FirstOrDefault(s => s.Console == true);
+     int? ending = null;
+-    var console = consoleSite is null ? null : new ConsoleProgram(Environment.ProcessPath!, ["console"], config.ConsoleTimes ?? new(), Console.Out, Console.Error)
++    var console = consoleSite is null ? null : new ConsoleProgram(TestConsole.File, TestConsole.Command, config.ConsoleTimes ?? new(), Console.Out, Console.Error)
+     {
+         Update = launched ? new ConsoleUpdateSource(server, config.Proxy) : null,
+         EndsDalan = _ =>
+diff --git a/agent/Dalan.Agent/TestConsole.cs b/agent/Dalan.Agent/TestConsole.cs
+new file mode 100644
+index 00000000..b5557d4d
+--- /dev/null
++++ b/agent/Dalan.Agent/TestConsole.cs
+@@ -0,0 +1,11 @@
++namespace Dalan.Agent;
++
++/// <summary>Only in the test build: TEST_CONSOLE names the console program in place of the one inside `dalan`.</summary>
++static class TestConsole
++{
++    static readonly string? Named = Environment.GetEnvironmentVariable("TEST_CONSOLE");
++
++    public static string File => Named ?? Environment.ProcessPath!;
++
++    public static string[] Command => Named is null ? ["console"] : [];
++}

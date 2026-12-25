@@ -1,0 +1,3 @@
+- [x] 1.1 Floating pill for `.tabs` on a phone; dock reset on a computer
+- [x] 1.2 Browser test CON-188 (en, fa)
+- [x] 1.3 Phone screenshots beside the design (fa, light and dark)

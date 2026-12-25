@@ -1,0 +1,95 @@
+// CON-30: the same screens with the same made-up data, before and after a change (.github/workflows/ui-test.yml).
+import { test, expect } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { FIXED_NOW, projects, sessions } from "./session-fixture";
+
+const capture = process.env.UI_CAPTURE;
+const before = !!process.env.UI_SOURCE;  // the page of the revision before the change
+type Example = { name: string; path: string; ready: string; active?: boolean; attach?: boolean; open?: string; fill?: [string, string]; scroll?: string };
+
+const cases: Example[] = [
+  { name: "chat", path: "/console/", ready: "#home h1" },
+  { name: "account", path: "/console/", ready: "#home h1", active: true, open: "#btn-usage" },
+  { name: "active", path: "/console/", ready: "#home h1", active: true },
+  { name: "attach", path: "/console/", ready: "#home h1", active: true, attach: true },  // CON-304: a photo that waits for the connection
+  { name: "sessions", path: "/console/#sessions", ready: "#sessions .sess", open: "#btn-archived" },
+  { name: "network", path: "/console/#settings/network", ready: "#network-list .net-row" },
+  // CON-361, CON-362: the New connection form with its sample, help, Scan and Choose QR photo
+  { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
+    fill: ["#network-link", "hysteria2://x@example.com:443"], scroll: "#network-scan" },
+  { name: "settings", path: "/console/#settings", ready: "#set-home" },
+  { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
+  { name: "gallery-attach", path: "/console/#gallery", ready: "#gallery-files", scroll: "#gallery-attach" },
+  { name: "gallery", path: "/console/#gallery", ready: "#view-gallery .card", open: "#gallery-toggle" },
+];
+const variants = [["desktop", "en", "light"], ["mobile", "fa", "dark"], ["mobile", "fa", "light"], ["mobile", "en", "dark"], ["mobile", "en", "light"]] as const;
+
+test.describe.configure({ mode: "parallel" });
+
+for (const entry of cases) for (const [size, lang, theme] of variants) {
+  test(`${entry.name} ${size} ${lang} ${theme}`, async ({ page }, info) => {
+    test.skip(!capture, "Set UI_CAPTURE to save screenshots");
+    test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
+    await page.clock.setFixedTime(new Date(FIXED_NOW * 1000));
+    await page.addInitScript(({ lang, theme }) => {
+      localStorage.setItem("dalan.lang", lang);
+      localStorage.setItem("dalan.theme", theme);
+    }, { lang, theme });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await page.route("**/console/api/network", route => route.fulfill({ json: { mode: "v2ray", state: "green", version: "1.14.10", active: "a", max: 10,
+      profiles: [{ id: "a", name: "Office", type: "v2ray" }, { id: "b", name: "Home VPS", type: "ssh" }] } }));
+    await page.route("**/console/api/state", async route => {
+      const state = await (await route.fetch()).json();
+      if (entry.name === "sessions") state.projects = projects;
+      if (entry.active) {
+        state.accounts.push({ name: "work", label: "pqpgy work", added: "", note: "" },
+          { name: "personal", label: lang === "fa" ? "شخصی" : "Personal", added: "", note: "" });
+        state.default_account = "work";
+      }
+      await route.fulfill({ json: state });
+    });
+    if (entry.name === "sessions") await page.route("**/console/api/sessions", route => route.fulfill({ json: sessions(lang) }));
+    if (entry.active) await page.route("**/console/api/usage*", route => route.fulfill({ json: [
+      { name: "pc", error: "not signed in" },
+      { name: "work", five_hour: { used: 0, resets_at: "2026-12-03T22:00:00Z" }, seven_day: { used: 100, resets_at: "2026-12-04T17:00:00Z" } },
+      { name: "personal", five_hour: { used: 12, resets_at: null } },
+    ] }));
+    await page.goto(entry.path);
+    await expect(page.locator(entry.ready).first()).toBeVisible();
+    if (entry.active) {
+      await page.locator("#input").fill(lang === "fa" ? "چیدمان موبایل را بررسی کن." : "Review the mobile layout.");
+      await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
+      await expect(page.locator("#chat-title .title-text, #chat-project .proj-name").first()).toBeVisible();
+      await page.evaluate(() => {
+        const console = window as any;
+        console.onEvent({ t: "state", busy: true, sid: "fixture" });
+        console.onEvent({ t: "tool", name: "Read", summary: "docs/CONSOLE-UI.md", id: "read", input: {} });
+        console.onEvent({ t: "result", id: "read", text: "OK" });
+        console.onEvent({ t: "tool", name: "Bash", summary: "npm test", id: "bash", input: { command: "npm test" } });
+      });
+      await page.waitForFunction("S.usage.some(a => a.name === 'work')");
+    }
+    if (entry.attach) {
+      await page.route("**/console/api/upload**", route => {
+        const q = new URL(route.request().url()).searchParams;
+        return q.get("offset") === "0" ? route.fulfill({ json: { offset: Math.round(Number(q.get("total")) * 0.4) } }) : route.abort("failed");
+      });
+      await page.locator("#file").setInputFiles(join(process.cwd(), "fixtures/qr-trojan.png"));
+      await expect(page.locator("#attach .attach-state")).toBeVisible();
+    }
+    // An element this change adds is not in the page before it.
+    const there = async (selector: string) => !before || await page.locator(selector).count() > 0;
+    if (entry.open && await there(entry.open)) await page.locator(entry.open).click();
+    if (entry.fill && await there(entry.fill[0])) await page.locator(entry.fill[0]).fill(entry.fill[1]);
+    if (entry.scroll && await there(entry.scroll)) await page.locator(entry.scroll).scrollIntoViewIfNeeded();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.locator("html")).toHaveAttribute("dir", lang === "en" ? "ltr" : "rtl");
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const layout = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
+    const directory = join(capture!, `chromium-${size}`), key = `${entry.name}-${lang}-${theme}`;
+    await mkdir(directory, { recursive: true });
+    await page.screenshot({ path: join(directory, `${key}.png`), animations: "disabled", caret: "hide" });
+    await writeFile(join(directory, `${key}.json`), JSON.stringify(layout));
+  });
+}

@@ -1,0 +1,72 @@
+name: ui-test
+
+# Pictures of the page before and after a change, for the review. It is advice and blocks no merge: pr-checks has the tests.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['src/Console/web/**', 'src/Console/ui/**', 'tests/browser/**', '.github/workflows/ui-test.yml']
+  workflow_dispatch:  # only when the automatic run was lost
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  before-after:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Chromium and Pillow
+        working-directory: tests/browser
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps --only-shell chromium
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install 'Pillow==13.0.0'
+      - name: Before and after
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=$(git merge-base "${PR_BASE:-origin/main}" HEAD)
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then base=$(git rev-parse HEAD^); fi
+          cd tests/browser
+          UI_CAPTURE=ui-evidence/after UI_OUTPUT=ui-evidence/after-results npx playwright test -c playwright.visual.config.ts --workers 4
+          git cat-file -e "$base:src/Console/web/index.html" || { echo "No page before this change"; exit 0; }
+          git worktree add --detach "$RUNNER_TEMP/before" "$base"
+          UI_SOURCE="$RUNNER_TEMP/before" UI_CAPTURE=ui-evidence/before UI_OUTPUT=ui-evidence/before-results \
+            npx playwright test -c playwright.visual.config.ts --workers 4
+          "$RUNNER_TEMP/python/bin/python" compare-ui.py ui-evidence
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: before-after
+          path: tests/browser/ui-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      # The product pictures with demo data, in both languages and themes (docs/CONSOLE-UI.md, "Product pictures").
+      - name: Product pictures
+        if: ${{ !cancelled() }}
+        working-directory: tests/browser
+        run: |
+          failed=0
+          SHOTS="$RUNNER_TEMP/png" npx playwright test -c playwright.shots.config.ts --workers 4 || failed=1
+          "$RUNNER_TEMP/python/bin/python" console-shots.py "$RUNNER_TEMP/png" console-shots || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: console-shots
+          path: tests/browser/console-shots
+          if-no-files-found: warn
+          retention-days: 7

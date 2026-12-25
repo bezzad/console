@@ -1,0 +1,4 @@
+- [x] 1. Spec: CON-67 new
+- [x] 2. Test first: AutoUpdateTests (idle rules, AGT-26 waits), test_dalan_console.py (the switch)
+- [x] 3. Code: idle check, periodic check, the switch in ⚙︎ Settings → Console
+- [x] 4. CI green, merge, release, archive

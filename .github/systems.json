@@ -1,0 +1,8 @@
+[
+  { "rid": "linux-x64", "os": "ubuntu-24.04", "fallback": "ubuntu-24.04", "from": "console", "file": "console-linux-x64" },
+  { "rid": "linux-arm64", "os": "ubuntu-24.04-arm", "fallback": "ubuntu-24.04-arm", "from": "console", "file": "console-linux-arm64" },
+  { "rid": "win-x64", "os": "windows-2025", "fallback": "windows-2025", "from": "console.exe", "file": "console-windows-x64.exe" },
+  { "rid": "win-arm64", "os": "windows-11-arm", "fallback": "windows-11-arm", "from": "console.exe", "file": "console-windows-arm64.exe" },
+  { "rid": "osx-arm64", "os": "macos-26-intel", "fallback": "macos-15-intel", "from": "console", "file": "console-macos-arm64", "cross": true },
+  { "rid": "osx-x64", "os": "macos-26-intel", "fallback": "macos-15-intel", "from": "console", "file": "console-macos-x64" }
+]

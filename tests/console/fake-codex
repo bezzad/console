@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""A fake `codex` for the console tests. `exec --json`: logs the prompt, its argv and CODEX_HOME, answers one message.
+`login --with-api-key`: the key from stdin into $CODEX_HOME/auth.json (a "bad-key…" fails). `login --device-auth`: prints
+an address and a code, then waits for $CODEX_HOME/.go: "ok" signs in, anything else fails (CON-63). `app-server`: the
+quota read over JSON lines (CON-299), as <home>/quota.json says."""
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+
+def give_over(text):
+    """CON-429, CON-430: a thread told "give over <kind>.txt": good (into the folder its task names), lost (from a removed
+    worktree, right after the console refuses it), stuck (never right), leak (what must be refused), halt (a blocker)."""
+    m = re.search(r"give over (\w+)\.txt", text) or re.search(r"NOT delivered: (lost|stuck)\.txt", text)
+    if not m:
+        return None
+    kind, folder = m.group(1), re.search(r"/\S+/handoff/t[0-9a-f]{10}", text)
+    folder = folder.group(0) if folder else "/no-folder-was-named"
+    line = lambda path: "\n[[console:attachment]] " + json.dumps({"path": path})
+    if kind == "halt":
+        return "I cannot. [[console:blocked]]\npermission"
+    if kind == "leak" and os.path.isdir(folder):
+        open(os.path.join(folder, ".env"), "w").write("SECRET=1")
+        os.symlink("/etc/passwd", os.path.join(folder, "link.txt"))
+        other = next(d for d in os.listdir(os.path.dirname(folder)) if d != os.path.basename(folder) and os.path.exists(os.path.join(os.path.dirname(folder), d, "good.txt")))
+        return "took it" + line(folder + "/.env") + line(folder + "/link.txt") + line(os.path.dirname(folder) + "/" + other + "/good.txt")
+    if kind == "good" or kind == "lost" and "NOT delivered" in text:
+        path = os.path.join(folder, kind + ".txt")
+        if os.path.isdir(folder):
+            open(path, "w").write("made by a thread")
+    else:
+        tree = tempfile.mkdtemp()
+        path = os.path.join(tree, kind + ".txt")
+        os.rmdir(tree)
+    return "gave it" + line(path)
+
+
+home = os.environ.get("CODEX_HOME", "")
+if sys.argv[1:2] == ["--version"]:  # CON-422: as <the log's folder>/codex-version says
+    try:
+        print("codex-cli " + open(os.path.join(os.path.dirname(os.environ["FAKE_CODEX_LOG"]), "codex-version")).read().strip())
+    except OSError:
+        print("codex-cli 0.179.0")
+    sys.exit(0)
+if sys.argv[1:3] == ["login", "status"]:  # CON-452: as <the log's folder>/codex-auth says: in (also without the file), out, or odd words
+    try:
+        said = open(os.path.join(os.path.dirname(os.environ["FAKE_CODEX_LOG"]), "codex-auth")).read().strip()
+    except OSError:
+        said = "in"
+    print({"in": "Logged in using ChatGPT", "out": "Not logged in"}.get(said, "odd words"), file=sys.stderr)
+    sys.exit(0 if said == "in" else 1)
+if "login" in sys.argv[1:2]:
+    with open(os.environ["FAKE_CODEX_LOG"], "a") as f:
+        f.write(json.dumps({"login": sys.argv[2:], "home": home}) + "\n")
+    if "--with-api-key" in sys.argv:
+        key = sys.stdin.read().strip()
+        if key.startswith("bad-key"):
+            print("Error: the API key was refused", file=sys.stderr)
+            sys.exit(1)
+        open(os.path.join(home, "auth.json"), "w").write(json.dumps({"OPENAI_API_KEY": key}))
+        print("Successfully logged in")
+        sys.exit(0)
+    print("\nFollow these steps to sign in with ChatGPT using device code authorization:\n", flush=True)
+    print("1. Open this link in your browser and sign in to your account\n   \x1b[94mhttps://auth.example.test/codex/device\x1b[0m\n", flush=True)
+    print("2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mABCD-12345\x1b[0m\n", flush=True)
+    go = os.path.join(home, ".go")
+    for _ in range(600):
+        if os.path.exists(go):
+            if open(go).read().strip() == "ok":
+                open(os.path.join(home, "auth.json"), "w").write(json.dumps({"tokens": {"access_token": "t"}}))
+                print("Successfully logged in", flush=True)
+                sys.exit(0)
+            print("Error: device code expired", flush=True)
+            sys.exit(1)
+        time.sleep(0.05)
+    sys.exit(1)
+
+if sys.argv[1:3] == ["app-server", "generate-json-schema"]:  # CON-463: its own schema; <the log's folder>/codex-old: one without the method
+    old = os.path.exists(os.path.join(os.path.dirname(os.environ["FAKE_CODEX_LOG"]), "codex-old"))
+    methods = ["account/rateLimits/read"] + ([] if old else ["account/rateLimitResetCredit/consume"])
+    folder = sys.argv[sys.argv.index("--out") + 1]
+    os.makedirs(folder, exist_ok=True)
+    open(os.path.join(folder, "ClientRequest.json"), "w").write(json.dumps({"oneOf": [{"properties": {"method": {"enum": [m]}}} for m in methods]}, indent=2))
+    sys.exit(0)
+
+if "app-server" in sys.argv[1:2]:  # CON-299: the quota read, one JSON object per line; what it does is in <home>/quota.json
+    folder = home or os.path.expanduser("~/.codex")
+    try:
+        conf = json.load(open(os.path.join(folder, "quota.json")))
+    except (OSError, ValueError):
+        conf = {"mode": "signedout"}
+    mode = conf.get("mode", "ok")
+
+    def log(**kv):
+        with open(os.environ["FAKE_CODEX_LOG"], "a") as f:
+            f.write(json.dumps({"home": home, "argv": sys.argv[1:], "pid": os.getpid(), **kv}) + "\n")
+
+    def out(m):
+        sys.stdout.write(json.dumps(m) + "\n")
+        sys.stdout.flush()
+
+    log(rpc="start", routed=os.environ.get("HTTPS_PROXY", "").startswith("http://127.0.0.1:") and os.environ.get("HTTPS_PROXY") == os.environ.get("ALL_PROXY"))
+    ready = False
+    for line in sys.stdin:
+        m = json.loads(line)
+        log(rpc=m.get("method"), params=m.get("params"), id=m.get("id"))
+        out({"method": "remoteControl/status/changed", "params": {}})  # a notice between the answers
+        if m.get("method") == "initialize":
+            print("not json, a log line", flush=True)
+            out({"id": m["id"], "result": {"userAgent": "fake", "codexHome": folder}})
+        elif m.get("method") == "initialized":
+            ready = True
+        elif m.get("method") == "account/rateLimits/read":
+            out({"id": m["id"], "method": "item/tool/requestUserInput", "params": {}})  # Codex's own request with the same id: not the answer
+            if not ready:
+                out({"id": m["id"], "error": {"code": -32600, "message": "Not initialized"}})
+            elif mode == "hang":
+                time.sleep(600)
+            elif mode == "old" and m.get("params") is not None:
+                out({"id": m["id"], "error": {"code": -32602, "message": "Invalid params: unknown field excludeResetCreditDetails"}})
+            elif mode == "nomethod":
+                out({"id": m["id"], "error": {"code": -32601, "message": "Method not found"}})
+            elif mode == "signedout":
+                out({"id": m["id"], "error": {"code": -32603, "message": "codex account authentication required to read rate limits"}})
+            elif (m.get("params") or {}).get("excludeResetCreditDetails"):
+                time.sleep(conf.get("delay", 0))
+                result = json.loads(json.dumps(conf["result"]))
+                if isinstance(result.get("rateLimitResetCredits"), dict):  # CON-460: as the real one: the count only
+                    result["rateLimitResetCredits"]["credits"] = None
+                out({"id": m["id"], "result": result})
+            elif conf.get("details") == "hang":
+                time.sleep(600)
+            elif conf.get("details") == "error":
+                out({"id": m["id"], "error": {"code": -32603, "message": "the details are not available"}})
+            else:
+                out({"id": m["id"], "result": conf["result"]})
+        elif m.get("method") == "account/rateLimitResetCredit/consume":  # CON-463: never a real one: it says what quota.json says
+            said = conf.get("consume", "reset")
+            time.sleep(conf.get("consume_delay", 0))
+            if said == "hang":
+                time.sleep(600)
+            elif said == "error":
+                out({"id": m["id"], "error": {"code": -32603, "message": "error sending request for url (https://chatgpt.com/secret)"}})
+            elif said == "refused":
+                out({"id": m["id"], "error": {"code": -32600, "message": "Invalid request: unknown variant"}})
+            else:
+                if said == "reset" and "after" in conf:
+                    json.dump({**conf, "result": conf["after"]}, open(os.path.join(folder, "quota.json"), "w"))
+                out({"id": m["id"], "result": {"outcome": said}})
+        else:
+            out({"id": m.get("id"), "error": {"code": -32601, "message": "Method not found"}})
+    sys.exit(0)
+
+prompt = sys.stdin.read()
+argv = sys.argv[1:]
+images = [a[8:] for a in argv if a.startswith("--image=")]  # CON-54: the photos, as files that exist during the turn
+seen = [{"path": p, "mode": oct(os.stat(p).st_mode & 0o777), "bytes": open(p, "rb").read().hex()} for p in images]
+with open(os.environ["FAKE_CODEX_LOG"], "a") as f:
+    f.write(json.dumps({"argv": argv, "prompt": prompt, "images": seen, "home": home, "path": os.environ.get("PATH", ""),
+                        "routed": os.environ.get("HTTPS_PROXY", "").startswith("http://127.0.0.1:") and os.environ.get("HTTPS_PROXY") == os.environ.get("ALL_PROXY"),
+                        "ssh": os.environ.get("GIT_SSH_COMMAND", ""), "git": {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_")}, "proxy": os.environ.get("HTTPS_PROXY", ""), "no_proxy": os.environ.get("NO_PROXY", "")}) + "\n")
+if "--ephemeral" in argv:  # CON-315: no rollout, even if the quoted chat contains "keep me"
+    print(json.dumps({"type": "thread.started", "thread_id": "temporary"}), flush=True)
+    if "lingering summary" in prompt:  # CON-280: a failed turn does not always stop the CLI
+        print(json.dumps({"type": "turn.failed", "error": {"message": "summary failed"}}), flush=True)
+        time.sleep(8)
+        sys.exit(1)
+    summary = ("The login fix is half done.\n<owner-summary>\n<open>- Finish login</open>\n"
+               "<decisions>- Keep blue</decisions>\n<questions></questions>\n</owner-summary>")
+    if "invalid summary" in prompt:
+        summary = "<owner-summary><open>partial</open></owner-summary>"
+    if "empty summary" in prompt:
+        summary = "<owner-summary><open></open><decisions></decisions><questions></questions></owner-summary>"
+    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": summary}}), flush=True)
+    print(json.dumps({"type": "turn.completed"}), flush=True)
+    sys.exit(1 if "failed summary" in prompt else 0)
+thread = "th-1"
+if "keep me" in prompt or "resume" in argv:  # CON-296: a real Codex thread id, and its rollout file as Codex writes it
+    cwd = argv[argv.index("-C") + 1]
+    model = argv[argv.index("-m") + 1] if "-m" in argv else "gpt-6.3-astra"
+    old = argv[argv.index("resume") + 1] if "resume" in argv else None
+    thread = old or "01a27dfc-f3d9-7380-9f1a-%012x" % (int(time.time() * 1000) % (1 << 48))
+    day = os.path.join(home or os.path.expanduser("~/.codex"), "sessions", "2026", "12", "16")
+    os.makedirs(day, exist_ok=True)
+    path = os.path.join(day, f"rollout-2026-12-16T10-00-00-{thread}.jsonl")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    msg = lambda role, kind, text: {"timestamp": stamp, "type": "response_item", "payload": {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}}
+    rows = [] if old else [{"timestamp": stamp, "type": "session_meta", "payload": {"id": thread, "timestamp": stamp, "cwd": cwd, "originator": "codex_exec", "thread_source": "user"}},
+                           msg("user", "input_text", "# AGENTS.md instructions for " + cwd)]
+    rows += [{"timestamp": stamp, "type": "turn_context", "payload": {"cwd": cwd, "model": model}}, msg("user", "input_text", prompt),
+             {"timestamp": stamp, "type": "response_item", "payload": {"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": "ls"}},
+             {"timestamp": stamp, "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": "a.txt"}},
+             msg("assistant", "output_text", "codex ok")]
+    with open(path, "a") as f:
+        f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+print(json.dumps({"type": "thread.started", "thread_id": thread}), flush=True)
+if "worker quota wall" in prompt:  # CON-139: Codex repeats the rejection at turn end
+    bad = "You've hit your usage limit. Private quota details."
+    print(json.dumps({"type": "error", "message": bad}), flush=True)
+    print(json.dumps({"type": "turn.failed", "error": {"message": bad}}), flush=True)
+    sys.exit(1)
+if "gateway down" in prompt:  # CON-280: what Codex says when its provider's address does not answer
+    bad = "stream disconnected before completion: error sending request for url (http://127.0.0.1:8787/chatgpt/responses)"
+    print("2026-12-14T10:00:00.000000Z ERROR codex_models_manager::manager: failed to load models cache: missing field `supports_parallel_tool_calls` at line 140 column 5", file=sys.stderr, flush=True)
+    print(json.dumps({"type": "error", "message": "Reconnecting... 1/5 (" + bad + ")"}), flush=True)
+    print(json.dumps({"type": "error", "message": bad}), flush=True)
+    print(json.dumps({"type": "turn.failed", "error": {"message": bad}}), flush=True)
+    time.sleep(8)  # Codex lingers: the console ends the turn itself
+    sys.exit(1)
+if "network down" in prompt:  # CON-292: what Codex says when no server answers (no address in the error)
+    bad = "Reconnecting... waiting for network (Connection failed: error sending request)"
+    print(json.dumps({"type": "error", "message": bad}), flush=True)
+    print(json.dumps({"type": "turn.failed", "error": {"message": bad}}), flush=True)
+    sys.exit(1)
+if "slow work" in prompt:  # CON-134: a turn that works a while
+    time.sleep(4)
+said = re.findall(r"(?m)^say (.*)$", prompt)  # CON-311: "say a\\nb" answers those lines, as the fake claude does
+text = said[-1].replace("\\n", "\n") if said else give_over(prompt) or "codex ok"
+print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text}}), flush=True)
+print(json.dumps({"type": "turn.completed"}), flush=True)

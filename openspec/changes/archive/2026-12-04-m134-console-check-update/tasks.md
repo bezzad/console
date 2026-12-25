@@ -1,0 +1,4 @@
+- [x] 1. Spec CON-53
+- [x] 2. Tests first (AutoUpdateTests CON-53, console.spec.ts, test_dalan_console.py)
+- [x] 3. Updater steps, ConsoleUpdate, /api/update, the button
+- [x] 4. CI green, merge (#315), archive

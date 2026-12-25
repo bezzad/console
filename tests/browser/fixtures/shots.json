@@ -1,0 +1,19 @@
+[
+  {"name": "sessions", "device": "phone", "width": 780, "height": 1688},
+  {"name": "chat", "device": "phone", "width": 780, "height": 1688},
+  {"name": "threads", "device": "phone", "width": 780, "height": 1688},
+  {"name": "threads-list", "device": "phone", "width": 780, "height": 1688},
+  {"name": "accounts", "device": "phone", "width": 780, "height": 1688},
+  {"name": "models", "device": "phone", "width": 780, "height": 1688},
+  {"name": "usage", "device": "phone", "width": 780, "height": 1688},
+  {"name": "projects", "device": "phone", "width": 780, "height": 1688},
+  {"name": "terminal", "device": "phone", "width": 780, "height": 1688},
+  {"name": "network", "device": "phone", "width": 780, "height": 1688},
+  {"name": "ai-accounts", "device": "phone", "width": 780, "height": 1688},
+  {"name": "add-account", "device": "phone", "width": 780, "height": 1688},
+  {"name": "add-phone", "device": "phone", "width": 780, "height": 1688},
+  {"name": "new-project", "device": "phone", "width": 780, "height": 1688},
+  {"name": "desktop-threads", "device": "desktop", "width": 1920, "height": 1200},
+  {"name": "desktop-usage", "device": "desktop", "width": 1920, "height": 1200},
+  {"name": "desktop-terminal", "device": "desktop", "width": 1920, "height": 1200}
+]

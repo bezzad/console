@@ -1,0 +1,6 @@
+- [x] 1.1 Computer: Projects opens the picked project's main session
+- [x] 1.2 New project dialog
+- [x] 1.3 Manage project opens the project settings dialog
+- [x] 1.4 Row subtitle, New project at the bottom, search magnifier
+- [x] 1.5 Browser test CON-190 (en, fa); older tests follow the dialogs
+- [x] 1.6 Screenshots beside the prototype (en light desktop, fa dark phone)

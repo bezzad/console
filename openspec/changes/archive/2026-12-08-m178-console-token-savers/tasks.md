@@ -1,0 +1,7 @@
+- [x] 1.1 CON-99..CON-103 rules and failing tests (console black-box, browser)
+- [x] 1.2 CON-99: compact events and the transcript line, the context meter
+- [x] 1.3 CON-100: the auto compact (warning, idle, before a switch) and its settings
+- [x] 1.4 CON-101: carry a chat as plain text, one thread
+- [x] 1.5 CON-102: the Plugins page, install jobs
+- [x] 1.6 CON-103: OpenSpec and RTK buttons on a project
+- [x] 1.7 docs/CONSOLE.md, docs/UI.md

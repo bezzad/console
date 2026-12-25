@@ -1,0 +1,2 @@
+- [x] 1.1 CON-105, CON-106 rules and browser test
+- [x] 1.2 folders, folding rules and export on the Memory page; docs/CONSOLE.md

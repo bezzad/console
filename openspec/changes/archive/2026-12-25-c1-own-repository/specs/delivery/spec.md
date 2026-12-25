@@ -1,0 +1,69 @@
+## ADDED Requirements
+
+### Requirement: CI-01 Checks start by themselves
+Every pull request to `main` SHALL start `pr-checks` by itself, with no step for the owner: the specs and scripts, and by what the change touches the .NET tests, the build of the six files, the contract test, all of `tests/console`, the page tests and the browser tests. A run by hand SHALL run everything. The job **Result** SHALL be green only when every part that ran is green.
+
+#### Scenario: Only documents
+- **WHEN** a pull request changes only `docs/`
+- **THEN** the program is not built, and Result is green after the specs, the scripts and the secret scan
+
+#### Scenario: The program changes
+- **WHEN** a pull request changes `src/Console/Api.cs`
+- **THEN** the six files are built and every test of the program runs on them
+
+### Requirement: CI-02 Merge only on green
+`scripts/pr-merge.sh <pr>` SHALL merge only when the newest `pr-checks` run of the pull request's head commit ended green, and SHALL pin the merge to that commit. A run that failed, was cancelled, was skipped, is missing or is not finished SHALL stop the merge.
+
+#### Scenario: A newer commit
+- **WHEN** the head changes after the checks were read
+- **THEN** GitHub refuses the merge
+
+### Requirement: CI-03 The contract with one fixed dalan
+Every change of the program SHALL be tested against `dalan`, built from the one Dalan commit that `tests/contract/dalan-commit` names, on every system whose file runs on its CI machine.
+
+#### Scenario: The contract
+- **WHEN** `dalan run` starts the built console
+- **THEN** a visitor with the proof, the host and the passkey's time is answered, any other gets 401, and no console is left when `dalan` is killed
+
+### Requirement: CI-04 A signed release by itself
+A merge to `main` that changes the program SHALL make a release by itself: the six files, `manifest.json` (version, contract, SHA-256 of each file) and `manifest.sig`. It SHALL be a draft until GitHub has every file with the right hash. It SHALL be signed only with a key the program knows; the private key SHALL be read from the environment `production` by the job that signs, and by nothing else.
+
+#### Scenario: A file is missing
+- **WHEN** one of the files did not upload
+- **THEN** the release stays a draft, and the run fails
+
+#### Scenario: Another key
+- **WHEN** the secret holds a key whose public half is not in the program
+- **THEN** nothing is signed or published
+
+### Requirement: CI-05 Versions
+`deploy/version.sh` SHALL give each commit of `main` its version: the commit that writes `src/VERSION` starts that `x.y.0`, and each later commit that changes the program in `src/` adds one to `y`. A release SHALL be higher than the last full release; a version that is out SHALL not be made again.
+
+#### Scenario: The start
+- **WHEN** `src/VERSION` says 2.230
+- **THEN** that commit is v2.230.0, and the next change of the program is v2.231.0
+
+#### Scenario: Only documents
+- **WHEN** a commit changes only `.md` files
+- **THEN** the version stays and there is no release
+
+### Requirement: CI-06 Every rule has a test
+`scripts/check-rules.sh` SHALL fail when a rule in `openspec/specs/` has no test that names its ID.
+
+#### Scenario: A rule with no test
+- **WHEN** a requirement `CON-999` is added with no test
+- **THEN** the script fails and names it
+
+### Requirement: CI-07 No secret in the repository
+Every pull request SHALL be scanned with gitleaks, over the whole history. `CONSOLE_SIGNING_KEY` SHALL be the only secret, no workflow of a pull request SHALL see it, and no workflow SHALL know a server.
+
+#### Scenario: A second secret
+- **WHEN** a workflow reads another secret, or a job other than the signing one reads this one
+- **THEN** the script tests fail
+
+### Requirement: CI-08 The release before updates to the new one
+After each release CI SHALL start the file of the release before in an empty home, on every system whose file runs there, press Check for update, and find the new version running with the same data.
+
+#### Scenario: A real update
+- **WHEN** v2.231.0 is out after v2.230.0
+- **THEN** the console of 2.230.0 downloads it from GitHub, its launcher switches to it, and the page of the new one answers

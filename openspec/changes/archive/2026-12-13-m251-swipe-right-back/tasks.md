@@ -1,0 +1,3 @@
+- [x] 1.1 CON-206: failing test (Playwright touch, 390px, en/fa, light/dark): a right swipe on an empty place walks thread → main → projects; on a message, the box, a code block or with selected text it does nothing; nothing on a desktop
+- [x] 1.2 `swipe-back.js`: the gesture, the page follows the finger (not with reduced motion)
+- [x] 1.3 docs/CONSOLE-UI.md, docs/CONSOLE.md

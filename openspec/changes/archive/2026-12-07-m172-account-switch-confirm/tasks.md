@@ -1,0 +1,4 @@
+- [x] 1.1 CON-95 rule, failing tests (console black-box and browser)
+- [x] 1.2 the console: `next_account` in the state, every pick answered, `switch_wait` setting
+- [x] 1.3 the page: skeleton on the chip, confirm, resend once, error
+- [x] 1.4 docs/CONSOLE.md setting, docs/UI.md line

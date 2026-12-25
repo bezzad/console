@@ -1,0 +1,180 @@
+name: pr-checks
+
+# CI-01: the gate of a pull request. It starts by itself for each pull request to main and each new commit; a newer commit
+# cancels the older run. "Run workflow" is only for recovery. CI-02: the last job, Result, is the one to read before a merge
+# (scripts/pr-merge.sh reads the whole run).
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  OPENSPEC_TELEMETRY: "0"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  scope:
+    name: Changed parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      program: ${{ steps.scope.outputs.program }}
+      page: ${{ steps.scope.outputs.page }}
+      systems: ${{ steps.scope.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: scope
+        run: |
+          git diff --name-only origin/main...HEAD | tee changed.txt
+          bash scripts/ci-scope.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
+          echo "systems=$(jq -c . .github/systems.json)" >> "$GITHUB_OUTPUT"
+
+  # CI-07: no secret in any commit of the branch, nor of the history before it.
+  secrets:
+    name: No secret (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: |
+          mkdir "$RUNNER_TEMP/gitleaks"
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" git . --redact --no-banner --verbose
+
+  checks:
+    name: Specs and scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Specs are valid
+        run: npx --yes @fission-ai/openspec@2.1.0 validate --all --strict
+      - name: Every rule has a test
+        run: bash scripts/check-rules.sh
+      - name: Script tests
+        if: ${{ !cancelled() }}
+        run: for test in tests/delivery/*_test.sh; do bash "$test"; done
+
+  test:
+    name: .NET tests
+    needs: scope
+    if: needs.scope.outputs.program == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet test --solution Console.slnx -c Release
+
+  # CON-470: one native file for each system; CI-03: the contract with `dalan` on each one whose file runs on its machine.
+  build:
+    needs: scope
+    if: needs.scope.outputs.program == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.systems) }}
+    name: console (${{ matrix.rid }})
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Console with Native AOT
+        shell: bash
+        run: bash scripts/build.sh console-out ${{ matrix.rid }} ${{ matrix.cross && '--no-run' || '' }}
+      # The other side of the contract is always the same `dalan`, so it is built once for each system.
+      - uses: actions/cache@v6
+        if: ${{ !matrix.cross }}
+        id: dalan
+        with:
+          path: dalan-out
+          key: dalan-${{ matrix.rid }}-${{ hashFiles('tests/contract/dalan*', 'tests/contract/build_dalan.sh') }}
+      - name: The other side of the contract
+        if: ${{ !matrix.cross && steps.dalan.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: bash tests/contract/build_dalan.sh dalan-out ${{ matrix.rid }}
+      - name: Contract test
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: bash tests/contract/console_contract.sh dalan-out/dalan console-out/console
+      # CON-01: all black-box tests, on the program itself; also after a red contract test, so one run shows every failure.
+      - name: Console tests
+        if: ${{ !cancelled() && matrix.rid == 'linux-x64' }}
+        run: DALAN_BIN="$PWD/dalan-out/dalan" CONSOLE_BIN="$PWD/console-out/console" tests/console/run
+
+  page:
+    name: Page and browser tests
+    needs: scope
+    if: needs.scope.outputs.page == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: tests/browser/package-lock.json
+      - name: Page tests
+        run: node --test "tests/page/*.test.ts"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/browser/package-lock.json') }}
+      - name: Browser tests
+        working-directory: tests/browser
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps --only-shell chromium
+          npx playwright test
+      # CON-107: the session card in both languages and themes, phone to desktop, for the review.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: session-card
+          path: tests/browser/test-results/session-card
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # CI-02: always runs; fails when a part failed or was cancelled. A skipped part was not needed.
+  result:
+    name: Result
+    needs: [scope, secrets, checks, test, build, page]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part that ran passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          bad=$(jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")' <<< "$NEEDS")
+          for part in scope secrets checks; do
+            [ "$(jq -r ".$part.result" <<< "$NEEDS")" = success ] || bad="$part${bad:+, $bad}"
+          done
+          [ -z "$bad" ] || { echo "Failed: $bad"; exit 1; }

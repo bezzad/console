@@ -1,0 +1,3 @@
+- [x] 1.1 CON-215, CON-216: failing tests (header line, model menu, result card, cumulative tokens, mic, no ⋯ or threads button, chip count)
+- [x] 1.2 `chat.js`, `index.html`, `app.css`, `voice.js`, `i18n.js`
+- [x] 1.3 docs/CONSOLE-UI.md and the console spec

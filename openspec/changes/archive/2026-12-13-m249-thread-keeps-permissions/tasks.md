@@ -1,0 +1,2 @@
+- [x] 1.1 CON-204: failing test: a closed thread opened again by a new task runs with `--permission-mode` of the thread setting
+- [x] 1.2 `Chat.Open`: a session that is a thread opens with `thread_mode`
