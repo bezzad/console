@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CON-470: the console as a program of its own, `console`: one native file per system, no project, no package, nothing of
+       Dalan (ARC-07). Its code stays where the agent has it until it moves to its own repository. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>console</AssemblyName>
+    <RootNamespace>Dalan.WebConsole</RootNamespace>
+    <Version>0.1.0</Version>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Dalan.Agent/Console/**/*.cs" LinkBase="Console" />
+    <EmbeddedResource Include="../Dalan.Agent/Console/ui/tokens.css;../Dalan.Agent/Console/ui/controls.css" LogicalName="web/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Import Project="../Dalan.Agent/Console/Console.props" />
+</Project>

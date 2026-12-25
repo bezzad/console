@@ -2,18 +2,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using Dalan.Agent;
 
-if (Environment.GetEnvironmentVariable("DALAN_SSH_PIPE") is { } pipe && pipe.StartsWith("dalan-ssh-", StringComparison.Ordinal))
-    return Dalan.WebConsole.NetworkSsh.AskPass(pipe);
-
 // The Dalan agent: "dalan login <key>" once, then "dalan http 3000 --name mysite".
-// CON-01: "dalan console ..." is the web console, in this same file; it reads its own arguments.
-// CON-28: "dalan console setup" also needs the agent's config and Dalan, so the agent runs it.
-// AGT-35: "dalan console proof" (run by sudo for setup and "passkey link") is the agent's too.
-if (args is ["console", .. var consoleArgs] && consoleArgs is not (["setup", ..] or ["proof", ..]))
-{
-    Dalan.WebConsole.ConsoleCommand.UpdateFrom = ConsoleUpdate.From;  // CON-53
-    return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
-}
+// CON-01: "dalan console ..." is the web console, in this same file.
+if (ConsoleEntry.Start(args) is { } consoleExit) return consoleExit;
 
 try
 {
@@ -125,7 +116,7 @@ static async Task<int> SetupAsync(string[] args)
         else throw new AgentStopException("Use: dalan console setup [--name <name>] [--no-service] [--no-open]");
     }
     // CON-28, CON-84: every system; root only exists on Linux and macOS.
-    if (!OperatingSystem.IsWindows() && Dalan.WebConsole.Libc.GetEUid() == 0) throw new AgentStopException("Run it as your own user, not as root.");
+    if (!OperatingSystem.IsWindows() && ConsoleProof.GetEUid() == 0) throw new AgentStopException("Run it as your own user, not as root.");
     var file = ConfigFile.Default();
     var config = file.Load();
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");

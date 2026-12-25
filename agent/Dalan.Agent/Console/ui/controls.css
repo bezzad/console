@@ -1,0 +1,20 @@
+/* Shared control geometry and interaction styles. Feature styles define scoped variants. */
+button, a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-s);
+  min-height: var(--control);
+  padding: 0 var(--space-m);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+button.primary, a.button.primary { border-color: var(--brand); background: var(--brand); color: var(--on-brand); font-weight: 600; }
+button.small, a.button.small { min-height: var(--control-s); padding-inline: 12px; font-size: 14px; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.field { display: flex; flex-direction: column; gap: var(--field-gap); min-width: 0; }
+.field > label, .field-head > label, .field-label { font-size: 14px; font-weight: 500; }

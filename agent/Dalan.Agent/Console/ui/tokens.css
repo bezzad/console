@@ -1,0 +1,59 @@
+/* Dalan design tokens (CLI-35, CLI-71, CLI-175). Resolve semantic colors against the active color scheme. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fafafa, #141716);
+  --surface: light-dark(#ffffff, #1c201f);
+  --text: light-dark(#16181d, #f1f4f2);
+  --muted: light-dark(#5b6470, #a3aeaa);
+  --line: light-dark(#e2e5e9, #2f3533);
+  --control-line: light-dark(#868f9a, #6b7772);
+  --brand: light-dark(#0b7a61, #3fd0a8);
+  --green: var(--brand);
+  --blue: light-dark(#2563c9, #6cb2f5);
+  --violet: light-dark(#7a4cc4, #b78af2);
+  --amber: light-dark(#995509, #f2b45a);
+  --on-brand: light-dark(#ffffff, #06231c);
+  --logo-tile: #0b7a61;
+  --on-logo-tile: #ffffff;
+  --mine: light-dark(#dcf2ea, #1f4037);
+  --danger: light-dark(#b3261e, #ff8a80);
+  --light-on: light-dark(#1fb26b, #3ddc84);
+  --light-slow: light-dark(#f08c00, #ffa94d);
+  --light-off: light-dark(#e5383b, #ff6b6b);
+  --on-danger: light-dark(#ffffff, #2b0603);
+  --primary: light-dark(#2f6fdb, #7cb0ff);
+  --on-primary: light-dark(#ffffff, #06162e);
+  --accent: var(--amber);
+  --brand-soft: light-dark(#e0f3ec, #173a31);
+  --code-bg: light-dark(#14181a, #0e1110);
+  --shadow: 0 1px 2px light-dark(rgb(0 0 0 / .05), rgb(0 0 0 / .3)),
+    0 8px 24px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .35));
+  --code-text: #d7f5ea;
+  --term-muted: #8b958f;
+  --term-yellow: #f2d36b;
+  --term-green: #6fe0b8;
+  --term-blue: #7cc4ff;
+  --term-violet: #d6a8ff;
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 24px;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 32px;
+  --space-xl: 64px;
+  --text-small: 13px;
+  --text-label: 14px;
+  --compose-row: 44px;
+  --font: Inter, Vazirmatn, system-ui, sans-serif;
+  --code: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --surface-2: light-dark(#f2f4f5, #232826);
+  --control: 40px;
+  --control-s: 32px;
+  --header-btn: 36px;
+  --control-radius: 10px;
+  --field-radius: var(--control-radius);
+  --field-gap: 6px;
+}
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+:lang(fa) { --text-label: 15px; --text-small: 14px; }

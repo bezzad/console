@@ -1,0 +1,6 @@
+<Project>
+  <!-- The console's page, for each program that has the console inside (ARC-07). Each names the console's own styles itself. -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)web/**" Exclude="$(MSBuildThisFileDirectory)web/fonts/README.md" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

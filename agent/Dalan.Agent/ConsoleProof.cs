@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -39,8 +40,11 @@ public static partial class ConsoleProof
             return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         }
 
-        return Dalan.WebConsole.Libc.GetEUid() == 0;
+        return GetEUid() == 0;
     }
+
+    [LibraryImport("libc", EntryPoint = "geteuid")]
+    internal static partial uint GetEUid();
 
     /// <summary>"dalan console proof &lt;site&gt; [--out &lt;file&gt;]", only as root: prints the proof, made once.</summary>
     public static int Run(string[] args, TextWriter output)

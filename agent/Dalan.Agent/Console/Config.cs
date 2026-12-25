@@ -48,6 +48,7 @@ sealed class Cfg(JsonObject raw)
         ["owner"] = "",                    // when set, the gateway's user header must equal it
         ["auth"] = new JsonObject { ["provider"] = "proxy", ["header"] = "X-Console-Auth", ["user_header"] = "X-Console-User", ["auth_time_header"] = "X-Console-Auth-Time" },
         ["cookie_ttl"] = 12 * 3600,
+        ["open_ttl"] = 60,                 // CON-471: seconds a link of `console open` works
         ["projects"] = new JsonArray(),
         ["claude"] = "claude",
         ["codex"] = "codex",
@@ -179,6 +180,9 @@ sealed class Cfg(JsonObject raw)
         var mine = Store.Doc.O("config");
         foreach (var (k, v) in mine) if (d.ContainsKey(k)) d[k] = v?.DeepClone();
         d["auth"] = J.Merge(Defaults().O("auth"), mine.O("auth"));
+        // CON-471: with no provider chosen and no gateway's secret, the console's own program is for this computer only.
+        if (ConsoleCommand.Alone && mine.O("auth").Str("provider").Length == 0 && Store.Secret("gateway", create: false).Length == 0)
+            d["auth"]!["provider"] = LocalLogin.Provider;
         Accounts.Free = d.Strings("free_models");  // CON-351
         return new Cfg(d);
     }
@@ -198,6 +202,8 @@ sealed class Cfg(JsonObject raw)
     public string AppName => Raw.Str("app_name").Trim() is { Length: > 0 } n ? n[..Math.Min(40, n.Length)] : "Console";
     public string Owner => Raw.Str("owner");
     public JsonObject Auth => Raw.O("auth");
+    public bool Local => ConsoleCommand.Alone && Auth.Str("provider") == LocalLogin.Provider;
+    public long OpenTtl => Math.Clamp(Raw.Long("open_ttl", 60), 10, 600);
     public long CookieTtl => Raw.Long("cookie_ttl", 43200);
     public string Claude => Proc.Claude(this) ?? Raw.Str("claude", "claude");  // CON-198
     public string Codex => Proc.Codex(this) ?? Raw.Str("codex", "codex");  // CON-81

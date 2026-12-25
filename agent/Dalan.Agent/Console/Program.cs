@@ -9,6 +9,9 @@ public static class ConsoleCommand
     /// Restart really restarts. By hand (`serve`) it only reloads.</summary>
     public static bool InsideAgent { get; set; }
 
+    /// <summary>CON-470: true in the console's own program, false inside `dalan`. Only there is a login without Dalan (CON-471).</summary>
+    public static bool Alone { get; set; }
+
     /// <summary>CON-53: makes <see cref="Update"/> from Dalan's address and proxy ("" when none), which `dalan` gives under
     /// its launcher.</summary>
     public static Func<string, string, Func<Action<UpdateStep>, Task<UpdateStep>>>? UpdateFrom { get; set; }
@@ -58,9 +61,20 @@ public static class ConsoleCommand
           wipe                       delete the console's whole folder (settings, accounts, key, log)
         """;
 
-    public static int Start(string[] argv)
+    /// <summary>More lines of the help, for the commands only the console's own program has.</summary>
+    const string AloneHelp = """
+          start                      this program without Dalan: run the console, and start it again after a crash
+          open [--no-open]           log in on this computer: a link that works once, for 60 seconds
+          auth local                 only this computer gets in, with `open` (as after a new install)
+          version                    the version of this program
+        """;
+
+    public static int Start(string[] argv) => Safely(() => argv is ["start", "--tunnel"] ? Tunnel.Start() : Run(argv));
+
+    /// <summary>A command that cannot be done says why on stderr and ends with 1.</summary>
+    public static int Safely(Func<int> run)
     {
-        try { return argv is ["start", "--tunnel"] ? Tunnel.Start() : Run(argv); }
+        try { return run(); }
         catch (Exception e) when (e is ArgumentException or InvalidDataException or PlatformNotSupportedException or IOException)
         {
             System.Console.Error.WriteLine($"error: {e.Message}");
@@ -98,9 +112,11 @@ public static class ConsoleCommand
     /// <summary>The value after an option, or null.</summary>
     static string? Option(string[] args, string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 
+    static void SayHelp() => Say(Help.Trim() + (Alone ? "\n\n" + AloneHelp : ""));
+
     static int Usage()
     {
-        Say(Help.Trim());
+        SayHelp();
         return 1;
     }
 
@@ -154,7 +170,7 @@ public static class ConsoleCommand
 
     static int Run(string[] argv)
     {
-        if (argv.Length == 0 || argv[0] is "-h" or "--help" or "help") { Say(Help.Trim()); return 0; }
+        if (argv.Length == 0 || argv[0] is "-h" or "--help" or "help") { SayHelp(); return 0; }
         var (cmd, args) = (argv[0], argv[1..]);
         var json = args.Contains("--json");
         var cfg = Cfg.Load();
@@ -179,7 +195,7 @@ public static class ConsoleCommand
                 return 0;
             }
             case "enable" or "disable":
-                if (cmd == "enable" && Store.Secret("gateway", create: false).Length == 0 && cfg.Auth.Str("provider") != "dalan")
+                if (cmd == "enable" && Store.Secret("gateway", create: false).Length == 0 && cfg.Auth.Str("provider") != "dalan" && !cfg.Local)
                 {
                     Say("run `dalan console init` first (no gateway secret)");
                     return 1;
@@ -289,7 +305,9 @@ public static class ConsoleCommand
                 SetCfg("shell_enabled", args[0] == "on", c => c["shell_enabled"] = args[0] == "on");
                 Say($"shell {args[0]}");
                 return 0;
-            case "auth" when args.Length == 1 && args[0] is "proxy" or "dalan":
+            case "open" when Alone && args is [] or ["--no-open"]:  // CON-471
+                return LocalLogin.Open(cfg, browser: args.Length == 0);
+            case "auth" when args.Length == 1 && (args[0] is "proxy" or "dalan" || Alone && args[0] == LocalLogin.Provider):
                 SetCfg("auth_provider", args[0], c => c["auth"] = J.Merge(cfg.Auth, new JsonObject { ["provider"] = args[0] }));
                 Say($"auth {args[0]}");
                 return 0;

@@ -147,9 +147,10 @@ static class NetworkSsh
         };
     }
 
-    // OpenSSH runs the agent itself as SSH_ASKPASS. No password in a file, argv or environment.
-    public static int AskPass(string name)
+    /// <summary>OpenSSH runs this same file as SSH_ASKPASS: no password in a file, argv or environment. Null when it did not.</summary>
+    public static int? AskPass()
     {
+        if (Environment.GetEnvironmentVariable("DALAN_SSH_PIPE") is not { } name || !name.StartsWith("dalan-ssh-", StringComparison.Ordinal)) return null;
         try
         {
             using var pipe = new NamedPipeClientStream(".", name, PipeDirection.In, PipeOptions.CurrentUserOnly);

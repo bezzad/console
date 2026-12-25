@@ -66,7 +66,7 @@ static partial class Api
     /// <summary>The manifest as a data: URI for the page (absolute addresses: public_url, else this Host; no shortcuts).</summary>
     static string ManifestUri(Cfg cfg, string host)
     {
-        var b = (cfg.PublicUrl.Length > 0 ? cfg.PublicUrl : $"https://{host}").TrimEnd('/') + "/";
+        var b = (cfg.Local ? $"http://{host}" : cfg.PublicUrl.Length > 0 ? cfg.PublicUrl : $"https://{host}").TrimEnd('/') + "/";
         var m = Manifest(cfg);
         foreach (var k in new[] { "id", "start_url", "scope" }) m[k] = b;
         m.Remove("shortcuts");
@@ -114,11 +114,28 @@ static partial class Api
         if (origin.Length > 0)
         {
             var host = Uri.TryCreate(origin, UriKind.Absolute, out var o) ? o.Authority : "";
-            var pub = Uri.TryCreate(cfg.PublicUrl, UriKind.Absolute, out var p) ? p.Authority : "";
+            var pub = cfg.Local ? null : Uri.TryCreate(cfg.PublicUrl, UriKind.Absolute, out var p) ? p.Authority : "";
             if (host != r.H("Host") && host != pub) { Deny(r, 403, $"cross-origin request from {(origin.Length > 80 ? origin[..80] : origin)}"); return false; }
         }
         r.Cookie = c;
         return true;
+    }
+
+    static (string, string) SetCookie(Request r, Cfg cfg, string value, long seconds)
+    {
+        var secure = !cfg.Local && (r.H("X-Forwarded-Proto") == "https" || cfg.PublicUrl.StartsWith("https")) ? "; Secure" : "";
+        return ("Set-Cookie", $"{Auth.CookieName}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}");
+    }
+
+    /// <summary>CON-471: a link of `console open`: the cookie, then the page.</summary>
+    static void Open(Request r, Cfg cfg)
+    {
+        if (!cfg.Enabled) { r.Error(503, "the web console is off (dalan console enable)"); return; }
+        if (LocalLogin.Refuse(r) is { Length: > 0 } why) { Deny(r, 401, why); return; }
+        if (!LocalLogin.Take(cfg, r.Q1("t"))) { Deny(r, 401, "this link was used or is too old; run again: console open"); return; }
+        var user = cfg.Owner.Length > 0 ? cfg.Owner : "owner";
+        Audit.Write("open", ("user", user));
+        r.Redirect("./", SetCookie(r, cfg, Auth.MakeCookie(cfg, user, 0), cfg.CookieTtl));
     }
 
     static void Page(Request r, bool reauth)
@@ -128,8 +145,7 @@ static partial class Api
         var old = Auth.ReadCookie(r);  // CON-199: the same user keeps the nonce, so open pages keep their csrf token
         var cookie = Auth.MakeCookie(cfg, r.User, r.AuthTime, old?.Str("u") == r.User ? old.Str("n") : null);
         Audit.Write(reauth ? "reauth" : "login", ("user", r.User), ("ua", r.H("User-Agent") is var ua && ua.Length > 120 ? ua[..120] : ua));
-        var secure = r.H("X-Forwarded-Proto") == "https" || cfg.PublicUrl.StartsWith("https") ? "; Secure" : "";
-        var set = ("Set-Cookie", $"{Auth.CookieName}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={cfg.CookieTtl}{secure}");
+        var set = SetCookie(r, cfg, cookie, cfg.CookieTtl);
         if (reauth) { r.Redirect("./#term", set); return; }
         var html = Encoding.UTF8.GetString(Web["index.html"]).Replace("{{NAME}}", Esc(cfg.AppName)).Replace("{{V}}", BuildId)
             .Replace("{{BUILD}}", $"{BuildId} · {BuildDate}").Replace("{{VERSION}}", Version).Replace("{{TOUCH_ICON}}", IconUri("apple-touch-icon.png"))
@@ -159,6 +175,7 @@ static partial class Api
         var path = r.Path;
         if (path is "/" or "/index.html") { Page(r, false); return; }
         if (path == "/reauth") { Page(r, true); return; }
+        if (path == LocalLogin.Page && r.Method == "GET" && Cfg.Load() is { Local: true } local) { Open(r, local); return; }
         if (path.StartsWith("/static/") || path is "/manifest.webmanifest" or "/sw.js")
         {
             if (!Gate(r, false)) return;
@@ -309,9 +326,8 @@ static partial class Api
                 case "/api/logout":  // CON-80: the cookie ends; behind Dalan the page then ends the passkey login too
                 {
                     Audit.Write("logout", ("user", r.User));
-                    var secure = r.H("X-Forwarded-Proto") == "https" || cfg.PublicUrl.StartsWith("https") ? "; Secure" : "";
                     r.Reply(200, new JsonObject { ["next"] = cfg.Auth.Str("provider") == "dalan" ? "/.dalan/logout" : "./" },
-                        ("Set-Cookie", $"{Auth.CookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"));
+                        SetCookie(r, cfg, "", 0));
                     return;
                 }
                 case "/api/usage/refresh":  // CON-320: every Claude and Codex account read again now, at once
@@ -951,9 +967,10 @@ static partial class Api
             return 2;
         }
         Store.Secret("cookie");
+        LocalLogin.Begin();
         // CON-469: the port first. It says that no other console runs here; only then the files of an earlier run may go.
         var srv = new HttpServer(ip, cfg.Port, Handle);
-        for (var until = Environment.TickCount64 + (Tunnel.On ? cfg.PortWait * 1000 : 0); ; Thread.Sleep(200))  // the console before it may still be closing
+        for (var until = Environment.TickCount64 + (ConsoleCommand.InsideAgent ? cfg.PortWait * 1000 : 0); ; Thread.Sleep(200))  // the console before it may still be closing
         {
             try { srv.Start(); break; }
             catch (System.Net.Sockets.SocketException e)

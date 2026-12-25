@@ -9,7 +9,8 @@ namespace Dalan.WebConsole;
 /// <summary>
 /// CON-468: the console's half of contract v1 (docs/CONSOLE-CONTRACT.md), `console start --tunnel`. The first stdin line
 /// brings the proof and the site's host; stdin open means `dalan` lives, and its end stops this console; events go to
-/// stdout, everything else to stderr.
+/// stdout, everything else to stderr. CON-472: under the console's own launcher with no `dalan`, the same without the first
+/// line and the events: stdin open means the launcher lives.
 /// </summary>
 static partial class Tunnel
 {
@@ -29,17 +30,21 @@ static partial class Tunnel
     /// <summary>`dalan` is gone or stops: a console that still waits for its port gives up.</summary>
     public static bool Ending { get { lock (Gate) return ending; } }
 
-    public static int Start()
+    /// <summary>CON-472: called once the console serves.</summary>
+    public static Action? Healthy { get; set; }
+
+    public static int Start(bool contract = true)
     {
         var (input, output) = Pipes.Take();
         events = output;
         var lines = new Lines(input);
-        if (!Hello(lines.Next()))
+        if (contract && !Hello(lines.Next()))
         {
             System.Console.Error.WriteLine($"error: the first line on stdin is not of contract {Contract} (`dalan run` starts this console)");
             return 2;
         }
-        On = ConsoleCommand.InsideAgent = true;
+        On = contract;
+        ConsoleCommand.InsideAgent = true;
         // First in line: `dalan` hears it before the chats are closed.
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Stopped();
         // Ctrl+C in a terminal reaches this process too; `dalan` stops it in its own order.
@@ -60,7 +65,7 @@ static partial class Tunnel
         var (proof, host) = (hello.Str("proof"), hello.Str("host"));
         if (hello.Long("v") != Contract || !Proof().IsMatch(proof) || host.Length == 0) return false;
         (AgentProof.Secret, Host) = (proof, host);
-        if (hello.O("update").Str("server") is { Length: > 0 } from) ConsoleCommand.Update = ConsoleCommand.UpdateFrom?.Invoke(from, hello.O("update").Str("proxy"));
+        if (hello.O("update").Str("server") is { Length: > 0 } from && ConsoleCommand.UpdateFrom is { } make) ConsoleCommand.Update = make(from, hello.O("update").Str("proxy"));
         return true;
     }
 
@@ -100,8 +105,11 @@ static partial class Tunnel
         }
     }
 
-    public static void Ready(int port, string version) =>
+    public static void Ready(int port, string version)
+    {
+        Healthy?.Invoke();
         Say(new JsonObject { ["v"] = Contract, ["event"] = "ready", ["port"] = port, ["version"] = version });
+    }
 
     static void Stopped()
     {
@@ -130,7 +138,7 @@ static partial class Tunnel
     }
 
     /// <summary>Lines of UTF-8 text; a line over the limit ends them, as the end of the stream does.</summary>
-    sealed class Lines(Stream input)
+    internal sealed class Lines(Stream input)
     {
         readonly byte[] buf = new byte[MaxLine];
         int have;
@@ -162,7 +170,7 @@ static partial class Tunnel
     /// The contract's stdin and stdout as private handles that no program below the console inherits: a shell or an assistant
     /// can neither read the proof's pipe nor write an event. What it inherits instead is an empty stdin and stderr as stdout.
     /// </summary>
-    static partial class Pipes
+    internal static partial class Pipes
     {
         public static (Stream In, Stream Out) Take()
         {

@@ -1,6 +1,8 @@
-using Dalan.WebConsole;
-
 namespace Dalan.Agent;
+
+/// <summary>CON-53: one step of the work: checking, downloading (with its percent, -1 when unknown), verifying, ready, current
+/// or failed.</summary>
+public sealed record UpdateProgress(string State, string From = "", string To = "", int Percent = -1, string Error = "");
 
 /// <summary>
 /// CON-53: the work behind the console's ⚙︎ Check for update, under the launcher: the same checked download as
@@ -16,8 +18,9 @@ public static class ConsoleUpdate
     public const int RestartCode = 3;
 
     /// <summary>The work for the console, from the address and proxy (or "") that <c>dalan</c> gave it (CON-468). It ends the
-    /// console, and <c>dalan</c> with it (AGT-39), a moment later so the page sees "ready" first.</summary>
-    public static Func<Action<UpdateStep>, Task<UpdateStep>> From(string server, string proxy)
+    /// console, and <c>dalan</c> with it (AGT-39), a moment later so the page sees "ready" first, and after
+    /// <paramref name="beforeExit"/> (CON-67: an automatic run waits for an idle console).</summary>
+    public static Func<Action<UpdateProgress>, Task<UpdateProgress>> From(string server, string proxy, Func<Task> beforeExit)
     {
         var file = Environment.ProcessPath!;
         var folder = VersionsOf(file);
@@ -29,7 +32,7 @@ public static class ConsoleUpdate
                 code => _ = Task.Run(async () =>
                 {
                     await Task.Delay(1500);
-                    await Updates.BeforeExit();  // CON-67: an automatic run waits for an idle console
+                    await beforeExit();
                     Environment.Exit(code);
                 }), CancellationToken.None);
         };
@@ -45,32 +48,32 @@ public static class ConsoleUpdate
         : AgentVersion.IsOlder(running, Launcher.InstalledVersion(folder, running)) ? RestartCode
         : null;
 
-    public static async Task<UpdateStep> RunAsync(Updater updater, string folder, string running, Action<UpdateStep> report,
+    public static async Task<UpdateProgress> RunAsync(Updater updater, string folder, string running, Action<UpdateProgress> report,
         Action<int> exit, CancellationToken cancellationToken)
     {
         var from = AgentVersion.Of(running);
         var installed = Launcher.InstalledVersion(folder, running);
-        updater.Progress = (state, version, percent) => report(new UpdateStep(state, from, AgentVersion.Of(version), percent));
+        updater.Progress = (state, version, percent) => report(new UpdateProgress(state, from, AgentVersion.Of(version), percent));
         try
         {
             if (await updater.DownloadAsync(installed, cancellationToken) is { } version)
             {
                 Launcher.WritePending(folder, version, Health);
                 exit(Launcher.UpdateExitCode);
-                return new UpdateStep("ready", from, AgentVersion.Of(version));
+                return new UpdateProgress("ready", from, AgentVersion.Of(version));
             }
-            if (updater.Failed) return new UpdateStep("failed", from, Error: updater.Message);
+            if (updater.Failed) return new UpdateProgress("failed", from, Error: updater.Message);
             if (AgentVersion.IsOlder(running, installed))
             {
                 exit(RestartCode);
-                return new UpdateStep("ready", from, AgentVersion.Of(installed));
+                return new UpdateProgress("ready", from, AgentVersion.Of(installed));
             }
-            return new UpdateStep("current", from, from);
+            return new UpdateProgress("current", from, from);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException
             or OperationCanceledException)
         {
-            return new UpdateStep("failed", from, Error: exception.Message);
+            return new UpdateProgress("failed", from, Error: exception.Message);
         }
     }
 }
