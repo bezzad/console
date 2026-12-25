@@ -120,7 +120,7 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
     public Func<UpdateReportJson, Task>? Report { get; init; }
 
     /// <summary>CON-67: false while the console on this PC is in use or its Automatic update is off.</summary>
-    public Func<bool> MayRestart { get; init; } = () => true;
+    public Func<Task<bool>> MayRestart { get; init; } = () => Task.FromResult(true);
 
     /// <summary>True once the update waits in <c>pending</c>: the agent ends with <see cref="Launcher.UpdateExitCode"/>.</summary>
     public bool Ready { get; private set; }
@@ -140,7 +140,7 @@ public sealed class AutoUpdate(Updater updater, string folder, string current, F
             while (true)
             {
                 if ((wait = idle - (Time.GetUtcNow() - lastRequest())) > TimeSpan.Zero) await Delay(wait, cancellationToken);
-                else if (!MayRestart()) await Delay(TimeSpan.FromSeconds(30), cancellationToken);
+                else if (!await MayRestart()) await Delay(TimeSpan.FromSeconds(30), cancellationToken);
                 else break;
             }
             Launcher.WritePending(folder, version, TimeSpan.FromSeconds(update.HealthSeconds));

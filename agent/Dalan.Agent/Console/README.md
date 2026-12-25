@@ -47,7 +47,7 @@ login newer than `shell_reauth` (600 s). The page has tabs, one per shell (CON-7
 
 `Program` (the `dalan console` commands), `Store` (paths, key, seal, store), `Audit`, `Config` (settings, folder
 policy), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
-SSE), `Auth` (gateway secret, Dalan passkey guard, cookie, CSRF), `Api` (routes), `Sessions`, `Chat`, `Term`, `Pty`,
+SSE), `Tunnel` (contract v1 with `dalan`, docs/CONSOLE-CONTRACT.md), `Auth` (gateway secret, Dalan passkey guard, cookie, CSRF), `Api` (routes), `Sessions`, `Chat`, `Term`, `Pty`,
 `Programs` (CON-84: a program on PATH, an npm `.cmd`, a Windows command line, folder rules), `Windows` (DPAPI key, ConPTY),
 `Memory` (the shared memory and the remember marker), `PrWatch` (CON-92..94: pull requests a session printed, their badges, the message to the session), `Usage` (limits and titles), `History` (token history, CON-73: read from the transcripts, nothing stored), `Sources` (CON-128: the app that made a session), `Health`, `Json`, `Libc`. JSON is `JsonNode` only (no reflection); P/Invoke is source
 generated. Warnings are errors, so an AOT or trimming warning fails the build.

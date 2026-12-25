@@ -9,7 +9,12 @@ if (Environment.GetEnvironmentVariable("DALAN_SSH_PIPE") is { } pipe && pipe.Sta
 // CON-01: "dalan console ..." is the web console, in this same file; it reads its own arguments.
 // CON-28: "dalan console setup" also needs the agent's config and Dalan, so the agent runs it.
 // AGT-35: "dalan console proof" (run by sudo for setup and "passkey link") is the agent's too.
-if (args is ["console", .. var consoleArgs] && consoleArgs is not (["setup", ..] or ["proof", ..])) return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
+if (args is ["console", .. var consoleArgs] && consoleArgs is not (["setup", ..] or ["proof", ..]))
+{
+    Dalan.WebConsole.ConsoleCommand.UpdateFrom = ConsoleUpdate.From;  // CON-53
+    return Dalan.WebConsole.ConsoleCommand.Start(consoleArgs);
+}
+
 try
 {
     if (args is ["console", "setup", .. var setupArgs]) return await SetupAsync(setupArgs);
@@ -36,7 +41,7 @@ try
         case CommandKind.Http:
             var (sites, saved) = CommandLine.Resolve(command.Sites, config);
             file.Save(saved);
-            return await RunAsync(command, saved, sites);
+            return await RunAsync(command, saved, sites, file);
 
         case CommandKind.Service:
             var installer = Installer(file);
@@ -66,7 +71,7 @@ try
 
         case CommandKind.Demo:
             // AGT-11: a demo is not saved in the config file.
-            return await RunAsync(command, config, [], command.Sites[0].Port);
+            return await RunAsync(command, config, [], file, command.Sites[0].Port);
 
         case CommandKind.Start:
             // AGT-25: the launcher; the agent it runs is "dalan run" with the same config file.
@@ -77,7 +82,7 @@ try
 
         default:
             return config.Sites.Count > 0
-                ? await RunAsync(command, config, config.Sites)
+                ? await RunAsync(command, config, config.Sites, file)
                 : throw new AgentStopException($"No site in {file.Path} yet. Run once: dalan http <port> --name <name>");
     }
 }
@@ -126,7 +131,7 @@ static async Task<int> SetupAsync(string[] args)
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     name ??= ConsoleSetup.SavedName(config) ?? throw new AgentStopException("Name the console site once: dalan console setup --name <name>");
     var server = CommandLine.ServerOf(new Command(CommandKind.Run, null, null, []), config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = Client(server, TimeSpan.FromSeconds(30), config);
+    using var http = AgentProxy.Client(server, TimeSpan.FromSeconds(30), config);
     // AGT-35: the lock asks for the sudo password once; with no sudo the console works, only not locked.
     string? tunnel = null;
     var key = config.Key!;
@@ -153,17 +158,8 @@ static async Task<int> SetupAsync(string[] args)
 
         return proof;
     });
-    int port;
-    string project;
-    try
-    {
-        (port, project) = Dalan.WebConsole.ConsoleCommand.Prepare(ready.Site.Url, Environment.CurrentDirectory);
-    }
-    catch (Exception exception) when (exception is ArgumentException or IOException or InvalidDataException)
-    {
-        throw new AgentStopException(exception.Message);
-    }
-    config = ConsoleSetup.WithConsole(config, ready.Site.Name, port, tunnel);
+    var (port, project) = await ConsoleProgram.PrepareAsync(Environment.ProcessPath!, ["console"], ready.Site.Url, Environment.CurrentDirectory);
+    config = ConsoleSetup.WithConsole(config, ready.Site.Name, port, tunnel, ConsoleSetup.Authority(ready.Site.Url));
     file.Save(config);
     Console.WriteLine($"The console site is {ready.Site.Url} (only you, with your passkey).");
     if (project.Length > 0) Console.WriteLine($"Project \"{project}\": {Environment.CurrentDirectory} (more: dalan console projects add <name> <folder>)");
@@ -180,7 +176,7 @@ static async Task<int> SetupAsync(string[] args)
 static async Task<int> UpdateAsync(Command command, AgentConfig config, ConfigFile file)
 {
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = Client(server, TimeSpan.FromMinutes(10), config);
+    using var http = AgentProxy.Client(server, TimeSpan.FromMinutes(10), config);
     var folder = Launcher.DefaultFolder;
     if (await new Updater(http, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out).DownloadAsync(Launcher.InstalledVersion(folder, AgentVersion.Current), default)
         is not { } version)
@@ -200,21 +196,15 @@ static ServiceInstaller Installer(ConfigFile file) => new(ServiceInstaller.Curre
     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.ProcessPath!, Path.GetFullPath(file.Path),
     ServiceInstaller.RealRunner, ServiceInstaller.RealStarter, Console.Out);
 
-// AGT-22: through "proxy" of the config file, else the system's proxy.
 // AGT-34: the passkey link is an OSC 8 link where the terminal shows one.
 static bool Hyperlinks() => PasskeyLinkText.Hyperlinks(Console.IsOutputRedirected, OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable);
-
-static HttpClient Client(string server, TimeSpan timeout, AgentConfig config) =>
-    AgentProxy.Of(config) is { } proxy
-        ? new HttpClient(new SocketsHttpHandler { Proxy = proxy, UseProxy = true }) { BaseAddress = new Uri(server), Timeout = timeout }
-        : new HttpClient { BaseAddress = new Uri(server), Timeout = timeout };
 
 // AGT-15: the sites of the key's builder, as "My apps" lists them.
 static async Task<int> StatusAsync(Command command, AgentConfig config)
 {
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = Client(server, TimeSpan.FromSeconds(20), config);
+    using var http = AgentProxy.Client(server, TimeSpan.FromSeconds(20), config);
     Console.WriteLine(await TunnelClient.StatusAsync(http, config.Key, [.. config.Sites.Select(s => s.Name)]));
     return 0;
 }
@@ -224,14 +214,14 @@ static async Task<int> PasskeyAsync(Command command, AgentConfig config)
 {
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = Client(server, TimeSpan.FromSeconds(20), config);
+    using var http = AgentProxy.Client(server, TimeSpan.FromSeconds(20), config);
     // AGT-36: the proof of this computer's console, through sudo, when Dalan asks for it.
     Console.WriteLine(await PasskeyCommands.RunAsync(http, config.Key, command, url => BrowserOpener.OpenHere(url, command.NoOpen), Hyperlinks(),
         ConsoleSetup.SavedName(config), ConsoleProof.Get));
     return 0;
 }
 
-static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyList<SiteEntry> sites, int? demoPort = null)
+static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyList<SiteEntry> sites, ConfigFile file, int? demoPort = null)
 {
     if (config.Key is null) throw new AgentStopException("Log in first: dalan login <key> (make a key in \"My apps\" on Dalan).");
 
@@ -249,21 +239,35 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
     });
 
     var server = CommandLine.ServerOf(command, config, Environment.GetEnvironmentVariable("DALAN_SERVER"));
-    using var http = Client(server, TimeSpan.FromMinutes(2), config);
+    using var http = AgentProxy.Client(server, TimeSpan.FromMinutes(2), config);
     using var handler = LocalForwarder.RealHandler();
     using var local = new LocalForwarder(handler);
     // AGT-16: "dalan http" on a desktop opens the site once; the service, start and demo never do.
     var opener = BrowserOpener.ShouldOpen(command.Kind, command.NoOpen, Console.IsOutputRedirected, OperatingSystem.IsWindows(),
         OperatingSystem.IsMacOS(), Environment.GetEnvironmentVariable);
+    // AGT-26 and AGT-30: only "dalan run" under the launcher updates itself and tells the launcher it is healthy.
+    var launched = Environment.GetEnvironmentVariable(Launcher.LaunchedVariable) == "1";
+    var folder = ConsoleUpdate.VersionsOf(Environment.ProcessPath!);
+    // AGT-38: the console site's program. Its end for an update (CON-53) ends this process too, with that code (AGT-39).
+    var consoleSite = sites.FirstOrDefault(s => s.Console == true);
+    int? ending = null;
+    var console = consoleSite is null ? null : new ConsoleProgram(Environment.ProcessPath!, ["console"], config.ConsoleTimes ?? new(), Console.Out, Console.Error)
+    {
+        Update = launched ? new ConsoleUpdateSource(server, config.Proxy) : null,
+        EndsDalan = _ =>
+        {
+            ending = launched ? ConsoleUpdate.ExitCode(folder, AgentVersion.Current) : null;
+            if (ending is not null) stop.Cancel();
+            return ending is not null;
+        },
+    };
     var client = new TunnelClient(http, config.Key, TunnelClient.RealWebSocketVia(AgentProxy.Of(config)), local, Console.Out)
     {
         OpenBrowser = opener ? BrowserOpener.OpenReal : null,
         Login = command.Login,
-        AddedHeaders = ConsoleSetup.WithProof(LocalHeaders.Of(sites, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), sites),
+        AddedHeaders = LocalHeaders.Of(sites, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+        Console = console is null ? null : (consoleSite!.Name, () => console.Open),
     };
-    // AGT-26 and AGT-30: only "dalan run" under the launcher updates itself and tells the launcher it is healthy.
-    var launched = Environment.GetEnvironmentVariable(Launcher.LaunchedVariable) == "1";
-    var folder = Path.GetDirectoryName(Path.GetDirectoryName(Environment.ProcessPath!))!;
     var updater = new Updater(http, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out);
     AutoUpdate? auto = null;
     if (launched)
@@ -272,7 +276,7 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
         auto = new AutoUpdate(updater, folder, client.Version, () => client.LastRequestAt, stop.Cancel, Console.Out)
         {
             Report = report => UpdateReports.PostAsync(http, key, report, stop.Token),
-            MayRestart = Dalan.WebConsole.Updates.MayRestart,  // CON-67: not while the console is in use or the switch is off
+            MayRestart = async () => console is null || !await console.BusyAsync(stop.Token),  // CON-67
         };
         client.OnUpdate = update => auto.OnUpdateAsync(update, stop.Token);
         var self = Path.GetFileName(Path.GetDirectoryName(Environment.ProcessPath!))!;
@@ -285,21 +289,16 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
         };
     }
 
-    // CON-53: the console's Check for update; the exit waits a moment so the page sees "ready" first.
-    if (launched)
-        Dalan.WebConsole.ConsoleCommand.Update = async report =>
+    // AGT-38: the host of the console site: saved by setup, or from the first session for a console set up before that.
+    var host = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    if (consoleSite?.Host is { Length: > 0 } saved) host.SetResult(saved);
+    else if (consoleSite is not null)
+        client.OnOnline += session =>
         {
-            using var download = Client(server, TimeSpan.FromMinutes(10), config);
-            return await ConsoleUpdate.RunAsync(new Updater(download, folder, Path.GetFileName(Environment.ProcessPath!), Console.Out),
-                folder, client.Version, report, code => _ = Task.Run(async () =>
-                {
-                    await Task.Delay(1500);
-                    await Dalan.WebConsole.Updates.BeforeExit();  // CON-67: an automatic run waits for an idle console
-                    Environment.Exit(code);
-                }),
-                stop.Token);
+            if (!host.Task.IsCompleted && ConsoleSetup.HostOf(session, consoleSite.Name, file) is { } found) host.TrySetResult(found);
         };
-    ConsoleSetup.StartInside(sites, Console.Out);
+    using var consoleStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+    var consoleRun = console?.RunAsync(host.Task, consoleStop.Token) ?? Task.CompletedTask;
     Console.WriteLine($"Connecting to {server} ...");
     try
     {
@@ -312,6 +311,12 @@ static async Task<int> RunAsync(Command command, AgentConfig config, IReadOnlyLi
         Launcher.WritePending(folder, version, required.Health > TimeSpan.Zero ? required.Health : TimeSpan.FromSeconds(60));
         return Launcher.UpdateExitCode;
     }
+    finally
+    {
+        // AGT-39: the console ends before this process does, so the next version finds its port free.
+        await consoleStop.CancelAsync();
+        await consoleRun;
+    }
 
-    return auto?.Ready == true ? Launcher.UpdateExitCode : 0;
+    return ending ?? (auto?.Ready == true ? Launcher.UpdateExitCode : 0);
 }

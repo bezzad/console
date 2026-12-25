@@ -11,6 +11,7 @@ namespace Dalan.WebConsole;
 sealed class HttpServer(IPAddress ip, int port, Action<Request> handle)
 {
     readonly TcpListener listener = new(ip, port);
+    volatile bool stopped;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
     public void Start() => listener.Start(64);
@@ -21,13 +22,17 @@ sealed class HttpServer(IPAddress ip, int port, Action<Request> handle)
         {
             Socket s;
             try { s = listener.AcceptSocket(); }
+            catch (Exception e) when (stopped && e is SocketException or InvalidOperationException) { return; }  // Stop()
             catch (SocketException) { continue; }
-            catch (ObjectDisposedException) { return; }
             new Thread(() => Serve(s)) { IsBackground = true, Name = "http" }.Start();
         }
     }
 
-    public void Stop() => listener.Stop();
+    public void Stop()
+    {
+        stopped = true;
+        listener.Stop();
+    }
 #pragma warning restore CA1001
 
     void Serve(Socket s)

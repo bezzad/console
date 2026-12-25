@@ -15,6 +15,7 @@ static partial class Libc
     public static int O_NOCTTY => Mac ? 0x20000 : 0x100;
     public static int O_CLOEXEC => Mac ? 0x1000000 : 0x80000;
     public static ulong TIOCSWINSZ => Mac ? 0x80087467UL : 0x5414UL;
+    public static ulong FIOCLEX => Mac ? 0x20006601UL : 0x5451UL;  // close on exec; no variadic argument, unlike fcntl
     public const int SIGHUP = 1, SIGTERM = 15, EINTR = 4;
 
     [LibraryImport(L, EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
@@ -28,6 +29,12 @@ static partial class Libc
 
     [LibraryImport(L, EntryPoint = "close")]
     public static partial int Close(int fd);
+
+    [LibraryImport(L, EntryPoint = "dup", SetLastError = true)]
+    public static partial int Dup(int fd);
+
+    [LibraryImport(L, EntryPoint = "dup2", SetLastError = true)]
+    public static partial int Dup2(int fd, int target);
 
     [LibraryImport(L, EntryPoint = "kill", SetLastError = true)]
     public static partial int Kill(int pid, int sig);

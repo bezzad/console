@@ -39,7 +39,7 @@ public sealed class LocalForwarder(HttpMessageHandler handler) : IDisposable
         IReadOnlyList<KeyValuePair<string, string>>? added = null)
     {
         // AGT-37: the console listens on 127.0.0.1 only. "localhost" may be ::1 first, where another program could take the proof.
-        var host = added?.Any(header => header.Key == Dalan.WebConsole.AgentProof.Header) == true ? "127.0.0.1" : "localhost";
+        var host = added?.Any(header => header.Key == ConsoleProgram.ProofHeader) == true ? "127.0.0.1" : "localhost";
         using var message = new HttpRequestMessage(new HttpMethod(request.Method), new Uri($"http://{host}:{port}{request.Path}"));
         if (request.Body is { } body) message.Content = new ByteArrayContent(Convert.FromBase64String(body));
         foreach (var (name, values) in request.Headers)
@@ -62,8 +62,7 @@ public sealed class LocalForwarder(HttpMessageHandler handler) : IDisposable
         }
         catch (HttpRequestException)
         {
-            await send(Page(request.Id, HttpStatusCode.BadGateway,
-                $"The app on port {port} of the home computer does not answer. Is it running?"), false, cancellationToken);
+            await send(NoAnswer(request.Id, port), false, cancellationToken);
             return;
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -159,6 +158,10 @@ public sealed class LocalForwarder(HttpMessageHandler handler) : IDisposable
 
         return memory.ToArray();
     }
+
+    /// <summary>The page for an app that does not run.</summary>
+    public static TunnelResponse NoAnswer(long id, int port) =>
+        Page(id, HttpStatusCode.BadGateway, $"The app on port {port} of the home computer does not answer. Is it running?");
 
     /// <summary>A short page from the agent itself.</summary>
     public static TunnelResponse Page(long id, HttpStatusCode status, string text)

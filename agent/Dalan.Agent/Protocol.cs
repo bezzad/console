@@ -76,17 +76,21 @@ public sealed record ServerError(string Error, string Message, int HealthSeconds
 /// <summary>
 /// One site of the agent: its name and the local port of the app. AGT-20: <see cref="Headers"/> are added to every visitor
 /// request of the site on this computer (a value "@file" is read from that file); they never go to Dalan.
-/// CON-29: <see cref="Console"/> marks the console site: the agent runs the console's server on <see cref="Port"/>.
+/// CON-29: <see cref="Console"/> marks the console site: `dalan run` runs the console, on <see cref="Port"/>.
 /// AGT-35: <see cref="Lock"/>, the tunnel token of the console's lock (SITE-62), sent when the session opens.
+/// AGT-38: <see cref="Host"/>, the console site's public host, for the console's first line.
 /// </summary>
 public sealed record SiteEntry(
     string Name, int Port, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Headers = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Console = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lock = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lock = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Host = null);
 
-/// <summary>AGT-02: the config file. AGT-22: <see cref="Proxy"/>, the proxy to reach Dalan through (http://, socks5://).</summary>
+/// <summary>AGT-02: the config file. AGT-22: <see cref="Proxy"/>, the proxy to reach Dalan through (http://, socks5://).
+/// AGT-39: <see cref="ConsoleTimes"/>.</summary>
 public sealed record AgentConfig(
-    string? Server, string? Key, List<SiteEntry> Sites, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Proxy = null)
+    string? Server, string? Key, List<SiteEntry> Sites, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Proxy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConsoleTimes? ConsoleTimes = null)
 {
     public static AgentConfig Empty => new(null, null, []);
 }
@@ -115,4 +119,8 @@ public sealed record UpdateReportJson(string AgentVersion, string FromVersion, s
 [JsonSerializable(typeof(AgentConfig))]
 [JsonSerializable(typeof(UpdateReportJson))]
 [JsonSerializable(typeof(ReleaseManifestJson))]
+[JsonSerializable(typeof(ConsoleHello))]
+[JsonSerializable(typeof(ConsoleAsk))]
+[JsonSerializable(typeof(ConsoleEvent))]
+[JsonSerializable(typeof(ConsolePrepared))]
 public sealed partial class AgentJson : JsonSerializerContext;

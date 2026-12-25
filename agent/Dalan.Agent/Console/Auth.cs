@@ -6,15 +6,17 @@ using System.Text.Json.Nodes;
 
 namespace Dalan.WebConsole;
 
-/// <summary>CON-85: the agent's proof that a request came through it: a random secret made at each start, kept only in
-/// this process's memory, and added by the agent as <see cref="Header"/> to its console site's requests only.</summary>
+/// <summary>CON-85: the agent's proof that a request came through it: a random secret `dalan` makes at each start of this
+/// console, kept only in memory, and adds as <see cref="Header"/> to its console site's requests only.</summary>
 public static class AgentProof
 {
-    public const string Header = "X-Dalan-Console-Agent";
-    public static readonly string Secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+    public const string Header = "X-Tunnel-Proof";
+
+    /// <summary>From the first line on stdin (CON-468). A console run by hand has none, so nothing holds.</summary>
+    public static string Secret { get; set; } = "";
 
     public static bool Holds(string value) =>
-        value.Length == Secret.Length && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(value), Encoding.ASCII.GetBytes(Secret));
+        Secret.Length > 0 && value.Length == Secret.Length && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(value), Encoding.ASCII.GetBytes(Secret));
 
     /// <summary>CON-463: true when a request that spends something came through the console's site: behind Dalan it needs the
     /// proof, asked again here on its own.</summary>
@@ -56,7 +58,7 @@ static class Auth
     }
 
     /// <summary>Behind Dalan's "Only me, with my passkey" the console checks that (1) the connection is from loopback and
-    /// carries the local agent's proof (CON-85); (2) it was forwarded for public_url's host; (3) it carries the time of the
+    /// carries the local agent's proof (CON-85); (2) it was forwarded for public_url's host, the one `dalan` named too (CON-468); (3) it carries the time of the
     /// passkey check, which Dalan sets only on a passkey visit and never takes from a visitor (CON-467), so the first request
     /// after the passkey is turned off is refused; (4) public_url still sends a visitor to the passkey page (<see cref="Guard"/>).</summary>
     static (string?, double, string) DalanPasskey(Request r, Cfg cfg)
@@ -67,7 +69,7 @@ static class Auth
         if (!IPAddress.IsLoopback(remote.Address) || !AgentProof.Holds(r.H(AgentProof.Header)))
             return (null, 0, "not from the local Dalan agent");
         // The scheme is not checked: Dalan's server sits behind a TLS proxy and sends X-Forwarded-Proto: http.
-        if (r.H("X-Forwarded-Host") != u.Authority)
+        if (r.H("X-Forwarded-Host") != u.Authority || u.Authority != Tunnel.Host)
         {
             var got = $"{Or(r.H("X-Forwarded-Proto"))}://{Or(r.H("X-Forwarded-Host"))}";
             return (null, 0, $"not forwarded by Dalan for public_url (got {got[..Math.Min(120, got.Length)]})");

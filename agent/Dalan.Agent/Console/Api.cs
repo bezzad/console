@@ -793,8 +793,8 @@ static partial class Api
     [GeneratedRegex(@"^ollama:[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$")]
     private static partial Regex LocalModelId();
 
-    /// <summary>CON-35: ⚙︎ Restart: everything is read again from the store; inside the agent the process also exits
-    /// (code 3) and the launcher or the service starts it again, closing the open chats (they resume when opened).</summary>
+    /// <summary>CON-35: ⚙︎ Restart: everything is read again from the store; run by `dalan` the process also exits
+    /// (code 3) and `dalan` starts it again (AGT-39), closing the open chats (they resume when opened).</summary>
     static void Restart(Request r)
     {
         var full = ConsoleCommand.InsideAgent;
@@ -951,15 +951,22 @@ static partial class Api
             return 2;
         }
         Store.Secret("cookie");
+        // CON-469: the port first. It says that no other console runs here; only then the files of an earlier run may go.
+        var srv = new HttpServer(ip, cfg.Port, Handle);
+        for (var until = Environment.TickCount64 + (Tunnel.On ? cfg.PortWait * 1000 : 0); ; Thread.Sleep(200))  // the console before it may still be closing
+        {
+            try { srv.Start(); break; }
+            catch (System.Net.Sockets.SocketException e)
+            {
+                if (Tunnel.Ending) return 0;
+                if (Environment.TickCount64 < until) continue;
+                System.Console.Error.WriteLine($"cannot listen on {cfg.Bind}:{cfg.Port}: {e.Message}");
+                return 2;
+            }
+        }
+        Tunnel.Serving(srv);
         if (Directory.Exists(Paths.Runtime))  // settings files of a previous run (tokens): gone
             foreach (var f in Directory.EnumerateFiles(Paths.Runtime)) File.Delete(f);
-        var srv = new HttpServer(ip, cfg.Port, Handle);
-        try { srv.Start(); }
-        catch (System.Net.Sockets.SocketException e)
-        {
-            System.Console.Error.WriteLine($"cannot listen on {cfg.Bind}:{cfg.Port}: {e.Message}");
-            return 2;
-        }
         ConsoleNetwork.Start();
         new Thread(Chat.Reaper) { IsBackground = true, Name = "reaper" }.Start();
         new Thread(Chat.Compactor) { IsBackground = true, Name = "compactor" }.Start();  // CON-100
@@ -972,6 +979,7 @@ static partial class Api
         new Thread(Resume.Loop) { IsBackground = true, Name = "resume" }.Start();  // CON-228
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
+        Tunnel.Ready(srv.Port, Version);
         srv.Run();
         return 0;
     }

@@ -5,9 +5,13 @@ namespace Dalan.WebConsole;
 /// <summary>`dalan console ...`: the web console's commands.</summary>
 public static class ConsoleCommand
 {
-    /// <summary>CON-35: true when the agent runs the console (CON-29) under its launcher (`dalan start`, the service): an
-    /// exit is then started again, so the page's Restart really restarts. By hand (`serve`, `dalan run`) it only reloads.</summary>
+    /// <summary>CON-35: true when `dalan run` runs the console (CON-29): it starts it again after an exit, so the page's
+    /// Restart really restarts. By hand (`serve`) it only reloads.</summary>
     public static bool InsideAgent { get; set; }
+
+    /// <summary>CON-53: makes <see cref="Update"/> from Dalan's address and proxy ("" when none), which `dalan` gives under
+    /// its launcher.</summary>
+    public static Func<string, string, Func<Action<UpdateStep>, Task<UpdateStep>>>? UpdateFrom { get; set; }
 
     /// <summary>CON-53: the agent's checked update for ⚙︎ Check for update (set only under its launcher; null by hand).
     /// It reports each step and returns the last one; on "ready" the agent restarts into the new version by itself.</summary>
@@ -56,7 +60,7 @@ public static class ConsoleCommand
 
     public static int Start(string[] argv)
     {
-        try { return Run(argv); }
+        try { return argv is ["start", "--tunnel"] ? Tunnel.Start() : Run(argv); }
         catch (Exception e) when (e is ArgumentException or InvalidDataException or PlatformNotSupportedException or IOException)
         {
             System.Console.Error.WriteLine($"error: {e.Message}");
@@ -90,6 +94,9 @@ public static class ConsoleCommand
     }
 
     static void Say(string s) => System.Console.WriteLine(s);
+
+    /// <summary>The value after an option, or null.</summary>
+    static string? Option(string[] args, string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 
     static int Usage()
     {
@@ -155,6 +162,13 @@ public static class ConsoleCommand
         {
             case "serve":
                 return Api.Serve();
+            case "prepare" when Option(args, "--url") is { } site && Option(args, "--folder") is { } folder && json:  // CON-468
+            {
+                var (port, project) = Prepare(site, folder);
+                using var stdout = System.Console.OpenStandardOutput();
+                stdout.Write(System.Text.Encoding.UTF8.GetBytes(J.Dump(new JsonObject { ["v"] = 1, ["port"] = port, ["project"] = project }) + "\n"));
+                return 0;
+            }
             case "init":
             {
                 var had = Store.Secret("gateway", create: false).Length > 0;

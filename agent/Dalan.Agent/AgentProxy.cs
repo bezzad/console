@@ -8,6 +8,11 @@ namespace Dalan.Agent;
 /// </summary>
 public static class AgentProxy
 {
+    /// <summary>A client for Dalan through <see cref="Of"/>, else the system's proxy.</summary>
+    public static HttpClient Client(string server, TimeSpan timeout, AgentConfig config) => Of(config) is { } proxy
+        ? new HttpClient(new SocketsHttpHandler { Proxy = proxy, UseProxy = true }) { BaseAddress = new Uri(server), Timeout = timeout }
+        : new HttpClient { BaseAddress = new Uri(server), Timeout = timeout };
+
     public static IWebProxy? Of(AgentConfig config)
     {
         if (config.Proxy is not { Length: > 0 } proxy) return null;

@@ -119,6 +119,8 @@ sealed class Cfg(JsonObject raw)
         ["auto_update"] = true,            // CON-67: check for an update by itself and install it when the console is idle
         ["auto_update_check"] = 3600,      // CON-67: seconds between two checks
         ["auto_update_quiet"] = 600,       // CON-67: seconds without use before the agent may restart into a new version
+        ["port_wait"] = 15,                // CON-469: seconds a console that `dalan` runs waits for a port still in use
+        ["stop_wait"] = 8,                 // CON-468: seconds its chats have to close after `dalan` is gone
         ["pr_watch"] = true,               // CON-92: watch the GitHub pull requests a session prints
         ["pr_watch_interval"] = 60,        // CON-92: seconds between two checks
         ["pr_watch_hours"] = 24,           // CON-92: a pull request is watched this long at most
@@ -241,6 +243,8 @@ sealed class Cfg(JsonObject raw)
     public int TimeGap => (int)Math.Clamp(Raw.Long("time_gap", 10), 1, 1440);
     public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
     public bool AutoUpdate => Raw.Bool("auto_update", true);
+    public long PortWait => Math.Clamp(Raw.Long("port_wait", 15), 0, 600);
+    public long StopWait => Math.Clamp(Raw.Long("stop_wait", 8), 1, 60);
     public long AutoUpdateCheck => Math.Max(300, Raw.Long("auto_update_check", 3600));
     public long AutoUpdateQuiet => Math.Max(0, Raw.Long("auto_update_quiet", 600));
     public bool PrWatch => Raw.Bool("pr_watch", true);

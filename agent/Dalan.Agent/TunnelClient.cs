@@ -91,6 +91,9 @@ public sealed class TunnelClient(
     public IReadOnlyDictionary<string, KeyValuePair<string, string>[]> AddedHeaders { get; init; } =
         new Dictionary<string, KeyValuePair<string, string>[]>();
 
+    /// <summary>AGT-38: the console site's name and its door: only an open one gets requests, at its own port with its proof.</summary>
+    public (string Site, Func<ConsoleProgram.Door?> Door)? Console { get; init; }
+
     /// <summary>
     /// AGT-24: site name: a handler inside the agent that serves it (the console), with no local port.
     /// Its answer goes through the same forwarder, so parts, streaming and the request line work as for a forwarded site.
@@ -471,9 +474,17 @@ public sealed class TunnelClient(
         };
         if (_inside.TryGetValue(request.Site, out var inside))
             return inside.ForwardAsync(request, 0, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken);
+        var added = AddedHeaders.GetValueOrDefault(request.Site);
+        if (Console is { } console && console.Site.Equals(request.Site, StringComparison.OrdinalIgnoreCase))
+        {
+            if (console.Door() is not { } door)
+                return loggedSend(LocalForwarder.NoAnswer(request.Id, ports.GetValueOrDefault(request.Site)), false, cancellationToken);
+            ports = new() { [request.Site] = door.Port };
+            added = [.. added ?? [], new(ConsoleProgram.ProofHeader, door.Proof)];
+        }
+
         return ports.TryGetValue(request.Site, out var port)
-            ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken,
-                AddedHeaders.GetValueOrDefault(request.Site))
+            ? local.ForwardAsync(request, port, limits.MaxBody, limits.ChunkBytes, loggedSend, cancellationToken, added)
             : loggedSend(LocalForwarder.Page(request.Id, HttpStatusCode.NotFound, $"This agent does not serve the site {request.Site}."), false, cancellationToken);
     }
 

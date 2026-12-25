@@ -15,6 +15,36 @@ public static class ConsoleUpdate
     /// <summary>A plain exit the launcher starts again (CON-35), from the version <c>current</c> names.</summary>
     public const int RestartCode = 3;
 
+    /// <summary>The work for the console, from the address and proxy (or "") that <c>dalan</c> gave it (CON-468). It ends the
+    /// console, and <c>dalan</c> with it (AGT-39), a moment later so the page sees "ready" first.</summary>
+    public static Func<Action<UpdateStep>, Task<UpdateStep>> From(string server, string proxy)
+    {
+        var file = Environment.ProcessPath!;
+        var folder = VersionsOf(file);
+        var config = AgentConfig.Empty with { Proxy = proxy.Length > 0 ? proxy : null };
+        return async report =>
+        {
+            using var download = AgentProxy.Client(server, TimeSpan.FromMinutes(10), config);
+            return await RunAsync(new Updater(download, folder, Path.GetFileName(file), Console.Out), folder, AgentVersion.Current, report,
+                code => _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1500);
+                    await Updates.BeforeExit();  // CON-67: an automatic run waits for an idle console
+                    Environment.Exit(code);
+                }), CancellationToken.None);
+        };
+    }
+
+    /// <summary>The versions folder a launched file runs from (AGT-25): versions/x.y.z/dalan.</summary>
+    public static string VersionsOf(string file) => Path.GetDirectoryName(Path.GetDirectoryName(file))!;
+
+    /// <summary>AGT-39: the console ended by itself; the code <c>dalan</c> ends with when that was for an update: a version
+    /// waits for the launcher's switch, or a newer one is current already. Null: nothing waits.</summary>
+    public static int? ExitCode(string folder, string running) =>
+        Launcher.ReadPending(folder) is not null ? Launcher.UpdateExitCode
+        : AgentVersion.IsOlder(running, Launcher.InstalledVersion(folder, running)) ? RestartCode
+        : null;
+
     public static async Task<UpdateStep> RunAsync(Updater updater, string folder, string running, Action<UpdateStep> report,
         Action<int> exit, CancellationToken cancellationToken)
     {

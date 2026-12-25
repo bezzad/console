@@ -4,7 +4,7 @@ namespace Dalan.Agent;
 
 /// <summary>
 /// CON-28: "dalan console setup": the console site on Dalan and the console on this PC in one command.
-/// CON-29: the agent runs the console's server itself for the console site.
+/// CON-29: the agent runs the console itself for the console site (<see cref="ConsoleProgram"/>).
 /// </summary>
 public static class ConsoleSetup
 {
@@ -83,45 +83,41 @@ public static class ConsoleSetup
 
     /// <summary>The config half: this site becomes the one console site, on the console's port; another site on that
     /// port or an older console site goes.
-    /// AGT-35: <paramref name="lockToken"/>, the new tunnel token; null keeps the one saved before.</summary>
-    public static AgentConfig WithConsole(AgentConfig config, string name, int port, string? lockToken = null)
+    /// AGT-35: <paramref name="lockToken"/>, the new tunnel token; null keeps the one saved before. AGT-38: <paramref name="host"/>.</summary>
+    public static AgentConfig WithConsole(AgentConfig config, string name, int port, string? lockToken = null, string? host = null)
     {
         var before = config.Sites.FirstOrDefault(s => s.Name == name);
         var sites = config.Sites.Where(s => s.Name != name && s.Port != port && s.Console != true).ToList();
-        sites.Add(new SiteEntry(name, port, before?.Headers, Console: true, Lock: lockToken ?? before?.Lock));
+        sites.Add(new SiteEntry(name, port, before?.Headers, Console: true, Lock: lockToken ?? before?.Lock, Host: host ?? before?.Host));
         return config with { Sites = sites };
-    }
-
-    /// <summary>CON-85: the console site's requests also carry the agent's in-memory proof, so the console knows they came
-    /// through this agent on every system. No other site gets it.</summary>
-    public static Dictionary<string, KeyValuePair<string, string>[]> WithProof(Dictionary<string, KeyValuePair<string, string>[]> headers,
-        IEnumerable<SiteEntry> sites)
-    {
-        foreach (var site in sites.Where(s => s.Console == true))
-            headers[site.Name] = [.. headers.GetValueOrDefault(site.Name) ?? [], new(Dalan.WebConsole.AgentProof.Header, Dalan.WebConsole.AgentProof.Secret)];
-        return headers;
     }
 
     /// <summary>The console site saved before, if any.</summary>
     public static string? SavedName(AgentConfig config) => config.Sites.FirstOrDefault(s => s.Console == true)?.Name;
 
-    /// <summary>CON-29: start the console's server inside the agent when a site is the console site. A console that
-    /// cannot start (root, port taken) only says so; the other sites go on.</summary>
-    public static void StartInside(IEnumerable<SiteEntry> sites, TextWriter output)
+    /// <summary>AGT-38: the console site's host from the session that just opened, for a config that has none yet; saved, so
+    /// the next start needs no session first. Null when the session has no such site.</summary>
+    public static string? HostOf(SessionOpened session, string name, ConfigFile file)
     {
-        if (!sites.Any(s => s.Console == true)) return;
-        // CON-35: under the launcher (dalan start, the service) an exit is started again, so the page may restart it
-        Dalan.WebConsole.ConsoleCommand.InsideAgent = Environment.GetEnvironmentVariable(Launcher.LaunchedVariable) == "1";
-        new Thread(() =>
+        if (session.Sites.FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } site) return null;
+        var host = Authority(site.Url);
+        try
         {
-            try
+            var config = file.Load();
+            if (config.Sites.FindIndex(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && s.Console == true) is var at and >= 0)
             {
-                if (Dalan.WebConsole.ConsoleCommand.Start(["serve"]) != 0) output.WriteLine("The console did not start (see above).");
+                config.Sites[at] = config.Sites[at] with { Host = host };
+                file.Save(config);
             }
-            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
-            {
-                output.WriteLine($"The console did not start: {exception.Message}");
-            }
-        }) { IsBackground = true, Name = "console" }.Start();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or AgentStopException)
+        {
+            // Asked again at the next start.
+        }
+
+        return host;
     }
+
+    /// <summary>The host of an address, with its port when it is not the usual one, as X-Forwarded-Host has it.</summary>
+    public static string Authority(string url) => new Uri(url).Authority;
 }

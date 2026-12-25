@@ -161,7 +161,7 @@ public static class CommandLine
             // AGT-20: the site keeps its saved headers; CON-29: and stays the console site on the same port.
             var before = saved.FirstOrDefault(s => s.Name == siteName);
             var same = before?.Port == port;
-            var site = new SiteEntry(siteName, port, before?.Headers, same ? before!.Console : null, same ? before!.Lock : null);
+            var site = new SiteEntry(siteName, port, before?.Headers, same ? before!.Console : null, same ? before!.Lock : null, same ? before!.Host : null);
             saved.RemoveAll(s => s.Port == site.Port || s.Name == site.Name);
             saved.Add(site);
             sites.Add(site);

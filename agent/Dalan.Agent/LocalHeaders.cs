@@ -7,8 +7,8 @@ namespace Dalan.Agent;
 /// </summary>
 public static class LocalHeaders
 {
-    /// <summary>Never set by the agent: HTTP's own, the proxy's and Dalan's login headers (SITE-26, SITE-37, SITE-38).</summary>
-    private static readonly string[] Reserved = ["Host", "Content-Length", "Transfer-Encoding", "Connection", "Upgrade", "Cookie"];
+    /// <summary>Never set by the agent: HTTP's own, the proxy's, Dalan's login headers (SITE-26, SITE-37, SITE-38) and the console's proof (CON-85).</summary>
+    private static readonly string[] Reserved = ["Host", "Content-Length", "Transfer-Encoding", "Connection", "Upgrade", "Cookie", ConsoleProgram.ProofHeader];
 
     /// <summary>Site name: its headers. A bad name, an empty value or a file that cannot be read stops the agent.</summary>
     public static Dictionary<string, KeyValuePair<string, string>[]> Of(IEnumerable<SiteEntry> sites, string home)
