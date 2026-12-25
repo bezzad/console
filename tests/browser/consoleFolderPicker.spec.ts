@@ -80,7 +80,7 @@ test("CON-489 a typed name stays, Cancel changes nothing, a row opens the picker
   await expect(pick.locator(".fp-path")).toHaveText("/");
   await expect(pick.locator(".fp-choose")).toBeDisabled();  // a root is never a project
   await expect(pick.locator(".fp-up")).toBeDisabled();
-  await pick.getByRole("button", { name: "Home" }).click();
+  await pick.getByRole("button", { name: "Home", exact: true }).click();
   await row(pick, "empty").click();
   await pick.locator(".fp-choose").click();
   await expect(dlg.locator(".np-path")).toHaveValue(HOME + "/empty");
