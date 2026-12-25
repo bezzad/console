@@ -16,8 +16,8 @@ public static class AgentProof
     public static bool Holds(string value) =>
         value.Length == Secret.Length && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(value), Encoding.ASCII.GetBytes(Secret));
 
-    /// <summary>CON-463: true when a request that spends something came through the console's site. Behind Dalan the same OS
-    /// user's own programs also pass the login check (<see cref="Auth"/>), so there it needs the proof.</summary>
+    /// <summary>CON-463: true when a request that spends something came through the console's site: behind Dalan it needs the
+    /// proof, asked again here on its own.</summary>
     public static bool FromPage(string provider, string value) => provider != "dalan" || Holds(value);
 }
 
@@ -27,6 +27,9 @@ public static class AgentProof
 static class Auth
 {
     public const string CookieName = "ac_session";
+
+    /// <summary>SITE-37: Dalan's time of the owner's passkey check, Unix seconds.</summary>
+    const string PasskeyTime = "X-Dalan-Auth-Time";
 
     public static (string? User, double At, string Why) Identify(Request r, Cfg cfg) =>
         cfg.Auth.Str("provider", "proxy") switch
@@ -52,17 +55,16 @@ static class Auth
         return (user, at, "");
     }
 
-    /// <summary>Dalan's "Only me, with my passkey" can add no header, so the console checks that (1) the connection
-    /// is from loopback and from the local Dalan agent (its proof, CON-85; on Linux also a socket of this same OS user,
-    /// for a console run by hand in its own process); (2) it was forwarded for
-    /// public_url's host; (3) public_url still sends a visitor to the passkey page (<see cref="Guard"/>).</summary>
+    /// <summary>Behind Dalan's "Only me, with my passkey" the console checks that (1) the connection is from loopback and
+    /// carries the local agent's proof (CON-85); (2) it was forwarded for public_url's host; (3) it carries the time of the
+    /// passkey check, which Dalan sets only on a passkey visit and never takes from a visitor (CON-467), so the first request
+    /// after the passkey is turned off is refused; (4) public_url still sends a visitor to the passkey page (<see cref="Guard"/>).</summary>
     static (string?, double, string) DalanPasskey(Request r, Cfg cfg)
     {
         var url = cfg.PublicUrl;
         if (!url.StartsWith("https://") || !Uri.TryCreate(url, UriKind.Absolute, out var u)) return (null, 0, "public_url (https) is not set");
         var remote = (IPEndPoint)r.Socket.RemoteEndPoint!;
-        if (!IPAddress.IsLoopback(remote.Address) || !(AgentProof.Holds(r.H(AgentProof.Header))
-                || OperatingSystem.IsLinux() && PeerUid(remote.Port, ((IPEndPoint)r.Socket.LocalEndPoint!).Port) == Libc.GetUid()))
+        if (!IPAddress.IsLoopback(remote.Address) || !AgentProof.Holds(r.H(AgentProof.Header)))
             return (null, 0, "not from the local Dalan agent");
         // The scheme is not checked: Dalan's server sits behind a TLS proxy and sends X-Forwarded-Proto: http.
         if (r.H("X-Forwarded-Host") != u.Authority)
@@ -70,31 +72,13 @@ static class Auth
             var got = $"{Or(r.H("X-Forwarded-Proto"))}://{Or(r.H("X-Forwarded-Host"))}";
             return (null, 0, $"not forwarded by Dalan for public_url (got {got[..Math.Min(120, got.Length)]})");
         }
+        if (!long.TryParse(r.H(PasskeyTime), NumberStyles.None, CultureInfo.InvariantCulture, out var at) || at <= 0)
+            return (null, 0, $"no passkey check from Dalan ({PasskeyTime})");
         var (ok, why) = Guard.Check(url);
         return ok ? (cfg.Owner.Length > 0 ? cfg.Owner : "owner", 0, "") : (null, 0, why);
     }
 
     static string Or(string s) => s.Length > 0 ? s : "-";
-
-    /// <summary>Linux: the uid owning the peer socket of a loopback connection (from /proc/net/tcp*), or null.</summary>
-    static uint? PeerUid(int peerPort, int myPort)
-    {
-        foreach (var table in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
-        {
-            string[] lines;
-            try { lines = File.ReadAllLines(table); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-            foreach (var line in lines.Skip(1))
-            {
-                var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                // the peer's own socket: its local port is our client's port, its remote port is ours
-                if (f.Length > 7 && Port(f[1]) == peerPort && Port(f[2]) == myPort && uint.TryParse(f[7], out var uid)) return uid;
-            }
-        }
-        return null;
-    }
-
-    static int Port(string addr) => int.Parse(addr[(addr.LastIndexOf(':') + 1)..], NumberStyles.HexNumber);
 
     // ---- the signed cookie and the CSRF token --------------------------------------------------------------------
     static string B64(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');

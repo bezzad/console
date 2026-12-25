@@ -35,9 +35,6 @@ static partial class Libc
     [LibraryImport(L, EntryPoint = "waitpid", SetLastError = true)]
     public static partial int WaitPid(int pid, out int status, int options);
 
-    [LibraryImport(L, EntryPoint = "getuid")]
-    public static partial uint GetUid();
-
     [LibraryImport(L, EntryPoint = "geteuid")]
     public static partial uint GetEUid();
 

@@ -20,7 +20,7 @@ public sealed class LocalForwarder(HttpMessageHandler handler) : IDisposable
 
     public void Dispose() => _client.Dispose();
 
-    /// <summary>The handler for real use: plain HTTP to localhost.</summary>
+    /// <summary>The handler for real use: plain HTTP to this computer.</summary>
     public static HttpMessageHandler RealHandler() => new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
@@ -38,7 +38,9 @@ public sealed class LocalForwarder(HttpMessageHandler handler) : IDisposable
         TunnelRequest request, int port, long maxBody, int chunkBytes, AnswerSink send, CancellationToken cancellationToken,
         IReadOnlyList<KeyValuePair<string, string>>? added = null)
     {
-        using var message = new HttpRequestMessage(new HttpMethod(request.Method), new Uri($"http://localhost:{port}{request.Path}"));
+        // AGT-37: the console listens on 127.0.0.1 only. "localhost" may be ::1 first, where another program could take the proof.
+        var host = added?.Any(header => header.Key == Dalan.WebConsole.AgentProof.Header) == true ? "127.0.0.1" : "localhost";
+        using var message = new HttpRequestMessage(new HttpMethod(request.Method), new Uri($"http://{host}:{port}{request.Path}"));
         if (request.Body is { } body) message.Content = new ByteArrayContent(Convert.FromBase64String(body));
         foreach (var (name, values) in request.Headers)
         {
