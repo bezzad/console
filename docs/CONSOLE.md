@@ -72,6 +72,11 @@ session, New project opens Settings › Projects), **Chat** (the chat list, or t
 screen's back edge, goes thread → main session → the list; it never opens the Terminal. On a phone a swipe to the
 right on an empty place of the chat (not on a message or the message box) does the same (CON-206).
 
+**A project's folder** (CON-489 to CON-491): in New project, **Add local folder** browses the computer's folders: tap
+into a folder, then **Choose this folder**. Hidden folders, the console's own folder and folders of a deny rule are not
+shown, and only folder names are read. A path can still be typed by hand (**Type the path**). One level shows at most
+`folder_list_max` folders.
+
 In the chat list, **Pin** on a card keeps that chat first on every device, and the app filter beside Search shows only
 the chats one app made (CON-156).
 
@@ -588,6 +593,7 @@ Defaults:
 | `shell_enabled` | true | The 🐚 Shell |
 | `shell_reauth` | 600 s | A new shell needs a passkey login newer than this |
 | `shell_idle` | 900 s | When no page has watched any shell this long, all shells are closed |
+| `folder_list_max` | 500 | The most folders one level of the folder picker shows (CON-490) |
 | `upload_mb` | 20 | Largest upload |
 | `upload_max_files`, `upload_deny_ext` | 10, exe dll msi scr com apk dmg sys vbs | Files in one message; extensions that are never taken (CON-384) |
 | `attach_mb`, `attach_max`, `attach_dirs` | 50, 10, [] | The biggest file an agent may attach, files in one answer, more folders it may attach from (CON-382, CON-383) |
@@ -757,6 +763,7 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/static/*`, `/manifest.webmanifest`, `/sw.js` | Embedded files |
 | GET `/api/state` | Settings, accounts, projects, shell on or off; `signed_in` for `claude` and `codex`: this computer's own sign-in, `null` when not known (CON-452) |
 | GET `/api/build` | The build id (the page reloads on a new build) |
+| GET `/api/folders` | `?path=` (empty = the home folder): the subfolders' names, each with `git`, and `why` when it cannot be listed (CON-490) |
 | GET `/api/sessions` | Recent sessions |
 | GET `/api/threads` | `?sid=`: the main session of a session (itself, or its thread's) and its threads: id, title, task, session, state, last reply, priority, tasks (state, priority, what it waits for), and `thread_max` (CON-124, CON-147) |
 | POST `/api/projects/main` | `{sid}`: this session becomes its project's one main session (CON-152); `/api/state` lists `project_mains`, `/api/sessions` marks `main` |

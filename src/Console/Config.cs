@@ -60,6 +60,7 @@ sealed class Cfg(JsonObject raw)
         ["shell_reauth"] = 600,            // seconds: a new shell needs a login newer than this
         ["shell_idle"] = 900,              // seconds: all shells close when no page has watched any shell this long (CON-71)
         ["shell"] = DefaultShell(),        // CON-84: Windows: PowerShell
+        ["folder_list_max"] = 500,         // CON-490: the most folders one level of the New project picker shows
         ["upload_mb"] = 20,
         ["image_mb"] = 5,                  // CON-54: a photo up to this goes to Claude inside the message, kept only in memory
         ["upload_chunk_kb"] = 256,         // CON-304: an upload goes up in pieces of this size
@@ -219,6 +220,7 @@ sealed class Cfg(JsonObject raw)
 
     static string DefaultShell() => defaultShell ??= OperatingSystem.IsWindows() ? Proc.Which("pwsh") != null ? "pwsh" : "powershell"
         : OperatingSystem.IsMacOS() ? "/bin/zsh" : "/bin/bash";
+    public int FolderListMax => (int)Math.Clamp(Raw.Long("folder_list_max", 500), 1, 10000);
     public long UploadMb => Raw.Long("upload_mb", 20);
     public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
     public int UploadChunkKb => (int)Math.Clamp(Raw.Long("upload_chunk_kb", 256), 16, 8192);  // CON-304

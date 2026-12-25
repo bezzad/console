@@ -247,6 +247,68 @@ async function psAddNote(e) {
 /* another screen (a tab, Back, a link) closes the dialog unless it holds unsaved changes */
 addEventListener("hashchange", () => { if (ps && !ps.dirty) psLeave(); });
 
+/* ---- CON-489, CON-491: the folder picker: one level of the computer's folders, entered by a tap (CON-490 lists them) ---- */
+/** A path on one line: its start is cut first, so the last folder stays. */
+function folderPath(path) {
+  const at = Math.max(path.lastIndexOf("/", path.length - 2), path.lastIndexOf("\\", path.length - 2)) + 1;
+  return h("bdi", { class: "fp-path", dir: "ltr", title: path }, h("span", { class: "fp-head" }, path.slice(0, at)), h("span", { class: "fp-tail" }, path.slice(at)));
+}
+function folderRow(f, enter) {
+  return h("li", {}, button({ class: "selection-row fp-row", onclick: enter }, icon("folder", 18), h("bdi", { class: "fp-name" }, f.name),
+    f.git ? h("span", { class: "fp-git", title: t("fpGit") }, icon("branch", 14), "Git") : null));
+}
+/** {path, name} of the chosen folder, {type: true} to type the path by hand, or null on Cancel. `start` "" = the home. */
+function pickFolder(start = "") {
+  return new Promise((done) => {
+    let data = null, home = "", seq = 0, result = null, asked = start;
+    const el = h("dialog", { class: "modal folder-dialog", "aria-labelledby": "fp-title" });
+    const finish = (value) => { result = value; el.close(); };
+    const up = iconButton("arrow-up", t("fpUp"), () => load(data?.parent), "fp-up");
+    const where = h("div", { class: "fp-where" });
+    const type = button({ class: "small fp-type", onclick: () => finish({ type: true }) }, t("fpType"));
+    const places = h("div", { class: "fp-places" }, type);
+    const filter = h("input", { type: "search", class: "fp-filter", dir: "auto", autocomplete: "off", "aria-label": t("fpFilter"), placeholder: t("fpFilter") });
+    const state = h("div", { class: "fp-state", role: "status" });
+    const list = h("ul", { class: "fp-list", tabindex: -1 });
+    const cut = h("p", { class: "note fp-cut", hidden: true });
+    const choose = button({ class: "primary fp-choose", disabled: true, onclick: () => finish({ path: data.path, name: data.name }) }, t("fpChoose"));
+    const say = (text, retry) => { state.replaceChildren(...(text ? [h("p", {}, text)] : []), ...(retry ? [button({ class: "small", onclick: retry }, t("fpRetry"))] : [])); };
+    const draw = () => {
+      const q = filter.value.trim().toLowerCase(), all = data?.why ? [] : data?.folders || [], shown = all.filter((f) => f.name.toLowerCase().includes(q));
+      const sep = data?.path.endsWith("/") || data?.path.endsWith("\\") ? "" : "/";
+      list.replaceChildren(...shown.map((f) => folderRow(f, () => load(data.path + sep + f.name))));
+      say(data?.why ? t({ denied: "fpDenied", permission: "fpPermission", gone: "fpGone" }[data.why] || "fpBad") : !all.length ? t("fpEmpty") : !shown.length ? t("fpNoMatch") : "");
+      cut.hidden = !data?.cut; cut.textContent = data?.cut ? t("fpCut", { n: psNum(data.max) }) : "";
+    };
+    const load = async (path, first) => {
+      const mine = ++seq; asked = path ?? asked;
+      data = data && { ...data, folders: [], cut: false }; choose.disabled = true; filter.value = "";
+      list.replaceChildren(); cut.hidden = true; say(t("fpLoading"));
+      let got;
+      try { got = await api("/api/folders" + (asked ? "?path=" + encodeURIComponent(asked) : "")); }
+      catch (e) { if (mine === seq) say(e instanceof TypeError ? t("fpLost") : e.message, () => load(asked, first)); return; }
+      if (mine !== seq) return;
+      if (first && asked && got.why) return load("", false);  // the row's path cannot be listed: start at home
+      data = got; home = got.home; choose.disabled = !got.choose; up.disabled = !got.parent;
+      where.replaceChildren(folderPath(got.path));
+      places.replaceChildren(button({ class: "small", onclick: () => load(home) }, t("fpHome")),
+        ...got.roots.map((r) => button({ class: "small", onclick: () => load(r) }, h("bdi", { dir: "ltr" }, r))), type);
+      draw();
+      if (!first) list.focus({ preventScroll: true });
+      list.scrollTop = 0;
+    };
+    filter.oninput = draw;
+    up.disabled = true;
+    el.append(h("div", { class: "np-head" }, h("h2", { id: "fp-title" }, t("fpTitle")), iconButton("x", t("close"), () => finish(null))),
+      h("div", { class: "fp-bar" }, up, where), places, filter, h("div", { class: "fp-body" }, state, list), cut,
+      h("div", { class: "fp-foot" }, button({ onclick: () => finish(null) }, t("cancel")), choose));
+    el.addEventListener("close", () => { seq++; el.remove(); done(result); });
+    document.body.append(el);
+    el.showModal();
+    load(start, true);
+  });
+}
+
 /* ---- CON-190: New project, as the approved design: one dialog with the name, an optional goal, the icon and colour
    (folded), the folders (a dashed box while there is none, Add local folder), then Cancel and Create project. Create
    saves the project (POST /api/settings) and opens its main session. ---- */
@@ -272,12 +334,26 @@ function openNewProject() {
     list.replaceChildren(...(d.folders.length ? d.folders.map((f, i) => {
       const inp = h("input", { class: "ps-input np-path", dir: "ltr", placeholder: "/home/me/Documents/sources/repo", "aria-label": t("psLocalFolder") });
       inp.value = f; inp.oninput = () => { d.folders[i] = inp.value; err.textContent = ""; };
+      const browse = async () => {
+        const r = await pickFolder(d.folders[i].trim());
+        if (r?.type) { inp.focus(); return; }
+        if (r) { d.folders[i] = r.path; fillName(r.name); drawFolders(); }
+      };
       return h("div", { class: "ps-source" },
         h("div", { class: "ps-source-head" }, icon("folder", 17), h("strong", {}, t(i === 0 ? "psFirstFolder" : "psLocalFolder")),
           iconButton("x", t("remove"), () => { d.folders.splice(i, 1); drawFolders(); }, "ps-source-remove")),
-        inp, h("p", { class: "ps-help" }, t("psFolderNote")));
+        h("div", { class: "np-path-row" }, inp, iconButton("folder", t("fpBrowse"), browse, "np-browse")), h("p", { class: "ps-help" }, t("psFolderNote")));
     }) : [h("div", { class: "np-empty" }, icon("folder", 24), h("strong", {}, t("npWhere")), h("small", {}, t("npWhereNote")))]));
     if (focus) list.querySelector(".np-path:last-of-type, .ps-source:last-child .np-path")?.focus();
+  };
+  const fillName = (folder) => {  // CON-489: a name the owner typed stays
+    if (!name.value.trim()) { name.value = d.name = folder.slice(0, name.maxLength); err.textContent = ""; }
+  };
+  const addFolder = async () => {
+    const r = await pickFolder();
+    if (!r) return;
+    d.folders.push(r.path || ""); if (r.path) fillName(r.name);
+    drawFolders(r.type);
   };
   const close = () => el.close();
   const create = async (e) => {
@@ -303,7 +379,7 @@ function openNewProject() {
       h("div", { class: "ps-field" }, h("span", { class: "ps-label" }, t("projectIcon")), icons),
       h("div", { class: "ps-field" }, h("span", { class: "ps-label" }, t("projectColor")), colors)),
     h("section", { class: "np-section" }, h("h3", {}, t("npSources")),
-      h("div", { class: "ps-source-actions" }, button({ class: "small", onclick: () => { d.folders.push(""); drawFolders(true); } }, icon("folder", 16), t("psAddFolder"))),
+      h("div", { class: "ps-source-actions" }, button({ class: "small", onclick: addFolder }, icon("folder", 16), t("psAddFolder"))),
       list),
     err,
     h("div", { class: "np-foot" }, button({ onclick: close }, t("cancel")), button({ type: "submit", class: "primary" }, t("npCreate")))));
