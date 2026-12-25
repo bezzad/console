@@ -524,6 +524,12 @@ while the page is visible and keep your place when you read history. **Export** 
 **Clear logs** asks first, then replaces the sealed log with one `audit_cleared` entry giving the owner and time.
 The same entry appears in `console audit`.
 
+### Changes (CON-487, CON-488)
+
+The program carries its list of changes; the page asks no other host. `scripts/build.sh` makes it from
+`docs/OLD-CHANGES.md` (before this repository) and the git history of `main`, one change for each version, so it needs the
+whole history.
+
 ## 2. Commands
 
 | Command | What it does |
@@ -562,7 +568,7 @@ the shell, never the public URL. ⚙︎ Settings is one list (CON-78, CON-158): 
 Project details, Terminal access, sessions outside the allowed folders, names under the bottom tab icons, Context & continuity), **AI accounts** (the
 default is picked there; Codex accounts too), **Models**, **Token history**, **Memory**, **Plugins**, **Devices** (Add a
 device: a phone's QR or a computer's six-digit code inside the console, CON-167; `dalan passkey link` here), **Appearance** (Light, Dark or System,
-CON-79; accent, a custom color by picker or hex, Reduce motion on this device, CON-187), **Language** (interface language, dictation language, a mixed-language preview; CON-166), **Console** (version, restart, Updates with Automatic update, Activity log, Source with the build's revision; CON-187), then **Sign out** (CON-80).
+CON-79; accent, a custom color by picker or hex, Reduce motion on this device, CON-187), **Language** (interface language, dictation language, a mixed-language preview; CON-166), **Console** (version, restart, Updates with Automatic update, Activity log, Source with the build's revision; CON-187), **Changes** (what changed in each version, newest first; CON-487, CON-488), then **Sign out** (CON-80).
 On a computer the menu and one page sit side by side. A project's gear in the Projects tab opens that project's own
 block. A row with › opens its page at `#settings/<page>`. Language, theme and
 the two view switches are kept on this device; the top bar has no language or theme button (CON-47). Sign out ends the

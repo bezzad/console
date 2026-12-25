@@ -15,5 +15,7 @@
   <ItemGroup>
     <EmbeddedResource Include="ui/tokens.css;ui/controls.css" LogicalName="web/%(Filename)%(Extension)" />
     <EmbeddedResource Include="web/**" Exclude="web/fonts/README.md" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- CON-487: made by scripts/build.sh; a build without it has no list. -->
+    <EmbeddedResource Include="obj/changelog.json" LogicalName="web/changelog.json" Condition="Exists('obj/changelog.json')" />
   </ItemGroup>
 </Project>

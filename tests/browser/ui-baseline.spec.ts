@@ -19,6 +19,7 @@ const cases: Example[] = [
   { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
     fill: ["#network-link", "hysteria2://x@example.com:443"], scroll: "#network-scan" },
   { name: "console", path: "/console/#settings/console", ready: "#card-console .con-hero" },
+  { name: "changes", path: "/console/#settings/changes", ready: "#card-changes .chg-row" },
   { name: "activity-log", path: "/console/#settings/log", ready: "#card-log .audit" },
   { name: "settings", path: "/console/#settings", ready: "#set-home" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
@@ -33,6 +34,13 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
   test(`${entry.name} ${size} ${lang} ${theme}`, async ({ page }, info) => {
     test.skip(!capture, "Set UI_CAPTURE to save screenshots");
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
+    test.skip(before && entry.name === "changes", "This page is new");  // CON-488
+    if (entry.name === "changes") await page.route("**/console/static/changelog.json", route => route.fulfill({ json: [
+      { date: "2026-12-12", version: "2.3.0", title: "A made-up change: the list of projects loads in parts on a phone", fix: false },
+      { date: "2026-12-11", version: "2.2.0", title: "A made-up fix: the header no longer overlaps", fix: true },
+      { date: "2026-12-10", title: "A made-up change with no version", fix: false },
+      ...Array.from({ length: 40 }, (_, i) => ({ date: "2026-12-09", version: "2.1.0", title: `Made-up change ${40 - i}`, fix: false })),
+    ] }));
     await page.clock.setFixedTime(new Date(FIXED_NOW * 1000));
     await page.addInitScript(({ lang, theme }) => {
       localStorage.setItem("dalan.lang", lang);

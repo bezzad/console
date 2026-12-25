@@ -101,6 +101,8 @@ jobs:
     name: console (${{ matrix.rid }})
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # CON-487: the list of changes is made from the whole history.
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json

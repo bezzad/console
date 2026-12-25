@@ -1466,7 +1466,7 @@ function pageHead(title, id, ...extra) {
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
 const SET_PAGES = { general: "general", models: "models", accounts: "accounts", memory: "memory", folders: "folders", plugins: "plugins",
-  tokens: "tokenHistory", devices: "devices", network: "network", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", log: "log" };
+  tokens: "tokenHistory", devices: "devices", network: "network", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", changes: "changes", log: "log" };
 /* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
    one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
 const SET_WIDE = matchMedia("(min-width: 50em)");
@@ -1512,11 +1512,12 @@ function drawSetPage() {
   $("#view-settings").scrollTop = 0;
   watchLog();
   if (p === "tokens") loadHistory();
+  if (p === "changes" && !changes?.list && !changes?.busy) loadChanges();
   focusProjectPart(p);
 }
 /* each page's icon in its heading: the one of its menu row */
 const SET_ICONS = { general: "cog", models: "box", accounts: "bot", memory: "database", folders: "folder",
-  plugins: "box", tokens: "chart", devices: "monitor", network: "globe", appearance: "sun", language: "globe", console: "code", log: "clock" };
+  plugins: "box", tokens: "chart", devices: "monitor", network: "globe", appearance: "sun", language: "globe", console: "code", changes: "history", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
 const MENU_OF = { chat: "general", folders: "general", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
@@ -1606,7 +1607,8 @@ function renderSetHome() {
       page("network", "globe", "network", networkValue(), { valueId: "set-network" }),
       page("appearance", "sun", "groupLook", look ? t(look) : ""),
       page("language", "globe", "uiLanguage", L.lang === "fa" ? "فارسی" : "English"),
-      page("console", "code", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : "")),
+      page("console", "code", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : ""),
+      page("changes", "history", "changes", "")),
     h("div", { class: "set-list" }, button({ class: "set-row danger", id: "btn-signout", onclick: signOut }, icon("exit"), h("span", { class: "set-label" }, t("signOut")))));
 }
 /** A page's own groups (CON-158): its title for screen readers, one grey line, then its groups. */
@@ -1829,12 +1831,40 @@ function renderLanguage() {
   );
 }
 
+/* ---- CON-488: the changes of the console, from the list the program carries (CON-487), 30 at a time ---- */
+let changes = null;  // null: not asked yet; {busy} | {list} | {error}
+let changesShown = 30;
+async function loadChanges() {
+  changes = { busy: true }; renderChanges();
+  try {
+    const r = await fetch("static/changelog.json", { credentials: "same-origin" });
+    if (!r.ok) throw new Error(String(r.status));
+    changes = { list: await r.json() };
+  } catch { changes = { error: true }; }
+  renderChanges();
+}
+const changeDay = (day) => new Date(day + "T00:00:00Z").toLocaleDateString(L.lang === "fa" ? "fa-IR" : "en-GB",
+  { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+function renderChanges() {
+  const c = changes || {}, list = c.list || [];
+  const say = (key) => h("p", { class: "note", role: "status" }, t(key));
+  const row = (x) => h("li", { class: "chg-row" },
+    h("span", { class: "chg-title", dir: "ltr", lang: "en" }, x.title),
+    h("span", { class: "chg-meta note" },
+      x.version && h("bdi", { dir: "ltr" }, "v" + x.version), h("span", {}, changeDay(x.date)), x.fix && h("span", { class: "badge" }, t("chgFix"))));
+  const rest = list.length - changesShown;
+  setPage("changes", "changes", "",
+    c.busy ? say("chgLoading") : c.error ? say("chgFailed") : c.list && !list.length ? say("chgEmpty") : null,
+    list.length ? h("ul", { class: "set-box chg-list" }, ...list.slice(0, changesShown).map(row)) : null,
+    rest > 0 ? button({ type: "button", id: "chg-more", onclick: () => { changesShown += 30; renderChanges(); } }, t("showMore", { n: L.num(Math.min(30, rest)) })) : null);
+}
+
 function renderSettings() {
   if (!S.st) return;
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderModelsCard(); renderAccounts(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
-  renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory();
+  renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory(); renderChanges();
   renderSetHome(); drawSetPage(); loadPlugins(); loadPrograms();
 }

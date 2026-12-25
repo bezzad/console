@@ -44,7 +44,7 @@ static partial class Api
     static string Mime(string name) => Path.GetExtension(name) switch
     {
         ".html" => "text/html; charset=utf-8", ".js" => "text/javascript", ".css" => "text/css", ".svg" => "image/svg+xml",
-        ".png" => "image/png", ".woff2" => "font/woff2", ".webmanifest" => "application/manifest+json", ".txt" => "text/plain; charset=utf-8",
+        ".png" => "image/png", ".woff2" => "font/woff2", ".webmanifest" => "application/manifest+json", ".txt" => "text/plain; charset=utf-8", ".json" => "application/json; charset=utf-8",
         _ => "application/octet-stream",
     };
 
