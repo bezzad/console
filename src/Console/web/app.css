@@ -2024,6 +2024,33 @@ dialog.modal.np-dialog form.np-form { gap: 1.15rem; }
 .np-error:empty { display: none; }
 .np-foot { display: flex; justify-content: flex-end; gap: var(--space-s); padding-block-start: 1rem; border-block-start: var(--console-border) solid var(--line); }
 @media (max-width: 37.5em) { dialog.modal.np-dialog { inline-size: calc(100vw - 1.6rem); } }
+.np-path-row { display: flex; align-items: center; gap: var(--space-s); }
+.np-path-row > .ps-input { flex: 1; min-inline-size: 0; }
+
+/* CON-489, CON-491: the folder picker: its head and buttons stay, only the folders scroll; a low screen scrolls all of it */
+dialog.modal.folder-dialog { display: flex; flex-direction: column; gap: var(--space-s); inline-size: min(36rem, calc(100vw - 1.6rem)); block-size: var(--console-dialog-room); max-block-size: var(--console-dialog-room); padding: var(--space-m); overflow: auto; }
+dialog.modal.folder-dialog:not([open]) { display: none; }
+.folder-dialog > * { flex: none; }
+.fp-bar { display: flex; align-items: center; gap: var(--space-s); min-inline-size: 0; }
+.fp-where { display: flex; align-items: center; flex: 1; min-inline-size: 0; }
+.fp-path { display: flex; max-inline-size: 100%; white-space: pre; font: .82rem/1.6 var(--mono); }
+.fp-head { flex: 0 100 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.fp-tail { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-places { display: flex; flex-wrap: wrap; gap: var(--space-s); }
+.folder-dialog .fp-filter { inline-size: 100%; }
+.folder-dialog > .fp-body { display: flex; flex-direction: column; flex: 1 0 var(--console-size-140); min-block-size: 0; border-block: var(--console-border) solid var(--line); }
+.fp-state { display: grid; justify-items: center; gap: var(--space-s); padding: var(--space-m); color: var(--muted); text-align: center; }
+.fp-state:empty { display: none; }
+.fp-state p, .fp-cut { margin: 0; }
+.fp-list { flex: 1 1 0; min-block-size: 0; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.fp-list > li > .button.selection-row { display: flex; justify-content: flex-start; gap: var(--space-s); inline-size: 100%; border-color: transparent; background: transparent; font-weight: 400; }
+.fp-list > li > .button.selection-row:hover, .fp-list > li > .button.selection-row:focus-visible { background: var(--surface-2); }
+.fp-row > .icon { flex: none; color: var(--brand); }
+.fp-row > .fp-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.fp-git { display: inline-flex; flex: none; margin-inline-start: auto; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
+/* a low screen scrolls the whole picker: the two answers stay at its bottom */
+.fp-foot { position: sticky; inset-block-end: calc(-1 * var(--space-m)); display: flex; justify-content: flex-end; gap: var(--space-s); margin-block-end: calc(-1 * var(--space-m)); padding-block: var(--space-s) var(--space-m); background: var(--surface); }
+.fp-places > .fp-type { margin-inline-start: auto; }
 
 /* CON-190: the lists' search with a magnifier, filled, as the approved design */
 .search-wrap { position: relative; display: flex; flex: 1; min-inline-size: 0; align-items: center; }

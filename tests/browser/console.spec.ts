@@ -4339,7 +4339,8 @@ for (const lang of ["en", "fa"] as const) {
     await dlg.locator("#np-name").fill("Shop");
     await dlg.locator("button.primary").click();
     await expect(dlg.locator(".np-error")).toHaveText(lang === "fa" ? "دست‌کم یک پوشه اضافه کنید." : "Add at least one folder.");
-    await dlg.locator(".ps-source-actions .button").click();
+    await dlg.locator(".ps-source-actions .button").click();  // CON-489: the folder picker
+    await page.locator("dialog.folder-dialog .fp-type").click();
     await dlg.locator(".np-path").fill("/work/shop");
     await dlg.locator("summary").click();
     await dlg.locator('.ps-icon-choice[aria-label="monitor"]').click();

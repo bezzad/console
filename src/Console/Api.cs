@@ -196,6 +196,7 @@ static partial class Api
         {
             case "/api/network": ConsoleNetwork.Handle(r); return;
             case "/api/state": r.Reply(200, State(r)); return;
+            case "/api/folders": r.Reply(200, FolderList.Json(cfg, r.Q1("path"))); return;  // CON-490
             case "/api/build": r.Reply(200, new JsonObject { ["build"] = BuildId }); return;  // the page reloads on a new build
             case "/api/update": r.Reply(200, Updates.Last.Json()); return;  // CON-53: the run's step for the button
             case "/api/sessions":

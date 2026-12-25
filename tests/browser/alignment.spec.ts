@@ -1,4 +1,4 @@
-// Rules: CON-374, CON-342, CON-303, CON-302, CON-301, CON-289, CON-288, CON-282, CON-276, CON-272, CON-274, CON-271, CON-266, CON-254, CON-253, CON-248, CON-229, CON-230, CON-231, CON-126, CON-127, CON-129, CON-201
+// Rules: CON-489, CON-491, CON-374, CON-342, CON-303, CON-302, CON-301, CON-289, CON-288, CON-282, CON-276, CON-272, CON-274, CON-271, CON-266, CON-254, CON-253, CON-248, CON-229, CON-230, CON-231, CON-126, CON-127, CON-129, CON-201
 // docs/UI.md "Alignment" in a real browser, both languages: rows of a list share both edges; the icon buttons of one group
 // have one size, one centre line and equal gaps; a row's actions sit at one distance from the row's end; RTL mirrors LTR.
 // Every problem is named, so one run lists them all. Also CON-126: threads live inside their session (a Threads button).
@@ -841,5 +841,21 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
       }
       expect(await page.locator("#card-network").evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
     }
+  });
+}
+
+for (const lang of ["en", "fa"] as const) {
+  test(`CON-491 the folder picker's rows share both edges and its button groups one line (${lang})`, async ({ page }) => {
+    await page.route("**/console/api/folders**", (route) => route.fulfill({ json: { why: "", path: "/home/me", parent: "/home", name: "me", choose: true, cut: false,
+      max: 500, home: "/home/me", roots: ["/"], folders: [{ name: "a", git: true }, { name: "b", git: false }, { name: "c".repeat(80), git: true }] } }));
+    await openConsole(page, lang, "/console/#projects", 320);
+    await page.locator("#btn-new-project").click();
+    await page.locator("dialog.np-dialog .ps-source-actions .button").click();
+    await expect(page.locator("dialog.folder-dialog .fp-row")).toHaveCount(3);
+    expect(await problems(page, { rows: ["dialog.folder-dialog .fp-row"], groups: [{ sel: "dialog.folder-dialog .fp-places > .button" },
+      { sel: "dialog.folder-dialog .fp-bar > *" }, { sel: "dialog.folder-dialog .fp-foot .button" }] })).toEqual([]);
+    await page.locator("dialog.folder-dialog .fp-choose").click();
+    await expect(page.locator("dialog.folder-dialog")).toHaveCount(0);
+    expect(await problems(page, { groups: [{ sel: "dialog.np-dialog .np-path-row > *" }] })).toEqual([]);
   });
 }
