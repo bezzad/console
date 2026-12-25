@@ -1587,10 +1587,10 @@ function connectChat(q, fresh) {
   S.fresh = fresh; S.closing = false;
   const w = socket("/ws/chat", q); S.ws = w;
   w.onmessage = (e) => { if (S.ws === w) onEvent(JSON.parse(e.data)); };
-  w.onopen = () => { S.why = ""; chatBar(); flush(); };
+  w.onopen = () => { S.why = ""; chatBar(); flush(); retryNow(); };  // CON-304: the connection is back
   w.onclose = () => {
     if (S.ws !== w) return;
-    S.ws = null; chatBar();
+    S.ws = null; lineBroke = Date.now(); chatBar();
     if (!S.closing) setTimeout(() => { if (!S.ws && S.cwd) connectChat(chatQuery(), false); }, 1500);
   };
 }
@@ -1644,20 +1644,21 @@ new MutationObserver(emptyChat).observe($("#messages"), { childList: true });
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
   if (PANE) { leavePane(); return; }  // CON-153: a thread's pane closes, it never shows a home
-  closePane();
+  closePane(); leaveHeld();
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   $("#messages").innerHTML = ""; chatScroll.reset(); store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
+  resumeHeld();
 }
 $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
 const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine }, chatScroll.save());
 /** place: where the reader was (CON-441), when the same chat is drawn again. */
 async function openSession(s, place) {
-  closeSessionPanels();
+  closeSessionPanels(); leaveHeld();
   if (s.id !== S.sid) closePane();  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
@@ -1716,7 +1717,7 @@ async function openSession(s, place) {
   if (s.id && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
   if (S.pending && !S.pending.tries) sendPending();  // CON-317: the parked message goes again (same id) once the stream is open
-  chatBar(); drawThreads();
+  chatBar(); drawThreads(); resumeHeld();
   if (s.id) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
 }
 
@@ -1764,21 +1765,38 @@ function caretInSight() {
   else if (bottom > input.scrollTop + input.clientHeight) input.scrollTop = bottom - input.clientHeight;
 }
 input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
+/** One file of the message box, until it is sent or removed: a photo as a square tile with itself at once (CON-54), any
+ * other as its icon and name (CON-384); its percent while it goes up. A refused one stays, marked (CON-304). */
+function fileTile(f) {
+  const drop = iconButton("x", t("remove"), () => dropFile(f), "tiny"), refused = f.failed ? " refused" : "";
+  const pct = f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : null;
+  if (f.thumb || f.image)
+    return f.el = h("span", { class: "tile" + (f.busy ? " busy" : "") + refused },
+      f.busy || f.failed ? h("img", { src: f.thumb, alt: f.name }) : photo(f.thumb || f.image, f.name, f.image), pct, drop);
+  return f.el = h("span", { class: "chip file-chip" + refused, dir: "ltr", title: f.name },
+    pct || fileIcon({ name: f.name, kind: f.kind }, 16), h("span", { class: "file-name" }, f.name), drop);
+}
+/** CON-304: a refused file's own line: its name and the reason, in the page's direction (a Latin name comes first). */
+const refusedLine = (f) => h("p", { class: "note bad upload-failed" }, t("uploadGaveUp", { name: f.name }), " ", h("bdi", {}, f.failed));
+/** CON-304, CON-466: beside the tiles, so nothing moves: why the files wait ("net" or "signIn") and the one thing to press. */
+function waitLine(why) {
+  return h("div", { class: "attach-state" }, h("span", { class: "attach-why" }, icon(why === "net" ? "clock" : "lock", 16), t(why === "net" ? "connWait" : "signInWait")),
+    why === "net" ? button({ class: "small", onclick: () => retryNow(true) }, t("tryAgain")) : outLink("./", t("signInOpen")));
+}
+/** CON-465: the message waits for its files. */
+const heldLine = () => h("div", { class: "attach-held" }, h("span", { class: "attach-why" }, icon("send", 16), t("sendsWhenUp")), button({ class: "small", onclick: () => endHold() }, t("cancel")));
 function renderAttach() {
   const box = $("#attach"); box.hidden = !S.files.length;
-  box.replaceChildren(...S.files.map((f) => {
-    const drop = iconButton("x", t("remove"), () => { S.files = S.files.filter((x) => x !== f); renderAttach(); }, "tiny");
-    if (f.failed)  // CON-304: out of tries: one red line names the file, nothing else
-      return f.el = h("p", { class: "note bad upload-failed", role: "alert", dir: "auto" }, t("uploadGaveUp", { name: f.name }), " ", h("bdi", {}, f.failed), drop);
-    if (f.thumb || f.image)  // CON-54: a square tile with the photo itself at once, its percent while it goes up
-      return f.el = h("span", { class: "tile" + (f.busy ? " busy" : "") },
-        f.busy ? h("img", { src: f.thumb, alt: f.name }) : photo(f.thumb || f.image, f.name, f.image),
-        f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : null, drop);
-    return f.el = h("span", { class: "chip file-chip", dir: "ltr", title: f.name },  // CON-384: a preview of the file: its icon, name, size and remove
-      f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : fileIcon({ name: f.name, kind: f.kind }, 16),
-      h("span", { class: "file-name" }, f.name), drop);
-  }));
+  const why = !S.files.length ? "" : S.signedOut ? "signIn" : S.files.some((f) => f.waits) ? "net" : "", held = !!S.held?.here;
+  box.replaceChildren(...S.files.map(fileTile), ...(why ? [waitLine(why)] : []), ...S.files.filter((f) => f.failed).map(refusedLine), ...(held ? [heldLine()] : []));
+  const say = [why && t(why === "net" ? "connWait" : "signInWait"), ...S.files.filter((f) => f.failed).map((f) => t("uploadGaveUp", { name: f.name }) + " " + f.failed), held && t("sendsWhenUp")].filter(Boolean).join(" ");
+  if ($("#attach-say").textContent !== say) $("#attach-say").textContent = say;  // read by a screen reader once, when it changes
   input.oninput();  // CON-293: a photo tile takes room, so the box fits again
+}
+function dropFile(f) {
+  S.files = S.files.filter((x) => x !== f);
+  if (f.up) { f.up.gone = true; (f.up.go || f.up.cut)?.(); }  // its upload stops too
+  renderAttach(); goHeld();
 }
 /** An upload's percent, in the page's digits. */
 const pctText = (n) => new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB", { style: "percent" }).format((n || 0) / 100);
@@ -2073,20 +2091,21 @@ function aiReact(emoji, before) {
 async function upload(file) {
   const max = S.st?.upload?.max_files || 10;  // CON-384
   if (S.files.length >= max) { toast(t("filesTooMany", { n: L.num(max) }), "error"); return; }
-  const f = { name: file.name || "paste.png", busy: true, pct: 0 }; S.files.push(f); renderAttach();
+  const f = { name: file.name || "paste.png", busy: true, pct: 0, file }; S.files.push(f); renderAttach();
+  try { const s = await shrink(file); f.file = s.file; if (s.thumb) { f.thumb = s.thumb; renderAttach(); } } catch { /* it goes up as it is */ }
+  if (S.files.includes(f)) await sendUp(f);
+}
+/** CON-304: the file stays in the box whatever the connection does; only the console's refusal ends its tries. */
+async function sendUp(f) {
+  Object.assign(f, { busy: true, pct: 0, up: {} });
   try {
-    const s = await shrink(file);
-    if (s.thumb && S.files.includes(f)) { f.thumb = s.thumb; renderAttach(); }
-    // CON-304: the percent never goes back while a piece is tried again
-    const d = await putFile(s.file, (p) => { f.pct = Math.max(f.pct, Math.round(p * 100)); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); });
-    Object.assign(f, d.image ? { image: d.image } : { link: d.link, kind: d.kind }, { busy: false });
+    const d = await putFile(f.file, { up: f.up, waits: (on) => { f.waits = on; renderAttach(); },
+      progress: (p) => { f.pct = Math.max(f.pct, Math.round(p * 100)); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); } });  // the percent never goes back
+    Object.assign(f, d.image ? { image: d.image } : { link: d.link, kind: d.kind });
   }
-  catch (e) {
-    if (!S.files.includes(f)) return;  // removed by the owner meanwhile
-    S.files = S.files.filter((x) => !x.failed);  // only one error line at a time
-    Object.assign(f, { busy: false, thumb: null, failed: e.message });
-  }
-  renderAttach();
+  catch (e) { f.failed = e.message; }
+  Object.assign(f, { busy: false, waits: false, up: null });
+  if (S.files.includes(f)) { renderAttach(); goHeld(); }
 }
 const uploadAll = (files) => [...files].forEach((x) => upload(x));
 $("#btn-attach").onclick = async () => {
@@ -2114,18 +2133,20 @@ const chatView = $("#view-chat");
 chatView.addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); chatView.classList.add("drop"); } });
 chatView.addEventListener("dragleave", (e) => { if (e.target === chatView || !chatView.contains(e.relatedTarget)) chatView.classList.remove("drop"); });
 chatView.addEventListener("drop", (e) => { chatView.classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); uploadAll(e.dataTransfer.files); } });
-$("#composer").onsubmit = async (e) => {
-  e.preventDefault(); let text = input.value.trim();
-  if (S.pending) return;  // CON-113: one message at a time, until the console has it
-  if (S.files.some((f) => f.busy)) { toast(t("stillUploading"), "info"); return; }
-  S.files = S.files.filter((f) => !f.failed); renderAttach();
-  const images = S.files.filter((f) => f.image || f.link).map((f) => f.image || f.link);  // CON-384: photos and files, in the order they were added
-  if (!text && !images.length) return;
+$("#composer").onsubmit = (e) => { e.preventDefault(); submitMessage(); };
+async function submitMessage() {
+  const text = input.value.trim();
+  if (S.pending || S.held?.here) return;  // CON-113: one message at a time, until the console has it
+  if (S.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }  // CON-304: never without a file the owner attached
+  if (!text && !S.files.length) return;
   if (noAccount() && !isLocal(S.model)) { askAccount(); return; }  // CON-455
+  if (S.cwd && S.closing) {  // ended or refused: keep the text, it has nowhere to go
+    note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return;
+  }
+  if (S.files.some((f) => f.busy)) { S.held = {}; hold(true); return; }  // CON-465
+  const images = S.files.map((f) => f.image || f.link);  // CON-384: photos and files, in the order they were added
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
     await openSession(generalStart());  // CON-181: a general chat, tied to no project
-  } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go
-    note("⚠ " + t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), true); return;
   } else if (!S.ws || S.ws.readyState !== 1) {  // the stream dropped: reconnect now; send() keeps it until then (CON-61)
     note(t("reconnecting"));
     if (!S.ws) connectChat(chatQuery(), false);
@@ -2138,14 +2159,50 @@ $("#composer").onsubmit = async (e) => {
   if (S.sid && !S.reply && !images.length && text === "/compact" && !await clearQuestion(S.ctx?.used)) return;
   sendMessage(withReply(text), images);
   S.reply = null; drawReply();  // CON-155: the reply goes with this message only
-};
+}
+
+/* ---- CON-465: a message sent while its files go up waits in the box, read-only, and the normal send runs when all are up ---- */
+/** S.held: {here} while its chat is open; in another chat what the box held, so it goes on only when nothing changed. */
+function hold(on) { S.held.here = on; input.readOnly = on; renderAttach(); sendButton(); }
+function endHold() { hold(false); S.held = null; }
+function goHeld() {
+  if (!S.held?.here) return;
+  const refused = S.files.some((f) => f.failed);
+  if (!refused && S.files.some((f) => f.busy)) return;
+  endHold();
+  if (refused) toast(t("removeRefused"), "error"); else submitMessage();
+}
+/** Another chat opens: nothing goes there. */
+function leaveHeld() {
+  if (!S.held?.here) return;
+  hold(false); Object.assign(S.held, { key: unsentKey(S), text: input.value, files: S.files.slice(), reply: S.reply });
+}
+function resumeHeld() {
+  const p = S.held; if (!p || p.here || p.key !== unsentKey(S)) return;
+  if (input.value !== p.text || S.files.length !== p.files.length || S.files.some((f, i) => f !== p.files[i])) { S.held = null; return; }
+  S.reply = p.reply; drawReply();
+  hold(true); goHeld();
+}
+/** The console refused a message: a file it no longer has (restarted, or after an hour) goes up again from the page, and the
+ * message after it. */
+async function upAgain(p) {
+  const gone = [];
+  for (const f of p.files) {
+    if (!f.file || !S.files.includes(f)) continue;
+    try { const r = await fetch(f.image || f.link, { cache: "no-store" }); r.body?.cancel(); if (r.status === 404) gone.push(f); } catch { /* no connection: the owner sends again */ }
+  }
+  if (!gone.length || S.pending || S.held || p.key !== unsentKey(S) || input.value !== p.typed) return;
+  for (const f of gone) { f.image = f.link = null; sendUp(f); }
+  S.reply = p.reply; drawReply();
+  S.held = {}; hold(true);
+}
 
 /* ---- CON-113: a message stays in the box until the console has it ---- */
 const unsentKey = (s) => s.id || s.sid || "new:" + s.cwd;
 /** The text and photos stay; the send button waits for the console's ack. The typed text is kept in the browser too. */
 function sendMessage(text, images) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-  S.pending = { id, text, images, typed: input.value, files: S.files.slice(), key: unsentKey(S), tries: 0 };
+  S.pending = { id, text, images, typed: input.value, files: S.files.slice(), reply: S.reply, key: unsentKey(S), tries: 0 };
   store.set("unsent", { key: S.pending.key, text: input.value, sent: text });
   sendPending();
 }
@@ -2170,7 +2227,7 @@ function stopPending() {
 }
 function sendButton() {
   const b = $("#btn-send");
-  const on = !!(S.pending || S.queued);  // CON-273: a message that waits for the summary keeps it busy too
+  const on = !!(S.pending || S.queued || S.held?.here);  // CON-273: a message that waits for the summary keeps it busy too; CON-465
   b.classList.toggle("waiting", on); b.setAttribute("aria-busy", on ? "true" : "false");
 }
 /** CON-273: the console keeps a message sent while the chat is summarized: its text stays in the box until it goes. */
@@ -2190,7 +2247,7 @@ function queuedSent(text) {
 function acked(ev, parked) {
   const p = parked || S.pending; if (!p || ev.id !== p.id) return;
   if (!parked) stopPending();
-  if (!ev.ok) return;
+  if (!ev.ok) { upAgain(p); return; }  // CON-465
   if (ev.queued) { S.queued = { text: p.text, typed: p.typed }; sendButton(); return; }  // CON-273: it goes after the summary
   if (input.value === p.typed) { input.value = ""; input.oninput(); }
   S.files = S.files.filter((f) => !p.files.includes(f)); renderAttach();

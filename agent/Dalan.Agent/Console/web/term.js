@@ -41,7 +41,7 @@ function ensureXterm() {
 function termType(d) { if (d && S.tws && S.tws.readyState === 1) S.tws.send(JSON.stringify({ t: "in", d })); }
 async function termFiles(files) {
   const paths = [];
-  for (const f of files) { try { paths.push(await putFile(f)); } catch (e) { toast(`📎 ${f.name || "file"}: ${e.message}`, "error"); } }
+  for (const f of files) { try { paths.push(await putFile(f, { tries: uploadCfg().tries })); } catch (e) { toast(`📎 ${f.name || "file"}: ${e.message}`, "error"); } }
   if (paths.length) termType(paths.map((p) => /[\s'"]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p).join(" ") + " ");
   S.term?.focus();
 }

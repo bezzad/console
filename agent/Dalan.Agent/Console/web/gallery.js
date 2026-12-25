@@ -147,6 +147,8 @@ function renderGallery() {
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
     // CON-276, CON-277: a message's toolbar and menu (the same factories as a chat; still here), and a held message
     card(label("Message actions", "کارهای پیام"), demoMessageActions(label)),
+    // CON-304, CON-465, CON-466: the files of the message box: waiting for the connection with a held message, signed out, refused
+    card(label("Files in the message box", "فایل‌ها در جعبهٔ پیام"), h("div", { id: "gallery-attach", class: "program-list", inert: true }, ...demoAttach(label))),
     card(t("filesTitle"), h("div", { id: "gallery-files", class: "gallery-messages messages", inert: true },
       h("div", { class: "msg assistant" }, fileBlock([
         { name: "logo.png", kind: "image", mime: "image/png", size: 8912, link: "static/icon-192.png?" },
@@ -157,6 +159,15 @@ function renderGallery() {
     card(label("Chat list", "فهرست گفت‌وگوها"), h("div", { class: "gallery-sessions gallery-sections sessions" },
       h("div", { class: "list-label" }, t("generalChats")),
       ...demoSessions(label).slice(0, 2).map(([s], i) => sessCard({ ...s, project: null, source: i ? "console" : "app:ArcaneBot" }, { demo: true, current: i === 1 })))));
+}
+
+/** CON-304: a photo that waits at 40%, one whose sign-in is over, and one the console refused. */
+function demoAttach(label) {
+  const pic = (more) => ({ name: "photo.png", thumb: "static/icon-192.png", pct: 40, ...more });
+  const bad = pic({ failed: t("uploadTooBig", { n: L.num(20) }) });
+  return [[fileTile(pic({ busy: true })), waitLine("net"), heldLine()], [fileTile(pic({ busy: true })), waitLine("signIn")],
+    [fileTile(bad), fileTile({ name: label("notes.txt", "یادداشت.txt"), kind: "text" }), refusedLine(bad)]]
+    .map((parts) => h("div", { class: "attach" }, ...parts));
 }
 
 /** CON-132: a synthetic AskUserQuestion: one question with one answer, one with many. */

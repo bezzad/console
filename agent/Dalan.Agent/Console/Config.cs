@@ -62,9 +62,10 @@ sealed class Cfg(JsonObject raw)
         ["upload_mb"] = 20,
         ["image_mb"] = 5,                  // CON-54: a photo up to this goes to Claude inside the message, kept only in memory
         ["upload_chunk_kb"] = 256,         // CON-304: an upload goes up in pieces of this size
-        ["upload_tries"] = 5,              // CON-304: a failed piece is tried this many times in a row
+        ["upload_tries"] = 5,              // CON-304: only in the Terminal tab: a failed piece is tried this many times in a row
         ["upload_backoff"] = 1,            // CON-304: seconds before the first new try, doubled each time
-        ["upload_wait"] = 90,              // CON-304: seconds one piece may take
+        ["upload_backoff_max"] = 30,       // CON-304: the longest pause between two tries
+        ["upload_wait"] = 90,              // CON-304: seconds a piece may go with no byte moving
         ["upload_keep"] = 600,             // CON-304: seconds an unfinished upload is kept in memory
         ["attach_mb"] = 50,                // CON-383: the biggest file an agent may attach
         ["attach_max"] = 10,               // CON-382: files in one answer
@@ -211,7 +212,8 @@ sealed class Cfg(JsonObject raw)
     public long ImageMb => Raw.Long("image_mb", 5);  // CON-54: a bigger photo is saved and sent as a path
     public int UploadChunkKb => (int)Math.Clamp(Raw.Long("upload_chunk_kb", 256), 16, 8192);  // CON-304
     public int UploadTries => (int)Math.Clamp(Raw.Long("upload_tries", 5), 1, 50);
-    public int UploadBackoff => (int)Math.Clamp(Raw.Long("upload_backoff", 1), 0, 600);
+    public int UploadBackoff => (int)Math.Clamp(Raw.Long("upload_backoff", 1), 1, 600);  // never 0: the tries have no end
+    public int UploadBackoffMax => (int)Math.Clamp(Raw.Long("upload_backoff_max", 30), 1, 3600);
     public int UploadWait => (int)Math.Clamp(Raw.Long("upload_wait", 90), 5, 3600);
     public int UploadReadTimeout => (int)Math.Clamp(Raw.Long("upload_read_timeout", 30), 1, 3600);  // CON-306
     public long AttachMb => Math.Clamp(Raw.Long("attach_mb", 50), 1, 1024);
