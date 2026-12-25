@@ -2046,8 +2046,8 @@ dialog.modal.folder-dialog:not([open]) { display: none; }
 .fp-list > li > .button.selection-row { display: flex; justify-content: flex-start; gap: var(--space-s); inline-size: 100%; border-color: transparent; background: transparent; font-weight: 400; }
 .fp-list > li > .button.selection-row:hover, .fp-list > li > .button.selection-row:focus-visible { background: var(--surface-2); }
 .fp-row > .icon { flex: none; color: var(--brand); }
-.fp-row > .fp-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
-.fp-git { display: inline-flex; flex: none; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
+.fp-row > .fp-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.fp-git { display: inline-flex; flex: none; margin-inline-start: auto; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
 /* a low screen scrolls the whole picker: the two answers stay at its bottom */
 .fp-foot { position: sticky; inset-block-end: calc(-1 * var(--space-m)); display: flex; justify-content: flex-end; gap: var(--space-s); margin-block-end: calc(-1 * var(--space-m)); padding-block: var(--space-s) var(--space-m); background: var(--surface); }
 .fp-places > .fp-type { margin-inline-start: auto; }
