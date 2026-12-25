@@ -1311,6 +1311,14 @@ serve(d["inbounds"][0]["port"])
             i += 12 + n
         self.assertEqual("#" + zlib.decompress(idat)[1:4].hex(), m["background_color"])  # first pixel = ground
 
+    # Rule: CON-487
+    def test_the_list_of_changes_is_in_the_program(self):
+        code, _, body = self.req("GET", "/static/changelog.json", self.gw())
+        self.assertEqual(code, 200)
+        versions = [c.get("version") for c in json.loads(body)]
+        self.assertIn("2.230.0", versions)
+        self.assertIn("2.0.0", versions)
+
     # Rule: CON-25
     def test_static_files_and_traversal(self):
         self.assertEqual(self.req("GET", "/static/app.js", self.gw())[0], 200)

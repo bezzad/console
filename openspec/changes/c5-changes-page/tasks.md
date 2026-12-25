@@ -1,0 +1,2 @@
+- [ ] 1.1 Make the list at build time and embed it (CON-487)
+- [ ] 1.2 The page Settings, Changes (CON-488)
