@@ -186,7 +186,7 @@ A new thread gets an effort for its task (CON-401). Change it inside the thread 
 Like a project in Claude desktop, the main session of a project only talks with you, plans and coordinates (the
 orchestrator); each real task runs in a thread, a worker session in the same folder. Claude names the thread and
 writes its task; the agent checks the plan and reserves a compatible account at dispatch (CON-400 to CON-415). The main chat shows a card per
-thread (its title, "Working in a thread…", then Done, Has a question, Waiting for a permission, Failed, Stopped, or the usage limit with its reset); tap
+thread (its title, "Working in a thread…", then Done, Waiting, Needs a look, Has a question, Waiting for a permission, Failed, Stopped, or the usage limit with its reset); tap
 it to open the thread, and **‹ Main session** in the thread's bar goes back. On a wide screen (1100px or more) the
 thread opens in a second pane beside the main session, both live, and its ✕ closes only the pane (CON-153). When a thread ends a turn, the main session
 gets a console message with the thread's last reply, so it can tell you or hand the next step. Threads follow the topic and
@@ -195,7 +195,7 @@ settings tasks share one thread, a photo upload task gets its own; a new task on
 that thread (Claude uses the same title), another topic gets a new one. Only a thread at work (running, waiting for an
 answer or a permission, or queued) takes a new task; a done, stopped, failed, cancelled or closed thread never does, because
 opening it again reads its old history and repeats old decisions (CON-323). If the main session still names one, the
-console gives the task to a new thread `Title (2)` and tells it (CON-324). Continue is only for a stopped or failed task, or one a limit paused;
+console gives the task to a new thread `Title (2)` and tells it (CON-324). Continue is only for a stopped or failed task, or one a limit paused, that waits or needs a look;
 a failed task leaves the queue by Cancel; a stopped task that will not go on is cancelled and its thread closed. These rules
 are built into the console (Claude and Codex), never only in the owner's memory: `[[console:remember]]` is for the owner's
 own rules. Each thread is told to remove the git worktrees and temporary branches it made when its task ends
@@ -247,6 +247,26 @@ A worker can signal `[[console:blocked]] assertion` for repeated related failure
 **Thread protocol.** Every dispatch has its own lease: a turn's end, a stop or a TDD line of an older dispatch is ignored, so an event that comes twice or late never moves a task. A task is reserved (state, account, model, effort) in one step under the queue's lock; the account and the model are read again just before it is sent. A start that fails waits `route_cooldown` and is tried again, at most `route_start_tries` times; a thread whose session never got a file (a restart cut its first turn) goes on in a new session instead. A thread stopped by a limit moves at once only to an account whose numbers are fresh (`quota_fresh`) and show room; else the resume loop waits for the reset. A result of a prerequisite reaches its dependant fenced as data (`<<<` … `>>>`), never as console lines.
 
 **Compatibility.** Existing tasks retain saved choices where available. Missing routing fields on new hands use the fallback policy on the thread's own engine (`thread_engine`), with no extra message to the main session; the reason shows in the thread's routing details. A task with a spec prefers `thread_engine` among equally fitting models. Back up the sealed store and drain the queue before downgrading. Restore the previous binary with its matching store because earlier versions release dependants on cancellation. For a soft rollback keep the binary: turn **Automatic routing** off (fixed `route_missing` tier, medium effort), turn temporary planning off, and set `slots_*` to `thread_max` for the old fixed places.
+
+**The end of a task (CON-478 to CON-482).** A task is done only when its thread says so in its last reply (`[[console:done]]`)
+and nothing known is open: no checklist step, no pull request it opened itself, no failed or running check or run after
+the merge, no background task. A link it only mentions, and a pull request it closed, hold nothing; a study with no pull
+request ends at once. A turn that ends while such work runs outside, or that says `[[console:waiting]]` and for what,
+leaves the thread **Waiting**: not done, no `after` task starts, the main session hears it once. It frees its global and account places
+at once. Workers end the turn instead of polling CI or sleeping. A watch notice queues a continuation in the same
+session. The queue keeps all notices across restarts and checks capacity and path conflicts before sending them. Until its
+place is free the thread is **Ready** (CON-486): it goes before new tasks of the same priority, and new tasks keep off its
+paths. The queue the main session gets says running, waiting (for what), ready and queued. What the console cannot see, for
+example a site build that no workflow run shows, is looked at from time to time: the thread is woken every
+`thread_wait_check` seconds with one short message, never after `thread_wait_max` (CON-485).
+A waiting thread keeps its `touches` paths for `thread_wait_max`
+(its branch is not merged yet); then the main session is told once that it still waits and the paths are free. The
+console wakes it when the checks of its pull request pass or fail, when it is merged or closed, and when the runs of the
+merge commit (any workflow, read with `gh run list --commit`; scheduled ones do not count) are all green or one failed; a
+failed one also goes to the main session as a problem. With no answer from `gh` it waits: unknown is never done. A turn
+that says neither gets one short question in the same session (none with `route_nudges` 0); still unclear, the thread
+**Needs a look** and the main session is told. Stop, Continue, Cancel and Close work in both states, and both survive a
+restart; a thread that waits for a background task is stopped by it, because that task ran in its process.
 
 **Manual control.** `[[console:control]] {"title": "Photos", "action": "setup", "account": "astra"}` (or `model`, `effort`) changes it: a new
 account moves a paused, stopped or failed task and it goes on where it stopped; a model or effort applies from the next turn.
@@ -597,6 +617,8 @@ Defaults:
 | `reindex_auto_off` | none | projects whose index is built only from the Reindex button (CON-269) |
 | `threads` | true | The main session hands each real task to a thread (CON-122) |
 | `thread_idle` | 900 s | Warn once after this many seconds without worker output. Checked every `resume_tick`. Set to 0 to disable (CON-335) |
+| `thread_wait_max` | 3600 s | How long a thread may wait for work outside before its main session is told once and its paths are free; 1 to 604800 (CON-479) |
+| `thread_wait_check` | 600 s | How often a thread that waits for something the console cannot see is woken for one look, until `thread_wait_max`; 0 disables it, at most 604800 (CON-485) |
 | `thread_max` | 3 | Threads that may work at once; a queued task waits for a place (CON-143) |
 | `network_probe`, `network_interval`, `network_timeout` | HTTPS generate_204 at www.gstatic.com, 10 s, 5 s | Small HEAD through the proxy (must be 2xx), interval and timeout |
 | `network_probe_ai` | claude=https://api.anthropic.com/v1/messages, codex=https://chatgpt.com/backend-api/codex/responses | At most 5 HTTPS addresses, comma separated, that must answer through the route and not refuse it (403, 451) for Connected. `claude=` or `codex=` names the program; without a name an address counts for both. Empty turns this off (CON-437) |

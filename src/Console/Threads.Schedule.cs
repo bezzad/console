@@ -7,10 +7,11 @@ namespace Dalan.WebConsole;
 /// task turns running with a new lease, so it is never given twice), then started outside the lock.</summary>
 static partial class Threads
 {
-    static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next", "limit_told"];
+    static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next", "limit_told",
+        "waits", "waits_told", "waiting_since", "wait_told", "unseen", "background", "unclear", "look"];  // CON-479, CON-480
 
     /// <summary>What the scheduler reads about a thread before it takes the lock (session lookups read files).</summary>
-    sealed record Look((string Engine, string Account)? Target, string Engine, string Account, bool Busy);
+    sealed record Look((string Engine, string Account)? Target, string Engine, string Account);
 
     static RoutePlan Plan(Cfg cfg, string? project, TaskSpec spec, List<ModelInfo> models, Pick pin, int steps, string home)
     {
@@ -30,8 +31,8 @@ static partial class Threads
         return [.. models, Routing.Named(cfg, engine.Length > 0 ? engine : Accounts.EngineOf(cfg, named, cfg.ThreadEngine), named, models.Count)];
     }
 
-    /// <summary>A thread that waits for the owner (a question) or for a reset holds its task, not a place.</summary>
-    static bool Occupied(JsonObject? t) => t?.Str("state") is not ("limited" or "question");
+    /// <summary>A thread that waits for the owner (a question), a reset or work outside (CON-479) holds its task, not a place.</summary>
+    static bool Occupied(JsonObject? t) => t?.Str("state") is not ("limited" or "question" or "outside" or "look");
 
     /// <summary>CON-408: the paths a task changes ([] when it does not say: it overlaps nothing).</summary>
     static IReadOnlyList<string> PathsOf(JsonObject task) => TaskSpec.FromJson(task["spec"]).Touches;
@@ -40,7 +41,7 @@ static partial class Threads
     static bool Conflict(JsonObject t, JsonObject k, IEnumerable<(string Id, JsonObject Task)> active)
     {
         var paths = PathsOf(k);
-        return paths.Count > 0 && active.Any(x => Get(x.Id) is { } other && Occupied(other) && other.Str("cwd") == t.Str("cwd")
+        return paths.Count > 0 && active.Any(x => Get(x.Id) is { } other && KeepsPaths(other, x.Task) && other.Str("cwd") == t.Str("cwd")
             && Routing.Overlap(paths, PathsOf(x.Task)));
     }
 
@@ -91,6 +92,18 @@ static partial class Threads
         why = plan.Refused.Length > 0 ? plan.Refused : "capacity";
         var heavy = spec.Workload == "large" || spec.Scope == "large";
         var finishing = k.Bool("resume");
+        // CON-479: wait for the session's own place if it is occupied. Only a full account calls for
+        // normal failover to known room. An explicit pin always wins.
+        if (k.ContainsKey("wake_at") && pin.Account == "" && !k.Bool("free") &&
+            pool.Accounts.FirstOrDefault(a => a.Engine == look.Engine && a.Name == look.Account) is { } current)
+        {
+            if (current.Quota.Band == "full") confirmed = true;
+            else
+            {
+                pin = pin with { Account = current.Name };
+                list = list.Where(c => c.Engine == current.Engine);
+            }
+        }
         foreach (var c in list)
         {
             var model = models.First(m => m.Id == c.Model && m.Engine == c.Engine);
@@ -105,6 +118,16 @@ static partial class Threads
         return false;
     }
 
+    /// <summary>CON-404, CON-479: count the same reservations for a dispatch and a spontaneous wake under Gate.</summary>
+    static (int Count, int Paid) Reservations(Cfg cfg, QuotaPool pool, DateTimeOffset now, List<(string Id, JsonObject Task)> active)
+    {
+        var count = active.Count(x => Occupied(Get(x.Id)));
+        var paid = active.Where(x => Occupied(Get(x.Id)) && !x.Task.Bool("free"))
+            .Select(x => x.Task.Str("engine", EngineOf(Get(x.Id)!)) + "/" + x.Task.Str("account", Get(x.Id)!.Str(x.Task.Str("engine") == "codex" ? "codex_account" : "account", "pc"))).ToList();
+        pool.Begin(now, cfg.ThreadSlots, paid);
+        return (count, paid.Count);
+    }
+
     /// <summary>CON-143, CON-404..CON-408: start what may start now, across every project.</summary>
     public static void Schedule(Cfg cfg)
     {
@@ -112,11 +135,10 @@ static partial class Threads
         cfg = Cfg.Load();
         var models = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache"));
         var pool = QuotaPool.Snapshot(cfg, models);
-        var busyChats = Chat.Open().Where(c => c.ThreadId != null && c.Busy).Select(c => c.ThreadId!).ToHashSet();
         var looks = new Dictionary<string, Look>();
         foreach (var (id, v) in Doc)
             if (v is JsonObject t && TasksOf(t).Any(k => k.Str("state") == "queued"))
-                looks[id] = new Look(Target(t), EngineOf(t), OwnAccount(t), busyChats.Contains(id));
+                looks[id] = new Look(Target(t), EngineOf(t), OwnAccount(t));
         var launch = new List<(string Id, JsonObject Task)>();
         var reports = new List<(string Parent, string Message)>();
         var changes = new HashSet<string>();
@@ -128,16 +150,14 @@ static partial class Threads
             var states = all.GroupBy(x => x.Task.Str("id")).ToDictionary(g => g.Key, g => g.Count() == 1 ? g.First().Task.Str("state") : "invalid");
             var active = all.Where(x => x.Task.Str("state") == "running").ToList();
             var busy = active.Select(x => x.Id).ToHashSet();
-            var count = active.Count(x => Occupied(Get(x.Id)));
-            var paid = active.Where(x => Occupied(Get(x.Id)) && !x.Task.Bool("free"))
-                .Select(x => x.Task.Str("engine", EngineOf(Get(x.Id)!)) + "/" + x.Task.Str("account", Get(x.Id)!.Str(x.Task.Str("engine") == "codex" ? "codex_account" : "account", "pc"))).ToList();
-            pool.Begin(now, cfg.ThreadSlots, paid);
-            var paidCount = paid.Count;
+            // CON-408: a ready thread's work is not merged yet: new tasks keep off its paths for a time. Two ready ones never wait for each other.
+            var ready = all.Where(x => Ready(x.Task) && Sessions.Now - x.Task.Num("wake_at") < cfg.ThreadWaitMax).ToList();
+            var (count, paidCount) = Reservations(cfg, pool, now, active);
             var waiters = all.Where(x => x.Task.Str("state") == "queued").SelectMany(x => x.Task.Strings("after")).CountBy(x => x).ToDictionary();
             var heads = all.Where(x => x.Task.Str("state") == "queued" && !busy.Contains(x.Id))
                 .GroupBy(x => x.Id).Select(g => g.MinBy(x => x.Task.Long("seq"))).DistinctBy(x => x.Task.Str("id")).ToDictionary(x => x.Task.Str("id"));
             var order = TaskGraph.Order(heads.Values.Select(x => new QueueItem(x.Task.Str("id"), x.Task.Str("priority"),
-                now.ToUnixTimeSeconds() - (long)x.Task.Num("created"), x.Task.Bool("resume"), waiters.GetValueOrDefault(x.Task.Str("id")),
+                now.ToUnixTimeSeconds() - (long)x.Task.Num("wake_at", x.Task.Num("created")), x.Task.Bool("resume"), waiters.GetValueOrDefault(x.Task.Str("id")),
                 x.Task.Long("seq"))), cfg.Raw.Long("queue_aging"));
             foreach (var item in order)
             {
@@ -163,9 +183,9 @@ static partial class Threads
                     continue;
                 }
                 if (Time(k.Str("retry_at")) > now) continue;
-                if (look.Busy) continue;  // the owner talks with it in its chat: the task starts after that turn
+                if (Live(id, t.Str("sid"))?.Busy == true) continue;  // the owner talks with it in its chat: the task starts after that turn
                 if (count >= cfg.ThreadSlots) { if (Wait(id, k, "slots")) changes.Add(id); continue; }
-                if (Conflict(t, k, active)) { if (Wait(id, k, "conflict")) changes.Add(id); continue; }
+                if (Conflict(t, k, Ready(k) ? active : active.Concat(ready))) { if (Wait(id, k, "conflict")) changes.Add(id); continue; }
                 if (!CandidateFor(cfg, t, k, look, pool, models, out var match, out var why, k.Bool("confirm_room"), k.Str("avoid")))
                 {
                     if (why == "capacity" ? Wait(id, k, "capacity", pool.NextReset(), pool.Describe()) : Wait(id, k, "refused", null, why)) changes.Add(id);
@@ -186,7 +206,8 @@ static partial class Threads
                     task["lease"] = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8));
                     task["started"] = Sessions.Now;
                     sent = (JsonObject)task.DeepClone();  // what Launch sends: the retry text and resume flag of this dispatch
-                    foreach (var field in DispatchClears) task.Remove(field);
+                    foreach (var field in DispatchClears)
+                        if (field != "waits_told" || !task.ContainsKey("wake_at")) task.Remove(field);
                     task.Remove("resume");
                     x["engine"] = c.Engine; x["model"] = c.Model; x["effort"] = c.Effort;
                     x[c.Engine == "codex" ? "codex_account" : "account"] = account;
@@ -224,7 +245,7 @@ static partial class Threads
         if (ShuttingDown || Get(id) is not { } before || before.Bool("account_hand")) return false;
         var models = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache"));
         var pool = QuotaPool.Snapshot(cfg, models);
-        var look = new Look(Target(before), EngineOf(before), OwnAccount(before), false);
+        var look = new Look(Target(before), EngineOf(before), OwnAccount(before));
         string to;
         lock (Gate)
         {

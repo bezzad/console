@@ -150,6 +150,8 @@ sealed class Cfg(JsonObject raw)
         ["resume_delay"] = 60,             // CON-226: seconds after the last window resets before work goes on
         ["resume_backoff"] = 60,           // CON-226: first wait after a try that did not work (doubles, at most 15 minutes)
         ["resume_tries"] = 5,              // CON-228: tries before the paused work waits for the owner
+        ["thread_wait_max"] = 3600,       // CON-479: seconds a thread waits for work outside before its main session hears it and its paths are free
+        ["thread_wait_check"] = 600,       // CON-485: seconds between two looks at a wait the console cannot see, 0 disables them
         ["thread_idle"] = 900,             // CON-335: seconds without worker output before one warning, 0 disables it
         ["thread_max"] = 3,                // CON-143: threads that may work at once; a queued task waits for a place
         ["thread_engine"] = "claude",      // CON-121: the engine of a new thread whose hand names no model (CON-375)
@@ -278,6 +280,8 @@ sealed class Cfg(JsonObject raw)
     public int ResumeDelay => (int)Math.Clamp(Raw.Long("resume_delay", 60), 0, 3600);
     public int ResumeBackoff => (int)Math.Clamp(Raw.Long("resume_backoff", 60), 1, 3600);
     public int ResumeTries => (int)Math.Clamp(Raw.Long("resume_tries", 5), 1, 100);
+    public long ThreadWaitMax => Math.Clamp(Raw.Long("thread_wait_max", 3600), 1, 604800);
+    public long ThreadWaitCheck => Math.Clamp(Raw.Long("thread_wait_check", 600), 0, 604800);
     public int ThreadIdle => (int)Math.Clamp(Raw.Long("thread_idle", 900), 0, 86400);
     public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), 1, 20);
     /// <summary>CON-232: how many threads may work at once: `thread_max`, or 1 when they run one after another.</summary>

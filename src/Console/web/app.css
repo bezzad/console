@@ -312,8 +312,8 @@ dialog.threads-sheet:not([open]) { display: none; }
 .threads-n:empty { display: none; }
 .gallery-threads { display: grid; gap: var(--space-s); }
 .thread-state { flex: none; display: inline-flex; align-items: center; gap: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); }
-.thread-state.working, .thread-state.starting { color: var(--brand); }
-.thread-state.question, .thread-state.waiting, .thread-state.inactive { color: var(--warn); }
+.thread-state.working, .thread-state.starting, .thread-state.ready { color: var(--brand); }
+.thread-state.question, .thread-state.waiting, .thread-state.inactive, .thread-state.outside, .thread-state.look { color: var(--warn); }
 .thread-state.failed, .thread-state.limited { color: var(--bad); }
 .thread-state.blocked { color: var(--warn); }  /* CON-144: waits for a prerequisite */
 .acct-menu .menu-group { margin-block-start: var(--console-space-xs); padding-inline-start: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-12); font-weight: 600; }
@@ -1256,7 +1256,7 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .thread-ref-list .button.thread-ref:focus-visible { outline: var(--console-focus) solid var(--brand); outline-offset: var(--console-focus); }
 .thread-ref-icon { display: grid; place-items: center; flex: 0 0 var(--thread-ref-icon); inline-size: var(--thread-ref-icon); block-size: var(--thread-ref-icon); border-radius: var(--thread-ref-icon-radius); background: var(--brand-soft); color: var(--brand); }
 .thread-ref[data-state="done"] .thread-ref-icon { background: var(--thread-ref-ok-soft); color: var(--ok); }
-.thread-ref:is([data-state="starting"], [data-state="working"], [data-state="inactive"], [data-state="waiting"], [data-state="question"], [data-state="blocked"]) .thread-ref-icon { background: var(--thread-ref-warn-soft); color: var(--warn); }
+.thread-ref:is([data-state="starting"], [data-state="working"], [data-state="inactive"], [data-state="waiting"], [data-state="question"], [data-state="outside"], [data-state="look"], [data-state="blocked"]) .thread-ref-icon { background: var(--thread-ref-warn-soft); color: var(--warn); }
 .thread-ref:is([data-state="failed"], [data-state="limited"]) .thread-ref-icon { background: var(--thread-ref-bad-soft); color: var(--bad); }
 .thread-ref:is([data-state="stopped"], [data-state="cancelled"]) .thread-ref-icon { background: var(--surface-2); color: var(--muted); }
 .thread-ref-copy { display: flex; flex: 1 1 0; align-items: center; min-inline-size: 0; gap: var(--thread-ref-copy-gap); line-height: 1.5; text-align: start; }
@@ -1270,7 +1270,7 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .thread-badge { flex: none; display: inline-flex; align-items: center; gap: var(--thread-badge-gap); min-block-size: var(--thread-badge-h); padding: var(--thread-badge-pad); border-radius: var(--radius-s);
   border: var(--console-border) solid var(--thread-badge-line); background: var(--thread-badge-fill); color: var(--muted); font-size: var(--thread-badge-text); font-weight: 600; white-space: nowrap; line-height: 1.2; }
 .thread-badge[hidden] { display: none; }
-.thread-badge:is(.working, .starting, .inactive, .waiting, .question, .blocked) { color: var(--warn); }
+.thread-badge:is(.working, .starting, .inactive, .waiting, .question, .outside, .look, .blocked) { color: var(--warn); }
 .thread-badge.done { color: var(--ok); }
 .thread-badge:is(.failed, .limited) { color: var(--bad); }
 @media (max-width: 21.875em) { .thread-ref-copy small, .thread-badge span { display: none; } }
@@ -1284,7 +1284,8 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .task-mark.done { background: var(--muted); color: var(--surface); }
 .task-mark.running { border: var(--task-ring) solid var(--line); border-block-start-color: var(--brand); }
 .task-mark.queued { border: var(--task-ring) dashed var(--muted); }
-.task-mark.blocked { color: var(--warn); }
+.task-mark.ready { border: var(--task-ring) dashed var(--brand); }  /* CON-486 */
+.task-mark:is(.blocked, .outside, .look) { color: var(--warn); }
 .task-mark.failed { color: var(--bad); }
 @media (prefers-reduced-motion: no-preference) { .task-mark.running { animation: task-turn 1s linear infinite; } }
 @keyframes task-turn { to { transform: rotate(1turn); } }

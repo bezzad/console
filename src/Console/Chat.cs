@@ -118,7 +118,11 @@ sealed partial class Chat : Hub
     bool orchestrator;        // CON-122: this Claude was told it is the orchestrator (threads on, not a thread)
     bool codexLead;           // CON-311: this chat's Codex was told it is the orchestrator
     bool threadTurn, asked;   // CON-123, CON-125: a thread's turn runs; its reply asked the owner
+    bool deferredWake;  // CON-479: interrupting an unsolicited turn until the queue can give it a place
     bool selfTurn;            // CON-446: this turn of a thread Claude started by itself (a background task ended)
+    TaskEnd.Ending ended;        // CON-478, CON-479: what the thread's last reply said about its end
+    IReadOnlyList<string> background = [];  // CON-479: the live background tasks of this Claude
+    readonly HashSet<string> creates = new();  // CON-478: this turn's tool calls that make a pull request
     string turnText = "";     // CON-446: the message this turn answers: a limit may swallow it
     string lastReply = "";
     string? realModel;        // CON-133: the model Claude says it runs (its init), e.g. for "default"
@@ -138,6 +142,15 @@ sealed partial class Chat : Hub
             catch (InvalidOperationException) { return false; }  // disposed while closing
         }
     }
+
+    /// <summary>CON-478: a turn of this dispatch runs now: it is the one to judge. Callable under the queue lock, like <see cref="WorkerAlive"/>.</summary>
+    public bool OnTask(string dispatch) => Busy && (threadTurn || selfTurn) && lease == dispatch;
+
+    [GeneratedRegex(@"\bpr\s+create\b|create_pull_request")]
+    private static partial Regex MakesPr();
+
+    /// <summary>CON-478: the task a tool's result belongs to when that tool made a pull request; else null.</summary>
+    string? MadeFor(bool made) => made && (threadTurn || selfTurn) ? Threads.RunningTask(ThreadId) : null;
 
     void Progress()
     {
@@ -310,7 +323,8 @@ sealed partial class Chat : Hub
         var (dispatch, seen, given) = (lease, marks, string.Join("\n", handed));
         var message = turnText.StartsWith(Threads.Tag, StringComparison.Ordinal) ? "" : turnText;  // CON-446: a task is sent again anyway
         var rejected = refused.Count == 0 ? "" : "its file: " + string.Join(", ", refused.Select(r => $"{r.Key} ({r.Value})"));  // CON-430
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message));
+        var (end, live) = (ended, background);
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message, end, live));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -422,6 +436,7 @@ sealed partial class Chat : Hub
     {
         var p = proc;
         proc = null;
+        background = [];
         if (p != null)
         {
             try { p.StandardInput.Close(); } catch (IOException) { }
@@ -498,6 +513,8 @@ sealed partial class Chat : Hub
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
             Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
             if (clearAt > 0) ClearEnded();  // CON-272: failed; the waiting messages still go (CON-273)
+            threadTurn |= selfTurn && Threads.Judged(ThreadId!, lease);  // CON-479
+            selfTurn = false;
             ThreadTurnEnded(true, $"Claude exited during the turn (code {code})");
         }
     }
@@ -511,7 +528,18 @@ sealed partial class Chat : Hub
         if (t is "stream_event" or "assistant" && !Busy)  // a message sent just as a turn ended: its own turn
         {
             Busy = true;
-            if (ThreadId != null && !threadTurn) (selfTurn, turnText, lease) = (true, "", Threads.LeaseOf(ThreadId));  // CON-446
+            if (ThreadId != null && !threadTurn)  // CON-446, CON-479: its background task ended: a turn of its task, if one waits
+            {
+                (selfTurn, asked, lastReply, marks, turnText, ended) = (true, false, "", "", "", default);
+                ClearFileResults();
+                if (Threads.WokeUp(cfg, ThreadId) is not { } dispatch)
+                {
+                    deferredWake = true;
+                    Interrupt("thread queue");
+                    return;
+                }
+                lease = dispatch;
+            }
             Emit(State(true));
         }
         switch (t)
@@ -520,6 +548,9 @@ sealed partial class Chat : Hub
                 if (o.Str("session_id") is { Length: > 0 } sid && Sid == null) Adopt(sid);
                 if (o.Str("model") is { Length: > 0 } rm && rm != realModel) { realModel = rm; ModelNames.Learn(Model, rm); Emit(State()); }  // CON-133, CON-443
                 Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid, ["model"] = o["model"]?.DeepClone(), ["cwd"] = o["cwd"]?.DeepClone(), ["mode"] = o["permissionMode"]?.DeepClone() });
+                break;
+            case "system" when o.Str("subtype") == "background_tasks_changed":  // CON-479: the whole list each time
+                background = o.A("tasks").OfType<JsonObject>().Where(x => !x.Bool("ambient")).Select(x => x.Str("description")).ToList();
                 break;
             case "system" when o.Str("subtype") == "status":  // CON-99: Claude works on a compact, or it failed
                 if (o.Str("status") == "compacting") Emit(new JsonObject { ["t"] = "compact", ["state"] = "start", ["why"] = compactWhy });
@@ -604,6 +635,8 @@ sealed partial class Chat : Hub
                         {
                             (text, var q) = Threads.TakeAsk(text);
                             asked |= q;
+                            (text, var end) = TaskEnd.Take(text);
+                            if (!attachmentReceipt || end.Said) ended = end;  // CON-478: the last reply counts
                         }
                         text = Files.HideWorkingPaths(text);
                         if (text.Length > 0 && !attachmentReceipt) lastReply = text;
@@ -623,6 +656,7 @@ sealed partial class Chat : Hub
                         Emit(new JsonObject { ["t"] = "tool", ["id"] = b.Str("id"), ["name"] = b.Str("name"), ["summary"] = summary, ["input"] = Audit.Scrub(b["input"] ?? new JsonObject()) });
                         Audit.Write("tool_call", ("sid", Sid), ("account", Account), ("tool", b.Str("name")), ("input", summary));
                         if (b.Str("name") is "Edit" or "Write" or "MultiEdit" or "NotebookEdit" or "Bash") edited = true;  // CON-115
+                        if (ThreadId != null && (MakesPr().IsMatch(b.Str("name")) || MakesPr().IsMatch(b["input"].Str("command")))) creates.Add(b.Str("id"));  // CON-478
                         if (ThreadId != null && b.Str("name") == "TodoWrite") Threads.Steps(ThreadId, b["input"].A("todos"), false);  // CON-161
                     }
                 }
@@ -633,7 +667,7 @@ sealed partial class Chat : Hub
                 {
                     var c = b["content"];
                     var text = c is JsonValue ? c.Text() : Sessions.TextOf(c);
-                    PrWatch.Scan(cfg, Sid, text);  // CON-92: gh pr create prints the link
+                    PrWatch.Scan(cfg, Sid, text, MadeFor(creates.Remove(b.Str("tool_use_id"))));  // CON-92: gh pr create prints the link
                     Emit(new JsonObject { ["t"] = "result", ["id"] = b.Str("tool_use_id"), ["error"] = b.Bool("is_error"), ["text"] = text.Length > 3000 ? text[..3000] : text });
                 }
                 break;
@@ -674,6 +708,7 @@ sealed partial class Chat : Hub
     void OnResult(JsonObject o)
     {
         Busy = false;
+        if (deferredWake) { deferredWake = false; Resume.Poke(); }
         lastTurn = Sessions.Now;
         compactWhy = null;
         var w = o.O("modelUsage").Select(kv => kv.Value.Long("contextWindow")).DefaultIfEmpty(0).Max();
@@ -690,6 +725,7 @@ sealed partial class Chat : Hub
             Emit(State(false));
             threadTurn |= selfTurn;  // CON-446: a limit in Claude's own turn pauses the thread like any other
         }
+        threadTurn |= selfTurn && Threads.Judged(ThreadId!, lease);  // CON-479
         selfTurn = false;
         Health.Ok();
         Emit(new JsonObject
@@ -1034,7 +1070,7 @@ sealed partial class Chat : Hub
                 case "remember": Remember(msg.Str("id"), msg.Str("scope")); break;
                 case "end": End(msg.Bool("archive")); break;  // ⏻ End session / 🗄 Archive in the chat bar
                 case "interrupt":
-                    if (ThreadId is { } tid && threadTurn && Busy)
+                    if (ThreadId is { } tid && (threadTurn || selfTurn) && Busy)
                     {
                         threadTurn = false;  // the interrupt result must not turn this stop into a failure
                         Threads.StopTask(tid, lease, interrupted: true);
@@ -1138,7 +1174,7 @@ sealed partial class Chat : Hub
         attachmentCount = 0;
         if (ThreadId != null && !receipt)  // CON-123
         {
-            (threadTurn, selfTurn, asked, lastReply, marks, turnText) = (true, false, false, "", "", agentText);
+            (threadTurn, selfTurn, asked, lastReply, marks, turnText, ended) = (true, false, false, "", "", agentText, default);
             ClearFileResults();
             lease = Threads.LeaseOf(ThreadId);  // the dispatch this turn belongs to ("" for the owner's own turn)
             Progress();
@@ -1737,7 +1773,7 @@ sealed partial class Chat : Hub
             }
             else if (t == "item.completed" && kind == "command_execution")
             {
-                PrWatch.Scan(cfg, Sid, item.Str("aggregated_output"));  // CON-92
+                PrWatch.Scan(cfg, Sid, item.Str("aggregated_output"), MadeFor(MakesPr().IsMatch(item.Str("command"))));  // CON-92
                 Emit(new JsonObject { ["t"] = "result", ["id"] = item.Str("id"), ["error"] = item.Long("exit_code") != 0, ["text"] = Cut(item.Str("aggregated_output"), 3000) });
             }
             else if (t == "item.completed" && kind == "file_change")
@@ -1762,6 +1798,8 @@ sealed partial class Chat : Hub
                 {
                     (reply, var q) = Threads.TakeAsk(reply);
                     asked |= q;
+                    (reply, var end) = TaskEnd.Take(reply);
+                    if (!attachmentReceipt || end.Said) ended = end;  // CON-478
                 }
                 reply = Files.HideWorkingPaths(reply);
                 if (reply.Length > 0 && !attachmentReceipt) lastReply = reply;
@@ -1970,7 +2008,8 @@ sealed partial class Chat : Hub
             Thread.Sleep(60000);
             List<Chat> live;
             lock (Live) live = Live.ToList();
-            foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending || c.HasHeld, c.Seen, c.lastTurn, Sessions.Now, IdleClose))) c.Close("idle");
+            foreach (var c in live.Where(c => Idle.Unused(c.Watched, c.Busy || c.HasPending || c.HasHeld, c.Seen, c.lastTurn, Sessions.Now, IdleClose)))
+                if (!Threads.NeedsProcess(c.ThreadId)) c.Close("idle");  // CON-479: its background task runs in it
             Term.Reap();
             Files.Prune(Cfg.Load());  // CON-381: expire files even when nobody uploads a new one
         }

@@ -1216,12 +1216,12 @@ A task with the title of a thread of the same chat SHALL go to that thread.
 ### Requirement: CON-123 Thread cards and the main session told
 The main chat SHALL show its threads as reference cards under the messages that name them (CON-148): its state icon,
 title and state, updated live. A tap SHALL open the thread as a chat; inside a thread a "Main session" button SHALL go
-back to the main chat. When a thread ends a turn, the main session SHALL be told in a console message (CON-94) that the
-thread is done, or its question, with the thread's last reply in short and the queue (CON-147).
+back to the main chat. When a thread's task ends a turn, the main session SHALL be told in a console message (CON-94) that the
+thread is done (CON-478), waits (CON-479) or has a question, with its last reply in short and the queue (CON-147).
 
 #### Scenario: Done
 - **GIVEN** a thread started by the chat
-- **WHEN** the thread's turn ends
+- **WHEN** the thread's turn ends and says it is done
 - **THEN** its cards say done, and the chat gets a console message with the thread's title and its last reply
 
 #### Scenario: Back
@@ -1538,7 +1538,7 @@ SHALL be its own. Old defaults (`main_model_codex`, `main_effort_*`, `thread_mod
 Each task the main session hands (`[[console:thread]]` with `priority` and `after`) SHALL be kept in the sealed
 store as a task of its thread with a priority (`high`, `normal`, `low`). A thread SHALL run one task at a time. The
 console SHALL start eligible tasks in the order of CON-406 while fewer threads work than the places of CON-405 (one
-waiting for the owner's answer or a usage limit holds no place), at every change, never only when a page is open.
+waiting for the owner's answer, a usage limit or work outside (CON-479) holds no place), at every change, never only when a page is open.
 
 #### Scenario: Urgent first, one place
 - **GIVEN** `thread_max` is 1
@@ -1588,7 +1588,7 @@ told. There is no pause.
 
 ### Requirement: CON-146 The queue survives a restart
 At start the console SHALL keep every task; a task that was running and has no live chat SHALL become stopped and
-SHALL NOT run again by itself; queued tasks SHALL be scheduled again. A task SHALL start only through one locked
+SHALL NOT run again by itself, but one that waits for work outside (CON-479) SHALL keep waiting; queued tasks SHALL be scheduled again. A task SHALL start only through one locked
 change from queued to running, so a reconnect or a repeated marker never starts it twice.
 
 #### Scenario: Restart while running
@@ -1803,6 +1803,10 @@ The console SHALL keep each thread's steps from its own to-do list (Claude's Tod
 for a new task, and show them under its card and on top of its own chat with "N of M steps" and the percent: done
 struck through, running turning, pending an empty circle (CON-287), then Show more. A turn that ends with open steps
 SHALL NOT end the task: the thread is told to go on, at most twice per task, then it waits like a question.
+
+#### Scenario: Waiting with open steps
+- **WHEN** a thread waits for work outside (CON-479)
+- **THEN** it keeps its open steps
 
 #### Scenario: Live steps
 - **GIVEN** a thread's chat with 1 of 3 steps done
@@ -3631,7 +3635,7 @@ model. A chat's or thread's own pick SHALL NOT change it (CON-32). With no saved
 ### Requirement: CON-323 The main session's thread rules are built in
 The main session's built-in system prompt (Claude and Codex) SHALL hold the thread rules: only a thread still at work
 takes a new task, an ended one never; `continue` only for a stopped or failed task or one a limit paused; `cancel` clears a
-failed or stopped task; never wait for a limit or a thread with a session timer; `[[console:remember]]` is never for the
+failed or stopped task; never wait for a limit or a thread with a session timer; a waiting thread is not done and goes on by itself; `[[console:remember]]` is never for the
 console's rules. The rules SHALL be general and part of the console.
 
 #### Scenario: A new console with no memory
@@ -4575,8 +4579,7 @@ the model. The effort SHALL be one the model supports. Every pick SHALL have a s
 The console SHALL read each account's room from the numbers it keeps, never with a network call under its lock: the
 lower of the 5-hour and 7-day room. Old (`quota_fresh`), stale or failed numbers SHALL be unknown, never room. Each
 account SHALL be in a band (full, low, mid, high, unknown) with `quota_hysteresis`. The account SHALL be chosen when
-the task starts, under the queue's lock, for all projects; a running task SHALL count against its account until it
-ends.
+the task starts, under the queue's lock, for all projects; only work occupying a place SHALL count against its account (CON-479).
 
 #### Scenario: Two tasks, one place
 - **GIVEN** one account in the mid band and two queued tasks from two projects
@@ -4631,8 +4634,13 @@ or an unknown title SHALL be refused when handed (CON-144).
 
 ### Requirement: CON-408 No parallel edits of the same files
 Two tasks in the same folder whose `touches` overlap (one path is a prefix of the other, `.` is all) SHALL never run at
-the same time; a task with no `touches` SHALL not wait for this; the later one SHALL wait with the reason. Each thread SHALL be told to work in its own git worktree and branch
+the same time; a task with no `touches` SHALL not wait for this; the later one SHALL wait with the reason.
+Each thread SHALL be told to work in its own git worktree and branch
 from the fresh main branch, never to switch branches in the shared folder, and to rebase before it merges.
+
+#### Scenario: Waiting with reserved paths
+- **WHEN** a thread waits for work outside (CON-479)
+- **THEN** it keeps its paths for at most `thread_wait_max` seconds
 
 #### Scenario: Same file
 - **GIVEN** `A` touches `src/app.cs` and works
@@ -5190,7 +5198,7 @@ it as a new paused task of the thread with the messages the limit swallowed; the
 or failed, SHALL NOT be paused this way.
 
 #### Scenario: The PR watch wakes a done thread
-- **GIVEN** the thread "Wall" is done and waits for its pull request, and its account is full until 06:50
+- **GIVEN** the thread "Wall" is done, the owner then asked it for a pull request in its chat, and its account is full until 06:50
 - **WHEN** the PR watch tells it twice before 06:50
 - **THEN** its card shows the usage limit with 06:50, and the main session hears it once
 - **AND** after the reset it goes on once in the same session, with both messages in its prompt
@@ -6087,3 +6095,110 @@ A same-origin, CSRF-protected POST by the signed-in owner SHALL clear the activi
 - **WHEN** a signed-in owner sends a same-origin POST with valid CSRF
 - **THEN** older cursors cannot read deleted entries and the CLI reads the sealed clear entry with the actor and time
 - **AND** a missing session, cross-origin request, or missing CSRF cannot clear the log
+
+### Requirement: CON-478 A task is done only on its real end
+A thread's task SHALL be done only when its last reply holds `[[console:done]]` on a line of its own and nothing known of it is open: no open checklist step, no open pull request the task made, no failed or running check of it or run of its merge commit (CON-481), no background task of its session. A pull request closed on purpose, one of an older task or a link only mentioned SHALL NOT block it. Each thread SHALL be told this in its task, and the line SHALL not show in the chat.
+
+#### Scenario: The real case
+- **GIVEN** `A` works and `B` waits for `A`
+- **WHEN** `A` ends a turn that says done while its pull request is open and its checks run
+- **THEN** `A` is not done and `B` does not start
+- **AND** after the merge, a release run that fails and then passes, and `A` says done, `B` starts
+
+#### Scenario: A study
+- **WHEN** a thread with no pull request answers and says done
+- **THEN** its task is done at once
+
+#### Scenario: Closed on purpose
+- **WHEN** a thread closes its pull request without a merge and says done
+- **THEN** its task is done
+
+#### Scenario: gh cannot answer
+- **WHEN** a thread with a pull request says done and `gh` is missing or fails
+- **THEN** the thread waits; it is never done on an unknown state
+
+### Requirement: CON-479 A thread that waits for work outside
+A turn that ends with `[[console:waiting]] <for what>`, with running checks or runs of the task's own pull request, or with a live background task SHALL put the thread in the state "Waiting", shown with its reason and never as done. It SHALL NOT satisfy `after`, SHALL free both global and account places at once, and SHALL survive a restart. Every control SHALL work on it. After `thread_wait_max` seconds the main session SHALL hear once that it still waits.
+
+#### Scenario: Waiting for CI
+- **WHEN** a thread's turn ends with `[[console:waiting]] the CI of PR 7`
+- **THEN** its card, the threads panel, its header, the queue and the report to the main session say "Waiting" with those words, its place is free, and a task after it does not start
+
+#### Scenario: A restart
+- **GIVEN** a thread that waits for its pull request
+- **WHEN** the console restarts and the checks then pass
+- **THEN** the thread is still waiting, is told, and goes on in the same session
+
+#### Scenario: Too long
+- **WHEN** nothing changed for `thread_wait_max` seconds
+- **THEN** the main session hears once that the thread still waits and for what, and its paths are free for other tasks
+
+#### Scenario: Another task uses the same account
+- **GIVEN** A runs on the only mid-band account and B is queued
+- **WHEN** only CI, a merge, a server build or a release remains
+- **THEN** the worker instructions tell A to end its turn with the waiting line without a long watch, sleep or polling loop
+- **AND** B starts on that account as soon as A waits
+
+#### Scenario: A notice needs a place
+- **WHEN** a PR notice wakes A while B holds the last global or account place
+- **THEN** A queues as a resume (CON-406) with its notices saved across restarts
+- **AND** when room returns A continues once in its session before new work of equal effective priority
+- **AND** a full account follows the usual quota and pin rules
+
+### Requirement: CON-480 An unclear end is asked once
+A turn that ends with neither line, or says done while something is still open that nothing will end by itself, SHALL NOT end the task: the console SHALL ask the thread once, in one short message, for its real state (never with `route_nudges` 0). If it is still unclear the thread SHALL be "Needs a look", and the main session SHALL hear why, once. It SHALL hold no place, satisfy no `after`, and go on by `continue` or a message.
+
+#### Scenario: A worker that never says done
+- **WHEN** a thread ends its turn with no line, is asked, and ends again with no line
+- **THEN** its state is "Needs a look", it was asked once, and nothing more is sent to it
+
+#### Scenario: Done with an open pull request
+- **WHEN** a thread says done while its pull request has only green checks and is not merged
+- **THEN** it is asked once, with the number of the pull request
+
+### Requirement: CON-481 A thread's own pull request is followed to the end
+The console SHALL keep watching a pull request its thread's running task made after its merge: the GitHub Actions runs of the merge commit, read with `gh` every `pr_watch_interval` seconds, whatever their names, without scheduled ones; the newest run of each workflow counts. The waiting thread SHALL be woken once for each change: checks passed or failed, merged, closed, a run failed, every run passed. A failed run SHALL also be reported to the main session as a problem.
+
+#### Scenario: The release fails after the merge
+- **GIVEN** a merged pull request of a waiting thread
+- **WHEN** a run of its merge commit fails
+- **THEN** the thread is told the run's name and link, the main session hears of the problem, and the thread is not done
+
+#### Scenario: A later attempt passes
+- **WHEN** that run is started again and passes
+- **THEN** the thread is told that every run passed, and may say done
+
+### Requirement: CON-482 One report per real change
+The main session SHALL hear once that a thread waits for the same thing, and once that it is done. A pull request notice that comes after its thread's task was done, cancelled, or stopped by hand SHALL NOT start a turn or a report. A notice that comes while the thread works SHALL wait until its turn is judged.
+
+#### Scenario: An old notice
+- **GIVEN** a done thread that mentioned pull request 7 in its task
+- **WHEN** the checks of pull request 7 change
+- **THEN** the thread stays done, gets no message, and the main session hears nothing
+
+### Requirement: CON-485 A wait the console cannot see
+A thread that waits for something no pull request, run or background task of its own shows SHALL be woken every
+`thread_wait_check` seconds (0: never) with one short message that asks it to look once. Such a look SHALL need a place
+like any wake-up (CON-479) and SHALL NOT start the wait again: after `thread_wait_max` the main session hears it once and
+the looks end.
+
+#### Scenario: A site build
+- **GIVEN** a thread whose turn ended with `[[console:waiting]] the site build` and whose runs all passed
+- **WHEN** `thread_wait_check` seconds passed
+- **THEN** it is asked once to look, and when it still waits, again after the same time, with no new report to the main session
+
+#### Scenario: Never for ever
+- **WHEN** it still waits after `thread_wait_max` seconds
+- **THEN** the main session hears it once and the thread is not woken for a look any more
+
+### Requirement: CON-486 A woken thread that waits for a place is ready
+A thread that was woken and waits for a place SHALL show as ready, on its card and in the queue the main session gets,
+apart from the running ones, those that wait for work outside (with for what) and the queued ones.
+
+#### Scenario: Four states
+- **GIVEN** B runs on the only place, A was woken by its CI and C is new
+- **THEN** the queue says running B, ready A and queued C
+
+#### Scenario: Its files
+- **GIVEN** a ready thread that changes `web/` and a more urgent new task on `web/a.css`
+- **THEN** the new task waits for it, for at most `thread_wait_max` seconds (CON-408)

@@ -48,7 +48,11 @@ Notices (CON-136, CON-138, CON-139): Claude's usage-limit or API error message i
 
 Thread status (CON-333 to CON-335) uses the existing `threadCard()`, `threadWord()` and `.dependency-note`.
 Only a live worker appears under Running. Starting stays under Queued. The Waiting group distinguishes permission,
-question, usage limit with reset time and no recent output. The task strip uses the matching static icon during a
+question, usage limit with reset time and no recent output. It also holds the threads that are not done yet (CON-479,
+CON-480): Waiting (`outside`, `clock` icon, `--warn`) with what it waits for in its `.dependency-note`, and Needs a look
+(`look`, `chat-wait` icon, `--warn`); both have Continue beside Stop and Cancel, and are in the gallery. A woken
+thread that waits for a place is Ready (CON-486, `ready`, `clock` icon, `--brand`): in the Queued group, its words in the
+`.dependency-note`, with the priority step and Cancel. The task strip uses the matching static icon during a
 wait. Reports share the live reference buttons, including reports delivered together.
 
 Thread references (CON-148): in the main chat a thread is a card right under the message that handed it a task, and under the console's report of its result (the report's raw text is then hidden: the card alone stands for it, CON-215), never a card at the end of the chat. `threadRefs()` in `chat.js` draws one `.thread-ref-group` per kind: the owner-approved curved arrow (`threadArrow()`, viewBox 64×40, stroke 1.7, round caps; frozen paths in `ARROWS`, never redraw them; `--brand` bowing down for a new thread or a result, `--muted` bowing up for a thread named before; mirrored in LTR; it stays inside its own message), then one `.thread-ref` button per thread (44px, 42px on a phone; `--line` border on `--thread-ref-bg`; the state's icon on a 24px tile, the title in its own direction, the state in `--muted`, a chevron; state words hidden under 350px). Sizes are the `--thread-*` tokens in `console-tokens.css`. The kind comes from the transcript (the markers stay there), so the cards come back in place after a reload. The gallery shows both arrows.

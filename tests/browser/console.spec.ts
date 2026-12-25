@@ -2447,6 +2447,32 @@ for (const lang of ["en", "fa"] as const) for (const theme of ["dark", "light"] 
   });
 }
 
+// CON-479, CON-480: a thread that waits for work outside, and one whose end is not clear, are never shown as done.
+for (const lang of ["en", "fa"] as const) {
+  test(`CON-479 CON-480 a waiting thread says for what and can go on by hand (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    await openNewSession(page, lang, "light");
+    await page.evaluate(`S.sid = "fixture";
+      S.threads = [{ id: "o1", title: "Ship", sid: "w1", state: "outside", waits: "the checks of PR #81", tasks: [{ state: "outside", priority: "normal" }] },
+        { id: "o2", title: "Vague", sid: "w2", state: "look", waits: "it did not say", tasks: [{ state: "look", priority: "normal" }] }];
+      drawThreads();`);
+    await page.locator("#task-strip .task-chip").click();
+    const panel = page.locator("#threads-pop"), words = lang === "fa" ? ["در انتظار", "نیاز به بررسی"] : ["Waiting", "Needs a look"];
+    await expect(panel.locator('.thread-group[data-group="waiting"] .thread-card')).toHaveCount(2);
+    await expect(panel.locator('[data-state="outside"] .dependency-note')).toHaveText(`${words[0]}: the checks of PR #81`);
+    await expect(panel.locator('[data-state="look"] .dependency-note')).toHaveText(words[1]);
+    for (const state of ["outside", "look"]) await expect(panel.locator(`[data-state="${state}"] .thread-card-acts button`)).toHaveCount(3);  // stop, continue, cancel
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    // CON-486: woken while the places are taken: ready, among the queued ones, never as waiting or running
+    await page.evaluate(`S.threads = [{ id: "o3", title: "Woken", sid: "w3", state: "ready", tasks: [{ state: "ready", priority: "normal" }] }, ...S.threads]; drawThreads();`);
+    await expect(panel.locator('.thread-group[data-group="queued"] [data-state="ready"] .dependency-note')).toHaveText(lang === "fa" ? "آماده، منتظر جا" : "Ready, waits for a place");
+    await expect(panel.locator('[data-state="ready"] .thread-card-acts button')).toHaveCount(2);  // priority, cancel
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(`[unmark("Merged.\\n[[console:waiting]] the release"), unmark("Released.\\n[[console:done]]"),
+      reportedTitles('[Console thread] The thread "Ship" waits for the release. It is not done').join()]`)).toEqual(["Merged.", "Released.", "Ship"]);
+  });
+}
+
 // CON-150, CON-151, CON-161: the parent's threads grouped by state as the prototype's cards, their controls, and the folded line above the box
 for (const lang of ["en", "fa"] as const) {
   test(`CON-150 CON-151 the grouped thread cards, their controls and the folded line above the box (${lang})`, async ({ page }) => {
