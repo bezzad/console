@@ -1,0 +1,4 @@
+- [x] 1.1 CON-98 rule and failing tests (console black-box, browser)
+- [x] 1.2 the console: limited and limited_until in the chat state and the sessions list
+- [x] 1.3 the page: red dot, title note, Sessions card, clears at the reset time
+- [x] 1.4 docs/UI.md

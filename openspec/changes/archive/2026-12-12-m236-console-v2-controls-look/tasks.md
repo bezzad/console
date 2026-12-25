@@ -1,0 +1,7 @@
+- [x] 1.1 Console buttons, small buttons and fields as in the prototype
+- [x] 1.2 Base text 16px
+- [x] 1.3 Desktop dock: labels, wall bar, plain icons
+- [x] 1.4 Brand mark turns over to Dalan's gate
+- [x] 1.5 Top bar and the Projects tab inside a project
+- [x] 1.6 Browser test CON-189 (en, fa, phone and desktop): words in the middle of every button, dock labels and wall bar
+- [x] 1.7 Screenshots beside the prototype (en dark, fa light, desktop)

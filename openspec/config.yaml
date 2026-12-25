@@ -1,0 +1,15 @@
+schema: spec-driven
+
+context: |
+  The console is a web page for AI chat and a terminal on the user's own computer: one Native AOT program with no package.
+  It listens on loopback only and gives a terminal, so nothing gets in without its lock (docs/CONSOLE.md, "Who gets in").
+  Every limit, time and size is a setting, never hard-coded.
+  The contract with `dalan` is docs/CONSOLE-CONTRACT.md. Rule IDs with AGT, SITE, CLI, DEL or OPS are Dalan's own.
+  Owner is not a native English speaker: write short, simple English.
+
+rules:
+  specs:
+    - Start every requirement name with a rule ID (CON-NN or CI-NN), unique across all specs.
+    - Every scenario must be testable; each scenario maps to at least one test tagged with the rule ID.
+  tasks:
+    - Write the failing test for a rule before the code for it.

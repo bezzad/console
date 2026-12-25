@@ -1,0 +1,166 @@
+name: release
+
+# CI-04: a merge to main that changes the program makes a release by itself: six files, one for each system of
+# .github/systems.json, manifest.json and manifest.sig. The release is a draft until every file is there, so nobody sees half
+# of one; then it is the latest and every console takes it (CON-473). "Run workflow" is only for recovery: it makes the
+# release of main that a broken run left out, and does nothing when that version is out already.
+# The only secret of this repository is CONSOLE_SIGNING_KEY, in the environment "production" (only main).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - '!src/**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two releases never run at once; a newer one waits.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  plan:
+    name: Version and systems
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      last: ${{ steps.plan.outputs.last }}
+      new: ${{ steps.plan.outputs.new }}
+      systems: ${{ steps.plan.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # CI-05: deploy/version.sh counts the commits of main.
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/release-plan.sh | tee -a "$GITHUB_OUTPUT"
+          echo "systems=$(jq -c . .github/systems.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.new == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.systems) }}
+    name: console (${{ matrix.rid }})
+    steps: &build
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Console with Native AOT
+        shell: bash
+        env:
+          CONSOLE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          bash scripts/build.sh console-out ${{ matrix.rid }} ${{ matrix.cross && '--no-run' || '' }}
+          mkdir release && mv console-out/${{ matrix.from }} release/${{ matrix.file }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: console-${{ matrix.rid }}
+          path: release
+          retention-days: 3
+
+  # A system that failed or got no machine (GitHub's macOS machines queue now and then) is built once more, on its
+  # fallback image.
+  missing:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.new == 'true' && needs.build.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      systems: ${{ steps.missing.outputs.systems }}
+    steps:
+      - id: missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEMS: ${{ needs.plan.outputs.systems }}
+        run: |
+          have=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '[.artifacts[].name]')
+          missing=$(jq -c --argjson have "$have" '[.[] | select(("console-" + .rid) as $name | $have | index($name) | not)]' <<< "$SYSTEMS")
+          echo "Built again: $missing"
+          echo "systems=$missing" >> "$GITHUB_OUTPUT"
+
+  retry:
+    needs: [plan, missing]
+    if: ${{ !cancelled() && needs.missing.result == 'success' && needs.missing.outputs.systems != '[]' }}
+    runs-on: ${{ matrix.fallback }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.missing.outputs.systems) }}
+    name: console again (${{ matrix.rid }})
+    steps: *build
+
+  publish:
+    name: Sign and publish
+    needs: [plan, build, retry]
+    if: ${{ !cancelled() && needs.plan.outputs.new == 'true' && (needs.build.result == 'success' || needs.retry.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: write # the release and its tag
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: console-*
+          path: release
+          merge-multiple: true
+
+      # The private key is in this step only.
+      - name: Sign
+        env:
+          CONSOLE_SIGNING_KEY: ${{ secrets.CONSOLE_SIGNING_KEY }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          chmod 755 release/console-*
+          [ "$(release/console-linux-x64 version)" = "console $VERSION" ] || { echo "console-linux-x64 is not $VERSION"; exit 1; }
+          bash scripts/sign.sh release "$VERSION"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish.sh release "${{ needs.plan.outputs.version }}" "${{ needs.plan.outputs.last }}"
+
+  # CI-08: the release before this one updates itself to this one, from GitHub, as on a user's computer.
+  update:
+    name: Update from the release before (${{ matrix.file }})
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.plan.outputs.last != '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, file: console-linux-x64 }
+          - { os: ubuntu-24.04-arm, file: console-linux-arm64 }
+          - { os: windows-2025, file: console-windows-x64.exe }
+          - { os: windows-11-arm, file: console-windows-arm64.exe }
+          - { os: macos-26-intel, file: console-macos-x64 }
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          python=python3; command -v python3 > /dev/null || python=python
+          "$python" tests/delivery/real_update.py ${{ matrix.file }} "${{ needs.plan.outputs.last }}" "${{ needs.plan.outputs.version }}"

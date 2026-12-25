@@ -1,0 +1,4 @@
+- [x] 1.1 CON-97 rule, failing tests (console black-box and browser)
+- [x] 1.2 the console: the engine per session (`session_engines`), reopen on it, in the session list
+- [x] 1.3 the page: a session opens on its own engine; a chat's pick never changes the default; "Back to Claude" rows
+- [x] 1.4 docs/CONSOLE.md

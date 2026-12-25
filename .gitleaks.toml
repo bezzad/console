@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "FourKeyMap is the name of a class in xterm.js"
+regexTarget = "match"
+regexes = ['''FourKeyMap=''']
+paths = ['''web/vendor/xterm\.js$''']
+condition = "AND"

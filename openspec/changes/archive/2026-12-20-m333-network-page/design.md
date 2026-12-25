@@ -1,0 +1,2 @@
+## Design
+The agent keeps one list of steps for the install in progress (`NetworkSteps`): fixed step names, a state and a reason code. The remote script prints `step <name>` lines before each phase; the agent reads them before the key line. The status and the progress receipt carry `steps`. The page adds its own first steps (connect, sign in) from the answers it already gets. A password is never part of a step, a reason or a log.

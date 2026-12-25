@@ -1,0 +1,8 @@
+#!/bin/sh
+# Black-box tests of the program `console` (a fake claude, temp folders; nothing real is touched). It refuses root, so run
+# this as a normal user. CONSOLE_BIN is the built program, DALAN_BIN the `dalan` of tests/contract/build_dalan.sh.
+set -e
+cd "$(dirname "$0")/../.."
+: "${CONSOLE_BIN:?the built console}" "${DALAN_BIN:?the built dalan (tests/contract/build_dalan.sh)}"
+python3 tests/console/alone_test.py
+exec python3 -m unittest discover -s tests/console -v "$@"

@@ -1,0 +1,3 @@
+- [x] 1.1 A page load keeps the cookie's nonce for the same user
+- [x] 1.2 A csrf refusal reads the body first
+- [x] 1.3 Black-box test CON-199

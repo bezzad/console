@@ -1,0 +1,81 @@
+// The test server of the browser tests (CON-30, CON-31): the real page of the console with made-up answers. Plain Node, no packages.
+import { createServer } from "node:http";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const uiRoot = process.env.UI_SOURCE ?? join(fileURLToPath(new URL(".", import.meta.url)), "../..");
+const port = Number(process.env.APP_PORT ?? 4173);
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" };
+
+// CON-30, CON-31: the console's own page (src/Console/web) under /console/, with the answers of its /api calls
+// for one project (ArcaneBot) and no session; its event stream opens and stays quiet. Like the agent, {{V}} is a build id.
+const consoleWeb = join(uiRoot, "src/Console/web"), consoleUi = join(uiRoot, "src/Console/ui");
+const consoleAnswers = {
+  "/console/api/state": { user: "test", csrf: "x", accounts: [{ name: "pc", label: "pc", added: "", note: "" }], workspaces: [], projects: [{ name: "ArcaneBot", folders: ["/work/arcane"] }],
+    shell_enabled: false, default_account: "pc", chats_dir: "/home/test/.local/share/dalan/console-chats", version: { status: "ok", installed: "2.1.0", message: "" }, chats: [], terms: [],
+    models: { claude: ["default", "opus", "sonnet"], codex: ["gpt-5"], strong: { claude: "opus", codex: "default" }, efforts: { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"] }, free: ["*instant*"], codex_installed: false },
+    main_defaults: { engine: "claude", mode: "auto", "model.claude": "default", "model.codex": "default", "model.cloud": "default", "effort.claude": "default", "effort.codex": "default" }, main_saved: false },  // CON-142
+  "/console/api/network": { mode: "off", state: "off", version: "", active: "", profiles: [], max: 10 },
+  "/console/api/usage": [], "/console/api/codex-usage": [], "/console/api/sessions": [
+    ...["one", "two", "three"].map((name, index) => ({ id: `aaaaaaa${index}-bbbb-cccc-dddd-eeeeeeeeeeee`, cwd: "/work/arcane", title: `Session ${name}`, named: true, first: "", last: "", created: 1, last_activity: 1764700000 - index, allowed: true, archived: false, project: "ArcaneBot" })),
+    { id: "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee", cwd: "/elsewhere", title: "Outside", named: true, first: "", last: "", created: 1, last_activity: 1764600000, allowed: false, archived: false, project: null },
+  ], "/console/api/build": { build: "test" },
+  // CON-168: the project's usage on its settings' Usage tab, and the memory its Memory tab lists
+  "/console/api/projects/usage": { project: "ArcaneBot", days: 90, total: 184250, sessions: 2, threads: 1, rows: [
+    { sid: "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee", title: "Session one", thread: false, tokens: 120400 },
+    { sid: "aaaaaaa1-bbbb-cccc-dddd-eeeeeeeeeeee", title: "Review the release notes", thread: true, tokens: 51850 },
+    { sid: "aaaaaaa2-bbbb-cccc-dddd-eeeeeeeeeeee", title: "Session three", thread: false, tokens: 12000 },
+  ] },
+  "/console/api/memory": { max: 8000, used: 96, items: [
+    { id: "a1", text: "Never push straight to main.", project: "", added: "2026-12-01" },
+    { id: "a2", text: "Run the tests before each pull request.", project: "ArcaneBot", added: "2026-12-09" },
+  ] },
+};
+const chatStreams = new Set(), termStreams = new Set();
+function consoleAnswer(request, response, path) {
+  if (!path.startsWith("/console/")) return false;
+  if (path === "/console/sse/chat" || path === "/console/sse/term") {
+    response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    response.write(`data: ${JSON.stringify({ t: "stream", id: "s1" })}\n\n`);
+    const streams = path === "/console/sse/chat" ? chatStreams : termStreams;
+    streams.add(response); response.on("close", () => streams.delete(response));
+    return true;
+  }
+  if (path === "/console/api/stream") {  // CON-113: like the console, every message the page sends is answered with an ack
+    let text = "";
+    request.on("data", part => { text += part; });
+    request.on("end", () => {
+      for (const m of JSON.parse(text || "{}").msgs ?? [])
+        if (m.t === "send" && m.id) for (const s of chatStreams) s.write(`data: ${JSON.stringify({ t: "ack", id: m.id, ok: true })}\n\n`);
+        else if (m.t === "unqueue") for (const s of chatStreams) s.write(`data: ${JSON.stringify({ t: "unqueued", qid: m.id, removed: true })}\n\n`);  // CON-277
+      response.writeHead(200, { "Content-Type": "application/json" }).end('{"ok":true}');
+    });
+    return true;
+  }
+  const answer = consoleAnswers[path];
+  if (answer) { response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer)); return true; }
+  if (path === "/console/api/sessions/bulk") {  // CON-37: answers as if all went well
+    let text = "";
+    request.on("data", part => { text += part; });
+    request.on("end", () => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ done: JSON.parse(text).sids.length, failed: [] })));
+    return true;
+  }
+  if (path.startsWith("/console/api/")) { response.writeHead(200, { "Content-Type": "application/json" }).end("{}"); return true; }
+  const name = path === "/console/" ? "index.html" : path.replace("/console/static/", "");
+  const shared = ["tokens.css", "controls.css"].includes(name);
+  const file = normalize(join(shared ? consoleUi : consoleWeb, name));
+  if ((!shared && !file.startsWith(consoleWeb)) || !existsSync(file) || statSync(file).isDirectory()) { response.writeHead(404).end(); return true; }
+  let body = readFileSync(file);
+  if (name === "index.html") {
+    body = body.toString("utf8").replaceAll("{{NAME}}", "Dalan Console").replaceAll("{{V}}", "test")
+      .replaceAll("{{BUILD}}", "fixture").replaceAll("{{VERSION}}", "2.1.0")
+      .replaceAll("{{TOUCH_ICON}}", "static/apple-touch-icon.png").replaceAll("{{MANIFEST}}", "static/manifest.webmanifest");
+  } else if (extname(file) === ".js") body = body.toString("utf8").replaceAll("{{V}}", "test");
+  response.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream" }).end(body);
+  return true;
+}
+
+createServer((request, response) => {
+  if (!consoleAnswer(request, response, new URL(request.url, `http://localhost:${port}`).pathname)) response.writeHead(404).end();
+}).listen(port, "localhost");

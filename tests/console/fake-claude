@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""A fake `claude` for the C# console tests (from console/tests): --version, agents --json, and -p stream-json with two permission prompts."""
+import hashlib
+import json
+import os
+import re
+import select
+import sys
+import tempfile
+import time
+
+args = sys.argv[1:]
+if "--version" in args:
+    print(os.environ.get("FAKE_VERSION", "2.1.332 (Claude Code)"))
+    sys.exit(0)
+if args[:1] == ["update"]:  # CON-284: `claude update`, noted
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps({"update": True}) + "\n")
+    print("Claude Code is up to date (2.1.332)")
+    sys.exit(0)
+if args[-2:] == ["auth", "status"]:  # CON-452: as <the log's folder>/claude-auth says: in (also without the file), out, or odd words
+    try:
+        said = open(os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "claude-auth")).read().strip()
+    except OSError:
+        said = "in"
+    print("odd words" if said == "odd" else json.dumps({"loggedIn": said == "in", "authMethod": "claude.ai" if said == "in" else "none"}, indent=2))
+    sys.exit(0 if said == "in" else 1)
+if args[:1] == ["plugin"]:  # CON-116: `claude plugin marketplace add|install|update ...`, noted with its folder
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps({"plugin": args[1:], "cwd": os.getcwd()}) + "\n")
+    if args[1:3] == ["marketplace", "add"]:  # CON-185: Claude names the marketplace and keeps it in its own list
+        known = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.environ["HOME"], ".claude"), "plugins", "known_marketplaces.json")
+        os.makedirs(os.path.dirname(known), exist_ok=True)
+        try:
+            data = json.load(open(known))
+        except (OSError, ValueError):
+            data = {}
+        data["mkt-" + args[3].split("/")[-1]] = {"source": {"source": "github", "repo": args[3]}}
+        json.dump(data, open(known, "w"))
+    sys.exit(0)
+if args[:1] == ["mcp"]:  # CON-185: `claude mcp add|remove ...`, noted with its folder
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps({"mcp": args[1:], "cwd": os.getcwd()}) + "\n")
+    sys.exit(0)
+if args[:1] == ["agents"]:
+    print(json.dumps(json.loads(os.environ.get("FAKE_AGENTS", "[]"))))
+    sys.exit(0)
+
+
+def settings_env(path):
+    try:
+        return json.load(open(path)).get("env") or {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+# Claude Code's env, as it builds it: the process env, then the user settings' env (~/.claude/settings.json; here
+# FAKE_USER_SETTINGS), then the --settings file's env; a later one wins key by key. "token" is the one it would use.
+env = {**os.environ, **settings_env(os.environ.get("FAKE_USER_SETTINGS", "")),
+       **(settings_env(args[args.index("--settings") + 1]) if "--settings" in args else {})}
+log = open(os.environ["FAKE_LOG"], "a")
+log.write(json.dumps({"argv": args, "token": env.get("CLAUDE_CODE_OAUTH_TOKEN", ""), "env_token": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"),
+                      "settings_mode": oct(os.stat(args[args.index("--settings") + 1]).st_mode & 0o777) if "--settings" in args else None,
+                      "routed": env.get("HTTPS_PROXY", "").startswith("http://127.0.0.1:") and env.get("ALL_PROXY") == env.get("HTTPS_PROXY"),
+                      "no_proxy": env.get("NO_PROXY", ""), "cwd": os.getcwd(), "path": os.environ.get("PATH", "")}) + "\n")
+log.flush()
+sid = args[args.index("--resume") + 1] if "--resume" in args else "11111111-2222-3333-4444-555555555555"
+CARRIED = "cccccccc-2222-3333-4444-555555555555"  # CON-101: the new session a chat is carried to
+THREAD = "77777777-2222-3333-4444-555555555555"  # CON-122: the new session of a thread
+THREAD2 = "78787878-2222-3333-4444-555555555555"  # CON-125: a thread that asks a question
+THREAD3 = "79797979-2222-3333-4444-555555555555"  # CON-134: a thread that works a while
+THREAD4 = "7a7a7a7a-2222-3333-4444-555555555555"  # CON-135: a thread whose main session is compacted and carried
+THREAD5 = "7b7b7b7b-2222-3333-4444-555555555555"  # CON-133: a thread that reopens on its own model
+THREAD6 = "7c7c7c7c-2222-3333-4444-555555555555"  # CON-139: a thread that hits the usage limit
+LIMIT = "You've hit your 5-hour limit · resets 10:10pm (Asia/Tehran)"
+THREAD7 = "7d7d7d7d-2222-3333-4444-555555555555"  # CON-140: a thread that stops mid-turn, then goes on
+THREAD8 = "7e7e7e7e-2222-3333-4444-555555555555"  # CON-360: a limited thread switched in its own chat
+THREAD9 = "7f7f7f7f-2222-3333-4444-555555555555"  # CON-360: a thread the owner stopped, switched in its own chat
+
+
+def out(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def ask(rid, tool, inp, blocked=None):
+    out({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": tool,
+                                                                    "input": inp, "blocked_path": blocked}})
+    while True:
+        o = json.loads(sys.stdin.readline())
+        log.write(json.dumps(o) + "\n")
+        log.flush()
+        if o.get("type") == "control_response" and o["response"]["request_id"] == rid:
+            return o["response"]["response"]
+
+
+def give_over(text):
+    """CON-429, CON-430: a thread told "give over <kind>.txt": good (into the folder its task names), lost (from a removed
+    worktree, right after the console refuses it), stuck (never right), leak (what must be refused), halt (a blocker)."""
+    m = re.search(r"give over (\w+)\.txt", text) or re.search(r"NOT delivered: (lost|stuck)\.txt", text)
+    if not m:
+        return None
+    kind, folder = m.group(1), re.search(r"/\S+/handoff/t[0-9a-f]{10}", text)
+    folder = folder.group(0) if folder else "/no-folder-was-named"
+    line = lambda path: "\n[[console:attachment]] " + json.dumps({"path": path})
+    if kind == "halt":
+        return "I cannot. [[console:blocked]]\npermission"
+    if kind == "leak" and os.path.isdir(folder):
+        open(os.path.join(folder, ".env"), "w").write("SECRET=1")
+        os.symlink("/etc/passwd", os.path.join(folder, "link.txt"))
+        other = next(d for d in os.listdir(os.path.dirname(folder)) if d != os.path.basename(folder) and os.path.exists(os.path.join(os.path.dirname(folder), d, "good.txt")))
+        return "took it" + line(folder + "/.env") + line(folder + "/link.txt") + line(os.path.dirname(folder) + "/" + other + "/good.txt")
+    if kind == "good" or kind == "lost" and "NOT delivered" in text:
+        path = os.path.join(folder, kind + ".txt")
+        if os.path.isdir(folder):
+            open(path, "w").write("made by a thread")
+    else:
+        tree = tempfile.mkdtemp()
+        path = os.path.join(tree, kind + ".txt")
+        os.rmdir(tree)
+    return "gave it" + line(path)
+
+
+for line in sys.stdin:
+    o = json.loads(line)
+    log.write(json.dumps(o) + "\n")
+    log.flush()
+    if o.get("type") == "control_request":
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": {}}})
+        continue
+    text = (o.get("message") or {}).get("content")
+    if isinstance(text, str) and text.startswith("<console-carry>") and "--resume" not in args:
+        sid = CARRIED
+    if isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "--resume" not in args and re.search(r"worker (\w+)", text):
+        h = hashlib.md5(re.search(r"worker (\w+)", text).group(1).encode()).hexdigest()  # CON-143: each worker its own session
+        sid = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+    elif isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "--resume" not in args:
+        sid = THREAD8 if "own switch" in text else THREAD9 if "own stop" in text else THREAD7 if "run again" in text else THREAD2 if "ask me" in text else THREAD3 if "slow work" in text else THREAD4 if "keep me" in text else THREAD5 if "my model" in text else THREAD6 if "hit the wall" in text else THREAD  # CON-122: a thread's own new session
+    # CON-442: "real name" in a thread's first message: Claude reports the full name of the alias it was started with, as the real one does
+    named = f'claude-{args[args.index("--model") + 1]}-9-1' if isinstance(text, str) and text.startswith("[Console thread]") and "real name" in text and "--model" in args else "fake"
+    out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": named, "permissionMode": "default"})
+    if isinstance(text, list) and any(b.get("type") == "image" for b in text):  # CON-54: a photo: say what came, no tools
+        said = " ".join(b.get("text", "") if b["type"] == "text" else f'{b["source"]["media_type"]}:{len(b["source"]["data"])}' for b in text)
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "got " + said}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("remember "):  # CON-34: the owner asks to remember: the marker, no tools
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "OK.\n[[console:remember]] " + text[9:]}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("say "):  # CON-143..CON-145: the orchestrator says these words ("\\n" is a new line)
+        if "[[console:attachment]]" in text:
+            before, after = text[4:].replace("\\n", "\n").split("[[console:attachment]]", 1)
+            for part in [before, "[[con", "sole:attachment]]", after]:
+                out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": part}}})
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": text[4:].replace("\\n", "\n")}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("[Console thread]") and "The thread" not in text and re.search(r"worker \w+ wait (\d+)", text):
+        # CON-145: a worker that works N seconds, unless the console interrupts it
+        end, stopped = time.time() + int(re.search(r"wait (\d+)", text).group(1)), False
+        while time.time() < end and not stopped:
+            if select.select([sys.stdin], [], [], 0.1)[0]:
+                c = json.loads(sys.stdin.readline())
+                log.write(json.dumps(c) + "\n")
+                log.flush()
+                if c.get("type") == "control_request":
+                    out({"type": "control_response", "response": {"subtype": "success", "request_id": c["request_id"], "response": {}}})
+                    stopped = (c.get("request") or {}).get("subtype") == "interrupt"
+        if stopped:
+            out({"type": "result", "subtype": "error_during_execution", "session_id": sid, "is_error": True, "result": ""})
+        else:
+            out({"type": "assistant", "message": {"content": [{"type": "text", "text": "did it"}]}})
+            out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "worker permit" in text:
+        ask("wait-permit", "Bash", {"command": "pwd"})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("thread "):  # CON-122: the orchestrator hands a task: "thread <title>|<task>"
+        title, task = text[7:].split("|", 1)
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "On it.\n[[console:thread]] " + json.dumps({"title": title, "task": task})}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and (text.startswith("limit notice") or text.startswith("[Console thread] You are a thread") and "hit the wall" in text
+                              or text.startswith("[Console thread] Go on") and "wall again" in text  # CON-228: a resumed task that hits the limit again
+                              or text.startswith("[Console PR watch]") and "hit the wall" in text):  # CON-446: the watch wakes a done thread at the limit
+        # CON-138, CON-139: Claude Code 2.1.337's words when the account is full: a <synthetic> message, then an error result
+        out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": LIMIT}]},
+             "error": "rate_limit", "session_id": sid})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": LIMIT})
+        continue
+    if isinstance(text, str) and text.startswith(("[Console thread] You are a thread", "[Console] Attachments")) and (given := give_over(text)):
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": given}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("[Console thread]"):  # CON-123, CON-125: a thread works, or the main session hears it
+        reply = "noted" if "The thread" in text else "Which colour?\n[[console:question]]" if "ask me" in text else "did it"
+        give = re.search(r"attach (/\S+)", text)  # CON-382: a thread gives a file
+        if give and "The thread" not in text and "Attachments" not in text:
+            reply += "\n[[console:attachment]] " + json.dumps({"path": give.group(1)})
+        if text.startswith("[Console thread] You are a thread") and (pr := re.search(r"opens pr (\d+)", text)):  # CON-446: it waits for its CI
+            reply += f"\nhttps://github.com/o/r/pull/{pr.group(1)}"
+        if "slow work" in text and "The thread" not in text:  # CON-134: a thread that works a while
+            time.sleep(4)
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": reply}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        if text.startswith("[Console thread] You are a thread") and "background wall" in text:  # CON-446: a background task's end wakes Claude by itself
+            time.sleep(2)
+            out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": LIMIT}]}, "error": "rate_limit", "session_id": sid})
+            out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": LIMIT})
+        continue
+    if isinstance(text, str) and text.startswith(("[Console PR watch]", "[Console] Attachments")):  # CON-94: the console's message: noted, no tools
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "noted"}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("hit limit"):  # CON-98: the account is full; resetsAt in Unix seconds
+        out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": int(text.split()[-1])}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": "Claude AI usage limit reached"})
+        continue
+    if isinstance(text, str) and text.startswith("<console-carry>"):  # CON-101: the chat as text, on a new session
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "I have the context."}], "usage": {"input_tokens": int(os.environ.get("FAKE_CARRY_TOKENS", "500"))}}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("big"):  # CON-100: a big chat (60k tokens); "big warn": its account is near the limit
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "a long answer"}], "usage": {"input_tokens": 60000}}})
+        if text == "big warn":
+            out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.8, "resetsAt": 1797120000}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("slow "):  # CON-317: a turn that takes a while (a message comes in the middle)
+        time.sleep(2)
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "slow done"}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("plain "):  # CON-113, CON-114: a short answer, no tools
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "ok: " + text[6:]}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if text == "ask me":  # CON-132: AskUserQuestion; the reply says what came back
+        qs = [{"header": "Colour", "question": "Which colour?", "multiSelect": False, "options": [{"label": "Green", "description": "brand"}, {"label": "Blue", "description": "calm"}]},
+              {"header": "Sizes", "question": "Which sizes?", "multiSelect": True, "options": [{"label": "S", "description": "phone"}, {"label": "M", "description": "tablet"}]}]
+        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t5", "name": "AskUserQuestion", "input": {"questions": qs}}]}})
+        r = ask("r5", "AskUserQuestion", {"questions": qs})
+        got = (r.get("updatedInput") or {}).get("answers") if r["behavior"] == "allow" else None
+        # Claude Code 2.1.337's own words for the tool's result
+        said = ("Your questions have been answered: " + ", ".join(f'"{q}"="{a}"' for q, a in got.items()) + ". You can now continue with these answers in mind."
+                if got else "The user did not answer the questions." if r["behavior"] == "allow" else "denied: " + r.get("message", ""))
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t5", "content": said, "is_error": r["behavior"] != "allow"}]}})
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "heard " + said}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if text == "calm":  # CON-100: the account is fine again
+        out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rateLimitType": "seven_day", "utilization": 0.1, "resetsAt": 1797120000}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if isinstance(text, str) and text.startswith("/compact") and "<owner-summary>" in text:  # CON-272: Claude Code writes the boundary and its summary to the transcript
+        import glob
+        from datetime import datetime, timezone
+        found = glob.glob(os.path.join(os.environ.get("CLAUDE_PROJECTS", ""), "*", sid + ".jsonl"))
+        if found:
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            with open(found[0], "a") as f:
+                for r in ({"type": "system", "subtype": "compact_boundary", "timestamp": now, "compactMetadata": {"trigger": "manual", "preTokens": 60000, "postTokens": 4000}},
+                          {"type": "user", "isCompactSummary": True, "timestamp": now, "message": {"role": "user", "content":
+                           "This session is being continued.\n<owner-summary>\n<open>\n- Finish the login page\n</open>\n<decisions>\n- Keep the green button\n</decisions>\n<questions>\n</questions>\n</owner-summary>"}}):
+                    f.write(json.dumps(r) + "\n")
+    if isinstance(text, str) and text.startswith("/compact"):  # CON-99 (CON-135: with instructions after it): Claude Code 2.1.337's events, as seen on a real run
+        out({"type": "system", "subtype": "status", "status": "compacting", "session_id": sid})
+        out({"type": "system", "subtype": "status", "status": None, "compact_result": "success", "session_id": sid})
+        out({"type": "system", "subtype": "compact_boundary", "session_id": sid, "compact_metadata": {"trigger": "manual", "pre_tokens": 60000, "post_tokens": 5000}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "num_turns": 0, "result": ""})
+        continue
+    if text == "open pr":  # CON-92: a new pull request in a tool result, an old one in the text
+        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t9", "name": "Bash", "input": {"command": "gh pr create"}}]}})
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t9", "content": "https://github.com/o/r/pull/7\n"}]}})
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "Opened it; like https://github.com/o/r/pull/3 before, not https://github.com/o/r/pull/99."}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    if text == "long turn":  # CON-77: a long text, a tool call and another long text, as many pieces as the backlog holds
+        for part in ("one", "two"):
+            for _ in range(450):
+                out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "x"}}})
+            out({"type": "assistant", "message": {"content": [{"type": "text", "text": "text " + part}]}})
+            if part == "one":
+                out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t7", "name": "Bash", "input": {"command": "ls"}}]}})
+                out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t7", "content": "ok"}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
+    out({"type": "brand_new_type"})
+    out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/etc/passwd"}}]}})
+    r1 = ask("r1", "Read", {"file_path": "/etc/passwd"}, "/etc/passwd")
+    out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": r1.get("message", ""), "is_error": True}]}})
+    out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "echo hi"}}]}})
+    r2 = ask("r2", "Bash", {"command": "echo hi"})
+    out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "hi" if r2["behavior"] == "allow" else "denied"}]}})
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "سلام "}}})
+    out({"type": "assistant", "message": {"content": [{"type": "text", "text": "سلام، `echo hi` اجرا شد."}]}})
+    out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok", "total_cost_usd": 0.01, "duration_ms": 5})

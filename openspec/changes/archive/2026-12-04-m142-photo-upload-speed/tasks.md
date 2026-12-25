@@ -1,0 +1,4 @@
+- [x] 1. Spec: CON-54 modified
+- [x] 2. Test first: console.spec.ts (tile at once with percent, JPEG at most 1568 px)
+- [x] 3. Code: shrink in the browser, upload with progress and a 90 s limit, square tiles
+- [x] 4. CI green, merge, release, archive

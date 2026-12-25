@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Console/Console.csproj" />
+  <Project Path="tests/Console.Tests/Console.Tests.csproj" />
+</Solution>

@@ -1,0 +1,2 @@
+- [x] 1.1 CON-119, CON-32, CON-75, CON-95, CON-182 rules and tests
+- [x] 1.2 the rings open the chat's account menu; the grey line's button is removed; docs/CONSOLE-UI.md

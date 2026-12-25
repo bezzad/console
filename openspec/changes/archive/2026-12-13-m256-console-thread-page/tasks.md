@@ -1,0 +1,3 @@
+- [x] 1.1 CON-217: failing test (thread header, empty thread, new parent session)
+- [x] 1.2 `chat.js`, `i18n.js`
+- [x] 1.3 docs/CONSOLE-UI.md and the console spec

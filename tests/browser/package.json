@@ -1,0 +1,12 @@
+{
+  "name": "console-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests of the console page, in Chromium.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

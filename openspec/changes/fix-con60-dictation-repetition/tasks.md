@@ -1,0 +1,4 @@
+- [x] Review CON-60 specification with owner
+- [x] Add regression tests and fix heardText
+- [x] Run pr-checks and review results (PR 332, Result green, merged 2026-12-09)
+- [ ] Verify on a physical iPhone

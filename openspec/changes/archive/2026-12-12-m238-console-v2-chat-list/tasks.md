@@ -1,0 +1,8 @@
+- [x] 1.1 Select on the title row; the app filter beside Search (phone too)
+- [x] 1.2 One label over the cards; no folding sections
+- [x] 1.3 Card: chat icon, state word, model and app chips, account · time, actions inside
+- [x] 1.4 New chat at the bottom of the column
+- [x] 1.5 Empty new chat: Today, icon, "A little room to think", one line
+- [x] 1.6 Archive in a general chat's header
+- [x] 1.7 Computer: the Chat tab opens a general chat
+- [x] 1.8 Browser tests (en, fa); older tests follow

@@ -1,0 +1,5 @@
+- [x] 1.1 Find claude outside PATH (CON-81 folders plus ~/.local/bin, ~/.claude/local)
+- [x] 1.2 Its folder first on the chat's and terminal's PATH
+- [x] 1.3 Start error names the missing program or folder
+- [x] 1.4 A general chat remakes its own folder
+- [x] 1.5 Black-box test CON-198
