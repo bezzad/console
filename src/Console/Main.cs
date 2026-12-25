@@ -4,14 +4,13 @@ namespace Dalan.WebConsole;
 
 /// <summary>
 /// CON-470: the start of the program `console`. `start` is its launcher (CON-472): alone, or with --tunnel under `dalan`
-/// (docs/CONSOLE-CONTRACT.md); `run` is the console the launcher starts. Everything else is as in `dalan console`.
+/// (docs/CONSOLE-CONTRACT.md); `run` is the console the launcher starts. Everything else is in Program.cs.
 /// </summary>
 static class Entry
 {
     static int Main(string[] args)
     {
         if (NetworkSsh.AskPass() is { } asked) return asked;
-        ConsoleCommand.Alone = true;
         switch (args)
         {
             case ["version" or "--version"]:
