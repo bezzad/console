@@ -1381,6 +1381,8 @@ serve(d["inbounds"][0]["port"])
         out = cli("audit", "200")[1]
         self.assertIn('"account_added"', out)
         self.assertNotIn(TOKEN, out)
+        h, _ = self.login()
+        self.assertFalse(TOKEN.encode() in self.req("GET", "/api/audit?n=500", h)[2])
 
     # Rule: CON-483
     def test_activity_log_pages_read_older_and_new_entries(self):
@@ -1421,7 +1423,18 @@ serve(d["inbounds"][0]["port"])
         self.assertEqual(self.req("POST", path, {**valid, "Origin": ""}, {})[0], 403)
         self.assertTrue(any(e["event"] == "login" for e in json.loads(self.req("GET", "/api/audit", h)[2])))
 
-        self.assertEqual(self.req("POST", path, valid, {})[0], 200)
+        # A failed atomic write must leave the entire old file readable.
+        blocked = CONSOLE / f"audit.sealed.{self.srv.pid}.tmp"
+        blocked.mkdir()
+        try:
+            original = (CONSOLE / "audit.sealed").read_bytes()
+            self.assertEqual(self.req("POST", path, valid, {})[0], 500)
+            self.assertTrue(original == (CONSOLE / "audit.sealed").read_bytes())
+        finally:
+            blocked.rmdir()
+
+        old = json.loads(self.req("GET", "/api/audit/page?n=1", h)[2])
+        self.assertEqual(self.req("POST", path, valid, {"user": "someone else"})[0], 200)
         code, out = cli("audit", "200")
         self.assertEqual(code, 0)
         lines = [json.loads(line) for line in out.splitlines()]
@@ -1430,6 +1443,14 @@ serve(d["inbounds"][0]["port"])
         sealed = CONSOLE / "audit.sealed"
         self.assertEqual(stat.S_IMODE(sealed.stat().st_mode), 0o600)
         self.assertNotIn(b"audit_cleared", sealed.read_bytes())
+        for direction in ("before", "after"):
+            query = urllib.parse.urlencode({direction: old[direction]})
+            page = json.loads(self.req("GET", "/api/audit/page?" + query, h)[2])
+            self.assertTrue(page["reset"])
+            self.assertEqual(page["entries"], lines)
+        self.login()
+        self.assertEqual([e["event"] for e in json.loads(self.req("GET", "/api/audit", h)[2])],
+                         ["audit_cleared", "login"])
 
     # -- accounts and settings ------------------------------------------------------------------------------------------
     def test_accounts_never_show_a_token(self):

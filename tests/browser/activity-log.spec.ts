@@ -52,12 +52,26 @@ for (const [lang, theme] of [["en", "light"], ["en", "dark"], ["fa", "light"], [
       await expect(log).toContainText("recent_event_31");
       const exportButton = card.getByRole("button", { name: lang === "en" ? "Export" : /خروجی/ });
       await expect(exportButton).toBeVisible();
+      const download = page.waitForEvent("download");
+      await exportButton.click();
+      expect((await download).suggestedFilename()).toMatch(/^dalan-console-log-.*\.txt$/);
       expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       const anchor = log.getByText(/recent_event_15 /);
       await anchor.evaluate(el => el.scrollIntoView({ block: "center" }));
       const previousY = (await anchor.boundingBox())!.y;
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      const hiddenReads = reads;
+      await page.waitForTimeout(2500);
+      expect(reads).toBe(hiddenReads);
       live = true;
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
       await expect(log).toContainText("new_live_event", { timeout: 8000 });
       expect(Math.abs((await anchor.boundingBox())!.y - previousY)).toBeLessThan(2);
       await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
@@ -68,7 +82,8 @@ for (const [lang, theme] of [["en", "light"], ["en", "dark"], ["fa", "light"], [
       await clear.click();
       const dialog = page.getByRole("dialog");
       await expect(dialog).toBeVisible();
-      await dialog.getByRole("button", { name: lang === "en" ? "Cancel" : "لغو" }).click();
+      await expect(dialog.locator("button.danger")).toHaveCount(1);
+      await dialog.getByRole("button", { name: lang === "en" ? "Cancel" : "انصراف" }).click();
       expect(clears).toBe(0);
       await clear.click();
       await dialog.getByRole("button", { name: lang === "en" ? "Clear logs" : /پاک/ }).click();

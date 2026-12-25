@@ -1051,32 +1051,144 @@ function openProject(name) {
   openSession(start);
 }
 
-/* ---- activity log: read only when its page opens ---- */
+/* ---- CON-483, CON-484: Activity log ---- */
+function logLine({ t: at, event, ...fields }) {
+  return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(fields)}`;
+}
+
+function logBox(demo) {
+  const box = h("div", { class: "audit con-log-lines", dir: "ltr", role: "region", tabindex: "0", "aria-label": t("log") },
+    demo ? demo.map(entry => h("div", {}, logLine(entry))) : t("reading"));
+  const clear = button({ class: "small danger", onclick: demo ? null : () => clearLog(clear) }, icon("trash", 16), t("netClear"));
+  return h("div", { class: "set-sec", inert: !!demo },
+    h("div", { class: "actions set-sec-head" },
+      button({ class: "small", id: demo ? null : "btn-log-export", onclick: demo ? null : exportLog }, icon("download", 16), t("export")),
+      clear), box);
+}
+
 function renderLog() {
-  $("#card-log").replaceChildren(pageHead(t("log")), h("pre", { class: "audit", dir: "ltr" }));
+  $("#card-log").replaceChildren(pageHead(t("log")), logBox());
 }
-const logText = (a) => (Array.isArray(a) ? a : []).map((e) => { const { t: at, event, ...r } = e; return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(r)}`; }).join("\n");
-/** CON-187: the last lines of the log on the Console page, newest last. */
-async function logLines() {
-  const el = $("#card-console .con-log-lines"); if (!el) return;
-  try { const a = await api("/api/audit?n=5"); el.textContent = logText(Array.isArray(a) ? a.reverse() : []) || t("logEmpty"); } catch (e) { el.textContent = e.message; }
-}
+
 /** CON-187: Export: the newest 500 lines as a text file. */
 async function exportLog() {
   let a; try { a = await api("/api/audit?n=500"); } catch (e) { toast(e.message, "error"); return; }
-  const url = URL.createObjectURL(new Blob([logText(Array.isArray(a) ? a.reverse() : []) + "\n"], { type: "text/plain" }));
+  const url = URL.createObjectURL(new Blob([(Array.isArray(a) ? a.reverse() : []).map(logLine).join("\n") + "\n"], { type: "text/plain" }));
   const link = h("a", { class: "button", href: url, download: `dalan-console-log-${new Date().toISOString().slice(0, 10)}.txt`, hidden: true });
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast(t("logExported"));
 }
-async function loadLog() {
-  const body = $("#card-log .audit"); if (!body) return;
-  body.textContent = t("reading");
+let logReader = null;
+function stopLog() {
+  if (!logReader) return;
+  clearTimeout(logReader.timer);
+  logReader.box.onscroll = null;
+  logReader = null;
+}
+
+function watchLog() {
+  const box = $("#card-log .audit");
+  if (S.view !== "settings" || S.setPage !== "log" || !box) { stopLog(); return; }
+  if (logReader?.box !== box) {
+    stopLog();
+    logReader = { box, before: null, after: null, busy: false, timer: null };
+    box.onscroll = () => logEdge(logReader);
+  }
+  clearTimeout(logReader.timer);
+  if (!document.hidden) readLog(logReader);
+}
+document.addEventListener("visibilitychange", watchLog);
+
+function logEdge(reader) {
+  const box = reader.box;
+  if (reader.before && box.scrollTop + box.clientHeight >= box.scrollHeight - 1) readLog(reader, true);
+  else if (reader.more && box.scrollTop <= 0) readLog(reader);
+}
+
+// A row's end cursor lets us fetch the adjacent page again after trimming either end.
+function appendLog(reader, page, older) {
+  const box = reader.box;
+  const initial = !reader.after || page.reset;
+  if (initial) {
+    box.replaceChildren();
+    box.scrollTop = 0;
+    reader.before = page.before;
+    reader.more = false;
+  }
+  const limit = S.st.audit_window || 300;
+  const atTop = box.scrollTop <= 0;
+  // Deep in history, leave the visible window intact. The upper edge will catch up on scroll.
+  if (!older && !initial && !atTop && (reader.more || box.childElementCount + page.entries.length > limit)) {
+    reader.more = true;
+    return;
+  }
+  if (!box.childElementCount) box.replaceChildren();
+  const anchor = older ? box.lastElementChild : box.firstElementChild;
+  const top = anchor?.getBoundingClientRect().top;
+  const rows = page.entries.map((entry, i) => h("div", {
+    "data-after": page.positions?.[i] || page.after,
+  }, logLine(entry))).reverse();
+  if (older && !initial) {
+    box.append(...rows);
+    reader.before = page.before;
+    while (box.childElementCount > limit) {
+      box.firstElementChild.remove();
+      reader.more = true;
+      reader.after = box.firstElementChild.dataset.after;
+    }
+  } else {
+    box.prepend(...rows);
+    reader.after = page.after;
+    reader.more = page.more;
+    while (box.childElementCount > limit) {
+      reader.before = box.lastElementChild.dataset.after;
+      box.lastElementChild.remove();
+    }
+  }
+  if (!box.childElementCount) box.textContent = t("logEmpty");
+  if (atTop) box.scrollTop = 0;
+  else if (anchor?.isConnected) box.scrollTop += anchor.getBoundingClientRect().top - top;
+}
+
+async function readLog(reader, older = false) {
+  if (document.hidden || reader.busy || reader !== logReader) return;
+  reader.busy = true;
+  clearTimeout(reader.timer);
+  let followUp = null;
+  const cursor = older ? reader.before : reader.after;
+  const params = new URLSearchParams();
+  if (cursor) params.set(older ? "before" : "after", cursor);
+  // Once rows have been evicted above, only check for a clear until the reader returns to the top.
+  if (!older && reader.more && reader.box.scrollTop > 0) params.set("n", "1");
   try {
-    const a = await api("/api/audit?n=60");
-    body.textContent = a.reverse().map((e) => { const { t: at, event, ...r } = e; return `${at.slice(5, 19).replace("T", " ")} ${event} ${JSON.stringify(r)}`; }).join("\n");
-  } catch (e) { body.textContent = e.message; }
+    const page = await api("/api/audit/page" + (params.size ? "?" + params : ""));
+    if (reader !== logReader || document.hidden) return;
+    appendLog(reader, page, older);
+    if (reader.before && reader.box.scrollTop + reader.box.clientHeight >= reader.box.scrollHeight - 1) followUp = "older";
+    else if (reader.more && reader.box.scrollTop <= 0) followUp = "newer";
+  } catch (e) {
+    if (reader === logReader && !document.hidden && !reader.after) reader.box.textContent = e.message;
+  } finally {
+    reader.busy = false;
+    if (reader === logReader && !document.hidden) {
+      if (followUp) reader.timer = setTimeout(() => readLog(reader, followUp === "older"));
+      else reader.timer = setTimeout(() => readLog(reader), (S.st.audit_refresh || 2) * 1000);
+    }
+  }
+}
+
+async function clearLog(clear) {
+  if (!await ask(t("logClearAsk"), t("netClear"), true)) return;
+  clear.disabled = true;
+  try {
+    await api("/api/audit/clear", {});
+    stopLog();
+    renderLog();
+    watchLog();
+    toast(t("netCleared"));
+  } catch { toast(t("logClearFailed"), "error"); }
+  finally { clear.disabled = false; }
 }
 
 /* ---- CON-47: the names under the tab icons, kept on this device ---- */
@@ -1230,13 +1342,8 @@ function renderConsoleCard() {
       // CON-158: Updates live inside Console, with the log
       S.st.can_update && autoUpdateSwitch(),
       setRow("edit", t("log"), "", () => openSetPage("log"), { "data-page": "log" })),
-    // CON-187: the approved design's Application log (its last lines, Export) and Source (the code this console was built from)
-    h("section", { class: "set-sec con-log" }, h("div", { class: "set-sec-head" }, h("h3", {}, t("appLog")),
-      button({ type: "button", class: "small", "data-icon": "download", id: "btn-log-export", onclick: exportLog }, t("export"))),
-      h("pre", { class: "con-log-lines", dir: "ltr", "aria-live": "polite" }, t("reading"))),
     devSection(t("source"), act("code", t("sourceName"), h("bdi", { dir: "ltr" }, "bezzad / console" + (S.st.server_commit ? " · " + t("revision") + " " + S.st.server_commit.slice(0, 7) : "")),
       h("a", { class: "button small out", href: "https://github.com/bezzad/console" + (S.st.server_commit ? "/tree/" + S.st.server_commit : ""), target: "_blank", rel: "noopener noreferrer" }, t("viewSource"))))].filter(Boolean));
-  logLines();
   drawIcons($("#card-console"));
   if (updating) drawUpdate(updating);
   else if (S.st.can_update) api("/api/update").then((st) => { if (!updating && st.state === "waiting") drawUpdate(st); }).catch(() => {});
@@ -1388,7 +1495,7 @@ function drawSetPage() {
   const menu = MENU_OF[p] || p;
   for (const r of $$("#set-home .set-row[data-page]")) if (r.dataset.page === menu) r.setAttribute("aria-current", "page"); else r.removeAttribute("aria-current");
   $("#view-settings").scrollTop = 0;
-  if (p === "log") loadLog();
+  watchLog();
   if (p === "tokens") loadHistory();
   focusProjectPart(p);
 }

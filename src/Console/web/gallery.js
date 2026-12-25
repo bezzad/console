@@ -106,6 +106,10 @@ function renderGallery() {
         button({ class: "small use-reset" }, icon("refresh", 14), t("resetUse")), button({ class: "small use-reset", disabled: true, "aria-busy": "true" }, icon("refresh", 14), t("resetRuns")))),
     card(label("Session usage", "مصرف سشن"), usagePills),
     card(t("reasoningEffort"), h("div", { class: "gallery-controls" }, ...levels.map(level => effortGauge(levels, level))), sample),
+    card(t("log"), logBox([
+      { t: "2026-12-12T05:10:00Z", event: "login", user: "owner" },
+      { t: "2026-12-12T05:00:00Z", event: "audit_cleared", user: "owner" },
+    ])),
     card(t("routing"), routeDetail({ id: "gallery-route", route: { engine: "claude", model: "sonnet", effort: "medium",
       category: "tests", needs: ["tests"], phase: "red", wait: "capacity", after: [label("Contract", "قرارداد")], reset: soon } })),
     // CON-442: a thread's card names its model: reported, chosen by the router (Claude, Codex), not chosen yet, not recorded

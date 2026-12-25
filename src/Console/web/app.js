@@ -30,6 +30,7 @@ function show(view, how) {
   S.list ||= "projects";
   if (desk() && LISTS.includes(view)) view = "chat";  // CON-162: on a desktop the list is a column beside the conversation
   const again = S.view === view;
+  if (S.view === "settings" && view !== "settings") stopLog();
   S.view = view;
   const side = desk() && view === "chat" ? S.list : null;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view && v !== side;
