@@ -19,6 +19,7 @@ const cases: Example[] = [
   { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
     fill: ["#network-link", "hysteria2://x@example.com:443"], scroll: "#network-scan" },
   { name: "console", path: "/console/#settings/console", ready: "#card-console .con-hero" },
+  { name: "folder-picker", path: "/console/#projects", ready: "#btn-new-project", open: "#btn-new-project" },  // CON-491
   { name: "changes", path: "/console/#settings/changes", ready: "#card-changes .chg-row" },
   { name: "activity-log", path: "/console/#settings/log", ready: "#card-log .audit" },
   { name: "settings", path: "/console/#settings", ready: "#set-home" },
@@ -35,6 +36,11 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(!capture, "Set UI_CAPTURE to save screenshots");
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
+    test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
+    if (entry.name === "folder-picker") await page.route("**/console/api/folders**", route => route.fulfill({ json: {
+      why: "", path: "/home/me/Documents/sources", parent: "/home/me/Documents", name: "sources", choose: true, cut: false, max: 500,
+      home: "/home/me", roots: ["/"], folders: [["blog", true], ["a-very-long-folder-name-that-never-fits-on-a-phone-screen", false], ["shop", true], ["وبلاگ", false]]
+        .map(([name, git]) => ({ name, git })) } }));
     if (entry.name === "changes") await page.route("**/console/static/changelog.json", route => route.fulfill({ json: [
       { date: "2026-12-12", version: "2.3.0", title: "A made-up change: the list of projects loads in parts on a phone", fix: false },
       { date: "2026-12-11", version: "2.2.0", title: "A made-up fix: the header no longer overlaps", fix: true },
@@ -108,6 +114,10 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     // An element this change adds is not in the page before it.
     const there = async (selector: string) => !before || await page.locator(selector).count() > 0;
     if (entry.open && await there(entry.open)) await page.locator(entry.open).click();
+    if (entry.name === "folder-picker") {
+      await page.locator(".np-dialog .ps-source-actions button").click();
+      await expect(page.locator(".folder-dialog .fp-row").first()).toBeVisible();
+    }
     if (entry.fill && await there(entry.fill[0])) await page.locator(entry.fill[0]).fill(entry.fill[1]);
     if (entry.scroll && await there(entry.scroll)) await page.locator(entry.scroll).scrollIntoViewIfNeeded();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
