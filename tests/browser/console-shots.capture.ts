@@ -106,6 +106,7 @@ const screens: Record<string, (page: Page, lang: Lang) => Promise<void>> = {
     await page.locator("#np-name").fill("blog");
     await page.locator("#np-goal").fill(lang === "fa" ? "وبلاگ شرکت، با یک نوشته در هفته" : "The company blog, one post a week");
     await page.locator(".np-dialog .ps-source-actions button").click();
+    await page.locator(".folder-dialog .fp-type").click();
     await page.locator(".np-path").fill("/home/me/blog");
   },
   "desktop-threads": openMain,

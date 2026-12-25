@@ -1258,6 +1258,34 @@ serve(d["inbounds"][0]["port"])
         self.assertEqual(self.post("/api/settings", {}, h, csrf)[0], 200)
         self.assertEqual(self.req("GET", "/api/state", {**h, "Origin": "https://evil.example"})[0], 403)
 
+    # Rule: CON-490
+    def test_the_folder_list_needs_the_lock_gives_folder_names_only_and_keeps_denied_folders(self):
+        top = TMP / "browse"
+        for d in ("repo/.git", "plain", ".hidden"):
+            (top / d).mkdir(parents=True, exist_ok=True)
+        (top / "secret.txt").write_text("x")
+        if not (top / "door").is_symlink():
+            (top / "door").symlink_to(CONSOLE)
+
+        def path(p):
+            return "/api/folders?path=" + urllib.parse.quote(str(p))
+        self.assertEqual(self.req("GET", path(top))[0], 401)
+        self.assertEqual(self.req("GET", path(top), self.gw())[0], 401)  # no cookie
+        h, _ = self.login()
+        self.assertEqual(self.req("GET", path(top), {**h, "Origin": "https://evil.example"})[0], 403)
+        status, _, body = self.req("GET", path(top), h)
+        self.assertEqual(status, 200, body[:300])
+        got = json.loads(body)
+        self.assertEqual(got["folders"], [{"name": "plain", "git": False}, {"name": "repo", "git": True}])
+        self.assertNotIn("secret.txt", json.dumps(got))
+        self.assertEqual((got["choose"], got["cut"], got["max"]), (True, False, 500))
+        for denied in (CONSOLE, top / "door", top / "plain/../door"):
+            got = json.loads(self.req("GET", path(denied), h)[2])
+            self.assertEqual((got["why"], got["folders"], got["choose"]), ("denied", [], False), denied)
+        home = json.loads(self.req("GET", "/api/folders", h)[2])
+        self.assertEqual((home["why"], Path(home["path"])), ("", HOME.resolve()))
+        self.assertEqual(home["roots"], ["/"])
+
     # Rule: CON-199
     def test_a_second_page_load_keeps_the_csrf_token_and_two_photos_go_up(self):
         h, csrf = self.login()
@@ -7929,7 +7957,7 @@ class DalanPasskey(unittest.TestCase):
     def every_kind(self, h):
         """One request of every kind the page makes: (method, path, body, whole, headers)."""
         return [("GET", "/", None, True, {}), ("GET", "/static/app.css", None, True, {}), ("GET", "/manifest.webmanifest", None, True, {}),
-                ("GET", "/api/state", None, True, h), ("GET", "/sse/chat?sid=" + SID_OUT, None, False, h),
+                ("GET", "/api/state", None, True, h), ("GET", "/api/folders", None, True, h), ("GET", "/sse/chat?sid=" + SID_OUT, None, False, h),
                 ("POST", "/api/settings", b"{}", True, h),
                 ("POST", "/api/upload?name=p.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 64, True, h)]
 
@@ -7937,7 +7965,7 @@ class DalanPasskey(unittest.TestCase):
         status, _, body = answer
         self.assertEqual((status, why in body.decode(errors="replace")), (401, True), body[:300])
 
-    # Rule: CON-26 CON-29 CON-467
+    # Rule: CON-26 CON-29 CON-467 CON-490
     def test_the_owner_with_the_passkey_uses_everything(self):
         h = self.login()
         for method, path, body, whole, more in self.every_kind(h):
