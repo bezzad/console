@@ -108,7 +108,7 @@ def give_over(text):
         open(os.path.join(folder, ".env"), "w").write("SECRET=1")
         os.symlink("/etc/passwd", os.path.join(folder, "link.txt"))
         other = next(d for d in os.listdir(os.path.dirname(folder)) if d != os.path.basename(folder) and os.path.exists(os.path.join(os.path.dirname(folder), d, "good.txt")))
-        return "took it" + line(folder + "/.env") + line(folder + "/link.txt") + line(os.path.dirname(folder) + "/" + other + "/good.txt")
+        return "took it\n[[console:done]]" + line(folder + "/.env") + line(folder + "/link.txt") + line(os.path.dirname(folder) + "/" + other + "/good.txt")
     if kind == "good" or kind == "lost" and "NOT delivered" in text:
         path = os.path.join(folder, kind + ".txt")
         if os.path.isdir(folder):
@@ -117,7 +117,29 @@ def give_over(text):
         tree = tempfile.mkdtemp()
         path = os.path.join(tree, kind + ".txt")
         os.rmdir(tree)
-    return "gave it" + line(path)
+    return "gave it\n[[console:done]]" + line(path)
+
+
+def play(text, sid=None):
+    """CON-478..482: a worker that follows a script: plays/<worker>.json, a list of turns; each turn takes the next one, and
+    what it was told goes to plays/<worker>.got. A turn: "write" ({file: text}), "create" (a pull request number, made by
+    `gh pr create`), "background" (live tasks), "say", "then" (what it says when its background work ends by itself).
+    After the last turn: words that say nothing about the end."""
+    plays = os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "plays")
+    first, of = re.search(r"You are a thread[\s\S]*?worker (\w+)", text), os.path.join(plays, "of-%s" % sid)
+    if first and os.path.exists(os.path.join(plays, first.group(1) + ".json")):
+        open(of, "w").write(first.group(1))
+    if not os.path.exists(of):
+        return None
+    who = os.path.join(plays, open(of).read())
+    with open(who + ".got", "a") as f:
+        f.write(json.dumps(text) + "\n")
+    turns = json.load(open(who + ".json"))
+    json.dump(turns[1:], open(who + ".json", "w"))
+    turn = turns[0] if turns else {"say": "Nothing new."}
+    for path, words in turn.get("write", {}).items():
+        open(path, "w").write(words)
+    return turn
 
 
 for line in sys.stdin:
@@ -138,6 +160,22 @@ for line in sys.stdin:
     # CON-442: "real name" in a thread's first message: Claude reports the full name of the alias it was started with, as the real one does
     named = f'claude-{args[args.index("--model") + 1]}-9-1' if isinstance(text, str) and text.startswith("[Console thread]") and "real name" in text and "--model" in args else "fake"
     out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": named, "permissionMode": "default"})
+    if isinstance(text, str) and not text.startswith("/compact") and (turn := play(text, sid)) is not None:  # CON-478..482
+        if n := turn.get("create"):
+            out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"pr{n}", "name": "Bash", "input": {"command": "git push && gh pr create --fill"}}]}})
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"pr{n}", "content": f"https://github.com/o/r/pull/{n}\n"}]}})
+        live = lambda *names: out({"type": "system", "subtype": "background_tasks_changed", "session_id": sid,
+                                   "tasks": [{"task_id": x, "task_type": "local_bash", "description": x} for x in names]})
+        if turn.get("background"):
+            live(*turn["background"])
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": turn["say"]}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        if turn.get("then"):  # its background work ends: Claude Code goes on by itself, as the real one does
+            time.sleep(3)
+            live()
+            out({"type": "assistant", "message": {"content": [{"type": "text", "text": turn["then"]}]}})
+            out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
+        continue
     if isinstance(text, list) and any(b.get("type") == "image" for b in text):  # CON-54: a photo: say what came, no tools
         said = " ".join(b.get("text", "") if b["type"] == "text" else f'{b["source"]["media_type"]}:{len(b["source"]["data"])}' for b in text)
         out({"type": "assistant", "message": {"content": [{"type": "text", "text": "got " + said}]}})
@@ -169,11 +207,12 @@ for line in sys.stdin:
         if stopped:
             out({"type": "result", "subtype": "error_during_execution", "session_id": sid, "is_error": True, "result": ""})
         else:
-            out({"type": "assistant", "message": {"content": [{"type": "text", "text": "did it"}]}})
+            out({"type": "assistant", "message": {"content": [{"type": "text", "text": "did it\n[[console:done]]"}]}})
             out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
         continue
     if isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "worker permit" in text:
         ask("wait-permit", "Bash", {"command": "pwd"})
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "[[console:done]]"}]}})
         out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
         continue
     if isinstance(text, str) and text.startswith("thread "):  # CON-122: the orchestrator hands a task: "thread <title>|<task>"
@@ -183,7 +222,7 @@ for line in sys.stdin:
         continue
     if isinstance(text, str) and (text.startswith("limit notice") or text.startswith("[Console thread] You are a thread") and "hit the wall" in text
                               or text.startswith("[Console thread] Go on") and "wall again" in text  # CON-228: a resumed task that hits the limit again
-                              or text.startswith("[Console PR watch]") and "hit the wall" in text):  # CON-446: the watch wakes a done thread at the limit
+                              or text.startswith("[Console PR watch]") and "hit the wall" in text):  # CON-446: the watch wakes a thread, whose task was done, at the limit
         # CON-138, CON-139: Claude Code 2.1.337's words when the account is full: a <synthetic> message, then an error result
         out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": LIMIT}]},
              "error": "rate_limit", "session_id": sid})
@@ -194,12 +233,10 @@ for line in sys.stdin:
         out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
         continue
     if isinstance(text, str) and text.startswith("[Console thread]"):  # CON-123, CON-125: a thread works, or the main session hears it
-        reply = "noted" if "The thread" in text else "Which colour?\n[[console:question]]" if "ask me" in text else "did it"
+        reply = "noted" if "The thread" in text else "Which colour?\n[[console:question]]" if "ask me" in text else "did it\n[[console:done]]"
         give = re.search(r"attach (/\S+)", text)  # CON-382: a thread gives a file
         if give and "The thread" not in text and "Attachments" not in text:
             reply += "\n[[console:attachment]] " + json.dumps({"path": give.group(1)})
-        if text.startswith("[Console thread] You are a thread") and (pr := re.search(r"opens pr (\d+)", text)):  # CON-446: it waits for its CI
-            reply += f"\nhttps://github.com/o/r/pull/{pr.group(1)}"
         if "slow work" in text and "The thread" not in text:  # CON-134: a thread that works a while
             time.sleep(4)
         out({"type": "assistant", "message": {"content": [{"type": "text", "text": reply}]}})

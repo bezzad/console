@@ -453,4 +453,35 @@ public class ThreadPolicyTests
         Assert.Equal("green", TaskGraph.Phase(red, green));
         Assert.Equal("green", TaskGraph.Phase("", "[[console:tdd]] {\"phase\":\"red\",\"kind\":\"assertion\",\"evidence\":\"a fails\"}\nwork\n" + green));
     }
+
+    // ---- CON-478..CON-481: the real end of a task ----------------------------------------------------------------------
+
+    [Theory, Trait("Rule", "CON-478"), Trait("Rule", "CON-479")]
+    [InlineData("Merged.", "Merged.", false, "")]
+    [InlineData("Released.\n[[console:done]]", "Released.", true, "")]
+    [InlineData("Merged.\n  [[console:waiting]] for the release.\r\n", "Merged.", false, "the release")]
+    [InlineData("[[console:waiting]]", "", false, "work outside")]
+    [InlineData("Half.\n[[console:done]]\n[[console:waiting]] the deploy", "Half.", false, "the deploy")]
+    [InlineData("I will write [[console:done]] later", "I will write [[console:done]] later", false, "")]
+    public void A_reply_says_its_end_on_a_line_of_its_own(string reply, string text, bool done, string waits)
+    {
+        var (left, end) = TaskEnd.Take(reply);
+        Assert.Equal((text, done, waits), (left, end.Done, end.Waits));
+    }
+
+    [Fact, Trait("Rule", "CON-481")]
+    public void The_newest_run_of_each_workflow_counts_and_a_missing_answer_is_unknown()
+    {
+        static JsonObject Pr(string runs) => new() { ["repo"] = "o/r", ["state"] = "merged", ["runs"] = TaskEnd.RunsOf(runs) };
+        static string Run(int id, string name, string status, string conclusion, string kind = "push") =>
+            $$"""{"databaseId":{{id}},"attempt":1,"workflowName":"{{name}}","event":"{{kind}}","status":"{{status}}","conclusion":"{{conclusion}}","url":"u{{id}}"}""";
+        Assert.Null(TaskEnd.RunsOf(null));
+        Assert.Null(TaskEnd.RunsOf("HTTP 502"));
+        Assert.Empty(TaskEnd.RunsOf("[]")!);
+        Assert.Equal("none", TaskEnd.Verdict([Pr($"[{Run(1, "night", "completed", "failure", "schedule")}]")]));
+        Assert.Equal("failure", TaskEnd.Verdict([Pr($"[{Run(2, "release", "completed", "cancelled")},{Run(3, "site", "in_progress", "")}]")]));
+        Assert.Equal("pending", TaskEnd.Verdict([Pr($"[{Run(2, "release", "completed", "failure")},{Run(4, "release", "queued", "")}]")]));
+        // the merge that fixed it replaces the failed run of the one before
+        Assert.Equal("success", TaskEnd.Verdict([Pr($"[{Run(2, "release", "completed", "failure")}]"), Pr($"[{Run(5, "release", "completed", "success")}]")]));
+    }
 }

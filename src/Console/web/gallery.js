@@ -119,13 +119,20 @@ function renderGallery() {
         ["queued", "gpt-6.2-sol", label("Write the texts", "نوشتن متن‌ها")], ["queued", null, label("Pick the colours", "انتخاب رنگ‌ها")],
         ["done", null, label("An old thread", "یک ترد قدیمی")]]
         .map(([state, model, title], i) => threadCard({ id: "gallery-model" + i, state, model, title })))),
+    // CON-479, CON-480: a thread that waits for work outside, and one whose end is not clear
+    card(label("Waiting threads", "تردهای در انتظار"), h("div", { id: "gallery-waits", class: "gallery-threads", inert: true },
+      threadCard({ id: "gallery-wait1", state: "outside", waits: "PR #81", title: label("Ship the release", "انتشار نسخه"), tasks: [{ id: "k1", state: "outside" }] }),
+      threadCard({ id: "gallery-wait2", state: "look", title: label("Clean the folder", "مرتب کردن پوشه"), tasks: [{ id: "k2", state: "look" }] }),
+      threadCard({ id: "gallery-wait3", state: "ready", title: label("Update the docs", "به‌روزرسانی مستندات"), tasks: [{ id: "k3", state: "ready" }] }))),  // CON-486
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into four threads.", "کار را به چهار ترد دادم.")),
       refGroup("delegation", [{ id: "g1", state: "working", title: label("Fix the login page", "درست کردن صفحهٔ ورود") },
         { id: "g2", state: "queued", title: label("Pick the colours", "انتخاب رنگ‌ها") },
         { id: "g5", state: "inactive", title: label("Check the build", "بررسی ساخت") },
-        { id: "g6", state: "limited", limited_until: soon, title: label("Review tests", "مرور تست‌ها") }], document.documentElement.dir || "ltr"),
+        { id: "g6", state: "limited", limited_until: soon, title: label("Review tests", "مرور تست‌ها") },
+        { id: "g7", state: "outside", title: label("Ship the release", "انتشار نسخه") },  // CON-479
+        { id: "g8", state: "look", title: label("Clean the folder", "مرتب کردن پوشه") }], document.documentElement.dir || "ltr"),
       h("div", { class: "msg assistant", dir: "auto" }, label("The docs need one more change.", "مستندات یک تغییر دیگر می‌خواهد.")),
       refGroup("followup", [{ id: "g3", state: "done", title: label("Update the docs", "به‌روزرسانی مستندات") }], document.documentElement.dir || "ltr"))),
     // CON-420: the main session's own move, near and at a limit (the same line as a chat)

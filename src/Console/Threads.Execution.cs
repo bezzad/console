@@ -44,6 +44,7 @@ static partial class Threads
         if (k.Strings("missed") is { Count: > 0 } missed)  // CON-446
             lines.Add("These messages came while the usage limit was reached and got no answer. Do now what they ask:\n" + string.Join("\n\n", missed));
         if (spec.Tdd) lines.Add(TddRule);
+        lines.Add(EndRule);  // CON-478
         if (spec.Touches.Count > 0) lines.Add("Change only these paths: " + string.Join(", ", spec.Touches) + ".");
         lines.Add("Work in your own git worktree and branch from the fresh main branch; never switch branches in the shared folder; rebase before you merge and stop on a conflict you cannot resolve.");
         lines.Add(Files.HandoffRule(id));  // CON-429
@@ -93,6 +94,12 @@ static partial class Threads
                 var text = (first ? $"{Tag} You are a thread (a worker) of the main session of this project. Your task:\n"
                     : task.Bool("resume") ? $"{Tag} Go on with your task where you stopped; check what was already done before you repeat a step:\n"
                     : $"{Tag} A new task from the main session:\n") + Assignment(id, t, task);
+                if (task.Strings("wake") is { Count: > 0 } notices)
+                {
+                    var news = string.Join("\n\n", notices);
+                    text = !first && task.ContainsKey("wake_at") && !task.ContainsKey("transfer") && !task.ContainsKey("missed")
+                        ? news : text + "\n\n" + news;
+                }
                 if (first)
                 {
                     text += $"\n\nDo the whole task. When you need the owner's answer, ask it and put {Ask} on its own last line. When you are done, say in a few lines what you did. {CleanupRule}";
@@ -144,6 +151,10 @@ static partial class Threads
         Schedule(cfg);
     }
 
+    /// <summary>CON-411: the blocker a turn reported last, or null.</summary>
+    static string? Failure(string marks, string reply) => (marks + "\n" + reply).Split('\n', StringSplitOptions.TrimEntries)
+        .LastOrDefault(l => l.StartsWith(BlockedMarker + " ", StringComparison.Ordinal))?[(BlockedMarker.Length + 1)..].Trim();
+
     /// <summary>CON-409, CON-411, CON-161: judge a turn that ended without an error or a question. "" when the task is done;
     /// else it is queued to go on (`retry`: told what is missing, or escalated one step), or it fails with the reason.</summary>
     static string Evaluate(Cfg cfg, string id, JsonObject k, string reply, string marks, int open, int total, out bool retry, out bool escalated)
@@ -151,8 +162,7 @@ static partial class Threads
         retry = escalated = false;
         var tdd = TaskSpec.FromJson(k["spec"]).Tdd;
         var phase = tdd ? TaskGraph.Phase(k.Str("phase"), marks + "\n" + reply) : "";
-        var failure = (marks + "\n" + reply).Split('\n', StringSplitOptions.TrimEntries)
-            .LastOrDefault(l => l.StartsWith(BlockedMarker + " ", StringComparison.Ordinal))?[(BlockedMarker.Length + 1)..].Trim();
+        var failure = Failure(marks, reply);
         var key = k.Str("id");
         if (tdd && phase != k.Str("phase")) SaveTask(id, key, x => x["phase"] = phase);
         if (failure == null && open == 0 && (!tdd || phase == "green")) return "";
@@ -238,16 +248,31 @@ static partial class Threads
     /// <summary>CON-123, CON-139, CON-333: one report per turn, outside the chat lock. `lease` is the dispatch the turn
     /// belonged to ("" for the owner's own turn in a thread's chat with no task); `marks` are the console lines of the whole
     /// turn (a TDD red may come before the last reply); `refused` are the files the console did not accept (CON-430);
-    /// `message` is what the turn answered, when it was not its task (CON-446).</summary>
+    /// `message` is what the turn answered, when it was not its task (CON-446); `end` is what its last reply said about its end
+    /// and `background` its session's live background tasks (CON-478, CON-479).</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string lease,
-        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "")
+        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "", TaskEnd.Ending end = default, IReadOnlyList<string>? background = null)
     {
         if (ShuttingDown) return;
-        string parent, title, result = "", pause = "", state = "";
-        bool first = false, retry = false, escalated = false;
+        lock (Gate) Judging.Add(id);
+        try
+        {
+            // CON-478: its own pull requests as they are now, not as the watch saw them (off the lock: gh takes a while)
+            if (!error && !asked && until == null && lease.Length > 0 && Current(id, lease) && RunningTask(id) is { } own) PrWatch.Refresh(cfg, own);
+            Judge(cfg, id, reply, asked, error, lease, until, reason, worker, tokens, marks, files, refused, message, end, background ?? []);
+        }
+        finally { lock (Gate) Judging.Remove(id); }
+    }
+
+    static void Judge(Cfg cfg, string id, string reply, bool asked, bool error, string lease, string? until, string? reason,
+        (string Engine, string Account)? worker, long tokens, string marks, string files, string refused, string message, TaskEnd.Ending end, IReadOnlyList<string> background)
+    {
+        string parent, title, result = "", pause = "", state = "", ask = "", sid;
+        bool first = false, retry = false, escalated = false, quiet = false;
         lock (Gate)
         {
             if (Get(id) is not { } t) return;
+            sid = t.Str("sid");
             if (t.Bool("quiet") || (lease.Length > 0 && !Current(id, lease)))
             {
                 // an explicit stop or cancel already reported it, or a newer dispatch owns the thread now
@@ -259,6 +284,7 @@ static partial class Threads
             // CON-446: two turns may end before the first one's pause is saved: a paused turn that never went on takes both
             var k = lease.Length > 0 ? TasksOf(t).First(x => x.Str("lease") == lease) : run?.Long("dispatch") == 0 ? run : null;
             if (k == null && run != null) return;  // the owner's turn; a task waits for its own
+            if (!error && !asked && until == null && lease.Length > 0 && Live(id, sid)?.OnTask(lease) == true) return;  // a next turn of it runs already: that one is judged
             if (k != null)
                 SaveTask(id, k.Str("id"), task =>
                 {
@@ -268,11 +294,17 @@ static partial class Threads
                     task["started"] = Sessions.Now;
                     if (reply.Length > 0) task["checkpoint"] = Cut(reply, 2000);
                     if (!error && !asked && until == null) task["result"] = Cut(reply, 2000);
-                    if (until == null) task.Remove("missed");  // this turn had them in its session
+                    if (until == null)
+                    {
+                        task.Remove("missed");
+                        task.Remove("wake");
+                    }
+                    task.Remove("wake_at");
                 });
             if (until != null)
             {
-                var task = Paused(id, k, message, worker);
+                // A failed wake already has its notices saved for the retry.
+                var task = Paused(id, k, k?.ContainsKey("wake") == true ? "" : message, worker);
                 first = t.Long("resume_tries") == 0 && t.Str("state") != "limited" && task?.Bool("limit_told") != true;  // CON-327: once per pause
                 if (first && task != null) SaveTask(id, task.Str("id"), x => x["limit_told"] = true);
                 // CON-446: with nothing to go on the thread keeps how it ended
@@ -284,15 +316,66 @@ static partial class Threads
             else
             {
                 var (open, total) = StepsLeft(id);
-                var issue = k == null || error || asked ? ""
+                var judged = k != null && !error && !asked;
+                var (waits, trouble, local) = judged && refused.Length == 0 && Failure(marks, reply) == null
+                    ? StillOpen(k!.Str("id"), end.Done, background) : ("", "", false);
+                var seen = waits;
+                if (judged && end.Waits.Length > 0 && refused.Length == 0 && Failure(marks, reply) == null) waits = end.Waits;
+                var issue = !judged || waits.Length > 0 ? ""
                     : refused.Length > 0 ? "the console did not accept " + refused  // CON-430: the thread had its tries
-                    : Evaluate(cfg, id, k, reply, marks, open, total, out retry, out escalated);
+                    : Evaluate(cfg, id, k!, reply, marks, open, total, out retry, out escalated);
                 if (issue.Length > 0) (error, reason) = (true, issue);
-                if (!retry) Note(id, error ? "failed" : asked ? "question" : "done", reply, reason: reason, publish: false);
+                if (waits.Length > 0)  // CON-479
+                {
+                    var unseen = seen.Length == 0 && trouble.Length == 0;  // CON-485
+                    quiet = k!.Str("waits_told") == waits || k!.ContainsKey("look_since");
+                    state = "outside";
+                    SaveTask(id, k!.Str("id"), x =>
+                    {
+                        if (TaskSpec.FromJson(x["spec"]).Tdd) x["phase"] = TaskGraph.Phase(x.Str("phase"), marks + "\n" + reply);
+                        x["waits"] = waits;
+                        x["waits_told"] = waits;
+                        x["waiting_since"] = x.Num("look_since", Sessions.Now);
+                        if (unseen) x["unseen"] = true; else x.Remove("unseen");
+                        if (local) x["background"] = true; else x.Remove("background");
+                        foreach (var name in DoubtFields) x.Remove(name);
+                    });
+                    result = $"waits for {waits}. It is not done; it goes on by itself.";
+                }
+                else if (judged && !error && !retry && (!end.Done || trouble.Length > 0))  // CON-480
+                {
+                    var why = trouble.Length > 0 ? trouble : "it did not say whether its task is done";
+                    if (k!.Long("unclear") == 0 && cfg.Raw.Long("route_nudges") > 0)
+                    {
+                        SaveTask(id, k.Str("id"), x => x["unclear"] = 1);
+                        ask = Question(trouble.Length > 0 ? trouble : "you did not say whether it is done");
+                    }
+                    else
+                    {
+                        quiet = k.Str("look") == why;
+                        state = "look";
+                        SaveTask(id, k.Str("id"), x => x["look"] = why);
+                    }
+                    result = $"needs a look: {why}. It is not done. Read its reply, then send continue, or cancel its task.";
+                }
+                if (k?.ContainsKey("look_since") == true) SaveTask(id, k.Str("id"), x => x.Remove("look_since"));
+                if (!retry && ask.Length == 0) Note(id, state.Length > 0 ? state : error ? "failed" : asked ? "question" : "done", reply, reason: reason, publish: false);
                 if (ResumeKeys.Any(t.ContainsKey)) Save(id, x => { foreach (var name in ResumeKeys) x.Remove(name); });  // CON-228
-                result = escalated ? "made no progress: it goes on one step stronger (effort or model)."
-                    : error ? $"failed because {reason ?? "the engine ended the turn with an error"}."
-                    : asked ? "has a question." : "is done.";
+                if (result.Length == 0)
+                    result = escalated ? "made no progress: it goes on one step stronger (effort or model)."
+                        : error ? $"failed because {reason ?? "the engine ended the turn with an error"}."
+                        : asked ? "has a question." : k == null ? "answered a message in its own chat." : "is done.";  // CON-482: done is said once
+            }
+        }
+        if (ask.Length > 0)  // CON-480: once, in the same session
+        {
+            PrWatch.Heard(RunningTask(id) ?? "");
+            Audit.Write("thread_asked", ("id", id));
+            if (Live(id, sid) is { } chat ? chat.Post(ask) : sid.Length > 0 && Chat.Tell(cfg, sid, ask)) return;
+            lock (Gate)  // its session cannot be opened now
+            {
+                if (RunningTask(id) is { } task) SaveTask(id, task, x => x["look"] = "its end was not clear, and its session could not be asked");
+                Note(id, "look", reply, publish: false);
             }
         }
         Changed(id);
@@ -306,6 +389,7 @@ static partial class Threads
         }
         Schedule(cfg);
         if (retry && !escalated) return;  // CON-161: a nudge is between the console and the worker
+        if (quiet && files.Length == 0) return;  // CON-482: the same wait, or the same doubt, is said once
         Report(cfg, parent, $"The thread \"{title}\" {result}" + (reply.Length > 0 && !retry ? $" Its last reply:\n{Cut(reply, 2000)}" : "")
             + (files.Length > 0 ? $"\nThe owner has its files in this chat. Your copies, to read or to name in another thread's task:\n{files}" : ""));  // CON-423
     }

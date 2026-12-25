@@ -32,6 +32,7 @@ static class Resume
                 var cfg = Cfg.Load();
                 wait = cfg.ResumeTick;
                 Chat.CheckSilence(cfg);  // CON-335: same wake-up, independent of automatic resume
+                Threads.WatchWaits(cfg);  // CON-479: a wait that takes too long
                 Threads.WatchNear(cfg);  // CON-378: a working thread's account near its limit
                 Pass(cfg);
             }

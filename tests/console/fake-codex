@@ -37,6 +37,28 @@ def give_over(text):
     return "gave it" + line(path)
 
 
+def play(text, sid=None):
+    """CON-478..482: a worker that follows a script: plays/<worker>.json, a list of turns; each turn takes the next one, and
+    what it was told goes to plays/<worker>.got. A turn: "write" ({file: text}), "create" (a pull request number, made by
+    `gh pr create`), "background" (live tasks), "say", "then" (what it says when its background work ends by itself).
+    After the last turn: words that say nothing about the end."""
+    plays = os.path.join(os.path.dirname(os.environ["FAKE_CODEX_LOG"]), "plays")
+    first, of = re.search(r"You are a thread[\s\S]*?worker (\w+)", text), os.path.join(plays, "of-%s" % sid)
+    if first and os.path.exists(os.path.join(plays, first.group(1) + ".json")):
+        open(of, "w").write(first.group(1))
+    if not os.path.exists(of):
+        return None
+    who = os.path.join(plays, open(of).read())
+    with open(who + ".got", "a") as f:
+        f.write(json.dumps(text) + "\n")
+    turns = json.load(open(who + ".json"))
+    json.dump(turns[1:], open(who + ".json", "w"))
+    turn = turns[0] if turns else {"say": "Nothing new."}
+    for path, words in turn.get("write", {}).items():
+        open(path, "w").write(words)
+    return turn
+
+
 home = os.environ.get("CODEX_HOME", "")
 if sys.argv[1:2] == ["--version"]:  # CON-422: as <the log's folder>/codex-version says
     try:
@@ -196,6 +218,13 @@ if "keep me" in prompt or "resume" in argv:  # CON-296: a real Codex thread id, 
     with open(path, "a") as f:
         f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 print(json.dumps({"type": "thread.started", "thread_id": thread}), flush=True)
+if (turn := play(prompt, thread)) is not None:  # CON-478..482
+    if n := turn.get("create"):
+        print(json.dumps({"type": "item.completed", "item": {"id": "i0", "type": "command_execution", "command": "/bin/bash -lc 'gh pr create --fill'",
+                                                             "aggregated_output": f"https://github.com/o/r/pull/{n}\n", "exit_code": 0, "status": "completed"}}), flush=True)
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": turn["say"]}}), flush=True)
+    print(json.dumps({"type": "turn.completed"}), flush=True)
+    sys.exit(0)
 if "worker quota wall" in prompt:  # CON-139: Codex repeats the rejection at turn end
     bad = "You've hit your usage limit. Private quota details."
     print(json.dumps({"type": "error", "message": bad}), flush=True)
@@ -218,5 +247,7 @@ if "slow work" in prompt:  # CON-134: a turn that works a while
     time.sleep(4)
 said = re.findall(r"(?m)^say (.*)$", prompt)  # CON-311: "say a\\nb" answers those lines, as the fake claude does
 text = said[-1].replace("\\n", "\n") if said else give_over(prompt) or "codex ok"
+if "[Console thread]" in prompt and "The thread" not in prompt and not re.search(r"\[\[console:(question|blocked|done|waiting)", text):
+    text += "\n[[console:done]]"  # CON-478: a thread says it itself
 print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text}}), flush=True)
 print(json.dumps({"type": "turn.completed"}), flush=True)
