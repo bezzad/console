@@ -122,3 +122,18 @@ for (const [lang, texts] of [["en", ["You have no permission to open this folder
     await expect(row(pick, "shop")).toBeVisible();
   });
 }
+
+for (const lang of ["en", "fa"]) {
+  test(`CON-491 a name of the other direction stays beside its icon (${lang})`, async ({ page }) => {
+    await fake(page, { [HOME]: { folders: [{ name: "shop", git: false }, { name: "وبلاگ", git: false }] } });
+    const { pick } = await open(page, lang, "light");
+    await expect(pick.locator(".fp-row")).toHaveCount(2);
+    const gaps = await pick.locator(".fp-row").evaluateAll((rows) => rows.map((el) => {
+      const icon = el.querySelector(".icon")!.getBoundingClientRect(), words = document.createRange();
+      words.selectNodeContents(el.querySelector(".fp-name")!);
+      const text = words.getBoundingClientRect();
+      return Math.max(text.left - icon.right, icon.left - text.right);
+    }));
+    for (const gap of gaps) expect(gap).toBeLessThanOrEqual(24);
+  });
+}
