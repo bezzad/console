@@ -93,6 +93,7 @@ const screens: Record<string, (page: Page, lang: Lang) => Promise<void>> = {
   },
   "add-phone": async page => {
     await page.goto("/console/#settings/devices");
+    await expect(page.locator("#card-devices .dev-row")).toHaveCount(1);  // the list draws the page again, and the kind starts over
     await page.locator("#dev-kind").selectOption("phone");
     await page.locator("#btn-add-device").click();
     await expect(page.locator("#dev-flow .dev-qr-frame svg")).toBeVisible();
