@@ -1779,7 +1779,7 @@ serve(d["inbounds"][0]["port"])
                 else:
                     s, h, _ = self.chat(cwd=str(WORK), project="work", engine="codex", model="default", effort="default", mode="default", codex_account="pc")
                 s.until(lambda e: e.get("t") == "state")
-                s.send({"t": "send", "id": one, "text": "plain only this one"})
+                s.send({"t": "send", "id": one, "text": "plain keep me, only this one"})
                 _, seen = s.until(lambda e: e.get("t") == "done")
                 acks = [e for e in seen if e.get("t") == "ack"]
                 if not acks:
@@ -1793,7 +1793,7 @@ serve(d["inbounds"][0]["port"])
                         self.restart_server()
                     s, h, _ = self.chat(sid=sid, account="pc")
                     s.until(lambda e: e.get("t") == "state")
-                    s.send({"t": "send", "id": one, "text": "plain only this one"})
+                    s.send({"t": "send", "id": one, "text": "plain keep me, only this one"})
                     self.assertTrue(s.until(lambda e: e.get("t") == "ack" and e.get("id") == one)[0]["ok"])
                     time.sleep(0.5)
                     self.assertEqual(count(), 1, f"taken again (restart: {restart})")
