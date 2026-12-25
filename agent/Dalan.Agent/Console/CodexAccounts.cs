@@ -323,7 +323,12 @@ static partial class CodexAccounts
             got.Set();
             lock (Logins) if (!Logins.TryGetValue(name, out var cur) || cur != l) return;  // cancelled or started again
             var ok = p.ExitCode == 0 && File.Exists(Path.Combine(home, "auth.json"));
-            if (ok) Save(name, label, note);  // saved (or wiped) before the page hears the end
+            if (ok)
+            {
+                var first = SignIn.DefaultIsOut(Cfg.Load());
+                Save(name, label, note);  // saved (or wiped) before the page hears the end
+                if (first) SetDefault(name, by);  // CON-459
+            }
             else Wipe(name);
             lock (l)
             {

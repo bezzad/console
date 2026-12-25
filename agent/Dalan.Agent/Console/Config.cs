@@ -101,6 +101,7 @@ sealed class Cfg(JsonObject raw)
         ["network_ping_good"] = 300, ["network_ping_slow"] = 800,     // CON-369: under good ms is good, under slow ms is fair
         ["network_stop_timeout"] = 15,     // CON-370: seconds to wait for the old sing-box or Xray to end before a new one starts
         ["usage_timeout"] = 10,            // seconds: one usage read of a Claude account, the PC login's refresh included (CON-320)
+        ["sign_in_ttl"] = 60,              // seconds: whether this PC's own Claude or Codex is signed in is asked again after this (CON-452)
         ["codex_usage_timeout"] = 15,      // seconds: one quota read of a Codex account (`codex app-server`) at most (CON-299)
         ["plan_warn_days"] = 7,            // CON-449: days before a plan's end from which its account card warns; 0 = off
         ["plan_page_claude"] = "https://claude.ai/settings/billing",        // CON-451: the provider's page that shows the plan; "" = no button
@@ -268,6 +269,8 @@ sealed class Cfg(JsonObject raw)
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     /// <summary>CON-378: percent of a window at which a working thread's account is told to its main session (0 = off).</summary>
     public int ThreadLimitWarn => (int)Math.Clamp(Raw.Long("thread_limit_warn", 90), 0, 100);
+    /// <summary>CON-452: seconds an answer about this PC's own sign-in is kept.</summary>
+    public int SignInTtl => (int)Math.Clamp(Raw.Long("sign_in_ttl", 60), 1, 3600);
     /// <summary>CON-449: days before a plan's end from which its account card warns (0 = off).</summary>
     public int PlanWarnDays => (int)Math.Clamp(Raw.Long("plan_warn_days", 7), 0, 60);
     /// <summary>CON-451: the provider's plan page an account's button opens ("" = none), as it is set.</summary>

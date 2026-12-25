@@ -128,6 +128,15 @@ function renderGallery() {
       button({ class: "ctx-btn clear-btn waiting", title: t("clearChat"), "aria-label": t("clearChat"), "aria-busy": "true", "aria-disabled": "true" }, icon("sweep")),
       button({ id: "gallery-clear-ask", onclick: () => clearQuestion(50000) }, label("Open the question", "باز کردن سؤال"))),  // CON-417
       demoSummary(label)),
+    // CON-453 to CON-459: the first account: the header's button, a step of each kind, the end
+    card(label("The first AI account", "اولین حساب هوش مصنوعی"), h("div", { id: "gallery-first", inert: true },
+      h("div", { class: "gallery-controls" }, button({ class: "usage-btn add-first" }, icon("plus", 16), t("addAccountShort"))),
+      guideSteps(
+        guideStep("line", t("stepRun"), h("p", { class: "note" }, t("stepRunText")),
+          h("div", { class: "guide-cmd" }, h("code", { class: "program-cmd", dir: "ltr" }, "claude setup-token"), copyButton(() => ""))),
+        guideStep("code", t("codexStepCode"), h("div", { class: "login-code-row" }, h("code", { class: "login-code", dir: "ltr" }, "ABCD-12345"), copyButton(() => "")))),
+      h("div", { class: "login-box account-ready" }, icon("check", 22), h("h3", { class: "set-group-title" }, t("accountReady")),
+        h("p", { class: "note" }, t("accountReadyFirst", { name: label("Work", "کار") })), h("div", { class: "actions start" }, button({ class: "primary" }, t("firstChat")))))),
     // CON-132: Claude's question form, with the same factory as a chat
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),

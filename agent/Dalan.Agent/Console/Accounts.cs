@@ -104,6 +104,13 @@ static partial class Accounts
     /// <summary>The account of new sessions: the saved one when it still exists, else pc.</summary>
     public static string Default(Cfg cfg) => cfg.Raw.Str("default_account", PC) is var n && Exists(n) ? n : PC;
 
+    /// <summary>CON-459, CON-321: make a Claude account the one default.</summary>
+    public static void SetDefault(string name, string by)
+    {
+        Cfg.Set(c => { c["default_account"] = name; c["main_engine"] = "claude"; });
+        Audit.Write("settings_changed", ("user", by), ("default_account", name), ("main_engine", "claude"));
+    }
+
     /// <summary>CON-321: the engine of the one default account: the saved default engine (Claude when none was saved),
     /// or the other one when that engine is off.</summary>
     public static string DefaultEngine(Cfg cfg)

@@ -18,6 +18,7 @@ async function loadState() {
   if (!S.cwd) { S.engine = prefs.get("engine", "claude"); S.mode = prefs.get("mode", "auto"); }  // CON-142: the PC's defaults
   renderPicks();
   if (S.view === "settings") renderSettings();
+  watchSignIn();  // CON-452
 }
 
 /* ---- views ---- */
@@ -163,6 +164,7 @@ WIDE.addEventListener("change", () => drawThreads());
 /* ---- language (CON-47: set in Settings → General, kept on this device): every drawn part is drawn again ---- */
 function setLanguage(lang) {
   L.setLang(lang); L.paint();
+  dropAccountForms();  // drawn once, in one language
   renderPicks(); renderAttach();
   if (S.view === "settings") renderSettings();
   if (listOn("sessions")) renderSessions();

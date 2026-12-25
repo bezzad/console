@@ -632,7 +632,9 @@ dialog.modal:has(.photo-large) { width: min(var(--console-size-960), calc(100vw 
 .term-search { display: flex; align-items: center; gap: var(--field-gap); padding: var(--console-space-xs) var(--space-s); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
 .term-search[hidden] { display: none; }
 .term-search input { flex: 1; min-width: 0; height: var(--console-size-32); border-color: var(--line); border-radius: var(--radius-s); }
-.term-note { padding: var(--field-gap) var(--space-s); background: var(--surface); }  /* only "Log in again" (CON-42), under the terminal */
+.term-note { padding: var(--field-gap) var(--space-s); background: var(--surface); }  /* "Log in again" (CON-42) or the guide's line (CON-456), under the terminal */
+.term-note:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); font-size: var(--console-text-13); }
+.term-note > span { flex: 1 1 16em; }  /* CON-456 */
 .term-note:empty { display: none; }
 .term-status { display: flex; justify-content: space-between; align-items: center; gap: var(--space-s); padding: var(--console-space-xs) var(--space-s); border-top: var(--console-border) solid var(--line); background: var(--surface); color: var(--muted); font-size: var(--console-text-12); }
 .term-conn { display: inline-flex; align-items: center; gap: var(--field-gap); }
@@ -2344,3 +2346,54 @@ dialog.files-sheet { padding: var(--space-m); }
 .route-fields select, .route-section select { inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; }
 .route-rule { display: flex; gap: var(--space-s); align-items: center; justify-content: space-between; }
 .route-policy .route-lines { margin-block-start: var(--space-s); }
+
+/* ---- m375 (CON-452 to CON-459): the first AI account: the welcome, the numbered steps, the end ---- */
+.home.first-run > :is(.time-sep, .home-programs) { display: none; }
+.home.first-run { gap: var(--console-size-24); justify-content: safe center; }
+.home.first-run h1 { font-size: var(--console-text-20); }
+.home.first-run .chat-empty .note { max-inline-size: 34em; }
+.home > :is(.welcome, .home-account) { inline-size: 100%; max-inline-size: 28rem; margin-inline: auto; }
+.home > .welcome { align-items: center; }
+.home > :is(.welcome, .home-account)[hidden] { display: none; }
+.welcome > .set-list { align-self: stretch; }
+.welcome .set-row { min-block-size: 4.5rem; }
+.welcome .set-row > .icon:first-child { color: var(--brand); }
+.home > .home-account { flex-direction: row; align-items: center; justify-content: space-between; padding: var(--space-s) var(--space-m); border: var(--console-border) solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
+.usage-btn.add-first, :root[dir="rtl"] .usage-btn.add-first { flex: none; padding-inline: var(--console-size-14); border-color: var(--control-line); color: var(--text); font-weight: 600; }
+@media (max-width: 22.5em) { .usage-btn.add-first, :root[dir="rtl"] .usage-btn.add-first { padding-inline: var(--console-size-10); } }
+
+@media (max-height: 30em) {  /* a phone on its side: both choices show without a scroll */
+  .home.first-run { gap: var(--space-s); padding-block: var(--space-s); }
+  .home.first-run .chat-empty { gap: var(--console-space-xs); }
+  .home.first-run .chat-empty-icon { display: none; }
+  .home.first-run .chat-empty .note { max-inline-size: none; font-size: var(--console-text-13); }
+  .home.first-run > .welcome { max-inline-size: var(--console-size-640); }
+  .welcome > .set-list { flex-direction: row; }
+  .welcome .set-row { flex: 1 1 0; min-inline-size: 0; min-block-size: 3.5rem; padding-block: var(--space-s); }
+}
+:is(.acct-form, .login-box) { scroll-margin-block-start: var(--space-m); }
+
+.guide-steps { --step-mark: 1.75rem; display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.guide-steps > li { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-s); min-inline-size: 0; padding-inline-start: calc(var(--step-mark) + var(--console-space-sm)); padding-block-end: var(--console-size-24); counter-increment: step; }
+.guide-steps > li[hidden] { display: none; }
+.guide-steps > li:last-child { padding-block-end: 0; }
+.guide-steps > li::before { content: counter(step); position: absolute; inset-block-start: 0; inset-inline-start: 0; display: grid; place-items: center; inline-size: var(--step-mark); block-size: var(--step-mark); border-radius: 50%; background: var(--brand-soft); color: var(--brand); font-size: var(--console-text-13); font-weight: 600; line-height: 1; }
+:root[lang="fa"] .guide-steps > li::before { content: counter(step, persian); }
+.guide-steps > li::after { content: ""; position: absolute; inset-block: calc(var(--step-mark) + var(--console-space-xs)) var(--console-space-xs); inset-inline-start: calc(var(--step-mark) / 2); border-inline-start: var(--console-border) solid var(--line); }
+.guide-steps > li:last-child::after { display: none; }
+.guide-title { display: flex; align-items: center; min-block-size: var(--step-mark); font-size: var(--console-text-15); font-weight: 600; }
+.guide-steps p { margin: 0; }
+.guide-cmd { display: flex; align-items: center; gap: var(--space-s); }
+.guide-cmd > .program-cmd { flex: 0 1 auto; min-inline-size: 0; }
+.guide-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.guide-act[hidden] { display: none; }
+.field-box { display: flex; flex-direction: column; gap: var(--field-gap); min-inline-size: 0; }
+.field-box[hidden] { display: none; }
+.field-box [aria-invalid="true"] { border-color: var(--bad); }
+.login-box .set-group-title, .login-box p { margin: 0; padding-inline: 0; }
+.login-box .set-group-title { color: var(--text); font-weight: 600; font-size: var(--console-text-16); }
+.login-box .guide-steps > li::before { background: var(--surface); }
+:is(.acct-form, .login-box) h3:focus-visible { outline: none; }  /* a title only takes the focus so that a reader starts there */
+.account-ready > .icon { color: var(--ok); }
+.account-ready > .icon-x { color: var(--bad); }
+@media (max-width: 40em) { .guide-steps { --step-mark: 1.5rem; } .guide-steps > li { padding-inline-start: calc(var(--step-mark) + var(--space-s)); } }

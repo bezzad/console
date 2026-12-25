@@ -321,11 +321,16 @@ static partial class Api
                     return;
                 }
                 case "/api/accounts/add":
+                {
+                    var first = SignIn.DefaultIsOut(r.Cfg);
                     Accounts.Add(data.Str("name"), data.Str("token"), data.Str("note"), data.Str("label"));
                     Usage.Forget(data.Str("name"));  // CON-319: a new token never shows an older read
                     Audit.Write("account_added", ("user", r.User), ("name", data.Str("name")));
+                    if (first) Accounts.SetDefault(data.Str("name"), r.User);  // CON-459
+                    r.Cfg = Cfg.Load();
                     r.Reply(200, State(r));
                     return;
+                }
                 case "/api/accounts/edit":
                     Accounts.Edit(data.Str("name"), data["label"]?.ToString(), data["note"]?.ToString(), data["plan_end"]?.ToString(), data["plan_repeat"]?.ToString());
                     Audit.Write("account_edited", ("user", r.User), ("name", data.Str("name")));
@@ -340,8 +345,11 @@ static partial class Api
                 case "/api/codex-accounts/add":  // CON-63: {name, label, note, way: chatgpt|key, key}
                     if (data.Str("way") == "key")
                     {
+                        var first = SignIn.DefaultIsOut(r.Cfg);
                         CodexAccounts.AddKey(r.Cfg, data.Str("name"), data.Str("key"), data.Str("label"), data.Str("note"));
                         Audit.Write("codex_account_added", ("user", r.User), ("name", data.Str("name")), ("way", "key"));
+                        if (first) CodexAccounts.SetDefault(data.Str("name"), r.User);  // CON-459
+                        r.Cfg = Cfg.Load();
                         r.Reply(200, State(r));
                     }
                     else r.Reply(200, CodexAccounts.StartLogin(r.Cfg, data.Str("name"), data.Str("label"), data.Str("note"), r.User));
@@ -596,7 +604,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("sign_in_ttl", 1L, 3600L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
@@ -788,7 +796,8 @@ static partial class Api
         var cfg = r.Cfg;
         return new JsonObject
         {
-            ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["workspaces"] = J.Arr(cfg.Roots()),
+            ["user"] = r.User, ["csrf"] = Auth.Csrf(r.Cookie!), ["accounts"] = Accounts.List(), ["signed_in"] = SignIn.Json(cfg),  // CON-452
+            ["workspaces"] = J.Arr(cfg.Roots()),
             ["projects"] = new JsonArray(cfg.Projects().Select(p => (JsonNode?)p.Json()).ToArray()), ["shell_enabled"] = cfg.ShellEnabled,
             ["chats_dir"] = Cfg.ChatsDir(),  // CON-181: where a general chat (the Chat tab) runs
             ["project_mains"] = new JsonObject(Threads.Mains(cfg).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),  // CON-152

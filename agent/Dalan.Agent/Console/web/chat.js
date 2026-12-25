@@ -339,6 +339,8 @@ const chatRings = () => inChat() && (S.engine === "claude" || onCodex()) && menu
 function acctChip() {
   const b = $("#btn-usage");
   placeUsage();
+  if (noAccount()) { addAccountButton(b); return; }  // CON-454
+  if (!b.hasAttribute("aria-expanded")) b.setAttribute("aria-expanded", "false");
   if (!chatRings()) {
     if (!$("#acct-pop").hidden) popAcct(false);
     b.setAttribute("aria-controls", "usage-pop"); b.setAttribute("aria-busy", "false");
@@ -1307,6 +1309,7 @@ function openAccounts() {
 }
 $("#btn-usage").onclick = (e) => {
   e.stopPropagation();
+  if (noAccount()) { openGuide(); return; }  // CON-454
   if (chatRings()) popAcct($("#acct-pop").hidden); else popUsage($("#usage-pop").hidden);
 };
 $("#usage-pop").onclick = (e) => e.stopPropagation();
@@ -1314,6 +1317,7 @@ async function loadUsage(fresh) {
   try { S.usage = await api("/api/usage" + (fresh ? "?fresh=1" : "")); } catch (e) { if (fresh) toast(e.message, "error"); }
   usageRing();
   if (S.view === "settings" && !acctTyping()) renderAccounts();
+  readyCheck();  // CON-459
   if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // the server is still reading
 }
 /** CON-301: the Codex accounts' quotas, read by the console from `codex app-server`, apart from Claude's; only while a
@@ -1634,6 +1638,7 @@ function emptyChat() {
   $("#home .chat-empty h1").textContent = thread ? S.title || me?.title || "" : parent ? t("parentHome", { name: S.project }) : t("roomToThink");
   $("#home .chat-empty h1").dir = thread || parent ? "auto" : "";
   $("#home .chat-empty .note").textContent = t(thread ? "threadHint" : parent ? "parentHint" : "generalHint");
+  drawWelcome(thread);  // CON-453
 }
 new MutationObserver(emptyChat).observe($("#messages"), { childList: true });
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
@@ -2116,6 +2121,7 @@ $("#composer").onsubmit = async (e) => {
   S.files = S.files.filter((f) => !f.failed); renderAttach();
   const images = S.files.filter((f) => f.image || f.link).map((f) => f.image || f.link);  // CON-384: photos and files, in the order they were added
   if (!text && !images.length) return;
+  if (noAccount() && !isLocal(S.model)) { askAccount(); return; }  // CON-455
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
     await openSession(generalStart());  // CON-181: a general chat, tied to no project
   } else if (S.closing) {  // ended or refused: keep the text, it has nowhere to go

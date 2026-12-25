@@ -262,50 +262,108 @@ function planWarnRow() {
 }
 /** CON-447: the owner is in a field of this page: the usage refresh waits, a redraw would close the date picker. */
 const acctTyping = () => !!document.activeElement?.closest?.("#card-accounts :is(.acct-form, .set-unit)");
+/** The numbered steps of the guide (CON-456, CON-458): a title and its parts each; a hidden step has no number. */
+const guideSteps = (...items) => h("ol", { class: "guide-steps", role: "list" }, ...items);
+const guideStep = (name, title, ...parts) => h("li", { "data-step": name }, h("b", { class: "guide-title" }, title), ...parts);
+const copyButton = (text) => iconButton("copy", t("copy"), async () => { const ok = await copyText(text()); toast(t(ok ? "copied" : "copyFailed"), ok ? "info" : "error"); });
+/** A field with its own error line under it: say(text) shows it and moves there, say("") clears it. */
+function checkedField(id, label, input, note) {
+  const why = h("small", { class: "note bad", id: id + "-error", hidden: true }), help = note && h("small", { class: "note", id: id + "-note" }, note);
+  input.setAttribute("aria-describedby", (help ? id + "-note " : "") + id + "-error");
+  const say = (text) => {
+    why.textContent = text; why.hidden = !text;
+    if (text) { input.setAttribute("aria-invalid", "true"); toast(text, "error"); input.focus(); } else input.removeAttribute("aria-invalid");
+  };
+  input.addEventListener("input", () => say(""));
+  return { box: h("div", { class: "field-box" }, field(label, input), why, help), say };
+}
+/** CON-457: the token in a pasted text: cleaned as a whole, else its own paragraph of a copied terminal screen. */
+function tokenIn(text) {
+  const from = text.slice(Math.max(0, text.indexOf("sk-ant-"))), whole = cleanToken(from);
+  return TOKEN_RE.test(whole) ? whole : cleanToken(from.split(/\r?\n[ \t]*\r?\n/)[0]);
+}
+const TOKEN_RE = /^sk-ant-[\w-]{20,}$/;
+const cleanToken = (text) => text.replace(/[\s\p{Cf}]+/gu, "").replace(/[\u2010-\u2015\u2212]/g, "-");
+/** The add form is built once and keeps what is typed through every redraw; a new language builds it again. */
+function dropAccountForms() { if (acctForms) { clearTimeout(acctForms.login.timer); acctForms.login.job = null; } acctForms = null; }
+/** Moves to the title of a form or box of the guide: its top at the top of the page, and a reader starts there. */
+function toBox(box) { box.querySelector("h3").focus({ preventScroll: true }); box.scrollIntoView({ block: "start" }); }
+/** Opens the add form at its title, as it was left; engine: the picked one. */
+function showAdd(engine) {
+  const { add, edit, login, ready } = accountForms();
+  if (!login.hidden && engine !== "claude") { toBox(login); return; }  // a sign-in is waiting: go on with it
+  edit.hidden = ready.hidden = true; add.hidden = false;
+  if (engine) add.elements.provider.value = engine;
+  add.sync(); toBox(add);
+}
 function accountForms() {
   if (acctForms) return acctForms;
-  const keyField = h("div", { class: "span-2", "data-for": "claude" },
-    field(t("token"), h("input", { name: "token", dir: "ltr", type: "password", autocomplete: "off", placeholder: "sk-ant-oat01-…" }), t("tokenNote")));
+  const token = h("input", { name: "token", dir: "ltr", type: "password", autocomplete: "off", placeholder: "sk-ant-oat01-…" });
+  token.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text/plain"); if (!text) return;
+    e.preventDefault(); token.value = tokenIn(text); token.dispatchEvent(new Event("input"));
+  });
+  token.addEventListener("input", () => { const clean = cleanToken(token.value); if (clean !== token.value) token.value = clean; });
+  const tokenField = checkedField("token", t("token"), token, t("tokenNote")), keyField = tokenField.box;
+  keyField.classList.add("span-2"); keyField.dataset.for = "claude";
+  const nameField = checkedField("name", t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "personal" }));
   const codexKey = h("div", { class: "span-2", "data-for": "codex-key", hidden: true },
     field(t("codexKey"), h("input", { name: "key", dir: "ltr", type: "password", autocomplete: "off", placeholder: "sk-…" }), t("codexKeyNote")));
   const way = h("div", { "data-for": "codex", hidden: true }, field(t("codexWay"), choice([["chatgpt", t("codexWayChatgpt")], ["key", t("codexWayKey")]], "chatgpt", () => sync(), { name: "way" })));
   const provider = choice([["claude", "Claude"], ["codex", "Codex"]], "claude", () => sync(), { name: "provider" });
-  const sync = () => {  // the parts of the form that belong to the picked provider
+  const program = guideStep("program", "", h("div", { id: "acct-form-program", hidden: true })); program.hidden = true;
+  const line = h("code", { class: "program-cmd", dir: "ltr" });
+  const term = button({ class: "small guide-term", onclick: () => typeInNewTab(tokenLine()) }, icon("terminal", 16), t("guideTerm"));
+  const run = guideStep("run", t("stepRun"), h("p", { class: "note" }, t("stepRunText")),
+    h("div", { class: "guide-cmd" }, line, copyButton(tokenLine)),
+    h("div", { class: "guide-act" }, term, h("small", { class: "note" }, t("guideTermNote"))),
+    h("p", { class: "note" }, t("stepRunPlan")));
+  const approve = guideStep("approve", t("stepApprove"), h("p", { class: "note" }, t("stepApproveText")));
+  const detailsNote = h("p", { class: "note" }, t("stepPasteText"));
+  const details = guideStep("details", "", detailsNote, h("div", { class: "form-grid" }, keyField, nameField.box,
+    field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
+    h("div", { class: "span-2" }, field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))), way, codexKey));
+  const signin = guideStep("signin", t("stepSignIn"), h("p", { class: "note" }, t("stepSignInText")));
+  const submit = button({ type: "submit", class: "primary" }, t("add"));
+  const sync = () => {  // the steps and fields that belong to the picked provider
     const codex = add.elements.provider.value === "codex", viaKey = add.elements.way.value === "key";
-    keyField.hidden = codex; keyField.querySelector("input").required = !codex;
+    keyField.hidden = detailsNote.hidden = run.hidden = approve.hidden = codex; token.required = !codex;
     way.hidden = !codex; codexKey.hidden = !codex || !viaKey; add.elements.key.required = codex && viaKey;
-
+    signin.hidden = !codex || viaKey;
+    details.querySelector(".guide-title").textContent = t(codex ? "stepName" : "stepPaste");
+    submit.querySelector(".button-label").textContent = t(signin.hidden ? "add" : "signIn");
+    term.parentElement.hidden = !S.st?.shell_enabled;
     drawPrograms();  // CON-283: the picked provider's program, when it is not on this PC
   };
+  const empty = () => { add.reset(); nameField.say(""); tokenField.say(""); sync(); add.hidden = true; };  // CON-457: nothing of the token stays
   const add = h("form", { class: "add-form acct-form", hidden: true, onsubmit: async (e) => {
     e.preventDefault();
-    const f = add.elements, codex = f.provider.value === "codex", name = f.name.value.trim();
+    const f = add.elements, codex = f.provider.value === "codex", name = f.name.value.trim(), label = f.label.value.trim(), note = f.note.value.trim();
     if (S.programs?.[f.provider.value]?.found === false) {  // CON-283: install it first; the form goes on after it
       toast(t("programFirst", { name: PROGRAM_NAME[f.provider.value] }), "error"); add.querySelector(".program-install")?.focus(); return;
     }
-    const btn = add.querySelector("button[type=submit]"); btn.disabled = true;
+    if (!/^[\p{L}\p{Mn}\p{Nd}\p{Pc}.-]{1,40}$/u.test(name) || name === "pc") { nameField.say(t("nameBad")); return; }
+    if (codex && (S.st.codex_accounts || []).some((a) => a.name === name)) { nameField.say(t("nameTaken")); return; }
+    if (!codex && !TOKEN_RE.test(f.token.value)) { tokenField.say(t("tokenBad")); return; }
+    submit.disabled = true;
     try {
       if (!codex) {
-        S.st = { ...S.st, ...await api("/api/accounts/add", { name, label: f.label.value.trim(), note: f.note.value.trim(), token: f.token.value }) };
-        add.reset(); sync(); add.hidden = true; toast(t("accountAdded")); renderAccounts(); loadUsage(true);
+        S.st = { ...S.st, ...await api("/api/accounts/add", { name, label, note, token: f.token.value }) };
+        empty(); toast(t("accountAdded")); accountReady("claude", name, label, note); loadUsage(true);
       } else {
         const way = f.way.value;
-        const r = await api("/api/codex-accounts/add", { name, label: f.label.value.trim(), note: f.note.value.trim(), way, key: way === "key" ? f.key.value : "" });
-        if (way === "key") { S.st = { ...S.st, ...r }; add.reset(); sync(); add.hidden = true; toast(t("accountAdded")); renderAccounts(); }
-        else { add.hidden = true; showLogin(name, r); }
+        const r = await api("/api/codex-accounts/add", { name, label, note, way, key: way === "key" ? f.key.value : "" });
+        if (way === "key") { S.st = { ...S.st, ...r }; empty(); toast(t("accountAdded")); accountReady("codex", name, label, note); }
+        else { add.hidden = true; showLogin({ name, label, note }, r); }
       }
     } catch (err) { toast(err.message, "error"); }
-    finally { btn.disabled = false; }
+    finally { submit.disabled = false; }
   } },
-    h("h3", { class: "set-group-title" }, t("addAccount")),
-    h("div", { class: "form-grid" },
-      field(t("accountName"), h("input", { name: "name", dir: "ltr", required: true, autocomplete: "off", placeholder: "personal" })),
-      field(t("accountLabel"), h("input", { name: "label", dir: "auto", maxlength: 80, autocomplete: "off" })),
-      h("div", { class: "span-2" }, field(t("accountNote"), h("input", { name: "note", dir: "auto", maxlength: 200, autocomplete: "off" }))),
-      field(t("provider"), provider), h("div", { class: "span-2", id: "acct-form-program", hidden: true }), way, keyField, codexKey),
-    h("div", { class: "actions" },
-      button({ type: "submit", class: "primary" }, t("add")),
-      button({ type: "button", onclick: () => { add.hidden = true; } }, t("cancel"))));
+    h("h3", { class: "set-group-title", tabindex: "-1" }, t("addAccount")),
+    h("div", { class: "form-grid" }, field(t("provider"), provider)),
+    guideSteps(program, run, approve, details, signin),
+    h("div", { class: "actions" }, submit, button({ type: "button", onclick: () => { empty(); drawPrograms(); } }, t("cancel"))));
+  Object.assign(add, { sync, empty, program, line });
   // CON-447: the plan end; the browser's date field is Gregorian, so in Persian the Solar Hijri date is under it
   const planEnd = h("input", { type: "date", name: "plan_end", min: "2000-01-01", max: "2099-12-31", dir: "ltr", "aria-label": t("planEnd"), oninput: () => planSync() });
   const planRepeat = choice(["", "month", "year"].map((v) => [v, t("planRepeat_" + v)]), "", () => {}, { name: "plan_repeat" });
@@ -335,8 +393,10 @@ function accountForms() {
     h("div", { class: "actions" },
       button({ type: "submit", class: "primary" }, t("save")),
       button({ type: "button", onclick: () => { edit.hidden = true; } }, t("cancel"))));
-  const login = h("div", { class: "login-box", hidden: true, role: "status" });
-  return (acctForms = { add, edit, login, planSync, planSite });
+  const login = h("div", { class: "login-box", hidden: true }), ready = h("div", { class: "login-box account-ready", hidden: true });
+  acctForms = { add, edit, login, ready, planSync, planSite };
+  sync(); resumeLogin();
+  return acctForms;
 }
 function renderAccounts() {
   const el = $("#card-accounts"); if (!el) return;
@@ -344,12 +404,12 @@ function renderAccounts() {
   const accts = byName(S.st.accounts || [], "claude"), def = S.st.default_account || "pc";
   const codexAccts = codexThere() ? byName(S.st.codex_accounts || [], "codex") : [], codexDef = S.st.default_codex_account || "pc";
   const de = defaultEngine();  // CON-321: one default account for both engines
-  const { add, edit, login, planSync, planSite } = accountForms();
+  const { add, edit, login, ready, planSync, planSite } = accountForms(), at = document.activeElement;
   const openEdit = (provider, a) => {
     edit.dataset.name = a.name; edit.dataset.provider = provider; edit.elements.label.value = a.label || a.name; edit.elements.note.value = a.note || "";
     edit.elements.plan_end.value = a.plan_end || ""; edit.elements.plan_repeat.value = a.plan_repeat || ""; planSync();
     const site = planPage(provider, a); planSite.hidden = !site; planSite.replaceChildren(...(site ? [site, h("small", { class: "note" }, t("planPageNote"))] : []));
-    edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; add.hidden = true; edit.elements.label.focus();
+    edit.querySelector(".edit-title").textContent = a.name; edit.hidden = false; add.hidden = ready.hidden = true; edit.elements.label.focus(); drawPrograms();
   };
   /* one card per account: its pick (CON-321: the one default, of either engine), note, the two limit bars, then Edit and Remove */
   const row = (provider, a) => {
@@ -380,22 +440,23 @@ function renderAccounts() {
             try {
               S.st = { ...S.st, ...await api(codex ? "/api/codex-accounts/remove" : "/api/accounts/remove", { name: a.name }) };
               if (codex && S.codexAccount === a.name) S.codexAccount = S.st.default_codex_account || "pc";
-              toast(t("removed")); renderAccounts(); if (codex) chatBar();
+              toast(t("removed")); renderAccounts(); drawFirst(); if (codex) chatBar();
             } catch (e) { toast(e.message, "error"); }
           } }, icon("trash", 14), t("remove"))]));
   };
   el.replaceChildren(...[  // replaceChildren writes a null as the text "null": leave the empty parts out
     pageHead(t("accounts"), "accounts-title"),
     h("div", { class: "acct-toolbar" }, h("span", { class: "tag-grey" }, t("accountsDefaultsTag")),
-      button({ type: "button", "data-icon": "plus", class: "add-account", onclick: () => { add.hidden = !add.hidden; if (!add.hidden) { edit.hidden = true; add.elements.name.focus(); } } }, t("addAccount"))),
+      button({ type: "button", "data-icon": "plus", class: "add-account", onclick: () => { if (add.hidden) showAdd(); else { add.hidden = true; drawPrograms(); } } }, t("addAccount"))),
     h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
-    accts.length || codexAccts.length ? null : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     sortable(h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))), saveOrder),
     [...accts.map((a) => planPage("claude", a)), ...codexAccts.map((a) => planPage("codex", a))].some(Boolean) ? h("p", { class: "note plan-page-note" }, t("planPageNote")) : null,
-    add, edit, login, accts.length || codexAccts.length ? planWarnRow() : null,
+    add, edit, login, ready,
+    accts.length || codexAccts.length ? planWarnRow() : h("p", { class: "note warn", id: "acct-folder-hint", dir: "auto" }, t("accountsFolderHint", { dir: S.st.home || "" })),  // CON-41
     h("div", { class: "set-foot-note" }, icon("gauge", 16), h("p", {}, t("accountsFoot")))].filter(Boolean));
   drawIcons(el);
   drawPrograms();
+  if (at !== document.activeElement && el.contains(at)) at.focus({ preventScroll: true });  // the forms are put back: so is the focus
 }
 async function setDefault(name) {
   try {
@@ -422,37 +483,67 @@ function defaultName() {
   return defaultEngine() === "codex" ? codexLabel(S.st.default_codex_account || "pc") : acctLabel(S.st.default_account || "pc");
 }
 
-/** CON-63: the ChatGPT sign-in: the address as a button, the one-time code with a copy button; asks the server till it ends. */
-function showLogin(name, r) {
-  const { add, login } = accountForms();
-  const stop = async () => {
-    login.hidden = true; clearTimeout(login.timer);
-    try { S.st = { ...S.st, ...await api("/api/codex-accounts/cancel", { name }) }; } catch {}
-    renderAccounts();
+/** CON-63, CON-458: the ChatGPT sign-in in three steps: the one-time code with Copy, the page's button, back here; it asks
+    the server till it ends. The name alone is kept in the browser, so a page loaded again goes on with it. */
+function showLogin(who, r) {
+  const { add, login } = accountForms(), job = {};  // job: a poll of an older sign-in stops
+  const post = (what) => api("/api/codex-accounts/" + what, { name: who.name });
+  const end = () => { login.hidden = true; login.job = null; clearTimeout(login.timer); store.set("codex.login", null); };
+  const title = (text) => h("h3", { class: "set-group-title", tabindex: "-1" }, text);
+  const fail = (why) => {
+    end(); login.hidden = false; toast(why, "error");
+    const again = button({ class: "primary", onclick: async () => {
+      again.disabled = true;
+      try { showLogin(who, await api("/api/codex-accounts/add", { ...who, way: "chatgpt", key: "" })); }
+      catch (e) { toast(e.message, "error"); again.disabled = false; }
+    } }, t("tryAgain"));
+    login.replaceChildren(title(t("codexNotDone")), h("p", { dir: "auto" }, why), h("div", { class: "actions start" }, again, button({ onclick: end }, t("close"))));
+    toBox(login);
   };
-  if (r.state === "failed" || !r.url || !r.code) { toast(t("codexLoginFailed", { why: r.error || "" }), "error"); stop(); return; }
-  login.replaceChildren(
-    h("p", { dir: "auto" }, t("codexLoginSteps")),
-    h("div", { class: "login-code-row" },
-      h("code", { class: "login-code", dir: "ltr" }, r.code),
-      iconButton("copy", t("copy"), async () => { const ok = await copyText(r.code); toast(t(ok ? "copied" : "copyFailed"), ok ? "info" : "error"); })),
-    h("div", { class: "actions start" },
-      h("a", { class: "button primary", href: r.url, target: "_blank", rel: "noopener noreferrer" }, t("codexOpenSignIn")),
-      button({ type: "button", onclick: stop }, t("cancel"))),
-    h("small", { class: "note", dir: "auto" }, t("codexLoginWait")));
-  login.hidden = false;
-  const poll = async () => {
-    let st;
-    try { st = await api("/api/codex-accounts/login?name=" + encodeURIComponent(name)); } catch { login.timer = setTimeout(poll, 3000); return; }
-    if (st.state === "waiting") { login.timer = setTimeout(poll, 3000); return; }
-    login.hidden = true;
-    if (st.state === "done") { add.reset(); toast(t("accountAdded")); }
-    else toast(t("codexLoginFailed", { why: st.error || "" }), "error");
-    try { S.st = await api("/api/state"); } catch {}
-    renderAccounts(); chatBar();
+  const said = (st) => /expired|timed? ?out/i.test(st.error || "") ? t("codexExpired") : t("codexLoginFailed", { why: (st.error || "").replace(/^error:\s*/i, "") });
+  if (r.state === "failed" || !r.url || !r.code) { if (r.state !== "failed") post("cancel").catch(() => {}); fail(said(r)); return; }
+  clearTimeout(login.timer); login.job = job; store.set("codex.login", who.name);
+  login.replaceChildren(title(t("stepSignIn")),
+    guideSteps(
+      guideStep("code", t("codexStepCode"), h("div", { class: "login-code-row" }, h("code", { class: "login-code", dir: "ltr" }, r.code), copyButton(() => r.code)), h("small", { class: "note" }, t("codexCodeTime"))),
+      guideStep("open", t("codexStepOpen"), h("div", {}, h("a", { class: "button primary", href: r.url, target: "_blank", rel: "noopener noreferrer" }, t("codexOpenSignIn"))), h("small", { class: "note" }, t("codexDevice"))),
+      guideStep("wait", t("codexStepWait"), h("small", { class: "note" }, t("codexLoginWait")))),
+    h("div", { class: "actions start" }, button({ onclick: async () => {
+      end();
+      try { S.st = { ...S.st, ...await post("cancel") }; } catch {}
+      renderAccounts();
+    } }, t("cancel"))));
+  login.hidden = false; add.hidden = true;
+  login.poll = async () => {
+    clearTimeout(login.timer);
+    let st = { state: "waiting" };
+    try { st = await api("/api/codex-accounts/login?name=" + encodeURIComponent(who.name)); } catch {}
+    if (login.job !== job) return;
+    if (st.state === "waiting") { clearTimeout(login.timer); login.timer = setTimeout(login.poll, 3000); return; }
+    if (st.state === "done") loginDone(who); else fail(st.state === "none" ? t("codexLost") : said(st));
   };
-  login.timer = setTimeout(poll, 3000);
+  login.timer = setTimeout(login.poll, 3000);
   renderAccounts();
+  toBox(login);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && acctForms?.login.job) acctForms.login.poll(); });  // back from the sign-in page
+/** The sign-in ended well: the console has saved the account. */
+async function loginDone(who) {
+  const { add, login } = accountForms();
+  login.hidden = true; login.job = null; store.set("codex.login", null);
+  add.empty(); toast(t("accountAdded"));
+  try { S.st = await api("/api/state"); } catch {}
+  accountReady("codex", who.name, who.label, who.note);
+}
+/** A sign-in that waited when the page was closed or loaded again. */
+async function resumeLogin() {
+  const name = store.get("codex.login", null), forms = acctForms; if (!name) return;
+  let st; try { st = await api("/api/codex-accounts/login?name=" + encodeURIComponent(name)); } catch { return; }
+  if (acctForms !== forms || forms.login.job || store.get("codex.login", null) !== name) return;
+  const who = { name, label: "", note: "" };
+  if (st.state === "done") loginDone(who);
+  else if (st.state === "waiting" || st.state === "failed") showLogin(who, st);
+  else store.set("codex.login", null);
 }
 /* ---- CON-281..CON-284: Claude Code and Codex on this PC: found with its version and Update, else a box with its official
    installer (the exact line it runs, Install on a press, the official download page); an add form waits for it and goes on ---- */
@@ -474,7 +565,7 @@ async function loadPrograms() {
     toast(t(was[id]?.found ? "programUpdated" : "programReady", { name, version: p.version || "" }), "ok");
     if (programAfter === id) { programAfter = null; const add = accountForms().add; if (!add.hidden && add.checkValidity()) add.requestSubmit(); }
   }
-  if (changed) { try { S.st = await api("/api/state"); } catch {} renderAccounts(); chatBar(); }  // codex_installed and the pickers
+  if (changed) { try { S.st = await api("/api/state"); } catch {} renderAccounts(); chatBar(); drawFirst(); }  // codex_installed and the pickers
   drawPrograms();
   clearTimeout(programPoll);
   if (Object.values(got).some((p) => p.job?.state === "running")) programPoll = setTimeout(loadPrograms, 1500);
@@ -511,14 +602,15 @@ function drawPrograms() {
   if (home) { const c = S.programs?.claude?.found === false ? programCard("claude") : null; home.replaceChildren(...[c].filter(Boolean)); home.hidden = !c; drawIcons(home); }
   const list = $("#acct-programs");
   if (list) {
-    const parts = ["claude", "codex"].filter((id) => S.programs?.[id] && (id === "claude" || S.programs[id].found)).map((id) => programCard(id));
+    const open = !accountForms().add.hidden;  // CON-456: the first account's steps stand alone; a missing program is one of them
+    const parts = ["claude", "codex"].filter((id) => S.programs?.[id] && !(open && noAccount()) && (S.programs[id].found || (id === "claude" && !open))).map((id) => programCard(id));
     list.replaceChildren(...parts); list.hidden = !parts.length; drawIcons(list);
   }
-  const slot = $("#acct-form-program");
-  if (slot) {
-    const id = accountForms().add.elements.provider.value, c = S.programs?.[id]?.found === false ? programCard(id, true) : null;
-    slot.replaceChildren(...[c].filter(Boolean)); slot.hidden = !c; drawIcons(slot);
-  }
+  if (!acctForms) return;
+  const { add } = acctForms, slot = add.program.lastElementChild, id = add.elements.provider.value, c = S.programs?.[id]?.found === false ? programCard(id, true) : null;
+  slot.replaceChildren(...[c].filter(Boolean)); slot.hidden = add.program.hidden = !c; drawIcons(slot);
+  add.program.querySelector(".guide-title").textContent = t("stepProgram", { name: PROGRAM_NAME[id] });
+  add.line.textContent = tokenLine();
 }
 /** Codex accounts are shown when Codex is installed or an account was added. */
 function codexThere() { return !!(S.st.models?.codex_installed || S.st.codex_accounts?.length > 1); }

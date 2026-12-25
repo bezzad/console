@@ -146,6 +146,19 @@ function switchTab(name) {
   if (name === S.tab && S.tws) { focusTerm(); return; }
   S.tab = name; drawTabs(); closeTerm(); S.term?.reset(); openTerm(); focusTerm();
 }
+/** CON-456: a new tab, never one that may run something, with a line typed in and not run (no Enter). */
+async function typeInNewTab(line) {
+  let st; try { st = await api("/api/state"); } catch (e) { toast(e.message, "error"); return; }
+  if (!st.shell_enabled) { toast(t("shellOff"), "error"); return; }
+  S.gone ||= new Set();
+  S.tabs = [...new Set([...(S.tabs || []), ...shellNames(st.terms).filter((n) => !S.gone.has(n))])];
+  let n = 1; const nameOf = () => (n === 1 ? "main" : String(n));
+  while (S.tabs.includes(nameOf()) || S.gone.has(nameOf())) n++;  // a closed shell may still be ending
+  S.tabs.push(nameOf()); sortTabs();
+  closeTerm(); S.term?.reset();
+  Object.assign(S, { tab: nameOf(), guideTab: nameOf(), typeNext: line });
+  show("term"); focusTerm();
+}
 function addTab() { const name = nextTab(); S.gone.delete(name); S.tabs.push(name); sortTabs(); switchTab(name); }
 function dropTab(name) {  // the tab goes; the one next to it is shown, or a new shell when it was the last
   const i = S.tabs.indexOf(name); if (i < 0) return;
@@ -166,7 +179,7 @@ function openTerm() {
   ensureTabs();
   if (S.tws) return;
   const tnote = $("#term-note");
-  tnote.replaceChildren();
+  tnote.replaceChildren(...(S.guideTab === S.tab ? guideNote() : []));  // CON-456
   conn(false);
   if (!S.st?.shell_enabled) { term.reset(); term.write(`\x1b[33m${t("shellOff")}\x1b[0m\r\n`); return; }
   api("/api/state").then((st) => {  // shells opened on another device get their tabs too
@@ -176,10 +189,15 @@ function openTerm() {
   const name = S.tab;
   const w = socket("/ws/term", { kind: "shell", name, cols: term.cols, rows: term.rows }); w.binaryType = "arraybuffer"; S.tws = w;
   w.onopen = () => { refit(); sendSize(); conn(true); };  // a resize while it was connecting was dropped
-  let first = true, closing = false;  // closing: it ended on purpose, so no reconnect
+  let first = true, quiet = 0, closing = false;  // quiet: the shell's prompt is out; closing: it ended on purpose, so no reconnect
   w.onmessage = (e) => {
     if (S.tws !== w) return;
-    if (typeof e.data !== "string") { if (first) { term.reset(); first = false; } term.write(new Uint8Array(e.data)); return; }
+    if (typeof e.data !== "string") {
+      if (first) { term.reset(); first = false; }
+      term.write(new Uint8Array(e.data));
+      if (S.typeNext && S.guideTab === name) { clearTimeout(quiet); quiet = setTimeout(() => { if (S.tws === w && S.typeNext) { termType(S.typeNext); S.typeNext = null; } }, 400); }
+      return;
+    }
     const m = JSON.parse(e.data);
     if (m.t === "reauth") {
       closing = true; term.reset(); term.write(`\x1b[33m${t("shellReauth")}\x1b[0m\r\n`);

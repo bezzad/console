@@ -61,7 +61,8 @@ static partial class Installers
             var path = Find(cfg, id);
             res[id] = new JsonObject
             {
-                ["found"] = path != null, ["path"] = path ?? "", ["version"] = path != null ? Version(path) : "",
+                ["found"] = path != null, ["on_path"] = Proc.Which(id) != null,  // CON-456: the terminal's own line needs the full path when not
+                ["path"] = path ?? "", ["version"] = path != null ? Version(path) : "",
                 ["can_install"] = blocked.Length == 0, ["blocked"] = blocked, ["command"] = Command(cfg, id), ["page"] = Pages[id],
                 ["job"] = Plugins.JobOf("program:" + id),
             };
