@@ -9,13 +9,6 @@ public static class ConsoleCommand
     /// Restart really restarts. By hand (`serve`) it only reloads.</summary>
     public static bool InsideAgent { get; set; }
 
-    /// <summary>CON-470: true in the console's own program, false inside `dalan`. Only there is a login without Dalan (CON-471).</summary>
-    public static bool Alone { get; set; }
-
-    /// <summary>CON-53: makes <see cref="Update"/> from Dalan's address and proxy ("" when none), which `dalan` gives under
-    /// its launcher.</summary>
-    public static Func<string, string, Func<Action<UpdateStep>, Task<UpdateStep>>>? UpdateFrom { get; set; }
-
     /// <summary>CON-53: the agent's checked update for ⚙︎ Check for update (set only under its launcher; null by hand).
     /// It reports each step and returns the last one; on "ready" the agent restarts into the new version by itself.</summary>
     public static Func<Action<UpdateStep>, Task<UpdateStep>>? Update { get; set; }
@@ -61,7 +54,7 @@ public static class ConsoleCommand
           wipe                       delete the console's whole folder (settings, accounts, key, log)
         """;
 
-    /// <summary>More lines of the help, for the commands only the console's own program has.</summary>
+    /// <summary>More lines of the help, for the commands that log in and run without Dalan.</summary>
     const string AloneHelp = """
           start                      this program without Dalan: run the console, and start it again after a crash
           open [--no-open]           log in on this computer: a link that works once, for 60 seconds
@@ -69,7 +62,7 @@ public static class ConsoleCommand
           version                    the version of this program
         """;
 
-    public static int Start(string[] argv) => Safely(() => argv is ["start", "--tunnel"] ? Tunnel.Start() : Run(argv));
+    public static int Start(string[] argv) => Safely(() => Run(argv));
 
     /// <summary>A command that cannot be done says why on stderr and ends with 1.</summary>
     public static int Safely(Func<int> run)
@@ -112,7 +105,7 @@ public static class ConsoleCommand
     /// <summary>The value after an option, or null.</summary>
     static string? Option(string[] args, string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 
-    static void SayHelp() => Say(Help.Trim() + (Alone ? "\n\n" + AloneHelp : ""));
+    static void SayHelp() => Say(Help.Trim() + "\n\n" + AloneHelp);
 
     static int Usage()
     {
@@ -305,9 +298,9 @@ public static class ConsoleCommand
                 SetCfg("shell_enabled", args[0] == "on", c => c["shell_enabled"] = args[0] == "on");
                 Say($"shell {args[0]}");
                 return 0;
-            case "open" when Alone && args is [] or ["--no-open"]:  // CON-471
+            case "open" when args is [] or ["--no-open"]:  // CON-471
                 return LocalLogin.Open(cfg, browser: args.Length == 0);
-            case "auth" when args.Length == 1 && (args[0] is "proxy" or "dalan" || Alone && args[0] == LocalLogin.Provider):
+            case "auth" when args.Length == 1 && args[0] is "proxy" or "dalan" or LocalLogin.Provider:
                 SetCfg("auth_provider", args[0], c => c["auth"] = J.Merge(cfg.Auth, new JsonObject { ["provider"] = args[0] }));
                 Say($"auth {args[0]}");
                 return 0;

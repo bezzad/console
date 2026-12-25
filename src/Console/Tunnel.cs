@@ -36,7 +36,7 @@ static partial class Tunnel
     /// <summary>CON-472: called once the console serves.</summary>
     public static Action? Healthy { get; set; }
 
-    public static int Start(bool contract = true)
+    public static int Start(bool contract)
     {
         var (input, output) = Pipes.Take();
         events = output;
@@ -68,7 +68,6 @@ static partial class Tunnel
         var (proof, host) = (hello.Str("proof"), hello.Str("host"));
         if (hello.Long("v") != Contract || !Proof().IsMatch(proof) || host.Length == 0) return false;
         (AgentProof.Secret, Host) = (proof, host);
-        if (hello.O("update").Str("server") is { Length: > 0 } from && ConsoleCommand.UpdateFrom is { } make) ConsoleCommand.Update = make(from, hello.O("update").Str("proxy"));
         return true;
     }
 

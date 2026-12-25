@@ -17,7 +17,7 @@ static class Auth
         {
             "proxy" => ProxySecret(r, cfg),
             "dalan" => DalanLogin.Identify(r, cfg),
-            LocalLogin.Provider when ConsoleCommand.Alone => LocalLogin.Identify(r),
+            LocalLogin.Provider => LocalLogin.Identify(r),
             _ => (null, 0, "auth provider not available"),
         };
 
