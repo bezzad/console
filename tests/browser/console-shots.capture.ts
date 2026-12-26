@@ -1,4 +1,4 @@
-// The product pictures of Dalan Console : the real pages with demo data, one picture per name of fixtures/shots.json,
+// The product pictures of Console: the real pages with demo data, one picture per name of fixtures/shots.json,
 // in both languages and both themes. How to make them again: docs/CONSOLE-UI.md, "Product pictures".
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";

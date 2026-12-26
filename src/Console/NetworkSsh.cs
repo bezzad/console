@@ -483,7 +483,7 @@ static class NetworkSsh
             with unit.open('x') as f:
                 created = True
                 f.write('''[Unit]
-        Description=Dalan network
+        Description=Console network
         After=network-online.target
         [Service]
         DynamicUser=yes

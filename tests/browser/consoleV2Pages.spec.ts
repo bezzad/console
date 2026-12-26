@@ -44,7 +44,7 @@ for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
   test(`CON-246 the console hero and its maintenance buttons (${lang}, ${theme})`, async ({ page }) => {
     await seed(page, lang, theme);
     await page.goto("/console/#settings/console");
-    await expect(page.locator("#card-console .con-hero h3")).toHaveText("Dalan Console v2");
+    await expect(page.locator("#card-console .con-hero h3")).toHaveText(lang === "en" ? "Console" : "کنسول");
     await expect(page.locator("#btn-restart svg")).toHaveCount(1);
     await expect(page.locator("#btn-hard svg")).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

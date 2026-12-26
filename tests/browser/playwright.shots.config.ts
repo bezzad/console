@@ -1,4 +1,4 @@
-// The product pictures of Dalan Console (docs/CONSOLE-UI.md, "Product pictures"). Runs in ui-test.yml, never in the functional tests.
+// The product pictures of Console (docs/CONSOLE-UI.md, "Product pictures"). Runs in ui-test.yml, never in the functional tests.
 import { defineConfig, devices } from "@playwright/test";
 import base from "./playwright.config";
 

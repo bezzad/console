@@ -1107,7 +1107,7 @@ function renderLog() {
 async function exportLog() {
   let a; try { a = await api("/api/audit?n=500"); } catch (e) { toast(e.message, "error"); return; }
   const url = URL.createObjectURL(new Blob([(Array.isArray(a) ? a.reverse() : []).map(logLine).join("\n") + "\n"], { type: "text/plain" }));
-  const link = h("a", { class: "button", href: url, download: `dalan-console-log-${new Date().toISOString().slice(0, 10)}.txt`, hidden: true });
+  const link = h("a", { class: "button", href: url, download: `console-log-${new Date().toISOString().slice(0, 10)}.txt`, hidden: true });
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast(t("logExported"));
@@ -1362,7 +1362,7 @@ function renderConsoleCard() {
     h("span", { class: "set-label" }, label, note && h("small", { class: "note" }, note)), h("span", { class: "set-ctl" }, ...ctl));
   $("#card-console").replaceChildren(...[pageHead(t("consoleCard")),
     h("div", { class: "con-hero" }, h("span", { class: "con-hero-icon" }, icon("terminal", 32)),
-      h("div", { class: "con-hero-text" }, h("span", { class: "note" }, t("conHero")), h("h3", {}, "Dalan Console v2"), h("p", { class: "note" }, t("conTagline"))),
+      h("div", { class: "con-hero-text" }, h("span", { class: "note" }, t("conHero")), h("h3", {}, t("consoleCard")), h("p", { class: "note" }, t("conTagline"))),
       h("span", { class: "status-pill ok" }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, t("conReady")))),
     devSection(t("conInstall"),
       fact("box", t("version"), t("conVersionNote"), "v" + (S.st.server_version || S.st.version?.installed || "")),

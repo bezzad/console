@@ -139,7 +139,7 @@ for (const lang of ["en", "fa"] as const) {
     test(`CON-342 the app header's logo, name, version and usage pill share one centre line (${lang}, ${width}px)`, async ({ page }) => {
       await openConsole(page, lang, "/console/", width);
       await expect(page.locator(".top .brand strong")).toBeVisible();
-      const line = { sel: ".top .brand-mark, .top .brand strong, .top .brand .brand-product, .top .brand .build, .top > .anchor:not([hidden]) > button" };
+      const line = { sel: ".top .brand-mark, .top .brand strong, .top .brand .build, .top > .anchor:not([hidden]) > button" };
       expect(await problems(page, { groups: [line] })).toEqual([]);
       // the installed app (display-mode: standalone) has a larger top padding; the logo follows it
       await page.locator(".top").evaluate((el) => (el as HTMLElement).style.setProperty("--top-pad", "calc(env(safe-area-inset-top) + var(--console-size-22))"));

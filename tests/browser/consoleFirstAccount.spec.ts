@@ -37,7 +37,7 @@ for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
     await expect(home.locator("h1")).toHaveText(lang === "en" ? "Add an AI account to start" : "برای شروع، یک حساب هوش مصنوعی اضافه کنید");
     await expect(home.locator("#welcome button[data-engine]")).toHaveCount(2);
     await expect(home.locator(".time-sep")).toBeHidden();
-    expect((await home.innerText()).replace(/Dalan Console|Claude|Codex|ChatGPT/g, "")).not.toMatch(lang === "fa" ? /[A-Za-z]{3}/ : /[\u0600-\u06ff]/);  // one language
+    expect((await home.innerText()).replace(/Claude|Codex|ChatGPT/g, "")).not.toMatch(lang === "fa" ? /[A-Za-z]{3}/ : /[\u0600-\u06ff]/);  // one language
     await home.locator('#welcome button[data-engine="codex"]').click();
     await expect(page).toHaveURL(/#settings\/accounts$/);
     await expect(form(page)).toBeVisible();
