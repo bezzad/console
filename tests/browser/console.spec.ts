@@ -1658,6 +1658,35 @@ for (const lang of ["en", "fa"] as const) {
   });
 }
 
+// CON-494: the toast names the accounts it could not read (never the hidden `pc`), and the card says why
+for (const lang of ["en", "fa"] as const) {
+  test(`CON-494 a refresh names the accounts it could not read (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const soon = new Date(Date.now() + 3600e3).toISOString(), at = new Date().toISOString();
+    const read = (name: string, more = {}) => ({ name, five_hour: { used: 20, resets_at: soon }, seven_day: { used: 10, resets_at: soon }, at, ...more });
+    await page.route("**/console/api/state", async route => {
+      const state = await (await route.fetch()).json();
+      for (const name of ["friend", "work"]) state.accounts.push({ name, label: name[0].toUpperCase() + name.slice(1), added: "", note: "" });
+      state.default_account = "work";
+      await route.fulfill({ json: state });
+    });
+    await page.route("**/console/api/usage*", route => route.fulfill({ json: [read("friend"), read("work")] }));
+    const answer = { claude: [{ name: "pc", error: "Claude answered 401: secret words" }, read("friend", { stale: true, why: "Claude answered 401: secret words" }), read("work")], codex: [] };
+    await page.route("**/console/api/usage/refresh", route => route.fulfill({ json: answer }));
+    await openNewSession(page, lang, "dark");
+    await page.locator("#btn-usage").click();
+    await page.locator("#acct-pop .pop-refresh").click();
+    const toast = page.locator(".toast").last();
+    await expect(toast).toContainText("Friend");
+    await expect(toast).not.toContainText(lang === "en" ? "2 accounts" : "۲ حساب");
+    await expect(toast).not.toContainText("Work");
+    const note = page.locator('#acct-pop [data-choice="friend"] .usage-stale');
+    await expect(note).toContainText(lang === "en" ? "sign-in expired or was refused" : "ورود منقضی یا رد شده است");
+    await expect(note).not.toContainText("secret words");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
+
 // CON-72: each project has an icon in its colour before its name everywhere; ⚙︎ Settings picks it like Claude does.
 for (const [language, theme] of [["en", "light"], ["fa", "dark"]] as const) {
   test(`CON-72 a project's coloured icon comes before its name and is picked in Settings (${language}, ${theme})`, async ({ page }) => {
