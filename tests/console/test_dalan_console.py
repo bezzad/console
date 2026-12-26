@@ -1009,7 +1009,8 @@ if sys.stdin.readline().strip() == "apply":
             r = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/ai/requests{path}", None if body is None else json.dumps(body).encode(),
                                        {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
             return json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=10))
-        for engine, model in (("claude", "sonnet"), ("codex", "gpt-6.2-sol")):
+        # a full name, never an alias: the console keeps the full name an engine reports for an alias, and other tests read those (CON-443)
+        for engine, model in (("claude", "claude-fable-5-2"), ("codex", "gpt-6.2-sol")):
             with self.subTest(engine):
                 rid = call("", {"source": "bot", "prompt": f"by the route {engine}", "engine": engine, "model": model, "account": "pc"})["request_id"]
                 deadline = time.time() + 40
