@@ -246,6 +246,17 @@ static partial class Gateway
         }
     }
 
+    /// <summary>CON-515: expose the state only, including after a restart. A copy shares the folder but cannot stop the original.</summary>
+    public static string? SessionStatus(string? sid, string cwd, string? request = null)
+    {
+        var id = request ?? ("req_" + Path.GetFileName(cwd));
+        lock (Gate)
+        {
+            if (!Items.TryGetValue(id, out var item)) return null;
+            return !item.Open || request != null || (sid != null && item.Chat?.Sid == sid) ? item.Status : null;
+        }
+    }
+
     public static void Cancel(string id) => End(id, "cancelled", "cancelled_by_client");
 
     // ---- the ends --------------------------------------------------------------------------------------------------------------

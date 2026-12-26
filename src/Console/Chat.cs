@@ -256,7 +256,8 @@ sealed partial class Chat : Hub
     {
         var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount,
             ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null, ["real_model"] = realModel,
-            ["api"] = api, ["api_open"] = request != null,  // CON-515
+            ["api"] = api, ["api_name"] = api ? apiName : null, ["api_open"] = request != null,  // CON-515
+            ["api_status"] = api ? Gateway.SessionStatus(Sid, Cwd, request?.Id) : null,
             ["clearing"] = clearAt > 0, ["queued"] = new JsonArray(afterClear.Select(q => (JsonNode?)JsonValue.Create(q.Text)).ToArray()) };  // CON-272, CON-273
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         foreach (var (k, v) in nextSetup ?? []) o[k] = v?.DeepClone();  // CON-104: the setup the next message uses

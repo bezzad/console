@@ -705,6 +705,7 @@ class Requests(GatewayTest):
                 item = until(10, lambda: next((x for x in w.sessions() if x["id"] == sid), None))
                 self.assertTrue(item, w.sessions())
                 self.assertEqual((item["source"], item["title"], item["api"], item["allowed"], item["project"], item["main"]), (shown, f"Ticket {engine}", True, True, None, False))
+                self.assertEqual((item["api_name"], item["api_status"], item["api_open"]), (shown[4:], "completed", False))
                 before = len(w.runs())
                 live.send(t="send", text=f"fake-say later-{engine}", id=f"m2-{engine}")  # the owner goes on: still text only
                 live.until(lambda e: e.get("t") == "assistant" and f"later-{engine}" in json.dumps(e))
@@ -850,7 +851,10 @@ class State(GatewayTest):
         time.sleep(1.5)
         self.assertFalse(listens(w.gate))
         self.assertFalse(w.token_file.exists())
-        self.assertRegex(w.cli("gateway"), r"(?i)\boff\b")
+        summary = w.cli("gateway")
+        self.assertRegex(summary, r"(?i)\boff\b")
+        self.assertIn(f"http://127.0.0.1:{w.gate}", summary)
+        self.assertIn(str(w.token_file), summary)
         w.cli("gateway", "on")  # the command does the same, and the running console follows
         self.assertTrue(until(10, lambda: listens(w.gate)))
         self.assertEqual(w.page("/api/gateway")[1]["state"], "on")

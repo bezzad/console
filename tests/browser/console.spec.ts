@@ -471,7 +471,7 @@ for (const [language, theme] of [["en", "light"], ["fa", "dark"]] as const) {
     for (const k of ["chat", "models", "accounts", "codex", "memory", "folders", "console", "log"]) await expect(page.locator("#card-" + k)).toBeHidden();
     // CON-158: the approved menu, General first; "Settings" is written once (the page title on a phone)
     expect(await page.locator("#set-home .set-row[data-page]").evaluateAll(rows => rows.map(r => (r as HTMLElement).dataset.page)))
-      .toEqual(["general", "accounts", "models", "tokens", "memory", "plugins", "devices", "network", "appearance", "language", "console", "changes"]);
+      .toEqual(["general", "accounts", "models", "tokens", "memory", "plugins", "devices", "network", "gateway", "appearance", "language", "console", "changes"]);
     await expect(page.locator("#set-home .set-row").nth(3)).toHaveAttribute("id", "btn-token-history");
     await expect(page.locator("#set-title")).toHaveText(language === "en" ? "Settings" : "تنظیمات");
     await expect(page.locator(".set-menu-title")).toBeHidden();

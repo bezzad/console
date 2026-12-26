@@ -981,7 +981,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .set-menu-title { display: none; margin: 0; padding-inline: var(--space-s); font-size: var(--console-text-16); font-weight: 600; }
 .set-way { cursor: default; align-items: flex-start; }
 /* the menu's own pages are groups of rows, not a card around them */
-:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts, #card-models, #card-plugins, #card-network, #card-console) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
+:is(#card-general, #card-devices, #card-appearance, #card-language, #card-memory, #card-tokens, #card-accounts, #card-models, #card-plugins, #card-network, #card-gateway, #card-console) { padding: 0; border: 0; background: transparent; box-shadow: none; gap: var(--space-m); }
 :is(#card-general, #card-devices, #card-appearance, #card-language) > .note { padding-inline: var(--space-m); }
 .set-way .codebox { margin-block-start: var(--space-s); }
 .set-way .codebox > pre { margin: 0; padding-block: var(--space-s); background: var(--code-bg, var(--surface-2)); color: var(--code-text, var(--text)); border-radius: var(--radius-s); padding-inline: var(--space-s) var(--console-size-40); overflow-x: auto; }
@@ -2454,3 +2454,13 @@ dialog.files-sheet { padding: var(--space-m); }
 .chg-row + .chg-row { border-block-start: var(--console-border) solid var(--line); }
 .chg-title { overflow-wrap: anywhere; text-align: start; }
 .chg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); margin: 0; }
+
+/* Local AI Gateway (CON-515, CON-516). */
+.gateway-fields .set-row { flex-wrap: wrap; }
+.gateway-fields .set-label { min-inline-size: 0; }
+.gateway-value { display: block; overflow-wrap: anywhere; }
+.gateway-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.gateway-actions input { inline-size: var(--space-xl); }
+.gateway-fields .set-toggle { flex-wrap: nowrap; }
+.chat-head .api-badge { max-inline-size: 100%; }
+.composer.api-open :is(#input, .composer-start, .composer-end > :not(#btn-stop)) { display: none; }

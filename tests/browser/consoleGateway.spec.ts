@@ -68,7 +68,7 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText(fa ? "توکن قبلی" : "old token");
     expect(replacements).toBe(0);
-    await dialog.getByRole("button", { name: fa ? "لغو" : "Cancel", exact: true }).click();
+    await dialog.getByRole("button", { name: fa ? "انصراف" : "Cancel", exact: true }).click();
     expect(replacements).toBe(0);
     await replace.click();
     await dialog.getByRole("button", { name: fa ? "توکن جدید" : "New token", exact: true }).click();
@@ -80,7 +80,7 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
 
 test("CON-507 CON-515 CON-128 API chats are grouped by their app, stoppable and always text only", async ({ page }) => {
   const request = { ...sessions("en")[0], project: null, waiting: false, busy: true, active: "console",
-    title: "Ticket from ArcaneBot", api: true, api_status: "running" };
+    title: "Ticket from ArcaneBot", api: true, api_open: true, api_status: "running" };
   const chatState = { t: "state", sid: IDS.wait, api: true, api_name: "ArcaneBot", api_open: true, api_status: "running", busy: true };
   const controls: object[] = [];
   await page.addInitScript(() => localStorage.setItem("dalan.lang", "en"));
@@ -99,8 +99,9 @@ test("CON-507 CON-515 CON-128 API chats are grouped by their app, stoppable and 
   await expect(card.locator(".api-badge")).toContainText("ArcaneBot");
   await expect(card.locator(".sess-state")).toHaveText("Running");
   await card.getByText(request.title).click();
-  await page.evaluate(ev => (window as any).onEvent(ev), chatState);
   const bar = page.locator(".chat-head");
+  await expect(bar.locator(".api-badge")).toBeVisible();
+  await page.evaluate(ev => (window as any).onEvent(ev), chatState);
   await expect(bar.locator(".api-badge")).toContainText("ArcaneBot");
   await expect(page.locator("#messages")).toContainText("[[console:remember]] From the program");
   await expect(page.locator("#input")).toBeHidden();

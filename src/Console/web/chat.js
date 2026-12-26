@@ -102,6 +102,14 @@ function isGeneral() {
   const dir = S.st?.chats_dir;
   return !!S.cwd && !!dir && !S.project && (S.cwd === dir || S.cwd.startsWith(dir + "/") || S.cwd.startsWith(dir + "\\"));
 }
+/** CON-515: use the same API mark from the list, history and live stream. */
+function apiChatState(data) {
+  if (!("api" in data)) return;
+  S.apiChat = !!data.api;
+  S.apiOpen = S.apiChat && !!data.api_open;
+  S.apiName = S.apiChat ? data.api_name || (data.source?.startsWith("app:") ? sourceName(data.source) : S.apiName) : "";
+  S.apiStatus = S.apiChat ? data.api_status : "";
+}
 function chatBar() {
   const home = !S.cwd, thread = !home && !!S.mainSid;
   // CON-181: the box's words as the approved design: a thread, the project's main session, or a general chat
@@ -131,18 +139,24 @@ function chatBar() {
   // CON-254: a main chat has no grey line: its state dot sits on the name's line, after the name; any other chat names its place
   $("#chat-project").replaceChildren(...(home || parent ? [] : [h("span", { class: "proj-name", dir: "auto", title: general ? "" : S.cwd || "" }, place)]));
   $("#btn-gear").hidden = home || !S.project || !!PANE || thread;  // CON-217: a thread's header has no gear
-  $("#chat-project").hidden = thread;  // CON-217: nor a line under its title (the approved design)
+  $("#chat-project").hidden = thread;  // CON-217: no subtitle in a thread
+  if (S.apiChat) $("#chat-project").replaceChildren(apiBadge(S.apiName));
+  const apiStatus = $("#gateway-chat-status"), requestWord = apiRequestWord(S.apiStatus);
+  apiStatus.hidden = !S.apiChat || !requestWord;
+  if (apiStatus.textContent !== requestWord) apiStatus.textContent = requestWord;
+  $("#composer").classList.toggle("api-open", !!S.apiOpen);
+  $("#btn-attach").hidden = !!S.apiChat;
   // CON-216: a project's main session is always there (it is never ended, closed or archived): no ⋯ menu in its header
-  $("#more-anchor").hidden = home || parent;
+  $("#more-anchor").hidden = home || parent || !!S.apiOpen;
   $("#btn-home").hidden = home || !!PANE;
   $("#btn-end").hidden = home;
-  $("#btn-files").hidden = home || !S.sid;  // CON-387
-  const archHead = !home && !!S.sid && !S.project && !thread && !PANE;  // CON-191: a general chat's Archive sits in its header
+  $("#btn-files").hidden = home || !S.sid || !!S.apiChat;  // CON-387
+  const archHead = !home && !!S.sid && !S.project && !thread && !PANE && !S.apiOpen;  // CON-191: a general chat's Archive sits in its header
   $("#btn-archive-head").hidden = !archHead;
   $("#btn-archive").hidden = home || !S.sid || archHead;
   if ($("#more-anchor").hidden) popMore(false);
   const st = $("#chat-state"), me = thread ? (S.threads || []).find((x) => x.sid === S.sid) : null;
-  st.hidden = home || thread;  // CON-149: inside a thread its one state is the badge
+  st.hidden = home || thread || !!S.apiStatus;  // CON-149: inside a thread its one state is the badge
   if (parent) $("#chat-title").after(st); else if (st.parentElement !== $(".chat-sub")) $(".chat-sub").prepend(st);  // CON-254
   $(".chat-head").classList.toggle("main-chat", parent);
   $(".chat-sub").hidden = (parent || ownPrs) && !$("#chat-prs").childElementCount;  // CON-258: a thread's title alone, on the bar's middle
@@ -156,7 +170,7 @@ function chatBar() {
   st.className = "chat-state " + (lim2 ? "limited" : S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
   $("#chat-state-text").textContent = state;
   st.title = [state, healthNote(), ctxOf() && usesAccount() ? `${t("context")}: ${ctxOf().note}` : ""].filter(Boolean).join("\n");  // the dot alone; the words in its tooltip
-  $("#btn-stop").hidden = !S.busy;
+  $("#btn-stop").hidden = !S.busy && !S.apiOpen;
   $("#btn-main").hidden = !thread;  // CON-123: back to the main session
   $("#btn-list").hidden = home || thread || !!PANE || desk();  // CON-154: back to the list the chat was opened from; CON-162: a desktop has it beside
   $("#btn-list-on").hidden = !desk() || !document.body.classList.contains("list-off");  // CON-162: the hidden list column comes back
@@ -367,7 +381,7 @@ function choiceButton(b, cls, name, label, prefix, provider = "claude") {
 /* ---- CON-32, CON-119: the header's rings follow the page: in a chat (or thread) they are that chat's own account and
    open its account menu, where a pick switches only this session; elsewhere they are the app's default (#usage-pop). ---- */
 /** True while the header's rings show a chat's own account. */
-const chatRings = () => inChat() && (S.engine === "claude" || onCodex()) && menuItems("chat", chatChoice()).length > 0;
+const chatRings = () => inChat() && !S.apiOpen && (S.engine === "claude" || onCodex()) && menuItems("chat", chatChoice()).length > 0;
 function acctChip() {
   const b = $("#btn-usage");
   placeUsage();
@@ -1191,7 +1205,7 @@ function ctxChip() {
 /* ---- CON-272..CON-274: Summarize and clear: the chat's visible text and context become one summary, same session ---- */
 function clearButton() {
   const b = $("#btn-clear");
-  b.hidden = !S.cwd || !S.sid || (!onCodex() && !usesAccount()) || isLocal(S.liveModel || S.model);  // CON-315: Codex has no context ring
+  b.hidden = !!S.apiChat || !S.cwd || !S.sid || (!onCodex() && !usesAccount()) || isLocal(S.liveModel || S.model);  // CON-315: Codex has no context ring
   b.classList.toggle("waiting", !!S.clearing);
   b.setAttribute("aria-busy", S.clearing ? "true" : "false");
   b.setAttribute("aria-disabled", S.busy || S.clearing ? "true" : "false");
@@ -1517,7 +1531,7 @@ function streamText(ev) {
   if (S.thinking) { S.thinking = false; chatBar(); }
   if (!S.stream) S.stream = add("", "msg assistant");
   S.stream.dataset.raw = (S.stream.dataset.raw || "") + ev.text;
-  S.stream.innerHTML = md(unmark(S.stream.dataset.raw));
+  S.stream.innerHTML = md(S.apiChat ? S.stream.dataset.raw : unmark(S.stream.dataset.raw));
 }
 /** CON-99: the compact's line (CON-221: the prototype's line database icon, never a button-like glyph): "Compacting the chat…" while it works, then the tokens before and after, in place. */
 function compactLine(ev) {
@@ -1538,7 +1552,14 @@ function onEvent(ev) {
       if (ev.lost > S.lastSeq && S.sid) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
       break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
-    case "state": S.busy = ev.busy;
+    case "state": {
+      apiChatState(ev);
+      const listed = S.apiChat && (S.sessions || []).find(s => s.id === ev.sid);
+      if (listed && (listed.api_open !== S.apiOpen || listed.api_status !== S.apiStatus)) {
+        Object.assign(listed, { api_open: S.apiOpen, api_status: S.apiStatus });
+        if (listOn("sessions")) renderSessions();
+      }
+      S.busy = ev.busy;
       if (ev.busy) chatScroll.turnStart(); else if (!ev.n) chatScroll.turnEnd();  // CON-441: a numbered "not busy" also comes while Claude starts for this answer
       if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
       if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own setup; the app's stored default stays as it is
@@ -1554,7 +1575,7 @@ function onEvent(ev) {
       if ("limited" in ev) { S.limited = !!ev.limited; S.limitedUntil = ev.limited_until || null; limitTimer(); }  // CON-98
       if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       else switchAnswered(ev);
-      chatBar(); break;
+      chatBar(); break; }
     case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); loadThreads();
       if (S.pending) S.pending.key = ev.sid;
       if (S.lost?.key.startsWith("new:")) S.lost.key = ev.sid;
@@ -1569,11 +1590,11 @@ function onEvent(ev) {
     case "unqueued": heldDone(ev); break;  // CON-277
     case "prs": S.prs = ev.list || []; chatBar(); break;  // CON-93
     case "delta": streamText(ev); break;
-    case "assistant": { const handed = (ev.threads || []).map(String);
+    case "assistant": { const handed = S.apiChat ? [] : (ev.threads || []).map(String);
       if (!ev.text && !ev.files?.length) { S.stream?._head?.remove(); S.stream?.remove(); S.stream = null; }  // CON-143: an answer that only handed tasks
       const el = !ev.text && !ev.files?.length ? null : S.stream || add("", "msg assistant");
       if (el) { el.innerHTML = md(ev.text || ""); el._raw = ev.text || ""; S.stream = null; stamp(el, ev.at); drawReactions(el); if (ev.files?.length) el.append(fileBlock(ev.files)); }  // CON-77: in place; CON-382: its files under it
-      aiReact(quickReaction(ev.react), el);  // CON-286
+      if (!S.apiChat) aiReact(quickReaction(ev.react), el);  // CON-286
       if (handed.length) threadRefs(handed, false, el, ev.text);  // CON-148: its threads under it (their states come as thread events)
       break; }
     case "ended": S.closing = true;
@@ -1683,13 +1704,14 @@ function goHome(view) {
   stopSwitch();
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  apiChatState({ api: false });
   $("#messages").innerHTML = ""; chatScroll.reset(); store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
   resumeHeld();
 }
 $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
-const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine }, chatScroll.save());
+const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine, api: S.apiChat, api_name: S.apiName, api_open: S.apiOpen, api_status: S.apiStatus }, chatScroll.save());
 /** place: where the reader was (CON-441), when the same chat is drawn again. */
 async function openSession(s, place) {
   closeSessionPanels(); leaveHeld();
@@ -1707,6 +1729,8 @@ async function openSession(s, place) {
   Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
+  S.apiName = "";
+  apiChatState({ api: false, ...s });
   $("#messages").innerHTML = "";
   if (!place) chatScroll.reset();
   S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
@@ -1716,21 +1740,24 @@ async function openSession(s, place) {
     try {
       S.loading = true;  // CON-217: no empty state while the history comes
       const hist = await api("/api/history?" + new URLSearchParams({ sid: s.id, sent: unanswered() })).finally(() => { S.loading = false; });
+      if (hist.session) apiChatState(hist.session);
       S.reactions = hist.reactions || {};  // CON-285
       for (const it of hist.items) {
         if (it.kind === "user") {
-          const report = String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
+          const report = !S.apiChat && String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
           const el = addUser(it.text, it.images, report ? "console" : undefined, it.files); stamp(el, it.at);
           if (report) threadRefs(reportedTitles(it.text), true, el, "");
         }
         else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
-          const text = unmark(it.text), el = text || it.files?.length ? add(md(text), "msg assistant") : null;
+          const text = S.apiChat ? it.text : unmark(it.text), el = text || it.files?.length ? add(md(text), "msg assistant") : null;
           if (el) el._raw = text;
           if (el && it.files?.length) el.append(fileBlock(it.files));  // CON-382
           stamp(el, it.at);
           if (el?.isConnected) drawReactions(el);  // CON-285
-          aiReact(reactionIn(it.text), el?.isConnected ? el : null);  // CON-286
-          threadRefs(handedTitles(it.text), false, el, text);
+          if (!S.apiChat) {
+            aiReact(reactionIn(it.text), el?.isConnected ? el : null);  // CON-286
+            threadRefs(handedTitles(it.text), false, el, text);
+          }
         }
         else if (it.kind === "files") { const el = add("", "msg assistant"); el.append(fileBlock(it.files)); stamp(el, it.at); }  // CON-382: a thread's file
         else if (it.kind === "tool") addTool(it);
@@ -1752,11 +1779,11 @@ async function openSession(s, place) {
     } catch (e) { note("⚠ " + e.message, true); }
   } else putBack(s, []);
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
-  if (s.id && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
+  if (s.id && !S.apiChat && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
   if (S.pending && !S.pending.tries) sendPending();  // CON-317: the parked message goes again (same id) once the stream is open
   chatBar(); drawThreads(); resumeHeld();
-  if (s.id) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
+  if (s.id && !S.apiChat) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
 }
 
 /* ---- the message box and attachments ---- */
@@ -1896,6 +1923,7 @@ function excerpt(el) {
   return words.length > 120 ? words.slice(0, 119) + "…" : words;
 }
 function replyTo(el) {
+  if (S.apiOpen) return;
   const text = excerpt(el); if (!text) return;
   S.reply = { who: el.classList.contains("assistant") ? ENGINE_NAME[S.engine] || "Claude" : t("you"), text };
   drawReply(); input.focus({ preventScroll: true });
@@ -2036,14 +2064,14 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !msgMenu
   box.addEventListener("scroll", () => { closeMsgMenu(false); placeTools(); }, { passive: true });
   document.addEventListener("pointerdown", (e) => { pointer = e.pointerType; }, true);
   box.addEventListener("pointerover", (e) => {
-    if (e.pointerType !== "mouse" || !finePointer.matches) return;
+    if (S.apiOpen || e.pointerType !== "mouse" || !finePointer.matches) return;
     const el = e.target.closest(MSG_SEL);
     if (el && !el.classList.contains("pulling")) showTools(el); else if (!e.target.closest(".msg-tools")) hideTools();
   });
   box.addEventListener("pointerleave", () => hideTools());
   box.addEventListener("contextmenu", (e) => {
     const el = e.target.closest(MSG_SEL);
-    if (!el || pointer === "touch" || pointer === "pen") return;  // a touch screen keeps its own long press
+    if (S.apiOpen || !el || pointer === "touch" || pointer === "pen") return;  // a touch screen keeps its own long press
     if (e.target.closest("a, input, textarea, img, video") || String(getSelection() || "").trim()) return;  // a link or a selection: the browser's own menu
     e.preventDefault(); if (finePointer.matches) showTools(el);
     const b = el.getBoundingClientRect(), key = !e.clientX && !e.clientY;  // the menu key: at the message, the focus in the menu
@@ -2127,6 +2155,7 @@ function aiReact(emoji, before) {
 }
 
 async function upload(file) {
+  if (S.apiChat) return;
   const max = S.st?.upload?.max_files || 10;  // CON-384
   if (S.files.length >= max) { toast(t("filesTooMany", { n: L.num(max) }), "error"); return; }
   const f = { name: file.name || "paste.png", busy: true, pct: 0, file }; S.files.push(f); renderAttach();
@@ -2173,6 +2202,7 @@ chatView.addEventListener("dragleave", (e) => { if (e.target === chatView || !ch
 chatView.addEventListener("drop", (e) => { chatView.classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); uploadAll(e.dataTransfer.files); } });
 $("#composer").onsubmit = (e) => { e.preventDefault(); submitMessage(); };
 async function submitMessage() {
+  if (S.apiOpen) return;
   const text = input.value.trim();
   if (S.pending || S.held?.here) return;  // CON-113: one message at a time, until the console has it
   if (S.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }  // CON-304: never without a file the owner attached

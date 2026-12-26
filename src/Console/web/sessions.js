@@ -20,6 +20,7 @@ function accountLine(s) {
 function sessState(s) {
   const st = (cls, text) => h("span", { class: "sess-state " + cls, title: text }, h("span", {}, text));
   const lim = s.limited ? limitNote(s.limited_until ?? null) : null;  // CON-98: red, with the reset
+  if (s.api && s.api_status) return st(({ queued: "wait", running: "work", failed: "limited", timeout: "limited" })[s.api_status] || "idle", apiRequestWord(s.api_status));
   return s.waiting ? st("wait", t("waitingOnYou"))
     : lim ? st("limited", lim)
     : !s.allowed ? st("locked", t("outsideFolders"))
@@ -39,7 +40,7 @@ function sessChips(s) {
   if (s.ai_model) out.push(chip(shortModel(s.ai_model).replace(/:latest$/, ""), t("aiModel") + ": " + s.ai_model, "model"));
   else if (PROVIDERS[s.provider]) out.push(chip(PROVIDERS[s.provider], t("aiProvider") + ": " + PROVIDERS[s.provider], "model"));
   const src = s.source || "other";
-  out.push(chip(sourceName(src), t("sourceFilter") + ": " + sourceName(src), "app"));
+  out.push(s.api ? apiBadge(s.api_name || (src.startsWith("app:") ? sourceName(src) : "")) : chip(sourceName(src), t("sourceFilter") + ": " + sourceName(src), "app"));
   return out;
 }
 /** A session's card (CON-191: as the approved design: the chat icon, then the title, the last message, the state with
@@ -50,7 +51,7 @@ function sessCard(s, o = {}) {
   const { compact = false, demo = false } = o;
   const live = s.allowed, ext = s.origin === "external";
   const current = demo ? !!o.current : !!S.sid && s.id === S.sid;
-  const picking = demo ? !!o.picking : S.selMode && live && !compact, picked = demo ? !!o.picked : S.sel.has(s.id);
+  const picking = demo ? !!o.picking : S.selMode && live && !compact && !s.api_open, picked = demo ? !!o.picked : S.sel.has(s.id);
   const noop = (e) => e.stopPropagation();
   const rows = [
     h("div", { class: "sess-title", dir: "auto", title: s.title }, s.title),
@@ -65,7 +66,7 @@ function sessCard(s, o = {}) {
   const ths = o.threads ?? threadsOf(s);
   const thBtn = !ths.length || !live || picking ? null : threadsButton(s, ths, demo);
   // CON-111: one action: Archive, or Delete once archived (it asks first); none while picking
-  const arch = compact || !live || picking ? null : s.archived
+  const arch = compact || !live || picking || s.api_open ? null : s.archived
     ? iconButton("trash", t("delete"), demo ? noop : (e) => act(e, async () => {
       if (!await ask(t("deleteAsk", { title: s.title }), t("delete"), true)) return;
       await api("/api/sessions/remove", { sid: s.id });
@@ -76,7 +77,7 @@ function sessCard(s, o = {}) {
       s.archived = true; toast(t("archivedDone")); renderSessions();
     }));
   // CON-156: Pin, inside the card; a pinned chat comes first on every device
-  const pin = compact || !live || picking || s.archived ? null : iconButton("pin", t(s.pinned ? "unpin" : "pin"), demo ? noop : (e) => act(e, async () => {
+  const pin = compact || !live || picking || s.api_open || s.archived ? null : iconButton("pin", t(s.pinned ? "unpin" : "pin"), demo ? noop : (e) => act(e, async () => {
     await api("/api/sessions/pin", { sid: s.id, pinned: !s.pinned });
     s.pinned = !s.pinned; toast(t(s.pinned ? "pinnedDone" : "unpinnedDone")); renderSessions();
   }), "pin" + (s.pinned ? " on" : ""));
@@ -92,10 +93,10 @@ function sessCard(s, o = {}) {
     h("span", { class: "sess-icon", "aria-hidden": "true" }, icon(s.provider === "ollama" ? "monitor" : "chat", 19)),  // CON-191: a local model's chat is a monitor
     h("div", { class: "sess-body" }, ...rows), acts);
   if (live && !demo) {
-    const go = () => { if (el.dataset.held) { delete el.dataset.held; return; } if (!compact && S.selMode) toggle(); else { S.from = "sessions"; openSession(s); } };
+    const go = () => { if (el.dataset.held) { delete el.dataset.held; return; } if (!compact && S.selMode && !s.api_open) toggle(); else { S.from = "sessions"; openSession(s); } };
     el.onclick = go;
     el.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); go(); } };
-    if (!compact) holdToSelect(el, s);
+    if (!compact && !s.api_open) holdToSelect(el, s);
   }
   return el;
 }
@@ -173,11 +174,20 @@ function renderSessions() {
   const order = [...pinned, ...live.filter(waitingWithThreads), ...live.filter((s) => !waitingWithThreads(s)), ...ok.filter((s) => !pinned.includes(s) && !live.includes(s))];
   const label = (text) => h("div", { class: "list-label", dir: "auto" }, text);
   const off = list.filter((s) => !s.allowed), out = [];
-  if (order.length) out.push(label(t("generalChats")), ...order.map((s) => sessCard(s)));
+  const general = order.filter(s => !s.api), apps = new Map();
+  for (const s of order.filter(s => s.api)) {
+    const key = s.api_name || (s.source?.startsWith("app:") ? sourceName(s.source) : "");
+    if (!apps.has(key)) apps.set(key, []);
+    apps.get(key).push(sessCard(s));
+  }
+  if (general.length) out.push(label(t("generalChats")), ...general.map((s) => sessCard(s)));
+  for (const [name, cards] of apps) out.push(...foldSection("gateway:" + name, name || t("gatewayTitle"), cards, renderSessions));
   if (off.length) out.push(label(t("outOfAccess")), ...off.map((s) => sessCard(s)));
   const none = S.sessions.some(inChatList) ? "noSessionsHere" : "noSessions";
   $("#sessions").replaceChildren(...(out.length ? out : [h("div", { class: "empty" }, t(none))]));
-  S.shown = order.map((s) => s.id); selBar();
+  const selectable = new Set(order.filter(s => !s.api_open).map(s => s.id));
+  S.shown = out.map(el => el.dataset.sid).filter(id => selectable.has(id));
+  selBar();
 }
 /** CON-156: the source filter beside Search: All apps, then each app that made a session; kept in this browser. */
 function sourceFilter() {
@@ -192,7 +202,7 @@ function sourceFilter() {
 $("#source-filter").onchange = (e) => { store.set("sessSource", e.target.value); renderSessions(); };
 /* ---- select many (CON-36): the bar shows while anything is selected; Delete asks once for all (archived ones only, CON-111) ---- */
 function selBar() {
-  S.sel = new Set([...S.sel].filter((id) => S.sessions.some((s) => s.id === id)));  // gone ones drop out
+  S.sel = new Set([...S.sel].filter((id) => S.sessions.some((s) => s.id === id && !s.api_open)));  // gone ones drop out
   const bar = $("#sel-bar"), n = S.sel.size, shown = S.shown || [];
   bar.hidden = !S.selMode;
   if (!S.selMode) return;

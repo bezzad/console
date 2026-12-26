@@ -536,6 +536,17 @@ The program carries its list of changes; the page asks no other host. `scripts/b
 `docs/OLD-CHANGES.md` (before this repository) and the git history of `main`, one change for each version, so it needs the
 whole history.
 
+### Local AI Gateway (CON-500, CON-515, CON-516)
+
+Open Settings › AI Gateway and turn on the switch. The default local address is `http://127.0.0.1:8793`.
+If the port is in use, enter a free port and choose Save port. Use Copy path to give the local program the
+path of `gateway.token`. The program reads that file on each call. New token immediately replaces the old token.
+Turning the gateway off cancels open requests.
+
+Sessions groups API chats by program. Open a running chat to follow it or choose Stop to cancel the request.
+After it ends, you can send text in the same chat. This leaves the program's result as it was.
+The request format and limits are in [AI Gateway](AI-GATEWAY.md).
+
 ## 2. Commands
 
 | Command | What it does |
@@ -563,7 +574,7 @@ whole history.
 | `name [TEXT]` | The installed app's name (default "Console") |
 | `port N` | The loopback port (default 8792) |
 | `gateway [on\|off]` | The AI Gateway for programs on this computer: show it or switch it ([AI-GATEWAY.md](AI-GATEWAY.md)). Off after an install |
-| `gateway port N` / `token` | Its port (default 8793); a new token, written to its file, never shown |
+| `gateway port N` / `token` | Set the port (default 8793) or replace the token immediately. The command shows the file path |
 | `gateway KEY VALUE` | One of its limits (`gateway_*`) |
 | `audit [N]` | The last N audit lines (default 50) |
 | `sessions SID... [--json]` | How the Sessions page shows these sessions |

@@ -168,6 +168,7 @@ function renderGallery() {
         { name: "logo.png", kind: "image", mime: "image/png", size: 8912, link: "static/icon-192.png?" },
         { name: label("project-notes.zip", "یادداشت‌های-پروژه.zip"), kind: "file", mime: "application/zip", size: 140120, link: "#" },
       ])))),
+    card(t("gatewayTitle"), apiBadge("ArcaneBot")),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
     // CON-191: the chat list's one label over its cards, as the approved design
     card(label("Chat list", "فهرست گفت‌وگوها"), h("div", { class: "gallery-sessions gallery-sections sessions" },

@@ -1484,7 +1484,7 @@ function pageHead(title, id, ...extra) {
 /* ---- CON-78: Settings is one list, like a phone's: the accounts on top, then groups of rows; a row with › opens its own
    page (#settings/<page>) with a back button; switches and the language change in the list itself ---- */
 const SET_PAGES = { general: "general", models: "models", accounts: "accounts", memory: "memory", folders: "folders", plugins: "plugins",
-  tokens: "tokenHistory", devices: "devices", network: "network", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", changes: "changes", log: "log" };
+  tokens: "tokenHistory", devices: "devices", network: "network", gateway: "gatewayTitle", appearance: "groupLook", language: "uiLanguage", console: "consoleCard", changes: "changes", log: "log" };
 /* CON-158: on a computer the menu and one page sit side by side, General when none is picked; on a phone the list, then
    one page with Back. "Settings" is written once: the list's title on a phone, the menu's head on a computer. */
 const SET_WIDE = matchMedia("(min-width: 50em)");
@@ -1530,12 +1530,13 @@ function drawSetPage() {
   $("#view-settings").scrollTop = 0;
   watchLog();
   if (p === "tokens") loadHistory();
+  if (p === "gateway") loadGateway();
   if (p === "changes" && !changes?.list && !changes?.busy) loadChanges();
   focusProjectPart(p);
 }
 /* each page's icon in its heading: the one of its menu row */
 const SET_ICONS = { general: "cog", models: "box", accounts: "bot", memory: "database", folders: "folder",
-  plugins: "box", tokens: "chart", devices: "monitor", network: "globe", appearance: "sun", language: "globe", console: "code", changes: "history", log: "clock" };
+  plugins: "box", tokens: "chart", devices: "monitor", network: "globe", gateway: "code", appearance: "sun", language: "globe", console: "code", changes: "history", log: "clock" };
 /* the menu row a page belongs to: its parts under General, Codex under AI accounts, the log under Console */
 const MENU_OF = { chat: "general", folders: "general", log: "console" };
 /** CON-158: a project's gear (Projects tab) opens its block in Projects; New project opens the form there. */
@@ -1623,6 +1624,7 @@ function renderSetHome() {
       page("plugins", "box", "plugins", pluginsMissing(), { valueId: "set-plugins-n" }),
       page("devices", "monitor", "devices", ""),
       page("network", "globe", "network", networkValue(), { valueId: "set-network" }),
+      page("gateway", "code", "gatewayTitle", ""),
       page("appearance", "sun", "groupLook", look ? t(look) : ""),
       page("language", "globe", "uiLanguage", L.lang === "fa" ? "فارسی" : "English"),
       page("console", "code", "consoleCard", st.server_version ? "v" + String(st.server_version).split("+")[0] : ""),
@@ -1877,12 +1879,83 @@ function renderChanges() {
     rest > 0 ? button({ type: "button", id: "chg-more", onclick: () => { changesShown += 30; renderChanges(); } }, t("showMore", { n: L.num(Math.min(30, rest)) })) : null);
 }
 
+/** CON-500, CON-501, CON-516, CON-519. The response has the path only. */
+let gatewayRead, gatewayUpdating = false;
+function gatewayFields(data, change, replace, copy) {
+  const port = h("input", { type: "number", value: data.port, step: 1, dir: "ltr", required: true,
+    "aria-label": t("gatewayPort") });
+  const form = h("form", { class: "gateway-actions", onsubmit: (e) => {
+    e.preventDefault();
+    if (port.reportValidity()) change({ port: port.valueAsNumber });
+  } }, port, button({ type: "submit", class: "small primary" }, t("gatewaySavePort")));
+  const state = data.state === "on" ? "on" : data.state === "port_in_use" ? "port_in_use" : "off";
+  return h("div", { class: "set-box gateway-fields" },
+    setField("pulse", t("gatewayState"), "", h("span", { class: "status-pill " + ({ on: "ok", port_in_use: "bad", off: "idle" })[state],
+      role: "status" }, t("gatewayState_" + state))),
+    setSwitch("code", "gateway_on", "gatewayEnabled", "gatewayEnabledNote", data.on, box => change({ on: box.checked })),
+    setField("globe", t("gatewayPort"), null, form),
+    setField("globe", h("span", {}, t("gatewayAddress"), h("bdi", { class: "note gateway-value", dir: "ltr" }, data.address)), null),
+    setField("lock", h("span", {}, t("gatewayTokenPath"), h("bdi", { class: "note gateway-value", dir: "ltr" }, data.token_path)),
+      null, h("div", { id: "gateway-token-actions", class: "gateway-actions" },
+        button({ class: "small", onclick: () => copy(data.token_path) }, t("gatewayCopyPath")),
+        button({ class: "small", onclick: replace }, t("gatewayNewToken")))),
+    ...(data.engines || []).map(e => setField("bot", e.name === "codex" ? "Codex" : "Claude",
+      e.why && h("bdi", { dir: "auto" }, e.why),
+      h("span", { class: "status-pill " + (e.check === "passed" ? "ok" : e.check === "failed" ? "bad" : "idle") },
+        t("gatewayCheck_" + e.check)))));
+}
+function renderGateway() {
+  const data = gatewayRead;
+  setPage("gateway", "gatewayTitle", null, data ? gatewayFields(data,
+    body => updateGateway("/api/gateway", body),
+    async () => { if (await ask(t("gatewayReplaceAsk"), t("gatewayNewToken"), true)) updateGateway("/api/gateway/token", {}, "gatewayNewTokenDone"); },
+    async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); })
+    : h("p", { class: "note" }, t("gatewayLoading")));
+}
+let gatewayLoading = false;
+async function loadGateway(quiet = false) {
+  if (gatewayUpdating || gatewayLoading) return;
+  gatewayLoading = true;
+  const previous = gatewayRead;
+  try {
+    const data = await api("/api/gateway");
+    if (gatewayUpdating || gatewayRead !== previous || JSON.stringify(data) === JSON.stringify(gatewayRead)) return;
+    const port = $("#card-gateway input[type=number]");
+    if (quiet && (port === document.activeElement || (port && port.valueAsNumber !== gatewayRead?.port))) return;
+    gatewayRead = data;
+    renderGateway();
+  } catch {
+    if (!quiet) setPage("gateway", "gatewayTitle", null, h("div", { class: "note" },
+      h("p", {}, t("gatewayLoadFailed")), button({ class: "small", onclick: () => loadGateway() }, t("tryAgain"))));
+  } finally { gatewayLoading = false; }
+}
+async function updateGateway(path, body, done = "saved") {
+  if (gatewayUpdating) return;
+  gatewayUpdating = true;
+  const card = $("#card-gateway");
+  card?.setAttribute("aria-busy", "true");
+  for (const control of $$("input, button", card)) control.disabled = true;
+  try {
+    gatewayRead = await api(path, body);
+    toast(t(done));
+  } catch {
+    toast(t("port" in body ? "gatewayInvalidPort" : "gatewaySaveFailed"), "error");
+  } finally {
+    gatewayUpdating = false;
+    card?.removeAttribute("aria-busy");
+    renderGateway();
+  }
+}
+setInterval(() => {
+  if (S.view === "settings" && S.setPage === "gateway" && !document.hidden) loadGateway(true);
+}, 2000);
+
 function renderSettings() {
   if (!S.st) return;
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderModelsCard(); renderAccounts(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
-  renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory(); renderChanges();
+  renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory(); renderChanges(); renderGateway();
   renderSetHome(); drawSetPage(); loadPlugins(); loadPrograms();
 }

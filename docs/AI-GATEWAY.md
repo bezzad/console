@@ -6,10 +6,10 @@ the AI has no tools and sees nothing but this request.
 
 ## Before the first request
 
-1. Turn it on: Settings › AI Gateway, or `console gateway on`. It is off after an install.
+1. In Settings › AI Gateway, turn on the switch, or run `console gateway on`. It is off after an install. If the port is in use, enter a free port and choose Save port.
 2. The token is in a file only your user can read. Settings and `console gateway` show its path, never its value:
    Linux `~/.config/dalan/console/gateway.token`, macOS `~/Library/Application Support/dalan/console/gateway.token`,
-   Windows `%APPDATA%\dalan\console\gateway.token`. Read the file for each request, so a new token works at once.
+   Windows `%APPDATA%\dalan\console\gateway.token`. Use Copy path to copy its path. Read the file for each request, so a new token works at once.
 3. The address is `http://127.0.0.1:8793` (the port is a setting). Use no proxy for it.
 
 ## Every request
