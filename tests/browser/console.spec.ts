@@ -1273,12 +1273,24 @@ test.describe("CON-114 times", () => {
     const lines = page.locator("#messages .time-sep");
     await expect(lines).toHaveText(["Thursday", "Today"]);  // CON-186: one line where a day starts; the hour is in the heading
     await expect(page.locator("#messages .msg-head time")).toHaveText(["01:30", "01:31", "09:00", "09:58"]);
-    await expect(page.locator("#messages .msg-head b")).toHaveText(["You", "Dalan", "You", "Dalan"]);
+    await expect(page.locator("#messages .msg-head b")).toHaveText(["You", "Console", "You", "Console"]);
     await expect(page.locator("#messages .msg-acts")).toHaveCount(0);  // CON-221: no Copy under an answer, only on code
     await expect(page.locator("#messages .msg.user").first()).toHaveAttribute("title", /Thursday.*3.*December.*2026.*01:30/);
     await page.evaluate("onEvent({ t: 'done', ms: 1200, at: " + at("2026-12-07T09:59:00Z") + " })");
     await expect(page.locator("#messages .note").last()).toContainText("09:59");
   });
+  for (const [lang, you, ai] of [["en", "You", "Console"], ["fa", "شما", "کنسول"]]) {
+    test(`CON-186 an answer is headed by the console's name (${lang})`, async ({ page }) => {
+      await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items: [
+        { kind: "user", text: "first", at: at("2026-12-03T01:30:00Z") },
+        { kind: "assistant", text: "answer", at: at("2026-12-03T01:31:00Z") }] } }));
+      await page.addInitScript((l) => localStorage.setItem("dalan.lang", l), lang);
+      await page.goto("/console/#sessions");
+      await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
+      await expect(page.locator("#messages .msg-head b")).toHaveText([you, ai]);
+      await expect(page.locator("#messages .msg-head.assistant .msg-mark")).toHaveText("C");
+    });
+  }
   test("CON-114 Persian digits", async ({ page }) => {
     await page.clock.setFixedTime(new Date("2026-12-07T15:00:00Z"));
     await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items: [
@@ -4243,7 +4255,7 @@ for (const lang of ["en", "fa"] as const) {
     page.on("request", (r) => { if (r.url().includes("/console/sse/chat")) opened.push(r.url()); });
     await page.goto("/console/");
     await expect(page.locator("#home-field .chip")).toHaveCount(0);  // no project to pick on the Chat tab's home
-    await expect(page.locator("#input")).toHaveAttribute("placeholder", lang === "en" ? "Ask Dalan anything…" : "پیامت را بنویس…");
+    await expect(page.locator("#input")).toHaveAttribute("placeholder", lang === "en" ? "Ask Console anything…" : "پیامت را بنویس…");
     await page.locator('.tabs [data-view="chat"]').click();
     const cards = page.locator("#sessions .sess");
     await expect(cards.filter({ hasText: "Ideas for the weekend" })).toHaveCount(1);
@@ -4252,7 +4264,7 @@ for (const lang of ["en", "fa"] as const) {
     await page.locator("#view-sessions .list-foot #btn-new").click();  // CON-191: at the bottom of the column, over a line
     await expect(page.locator("#chat-project")).toHaveText(lang === "en" ? "General chat" : "گفت‌وگوی عمومی");
     await expect(page.locator("#btn-gear")).toBeHidden();
-    await expect(page.locator("#input")).toHaveAttribute("placeholder", lang === "en" ? "Ask Dalan anything…" : "پیامت را بنویس…");
+    await expect(page.locator("#input")).toHaveAttribute("placeholder", lang === "en" ? "Ask Console anything…" : "پیامت را بنویس…");
     await expect.poll(() => opened.length).toBeGreaterThan(0);
     const q = new URL(opened.at(-1)!).searchParams;
     expect(q.get("cwd")).toBe("/home/test/.local/share/dalan/console-chats");
