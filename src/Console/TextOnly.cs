@@ -9,7 +9,7 @@ namespace Dalan.WebConsole;
 
 /// <summary>An engine that cannot run a chat of the AI Gateway: the end code of docs/AI-GATEWAY.md, and why in words that hold
 /// nothing of the request or the engine's own text.</summary>
-sealed class EngineRefused(string code, string why) : IOException(why)
+sealed class TextOnlyRefused(string code, string why) : IOException(why)
 {
     public string Code => code;
 }
@@ -131,7 +131,7 @@ static partial class TextOnly
         JsonObject? Of(string? text) => J.Obj(text) is { } o && o.A("models").OfType<JsonObject>().Any(m => model == "" || m.Str("slug") == model) ? o : null;
         var kept = account == null ? null : Net.ReadOr(Path.Combine(account == CodexAccounts.PC ? CodexAccounts.PcHome : CodexAccounts.Home(account), "models_cache.json"));
         var list = Of(kept) ?? Of(Proc.Run([codex, "debug", "models", "--bundled"], timeoutMs, env => { Bare(env, codex); CodexEnv(env, run.Home, run.Home, run.Home); }, run.Home))
-            ?? throw new EngineRefused("model_unavailable", "Codex does not know this model");
+            ?? throw new TextOnlyRefused("model_unavailable", "Codex does not know this model");
         var models = new JsonArray();
         foreach (var m in list.A("models").OfType<JsonObject>())
         {
@@ -206,7 +206,7 @@ static partial class TextOnly
             CodexEnv(psi.Environment, cwd, CodexHome(account), run.Home);
             return psi;
         }
-        catch (UnauthorizedAccessException) { throw new EngineRefused("engine_error", "the console cannot make Codex's own folder"); }
+        catch (UnauthorizedAccessException) { throw new TextOnlyRefused("engine_error", "the console cannot make Codex's own folder"); }
     }
 
     static ProcessStartInfo Piped(List<string> argv, string cwd)
@@ -231,7 +231,7 @@ static partial class TextOnly
     public static string CodeOf(string words) => Sessions.LimitText().IsMatch(words) || words.Contains("usage limit", StringComparison.OrdinalIgnoreCase) ? "usage_limit"
         : SignedOut().IsMatch(words) ? "not_signed_in" : Offline().IsMatch(words) ? "network_error" : "engine_error";
 
-    public static string CodeOf(Exception e) => e is EngineRefused r ? r.Code : e is System.ComponentModel.Win32Exception ? "engine_not_found" : "engine_error";
+    public static string CodeOf(Exception e) => e is TextOnlyRefused r ? r.Code : e is System.ComponentModel.Win32Exception ? "engine_not_found" : "engine_error";
 
     /// <summary>A name an engine gave, safe to show and to log.</summary>
     public static string Name(string s) => NotName().Replace(s, "") is { Length: > 0 } n ? n[..Math.Min(40, n.Length)] : "(no name)";
@@ -302,7 +302,7 @@ static partial class TextOnly
             var why = "";
             IReadOnlyList<string> off = [];
             try { (why, off) = Check(cfg, engine, program); }
-            catch (Exception e) { why = e is EngineRefused ? e.Message : $"the check did not work ({e.GetType().Name})"; }
+            catch (Exception e) { why = e is TextOnlyRefused ? e.Message : $"the check did not work ({e.GetType().Name})"; }
             lock (Checks) Checks[engine] = new(stamp, why.Length == 0 ? "passed" : "failed", why, off);
             Audit.Write("gateway_engine_checked", ("engine", engine), ("ok", why.Length == 0), ("why", why.Length > 0 ? why : null));
             then();
@@ -329,8 +329,8 @@ static partial class TextOnly
         {
             var (state, why) = Look(cfg, engine, () => { });
             if (state == "passed") return;
-            if (state == "missing") throw new EngineRefused("engine_not_found", $"{(engine == "codex" ? "Codex" : "Claude Code")} is not installed");
-            if (state == "failed" || Environment.TickCount64 > end) throw new EngineRefused("text_only_unavailable", "the console could not prove that this engine has no tools" + (why.Length > 0 ? ": " + why : ""));
+            if (state == "missing") throw new TextOnlyRefused("engine_not_found", $"{(engine == "codex" ? "Codex" : "Claude Code")} is not installed");
+            if (state == "failed" || Environment.TickCount64 > end) throw new TextOnlyRefused("text_only_unavailable", "the console could not prove that this engine has no tools" + (why.Length > 0 ? ": " + why : ""));
         }
     }
 

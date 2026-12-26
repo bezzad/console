@@ -53,7 +53,7 @@ sealed partial class Chat
 
     void CheckEmpty()
     {
-        if (request != null && Directory.EnumerateFileSystemEntries(Cwd).Any()) throw new EngineRefused("engine_error", "the folder of the request is not empty");
+        if (request != null && Directory.EnumerateFileSystemEntries(Cwd).Any()) throw new TextOnlyRefused("engine_error", "the folder of the request is not empty");
     }
 
     ProcessStartInfo ApiCodex()
