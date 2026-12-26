@@ -10,7 +10,9 @@ sealed record ApiRequest(string Id, string Name, string Title, string System);
 /// <summary>CON-508 to CON-515: a chat of the AI Gateway. It is text only for ever (<see cref="TextOnly"/>), also opened again or
 /// copied: nothing of the owner goes in, no marker of the console in an answer does anything, and a tool ends the turn.
 /// While <see cref="request"/> is set the turn belongs to that request; its first end wins (<see cref="Gateway.Ended"/>).</summary>
+#pragma warning disable CA1001 // Chat.Close ends the process and drops the files of its run
 sealed partial class Chat
+#pragma warning restore CA1001
 {
     bool api;                 // text only
     string apiName = "";      // the program's name (CON-128)
