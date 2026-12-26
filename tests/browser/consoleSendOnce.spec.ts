@@ -13,7 +13,8 @@ const mine = (page: Page, text: string) => page.locator("#messages .msg.user").f
 const failed = (page: Page) => page.locator("#toasts .toast.error").filter({ hasText: "was not sent" });
 
 let runs = 0;
-async function start(page: Page, chat = "{ id: 'aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee', cwd: '/work/arcane', title: 'Session one', project: 'ArcaneBot', engine: 'claude' }") {
+const ONE = "{ id: 'aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee', cwd: '/work/arcane', title: 'Session one', project: 'ArcaneBot', engine: 'claude' }";
+async function start(page: Page, chat = ONE) {
   await page.context().addCookies([{ name: "gate", value: `once${process.pid}-${++runs}`, url: "http://localhost:4173" }]);
   await page.setViewportSize({ width: 390, height: 800 });
   await page.addInitScript(() => localStorage.setItem("dalan.lang", "en"));
@@ -26,6 +27,13 @@ async function start(page: Page, chat = "{ id: 'aaaaaaa0-bbbb-cccc-dddd-eeeeeeee
 async function open(page: Page, chat: string) {
   await page.evaluate(`openSession(${chat})`);
   await expect.poll(async () => (await world(page)).streams).toBeGreaterThan(0);
+}
+/** The page loads again on the list of sessions, and the owner opens the chat. */
+async function reload(page: Page) {
+  await page.evaluate("history.replaceState(null, '', '#sessions')");
+  await page.reload();
+  await expect(page.locator("#sessions")).toContainText("Session one");
+  await open(page, ONE);
 }
 /** The owner sends a text on the bad line, and the page gives it up. */
 async function giveUp(page: Page, text: string) {
@@ -122,9 +130,7 @@ test("CON-492 the same text twice on purpose is two messages", async ({ page }) 
   // and a third one that is lost comes back after a reload, although the chat has the same words
   await change(page, { lose: true });
   await giveUp(page, "go on");
-  await page.reload();
-  await expect(page.locator("#sessions")).toContainText("Session one");
-  await open(page, "{ id: 'aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee', cwd: '/work/arcane', title: 'Session one', project: 'ArcaneBot', engine: 'claude' }");
+  await reload(page);
   await expect(page.locator("#input")).toHaveValue("go on");
 });
 
@@ -132,9 +138,7 @@ test("CON-492 after a reload the same text keeps its id", async ({ page }) => {
   await start(page);
   await change(page, { lose: true });
   await giveUp(page, "over a reload");
-  await page.reload();
-  await expect(page.locator("#sessions")).toContainText("Session one");
-  await open(page, "{ id: 'aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee', cwd: '/work/arcane', title: 'Session one', project: 'ArcaneBot', engine: 'claude' }");
+  await reload(page);
   await expect(page.locator("#input")).toHaveValue("over a reload");
   await change(page, { lose: false });
   await submit(page);
