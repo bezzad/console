@@ -5476,11 +5476,10 @@ A job over `install_timeout` stops.
   change the connection
 
 ### Requirement: CON-160 The approved look
-The console SHALL use the approved prototype's palette, surfaces, radii, type and density in dark and light, with text and
-accent of readable contrast in both. The accent SHALL be Purple by default; Appearance SHALL offer the approved swatches
-(Persian Blue, Persian Green, Green and others) and a custom colour (CON-187). The brand SHALL be the prototype's C mark and the program's name. The program SHALL call itself
-"Console" («کنسول» in Persian) wherever the user reads its name (brand, Console page, welcome, update and network texts,
-command help, the name of the log file); "Dalan" SHALL name only Dalan, the separate program, its sites and its commands.
+The console SHALL use the approved prototype's palette, surfaces, radii, type and density in dark and light, with
+readable text and accent. The accent SHALL be Purple by default; Appearance SHALL offer the approved swatches and a custom
+colour (CON-187). The brand SHALL be the prototype's C mark and the name. The program SHALL call itself "Console" («کنسول»
+in Persian) wherever its name is read; "Dalan" SHALL name only the separate Dalan program, its sites and commands.
 
 #### Scenario: Dark theme
 - **WHEN** the console opens in the dark theme with the default accent
