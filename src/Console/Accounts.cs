@@ -57,12 +57,14 @@ static partial class Accounts
             if (mine.Count == 0 || !mine.All(kv => kv.Value.Bool("suspended")) || DefaultOf(cfg, engine) == PC) return "";
         }
         else if (!Suspended(engine, account)) return "";
-        var every = new[] { "accounts", "codex_accounts" }.All(s => Store.Doc.O(s).All(kv => kv.Value.Bool("suspended")));
+        var every = AllSuspended("accounts") && AllSuspended("codex_accounts");
         var label = account is null or PC ? "" : Store.Doc.O(Section(engine)).O(account).Str("label");
         var head = account is null or PC ? "" : $"the account \"{(label.Length > 0 ? label : account)}\" is suspended; ";
         return head + (every || head.Length == 0 ? "every account is suspended: resume one in Settings › AI accounts"
             : "pick another account or resume it in Settings › AI accounts");
     }
+
+    static bool AllSuspended(string section) => Store.Doc.O(section).All(kv => kv.Value.Bool("suspended"));
 
     static string DefaultOf(Cfg cfg, string engine) => engine == "codex" ? CodexAccounts.Default(cfg) : Default(cfg);
 
