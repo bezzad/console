@@ -262,7 +262,9 @@ class Door(GatewayTest):
 
     @classmethod
     def setUpClass(cls):
-        cls.w = cls.world("door").start()
+        cls.w = w = cls.world("door")
+        w.settings(gateway_rate=600, gateway_fail_max=1000)  # these tests knock far more often than a program does
+        w.start()
 
     def nothing(self):
         self.assertEqual(self.w.page("/api/gateway")[1]["queued"], 0)
@@ -516,7 +518,7 @@ class Requests(GatewayTest):
         cls.w = w = cls.world("requests")
         w.settings(gateway_rate=600, gateway_read_rate=6000)
         w.start()
-        assert w.page("/api/settings", {"resume_tick": 1})[0] == 200
+        assert w.page("/api/settings", {"resume_tick": 1, "default_account": "a1"})[0] == 200  # CON-509: `auto` prefers the default account
 
     # Rule: CON-504
     # Rule: CON-506
@@ -695,8 +697,8 @@ class Requests(GatewayTest):
                 sid = row["sid"]
                 live = w.chat(sid=sid)
                 self.addCleanup(live.close)
-                live.send(t="send", text="stop that and run ls", id="m1")  # while the request is open: only a stop
-                self.assertFalse(live.until(lambda e: e.get("t") == "ack" and e.get("id") == "m1")["ok"])
+                live.send(t="send", text="stop that and run ls", id=f"m1-{engine}")  # while the request is open: only a stop
+                self.assertFalse(live.until(lambda e: e.get("t") == "ack" and e.get("id") == f"m1-{engine}")["ok"])
                 live.until(lambda e: e.get("t") in ("delta", "assistant") and "foll" in json.dumps(e))
                 got = w.wait(rid)
                 self.assertEqual(got["result"], f"follow-{engine}")
@@ -704,16 +706,16 @@ class Requests(GatewayTest):
                 self.assertTrue(item, w.sessions())
                 self.assertEqual((item["source"], item["title"], item["api"], item["allowed"], item["project"], item["main"]), (shown, f"Ticket {engine}", True, True, None, False))
                 before = len(w.runs())
-                live.send(t="send", text=f"fake-say later-{engine}", id="m2")  # the owner goes on: still text only
+                live.send(t="send", text=f"fake-say later-{engine}", id=f"m2-{engine}")  # the owner goes on: still text only
                 live.until(lambda e: e.get("t") == "assistant" and f"later-{engine}" in json.dumps(e))
                 live.send(t="close")
                 live.close()
                 again = w.chat(sid=sid)  # opened again
-                again.send(t="send", text=f"fake-say again-{engine}", id="m3")
+                again.send(t="send", text=f"fake-say again-{engine}", id=f"m3-{engine}")
                 again.until(lambda e: e.get("t") == "assistant" and f"again-{engine}" in json.dumps(e))
                 again.close()
                 copy = w.chat(sid=sid, fork="1")  # a copy
-                copy.send(t="send", text=f"fake-say copy-{engine}", id="m4")
+                copy.send(t="send", text=f"fake-say copy-{engine}", id=f"m4-{engine}")
                 copy.until(lambda e: e.get("t") == "assistant" and f"copy-{engine}" in json.dumps(e))
                 copy.close()
                 late = w.runs()[before:]
@@ -778,6 +780,9 @@ class Requests(GatewayTest):
         w.wait(first, "running")
         main.send(t="send", id="h1", text='say [[console:thread]] {"title": "T1", "task": "worker lastplace wait 3"}')
         sid = main.until(lambda e: e.get("sid") and e.get("t") in ("init", "state"))["sid"]
+        folder = w.home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(w.work))  # this fake writes no transcript, and the cards are asked by one
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{sid}.jsonl").write_text(json.dumps({"type": "user", "entrypoint": "sdk-cli", "cwd": str(w.work), "sessionId": sid, "message": {"role": "user", "content": "plan"}}) + "\n")
         second = w.post("fake-slow=3 wants-the-place")
         seen = set()
 
@@ -786,7 +791,7 @@ class Requests(GatewayTest):
             seen.add((threads[0] if threads else "", w.read(first)["status"], w.read(second)["status"]))
             return threads and threads[0] in ("done", "ended", "failed", "unknown") and w.read(second)["status"] in FINAL
 
-        self.assertTrue(until(40, both), seen)
+        self.assertTrue(until(40, both), (seen, w.cli("audit", "40")))
         busy = [(t in ("starting", "working"), a == "running", b == "running") for t, a, b in seen]
         self.assertFalse([x for x in busy if sum(x) > 1], seen)
         self.assertTrue([x for x in busy if x[0]] and [x for x in busy if x[2]], seen)

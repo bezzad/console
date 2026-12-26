@@ -139,7 +139,7 @@ def claude():
         out({"type": "assistant", "message": {"id": "m0", "content": [{"type": "thinking", "thinking": "marked-thinking"}]}, "session_id": sid})
         before, said = answer(text)
         for t in before:
-            say(t)
+            say(t, id="m0")  # its own message: the answer is another one
         for part in (said[:4], said[4:]):
             out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": part}}, "session_id": sid})
         if said:

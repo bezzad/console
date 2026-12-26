@@ -55,7 +55,7 @@ static class GatewayApi
 
         var parts = r.Path.StartsWith(Root, StringComparison.Ordinal) && (r.Path.Length == Root.Length || r.Path[Root.Length] == '/')
             ? r.Path[Root.Length..].Split('/') : null;  // "" | "", id | "", id, "cancel"
-        var allow = parts switch { [""] => "POST", ["", _] => "GET", ["", _, "cancel"] => "POST", _ => "" };
+        var allow = parts switch { [""] => "POST", ["", ""] => "", ["", _] => "GET", ["", _, "cancel"] => "POST", _ => "" };
         var make = allow == "POST" && parts!.Length == 1;
         if (Slow(make && r.Method == "POST" ? Made : Reads, cfg.Gateway(make && r.Method == "POST" ? "gateway_rate" : "gateway_read_rate")) is > 0 and var wait)
         {
