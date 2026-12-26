@@ -4301,7 +4301,7 @@ serve(d["inbounds"][0]["port"])
             self.assertEqual(self.post("/api/settings", {"default_account": "sus1"})[0], 200)
             status, st = self.suspend("sus1")
             self.assertEqual((status, named(st)["sus1"].get("suspended")), (200, True))
-            self.assertNotEqual(st["default_account"], "sus1")  # no new chat starts on it
+            self.assertNotEqual((st["default_engine"], st["default_account"]), ("claude", "sus1"))  # the one default moved (CON-321)
             self.assertEqual(self.post("/api/settings", {"default_account": "sus1"})[0], 400)
             status, st = self.suspend("susx", kind="codex-accounts")
             self.assertEqual((status, named(st, "codex_accounts")["susx"].get("suspended")), (200, True))
