@@ -1689,6 +1689,61 @@ for (const lang of ["en", "fa"] as const) {
   });
 }
 
+// CON-499: Suspend and Resume on the card; a suspended account says so in words and cannot be picked
+for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
+  test(`CON-499 an account is suspended and resumed, and says so (${lang}, ${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    let off = false;
+    const sent: any[] = [];
+    const word = lang === "en" ? "Suspended" : "متوقف‌شده";
+    await page.route("**/console/api/state", async route => {
+      const state = await (await route.fetch()).json();
+      state.accounts.push({ name: "friend", label: "Friend", added: "", note: "", ...(off ? { suspended: true } : {}) },
+        { name: "work", label: "Work", added: "", note: "" });
+      state.default_account = "work";
+      await route.fulfill({ json: state });
+    });
+    await page.route("**/console/api/accounts/suspend", async route => {
+      sent.push(route.request().postDataJSON());
+      off = sent.at(-1).suspended;
+      const state = await (await page.request.get("/console/api/state")).json();
+      state.accounts.push({ name: "friend", label: "Friend", added: "", note: "", ...(off ? { suspended: true } : {}) },
+        { name: "work", label: "Work", added: "", note: "" });
+      state.default_account = "work";
+      await route.fulfill({ json: state });
+    });
+    await page.route("**/console/api/usage*", route => route.fulfill({ json: [
+      off ? { name: "friend", suspended: true, error: "suspended" } : { name: "friend", error: "…" }] }));
+    await openNewSession(page, lang, theme);
+    await page.goto("/console/#settings/accounts");
+    const card = page.locator('#card-accounts .acct-card[data-account="friend"]');
+    await card.locator("button.suspend-account").click();
+    await expect.poll(() => sent.at(-1)).toEqual({ name: "friend", suspended: true });
+    await expect(card.locator(".acct-suspended")).toContainText(word);
+    await expect(card.locator('input[name="default-account"]')).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    // the account sheet of a chat: the word, and the row cannot be picked
+    await page.evaluate('S.account = "work"');
+    await page.goto("/console/#chat");
+    await page.locator("#btn-usage").click();
+    const row = page.locator('#acct-pop .account-option[data-choice="friend"]');
+    await expect(row).toContainText(word);
+    await expect(row.locator("button.selection-row")).toBeDisabled();
+    await page.locator("#acct-pop .pop-close").click();
+    // a message of a chat on it asks, and keeps the text
+    await page.evaluate('S.account = "friend"');
+    await page.locator("#input").fill("go on");
+    await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
+    await expect(page.locator("dialog[open]")).toContainText("Friend");
+    await page.locator("dialog[open] button", { hasText: lang === "en" ? "Cancel" : "انصراف" }).click();
+    await expect(page.locator("#input")).toHaveValue("go on");
+    await page.goto("/console/#settings/accounts");
+    await card.locator("button.suspend-account").click();  // now it says Resume
+    await expect.poll(() => sent.at(-1)).toEqual({ name: "friend", suspended: false });
+    await expect(card.locator(".acct-suspended")).toHaveCount(0);
+  });
+}
+
 // CON-72: each project has an icon in its colour before its name everywhere; ⚙︎ Settings picks it like Claude does.
 for (const [language, theme] of [["en", "light"], ["fa", "dark"]] as const) {
   test(`CON-72 a project's coloured icon comes before its name and is picked in Settings (${language}, ${theme})`, async ({ page }) => {

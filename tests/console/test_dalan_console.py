@@ -252,6 +252,7 @@ class Console(unittest.TestCase):
         class UsageApi(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                USAGE.setdefault("calls", []).append(self.headers.get("Authorization") or "")  # CON-497: who was read
                 if USAGE["hang"] and USAGE["hang"] in (self.headers.get("Authorization") or ""):
                     time.sleep(30)  # CON-320: a slow account; the console gives up long before
                     return
@@ -4268,6 +4269,105 @@ serve(d["inbounds"][0]["port"])
     def limited_thread(self, main, h, s, *hands):
         s.send({"t": "send", "id": "rs%d" % int(time.time() * 1000), "text": self.say("Go.", *hands)})
         return self.wait_threads(main, h, lambda t: len(t) >= len(hands) and all(x["state"] == "limited" for x in t.values()), timeout=30)
+
+    def restart(self):
+        self.srv.terminate(); self.srv.wait(10)
+        type(self).srv = subprocess.Popen([*CMD, "serve"], env=ENV, stdout=self.srv_log, stderr=subprocess.STDOUT, text=True)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
+                return
+            except OSError:
+                time.sleep(0.05)
+
+    def suspend(self, name, on=True, kind="accounts"):
+        return self.post(f"/api/{kind}/suspend", {"name": name, "suspended": on})
+
+    # Rule: CON-497
+    def test_a_suspended_account_gets_no_work(self):
+        token = "sk-ant-oat01-" + "s" * 40
+        self.post("/api/accounts/add", {"name": "sus1", "token": token})
+        self.post("/api/codex-accounts/add", {"name": "susx", "label": "", "way": "key", "key": "sk-proj-" + "s" * 30})
+        named = lambda st, key="accounts": {x["name"]: x for x in st[key]}
+        read = lambda h, url: {a["name"]: a for a in json.loads(self.req("GET", url, h)[2])}
+        s = None
+        try:
+            h, csrf = self.login()
+            self.assertEqual(self.req("POST", "/api/accounts/suspend", self.gw(), {"name": "sus1", "suspended": True})[0], 401)
+            self.assertEqual(self.req("POST", "/api/accounts/suspend", h, {"name": "sus1", "suspended": True})[0], 403)
+            for bad in ("pc", "nobody"):
+                self.assertEqual(self.suspend(bad)[0], 400, bad)
+                self.assertEqual(self.suspend(bad, kind="codex-accounts")[0], 400, bad)
+            self.assertEqual(self.post("/api/settings", {"default_account": "sus1"})[0], 200)
+            status, st = self.suspend("sus1")
+            self.assertEqual((status, named(st)["sus1"].get("suspended")), (200, True))
+            self.assertNotEqual(st["default_account"], "sus1")  # no new chat starts on it
+            self.assertEqual(self.post("/api/settings", {"default_account": "sus1"})[0], 400)
+            status, st = self.suspend("susx", kind="codex-accounts")
+            self.assertEqual((status, named(st, "codex_accounts")["susx"].get("suspended")), (200, True))
+            self.assertEqual(self.post("/api/settings", {"default_codex_account": "susx"})[0], 400)
+            USAGE["calls"] = []
+            got = {a["name"]: a for a in self.post("/api/usage/refresh", {})[1]["claude"]}["sus1"]
+            self.assertEqual((got.get("suspended"), "five_hour" in got), (True, False), got)
+            self.assertNotIn("Bearer " + token, USAGE["calls"])
+            h, _ = self.login()
+            self.assertEqual(read(h, "/api/codex-usage?fresh=1")["susx"].get("suspended"), True)
+            s, _, _ = self.chat(cwd=str(WORK), account="pc", engine="claude", model="default")
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "account", "name": "sus1"})
+            refused, _ = s.until(lambda e: e.get("t") == "error" or (e.get("t") == "state" and e.get("account") == "sus1"))
+            self.assertIn("suspended", refused.get("text", ""), refused)
+            s.send({"t": "close"}); s.close(); s = None
+            self.restart()  # the state survives a restart
+            self.assertEqual(named(self.state())["sus1"].get("suspended"), True)
+            status, st = self.suspend("sus1", on=False)
+            self.assertEqual((status, named(st)["sus1"].get("suspended", False)), (200, False))
+            self.assertIn("five_hour", {a["name"]: a for a in self.post("/api/usage/refresh", {})[1]["claude"]}["sus1"])
+        finally:
+            if s:
+                s.send({"t": "close"}); s.close()
+            self.post("/api/accounts/remove", {"name": "sus1"})
+            self.post("/api/codex-accounts/remove", {"name": "susx"})
+
+    # Rule: CON-498
+    def test_a_chat_on_a_suspended_account_asks_for_another(self):
+        self.post("/api/accounts/add", {"name": "sus2", "token": "sk-ant-oat01-" + "t" * 40})
+        mine = [(kind, a["name"]) for kind, key in (("accounts", "accounts"), ("codex-accounts", "codex_accounts"))
+                for a in self.state()[key] if a["name"] != "pc"]
+        sent = lambda s, text: (mid := "su%d" % int(time.time() * 1000), s.send({"t": "send", "id": mid, "text": text}),
+                                s.until(lambda e: e.get("t") == "ack" and e.get("id") == mid, timeout=30))[2]
+        s = None
+        try:
+            s, h, _ = self.chat(cwd=str(WORK), account="sus2", engine="claude", model="default")
+            s.until(lambda e: e.get("t") == "state")
+            self.assertEqual(self.suspend("sus2")[0], 200)
+            (TMP / "fake.log").write_text("")
+            ack, seen = sent(s, "calm")
+            why = " ".join(e.get("text", "") for e in seen if e.get("t") == "error")
+            self.assertEqual((ack["ok"], "sus2" in why and "suspended" in why), (False, True), seen)
+            self.assertNotIn('"calm"', (TMP / "fake.log").read_text())  # nothing went to the AI
+            s.send({"t": "account", "name": "pc"})
+            s.until(lambda e: e.get("t") == "state" and e.get("account") == "pc")
+            self.assertTrue(sent(s, "calm")[0]["ok"])
+            s.until(lambda e: e.get("t") == "done", timeout=30)
+            s.send({"t": "close"}); s.close(); s = None
+            # every account suspended, the default one of them: a new message says so, and `pc` does not take it silently
+            self.assertEqual(self.post("/api/settings", {"default_account": "sus2"})[0] if self.suspend("sus2", on=False)[0] == 200 else 0, 200)
+            for kind, name in mine:
+                self.assertEqual(self.suspend(name, kind=kind)[0], 200)
+            st = self.state()
+            s, _, _ = self.chat(cwd=str(WORK), account=st["default_account"], engine="claude", model="default")
+            s.until(lambda e: e.get("t") == "state")
+            ack, seen = sent(s, "calm")
+            why = " ".join(e.get("text", "") for e in seen if e.get("t") == "error")
+            self.assertEqual((ack["ok"], "every account is suspended" in why), (False, True), seen)
+        finally:
+            if s:
+                s.send({"t": "close"}); s.close()
+            for kind, name in mine:
+                self.suspend(name, on=False, kind=kind)
+            self.post("/api/settings", {"default_account": "pc"})
+            self.post("/api/accounts/remove", {"name": "sus2"})
 
     # Rule: CON-495
     def test_the_read_time_moves_only_after_a_whole_read(self):
