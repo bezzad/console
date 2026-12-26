@@ -14,6 +14,8 @@ const cases: Example[] = [
   { name: "active", path: "/console/", ready: "#home h1", active: true },
   { name: "attach", path: "/console/", ready: "#home h1", active: true, attach: true },  // CON-304: a photo that waits for the connection
   { name: "sessions", path: "/console/#sessions", ready: "#sessions .sess", open: "#btn-archived" },
+  { name: "gateway", path: "/console/#settings/gateway", ready: "#card-gateway .gateway-fields" },
+  { name: "gateway-token", path: "/console/#settings/gateway", ready: "#gateway-token-actions", scroll: "#card-gateway .gateway-fields > :last-child" },
   { name: "network", path: "/console/#settings/network", ready: "#network-list .net-row" },
   // CON-361, CON-362: the New connection form with its sample, help, Scan and Choose QR photo
   { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
@@ -37,6 +39,14 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
+    if (entry.name === "gateway" || entry.name === "gateway-token") {
+      test.skip(before, "This page is new");  // CON-516
+      if (size === "mobile") await page.setViewportSize({ width: 320, height: 800 });
+      await page.route("**/console/api/gateway", route => route.fulfill({ json: {
+        on: true, port: 8793, state: "port_in_use", address: "http://127.0.0.1:8793", token_path: "/home/example/.config/dalan/console/gateway.token",
+        engines: [{ name: "claude", check: "passed", why: null }, { name: "codex", check: "unchecked", why: null }],
+      } }));
+    }
     if (entry.name === "folder-picker") await page.route("**/console/api/folders**", route => route.fulfill({ json: {
       why: "", path: "/home/me/Documents/sources", parent: "/home/me/Documents", name: "sources", choose: true, cut: false, max: 500,
       home: "/home/me", roots: ["/"], folders: [["blog", true], ["a-very-long-folder-name-that-never-fits-on-a-phone-screen", false], ["shop", true], ["وبلاگ", false]]
@@ -65,7 +75,8 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
       }
       await route.fulfill({ json: state });
     });
-    if (entry.name === "sessions") await page.route("**/console/api/sessions", route => route.fulfill({ json: sessions(lang) }));
+    if (entry.name === "sessions") await page.route("**/console/api/sessions", route => route.fulfill({ json: sessions(lang).map((s, i) => i ? s : ({ ...s, project: null, archived: true,
+      waiting: false, api: true, api_status: "completed", api_name: "ArcaneBot" })) }));
     if (entry.active) await page.route("**/console/api/usage*", route => route.fulfill({ json: [
       { name: "pc", error: "not signed in" },
       { name: "work", five_hour: { used: 0, resets_at: "2026-12-03T22:00:00Z" }, seven_day: { used: 100, resets_at: "2026-12-04T17:00:00Z" } },

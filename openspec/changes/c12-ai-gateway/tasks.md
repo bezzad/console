@@ -26,9 +26,9 @@ Each part is one pull request and leaves the gateway off. For each rule the fail
 
 ## 5. The console (CON-515, CON-516, CON-33, CON-128)
 
-- [ ] 5.1 Settings › AI Gateway, in both languages, both themes and 320px, with a line in the alignment test
-- [ ] 5.2 The chat's badge, its section, and what the owner may do in it
-- [ ] 5.3 `console gateway`, `docs/CONSOLE.md`, `docs/CONSOLE-UI.md`; `docs/AI-GATEWAY.md` loses its "not released" note
+- [x] 5.1 Settings › AI Gateway, in both languages, both themes and 320px, with a line in the alignment test
+- [x] 5.2 The chat's badge, its section, and what the owner may do in it
+- [x] 5.3 `console gateway`, `docs/CONSOLE.md`, `docs/CONSOLE-UI.md`; `docs/AI-GATEWAY.md` loses its "not released" note
 
 ## 6. One real request
 

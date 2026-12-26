@@ -27,6 +27,20 @@ sealed partial class Chat
 
     static string? ApiOf(string? sid) => sid != null && Store.Doc.O("session_api")[sid] is JsonValue v ? v.Text() : null;
 
+    /// <summary>The owner's list and history need the program's name and status, never the request's input or result.</summary>
+    public static void DescribeApi(JsonObject session, string? sid)
+    {
+        var cwd = session.Str("cwd");
+        var name = ApiOf(sid);
+        var textOnly = name != null || Cfg.IsApi(cwd);
+        session["api"] = textOnly;
+        if (!textOnly) return;
+        session["api_name"] = name;
+        var status = Gateway.SessionStatus(sid, cwd);
+        session["api_status"] = status;
+        session["api_open"] = status is "queued" or "running";
+    }
+
     /// <summary>CON-515: a session of the AI Gateway, by its mark or its folder (a mark can get lost, the folder says it too).</summary>
     public static bool IsApi(string? sid, string? cwd = null) => ApiOf(sid) != null || Cfg.IsApi(cwd);
 
@@ -179,7 +193,7 @@ sealed partial class Chat
         {
             if (request is { } r) apiSystem = r.System;
             request = null;
-            if (!Closed) ApiKill();
+            if (!Closed) { ApiKill(); Emit(State()); }
         }
         if (!Watched) Close("the request ended");
     }

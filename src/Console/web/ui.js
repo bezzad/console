@@ -271,6 +271,10 @@ const SOURCE_NAMES = { cli: "Claude Code", desktop: "Claude Desktop", vscode: "V
 function sourceName(src) {
   return src === "console" ? t("srcConsole") : src === "other" || !src ? t("srcOthers") : SOURCE_NAMES[src] || src.replace(/^app:/, "");
 }
+/** CON-515: mark a text-only chat and isolate its program's name in either language. */
+const apiBadge = (name) => h("span", { class: "sess-badge api-badge", title: t("gatewayTextOnly") },
+  t("gatewayApi"), name && " · ", name && h("bdi", { dir: "auto" }, name));
+const apiRequestWord = (status) => status ? t("gatewayRequest_" + status) : "";
 /** Put the icons named in data-icon into static buttons (index.html). */
 function drawIcons(root = document) { $$("[data-icon]", root).forEach((el) => { if (!el.querySelector("svg")) el.prepend(icon(el.dataset.icon)); }); }
 

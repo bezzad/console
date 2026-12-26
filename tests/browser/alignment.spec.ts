@@ -859,3 +859,14 @@ for (const lang of ["en", "fa"] as const) {
     expect(await problems(page, { groups: [{ sel: "dialog.np-dialog .np-path-row > *" }] })).toEqual([]);
   });
 }
+
+for (const lang of ["en", "fa"] as const) for (const width of [320, 1280]) {
+  test(`CON-127 CON-516 gateway settings align (${lang}, ${width}px)`, async ({ page }) => {
+    await page.route("**/api/gateway", route => route.fulfill({ json: { on: true, port: 8793, state: "port_in_use",
+      address: "http://127.0.0.1:8793", token_path: "/home/fixture/.config/dalan/console/gateway.token", engines: [] } }));
+    await openConsole(page, lang, "/console/#settings/gateway", width);
+    await expect(page.locator("#card-gateway")).toBeVisible();
+    expect(await problems(page, { rows: ["#card-gateway .set-box > .set-row"],
+      groups: [{ sel: "#gateway-token-actions > button", gaps: true }] })).toEqual([]);
+  });
+}

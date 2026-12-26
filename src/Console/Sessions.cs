@@ -215,8 +215,8 @@ static partial class Sessions
             i["busy"] = on is { Busy: true };  // CON-107: answering now
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
             i["source"] = codex ? Sources.OfCodex(id, i.Str("originator")) : Sources.Of(id, i.Str("entrypoint"));  // CON-128
-            var api = Chat.IsApi(id, i.Str("cwd"));
-            i["api"] = api;  // CON-515: text only for ever
+            Chat.DescribeApi(i, id);  // CON-515: text only for ever
+            var api = i.Bool("api");
             i["archived"] = arch.Contains(id);
             i["pinned"] = pins.Contains(id);  // CON-156
             i["main"] = mains.Contains(id);  // CON-152: its project's main session
@@ -380,6 +380,7 @@ static partial class Sessions
         var i = (JsonObject)Info(p).DeepClone();
         i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
         i["project"] = cfg.ProjectOf(i.Str("cwd"), Store.Doc.O("session_projects").Str(sid!))?.Name;
+        Chat.DescribeApi(i, sid);
         Named(cfg, i, false);
         i.Remove("first"); i.Remove("originator"); i.Remove("subagent");
         return i;
