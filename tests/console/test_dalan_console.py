@@ -7834,6 +7834,7 @@ echo "npm ERR! code EACCES" >&2; echo "npm ERR! path {root}/lib/node_modules/x" 
             return (claude["update_route"], claude["update_direct"]), tuple(seen.read_text().split("|"))
 
         own = (ENV.get("HTTPS_PROXY"), ENV.get("NO_PROXY", ""))
+        self.assertEqual(call("use", id="")[1]["mode"], "off")  # the first saved one starts on
         self.assertEqual(routes(), (own, (own[0] or "", own[1])))  # none on: as before
         self.assertEqual(call("use", id=office)[0], 200)
         self.addCleanup(call, "use", id="")
