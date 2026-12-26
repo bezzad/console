@@ -5479,8 +5479,9 @@ serve(d["inbounds"][0]["port"])
         return main, s, h
 
     def turn_over(self, main, h, title, timeout=20):
-        """The thread's state once its turn is over."""
-        return self.wait_threads(main, h, lambda t: t.get(title, {}).get("state") not in (None, "queued", "blocked", "starting", "working"), timeout)[title]
+        """The thread's state once its turn is over. A Codex process ends a moment before its turn is judged: "stopped" is passed
+        over, and a thread that really stays stopped ends in the timeout."""
+        return self.wait_threads(main, h, lambda t: t.get(title, {}).get("state") not in (None, "queued", "blocked", "starting", "working", "stopped"), timeout)[title]
 
     def restart_server(self):
         self.srv.terminate(); self.srv.wait(10)
