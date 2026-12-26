@@ -262,7 +262,7 @@ class Console(unittest.TestCase):
                     body = b"{}"
                     self.send_response(200)
                     room = TOKEN2 in (self.headers.get("Authorization") or "")
-                    for name in ("5h", "7d"):
+                    for name in ("5h",) if USAGE.get("half") and not room else ("5h", "7d"):  # CON-495: a half answer
                         used, reset = (0, time.time() + 3600) if room else USAGE[name]
                         self.send_header(f"anthropic-ratelimit-unified-{name}-utilization", str(used / 100))
                         self.send_header(f"anthropic-ratelimit-unified-{name}-reset", str(int(reset)))
@@ -4269,6 +4269,35 @@ serve(d["inbounds"][0]["port"])
         s.send({"t": "send", "id": "rs%d" % int(time.time() * 1000), "text": self.say("Go.", *hands)})
         return self.wait_threads(main, h, lambda t: len(t) >= len(hands) and all(x["state"] == "limited" for x in t.values()), timeout=30)
 
+    # Rule: CON-495
+    def test_the_read_time_moves_only_after_a_whole_read(self):
+        self.post("/api/accounts/add", {"name": "wr1", "token": TOKEN3})
+        one = lambda r: {a["name"]: a for a in r["claude"]}["wr1"]
+        s = None
+        try:
+            USAGE.update({"5h": (30, time.time() + 3600), "7d": (50, time.time() + 86400), "fail": False, "hang": None, "half": False})
+            first = one(self.post("/api/usage/refresh", {})[1])
+            time.sleep(1.1)  # the time is kept to the second
+            USAGE.update({"5h": (31, time.time() + 3600), "half": True})
+            half = one(self.post("/api/usage/refresh", {})[1])
+            self.assertEqual((half["at"], half.get("stale"), half["five_hour"]["used"], half["seven_day"]["used"]), (first["at"], True, 30, 50), half)
+            USAGE["half"] = False
+            whole = one(self.post("/api/usage/refresh", {})[1])
+            self.assertNotIn("stale", whole)
+            self.assertNotEqual(whole["at"], first["at"])
+            time.sleep(1.1)
+            s, h, _ = self.chat(cwd=str(WORK), account="wr1", engine="claude", model="default")
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "id": "wr%d" % int(time.time() * 1000), "text": "calm"})  # a 7-day limit event: 10%
+            s.until(lambda e: e.get("t") == "done", timeout=30)
+            after = {a["name"]: a for a in json.loads(self.req("GET", "/api/usage", h)[2])}["wr1"]
+            self.assertEqual((after["seven_day"]["used"], after["at"]), (10, whole["at"]), after)
+        finally:
+            if s:
+                s.send({"t": "close"}); s.close()
+            USAGE.update({"5h": (0, 0), "7d": (0, 0), "fail": False, "hang": None, "half": False})
+            self.post("/api/accounts/remove", {"name": "wr1"})
+
     # Rule: CON-226
     # Rule: CON-319, CON-320
     def test_a_refresh_reads_every_account_at_once_and_a_failure_keeps_the_last_numbers(self):
@@ -4866,7 +4895,8 @@ serve(d["inbounds"][0]["port"])
             s.until(lambda e: e.get("t") == "state")
             s.send({"t": "account", "name": "mv2"})
             s.until(lambda e: e.get("t") == "state" and e.get("account") == "mv2")
-            t = self.wait_threads(main, h, lambda t: t["Task A"]["state"] not in ("stopped", "queued"), timeout=30)
+            # "starting" comes before the thread takes its main chat's account (CON-224)
+            t = self.wait_threads(main, h, lambda t: t["Task A"]["state"] not in ("stopped", "queued", "starting"), timeout=30)
             self.assertEqual(t["Task A"]["account"], "mv2")
             self.assertTrue(self.audit_events("thread_resume_parent_switch", id=[t["Task A"]["id"]]))
             time.sleep(1.5)
