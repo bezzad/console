@@ -7806,6 +7806,63 @@ echo "npm ERR! code EACCES" >&2; echo "npm ERR! path {root}/lib/node_modules/x" 
             away.rename(link)
             cli("installer", "claude", "https://claude.ai/install.sh")
 
+    # Rule: CON-496
+    def test_install_and_update_take_the_network_connection_that_is_on(self):
+        h, csrf = self.login()
+        call, _, _ = self.tunnel(google=[204, ""], claude=[405, ""], codex=[405, ""])
+        office = json.loads(self.req("GET", "/api/network", h)[2])["profiles"][-1]["id"]
+        seen, script = TMP / "route-codex", TMP / "route-codex.sh"
+        script.write_text(f'printf \'%s|%s\' "$HTTPS_PROXY" "$NO_PROXY" > {seen}\n')
+        self.addCleanup(cli, "installer", "codex", "https://chatgpt.com/codex/install.sh")
+        self.assertEqual(cli("installer", "codex", script.as_uri())[0], 0)
+
+        def update(program):
+            self.assertEqual(self.post("/api/programs/install", {"id": program, "update": True}, h, csrf)[0], 200)
+            for _ in range(100):
+                job = json.loads(self.req("GET", "/api/programs", h)[2])[program]["job"]
+                if job and job["state"] != "running":
+                    return self.assertEqual(job["state"], "ok", job)
+                time.sleep(0.1)
+            self.fail("the update did not end")
+
+        def routes():
+            (TMP / "fake.log").write_text("")
+            seen.unlink(missing_ok=True)
+            update("claude")
+            update("codex")
+            claude = next(x for x in fake_log() if "update_route" in x)
+            return (claude["update_route"], claude["update_direct"]), tuple(seen.read_text().split("|"))
+
+        own = (ENV.get("HTTPS_PROXY"), ENV.get("NO_PROXY", ""))
+        self.assertEqual(routes(), (own, (own[0] or "", own[1])))  # none on: as before
+        self.assertEqual(call("use", id=office)[0], 200)
+        self.addCleanup(call, "use", id="")
+        for proxy, direct in routes():
+            self.assertRegex(proxy or "", r"^http://127\.0\.0\.1:\d+$")
+            self.assertIn(".dalanet.ir", direct.split(","))
+            self.assertIn(".dalans.ir", direct.split(","))
+
+    # Rule: CON-118
+    def test_a_failed_program_update_says_a_short_reason(self):
+        h, csrf = self.login()
+        script = TMP / "why-codex.sh"
+        self.addCleanup(cli, "installer", "codex", "https://chatgpt.com/codex/install.sh")
+        self.assertEqual(cli("installer", "codex", script.as_uri())[0], 0)
+        for line, why, what in (("TelemetrySafeError: Failed to fetch version: Request failed with status code 403", "refused", "403"),
+                                ("curl: (22) The requested URL returned error: 502", "http", "502"),
+                                ("cp: error writing: No space left on device", "disk", None),
+                                ("curl: (28) Operation timed out after 30001 milliseconds", "network", None),
+                                ("made-up words token=made-up-secret", "failed", "7")):
+            script.write_text(f"echo '{line}' >&2; exit 7\n")
+            self.assertEqual(self.post("/api/programs/install", {"id": "codex", "update": True}, h, csrf)[0], 200)
+            for _ in range(100):
+                job = json.loads(self.req("GET", "/api/programs", h)[2])["codex"]["job"]
+                if job["state"] != "running":
+                    break
+                time.sleep(0.1)
+            self.assertEqual((job["state"], job["why"], job.get("what")), ("failed", why, what), line)
+            self.assertNotIn("made-up", json.dumps(job))
+
     # Rule: CON-74
     def test_model_choice(self):
         h, csrf = self.login()

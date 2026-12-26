@@ -16,6 +16,7 @@ if "--version" in args:
 if args[:1] == ["update"]:  # CON-284: `claude update`, noted
     with open(os.environ["FAKE_LOG"], "a") as f:
         f.write(json.dumps({"update": True}) + "\n")
+        f.write(json.dumps({"update_route": os.environ.get("HTTPS_PROXY"), "update_direct": os.environ.get("NO_PROXY", "")}) + "\n")
     print("Claude Code is up to date (2.1.332)")
     sys.exit(0)
 if args[-2:] == ["auth", "status"]:  # CON-452: as <the log's folder>/claude-auth says: in (also without the file), out, or odd words
