@@ -165,7 +165,7 @@ class World:
 
     def call(self, path=API, body=None, method=None, **headers):
         """(status, headers, JSON) of a call of a program; a header's name with _ for -."""
-        head = {"Authorization": "Bearer " + self.token}
+        head = {} if "Authorization" in headers else {"Authorization": "Bearer " + self.token}  # a test with its own needs no file
         if body is not None:
             body, head["Content-Type"] = body if isinstance(body, (str, bytes)) else json.dumps(body), "application/json"
         head |= {k.replace("_", "-"): v for k, v in headers.items()}
@@ -424,15 +424,15 @@ class Door(GatewayTest):
                 for s in slow:
                     s.close()
             self.assertTrue(until(8, lambda: w.call(one)[0] == 404))
-            w.settings(gateway_connections=32, gateway_read_timeout=10, gateway_read_rate=10)
-            codes = [w.call(one)[0] for _ in range(14)]
-            self.assertEqual((codes[-1], set(codes)), (429, {404, 429}))
-            got = w.call(one)
-            self.refused(got, 429, "rate_limited")
-            self.assertGreaterEqual(int(got[1]["retry-after"]), 1)
         finally:
-            w.settings(gateway_read_timeout=10, gateway_connections=32, gateway_read_rate=600)
+            w.settings(gateway_read_timeout=10, gateway_connections=32)
         self.nothing()
+        quiet = self.world("rate").start()  # a console of its own: no call of this minute is counted yet
+        quiet.settings(gateway_read_rate=10)
+        self.assertEqual([quiet.call(one)[0] for _ in range(14)], [404] * 10 + [429] * 4)
+        got = quiet.call(one)
+        self.refused(got, 429, "rate_limited")
+        self.assertGreaterEqual(int(got[1]["retry-after"]), 1)
 
     # Rule: CON-503
     # Rule: CON-517
