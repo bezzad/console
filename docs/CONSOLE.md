@@ -562,6 +562,9 @@ whole history.
 | `url https://HOST` | The public address. Only here, never from the page |
 | `name [TEXT]` | The installed app's name (default "Console") |
 | `port N` | The loopback port (default 8792) |
+| `gateway [on\|off]` | The AI Gateway for programs on this computer: show it or switch it ([AI-GATEWAY.md](AI-GATEWAY.md)). Off after an install |
+| `gateway port N` / `token` | Its port (default 8793); a new token, written to its file, never shown |
+| `gateway KEY VALUE` | One of its limits (`gateway_*`) |
 | `audit [N]` | The last N audit lines (default 50) |
 | `sessions SID... [--json]` | How the Sessions page shows these sessions |
 | `sessions archive SID on\|off` | Archive or unarchive a session |
@@ -711,6 +714,8 @@ gateway of your own.
 
 ## 5. Security
 
+- **AI Gateway**: off by default. It has a port of its own on 127.0.0.1 with a Bearer token, takes text only and has no
+  route of the console. A web page and a tunnel are refused. Prompts, answers and the token are never logged ([AI-GATEWAY.md](AI-GATEWAY.md)).
 - **Data**: one folder, `~/.config/dalan/console/` (macOS `~/Library/Application Support/dalan/console`, Windows
   `%APPDATA%\dalan\console`), mode 0700, files 0600. Settings, accounts and their tokens are in one sealed file
   (AES-GCM, key in a separate 0600 `key` file of this computer; on Windows that key is sealed with DPAPI for this

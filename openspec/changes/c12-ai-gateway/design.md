@@ -113,12 +113,14 @@ Tried on 2026-12-26 with Claude Code 2.1.358 and Codex 0.180.0 against a local f
 
 One tool stays, `request_user_input`: it only asks the user, and `codex exec` refuses it. A command the model called anyway did not run. "Text only" here means: no tool that runs, reads, changes or fetches something.
 
+On Windows the empty `HOME` does not keep the user's skills away, so Codex is refused there (`text_only_unavailable`).
+
 The prompt goes through stdin and the system prompt through a file, never on the command line, where other users could read it.
 
 **Fail closed.** These options can change with a new version, so the console checks them. `TextOnly.Check` starts the engine once with the same arguments, a
 made-up key and a model server of the console on a random loopback port. The prompt names a marked file, a marked skill and a command. It passes
 only when the call has no tool outside the list above and no marked text. It costs no usage. It runs again for each new program file (path, size, time) and each start of the
-console. At each real run Claude's `init` must also have empty `tools`, `mcp_servers`, `skills` and `slash_commands`. With `auto`, an engine that did not pass is left out; named, it is refused (`text_only_unavailable`).
+console. At each real run Claude's `init` must also have empty `tools`, `mcp_servers`, `skills` and `slash_commands`. With `auto`, an engine that did not pass is left out; named, it is refused (`text_only_unavailable`). `auto` takes Codex only with `gateway_codex_auto` (off until task 3.3 passes), or when the model named is one of Codex.
 
 An API chat stays text only for ever: `session_api` in the store marks it, a copy or a carried chat gets the mark too, and the Terminal tab does not
 open it. Its text came from another program, so it never meets tools. The owner may write in it only after the request is final, and that never changes the result.
@@ -187,6 +189,7 @@ Not in v1: streaming, a callback, files and pictures, several turns, a list of r
 | `gateway_read_rate` | 600 a minute | 10, 6000 | CON-503 |
 | `gateway_fail_max` | 10 a minute | 1, 1000 | CON-503 |
 | `gateway_queue_max` | 20 | 1, 500 | CON-503 |
+| `gateway_codex_auto` | false | true, false | CON-509 |
 | `gateway_parallel` | 1 | 1, 20 | CON-509 |
 | `gateway_timeout_max` | 3600 s | 10, 86400 | CON-513 |
 | `gateway_queue_timeout` | 3600 s | 10, 604800 | CON-513 |

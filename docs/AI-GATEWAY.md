@@ -1,8 +1,5 @@
 # The AI Gateway: contract v1
 
-> **Not released yet.** This is the agreed contract of the change `openspec/changes/c12-ai-gateway`. No version of the console
-> has it today.
-
 A program on the same computer sends a prompt to the console and gets the text of the answer. The console picks the account and
 the model and uses its own Network connection, so the program needs no sign-in and no VPN. Every request is a new chat, text only:
 the AI has no tools and sees nothing but this request.
@@ -131,6 +128,8 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 | `failed` | `interrupted_by_restart`, `usage_limit`, `account_suspended`, `model_unavailable`, `not_signed_in`, `text_only_unavailable`, `tool_refused`, `network_error`, `engine_not_found`, `engine_error`, `empty_answer`, `result_too_large`, `storage_error` |
 | `timeout` | `queue_timeout`, `run_timeout` |
 | `cancelled` | `cancelled_by_client`, `cancelled_by_owner`, `gateway_off` |
+
+`auto` takes Claude. It takes Codex only when the owner sets `console gateway gateway_codex_auto true`, or `model` is a Codex model. On Windows Codex is not available here (`text_only_unavailable`).
 
 The console never runs a request a second time. To try again, post it again with a **new** `Idempotency-Key`.
 
