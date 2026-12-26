@@ -1906,7 +1906,7 @@ function gatewayFields(data, change, replace, copy) {
 }
 function renderGateway() {
   const data = gatewayRead;
-  setPage("gateway", "gatewayTitle", null, data ? gatewayFields(data,
+  setPage("gateway", "gatewayTitle", "", data ? gatewayFields(data,
     body => updateGateway("/api/gateway", body),
     async () => { if (await ask(t("gatewayReplaceAsk"), t("gatewayNewToken"), true)) updateGateway("/api/gateway/token", {}, "gatewayNewTokenDone"); },
     async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); })
@@ -1925,7 +1925,7 @@ async function loadGateway(quiet = false) {
     gatewayRead = data;
     renderGateway();
   } catch {
-    if (!quiet) setPage("gateway", "gatewayTitle", null, h("div", { class: "note" },
+    if (!quiet) setPage("gateway", "gatewayTitle", "", h("div", { class: "note" },
       h("p", {}, t("gatewayLoadFailed")), button({ class: "small", onclick: () => loadGateway() }, t("tryAgain"))));
   } finally { gatewayLoading = false; }
 }

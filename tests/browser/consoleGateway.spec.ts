@@ -44,6 +44,7 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
     const port = card.getByRole("spinbutton");
     const status = card.locator(".status-pill").first();
     await expect(port).toHaveValue("8793");
+    await expect(card).not.toContainText(/\bnull\b/);
     await expect(toggle).not.toBeChecked();
     await expect(status).toHaveText(fa ? "خاموش" : "Off");
     await expect(card).toContainText(state.address);

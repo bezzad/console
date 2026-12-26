@@ -2458,7 +2458,7 @@ dialog.files-sheet { padding: var(--space-m); }
 /* Local AI Gateway (CON-515, CON-516). */
 .gateway-fields .set-row { flex-wrap: wrap; }
 .gateway-fields .set-label { min-inline-size: 0; }
-.gateway-value { display: block; overflow-wrap: anywhere; }
+.gateway-value { display: block; text-align: match-parent; overflow-wrap: anywhere; }
 .gateway-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
 .gateway-actions input { inline-size: var(--space-xl); }
 .gateway-fields .set-toggle { flex-wrap: nowrap; }

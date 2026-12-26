@@ -15,6 +15,7 @@ const cases: Example[] = [
   { name: "attach", path: "/console/", ready: "#home h1", active: true, attach: true },  // CON-304: a photo that waits for the connection
   { name: "sessions", path: "/console/#sessions", ready: "#sessions .sess", open: "#btn-archived" },
   { name: "gateway", path: "/console/#settings/gateway", ready: "#card-gateway .gateway-fields" },
+  { name: "gateway-token", path: "/console/#settings/gateway", ready: "#gateway-token-actions", scroll: "#card-gateway .gateway-fields > :last-child" },
   { name: "network", path: "/console/#settings/network", ready: "#network-list .net-row" },
   // CON-361, CON-362: the New connection form with its sample, help, Scan and Choose QR photo
   { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
@@ -38,7 +39,7 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
-    if (entry.name === "gateway") {
+    if (entry.name === "gateway" || entry.name === "gateway-token") {
       test.skip(before, "This page is new");  // CON-516
       if (size === "mobile") await page.setViewportSize({ width: 320, height: 800 });
       await page.route("**/console/api/gateway", route => route.fulfill({ json: {
