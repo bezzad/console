@@ -1,3 +1,3 @@
 - [x] 1. Failing tests (CON-160, CON-246)
 - [x] 2. The visible name and texts
-- [ ] 3. Archive the change after the merge
+- [x] 3. Archive the change after the merge
