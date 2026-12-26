@@ -59,6 +59,8 @@ def play(text, sid=None):
     return turn
 
 
+if sys.argv[1:3] in (["features", "list"], ["debug", "models"]) or any(a.startswith("model_catalog_json=") for a in sys.argv):  # CON-510: text only
+    os.execv(sys.executable, [sys.executable, os.environ["FAKE_TEXT"], "codex", *sys.argv[1:]])
 home = os.environ.get("CODEX_HOME", "")
 if sys.argv[1:2] == ["--version"]:  # CON-422: as <the log's folder>/codex-version says
     try:

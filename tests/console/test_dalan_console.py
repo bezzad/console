@@ -62,6 +62,7 @@ USER_SETTINGS = HOME / ".claude/settings.json"
 ENV = {**os.environ, "HOME": str(HOME), "CLAUDE_PROJECTS": str(TMP / "projects"), "FAKE_LOG": str(TMP / "fake.log"), "FAKE_CODEX_LOG": str(TMP / "codex.log"),
        "FAKE_USER_SETTINGS": str(USER_SETTINGS), "FAKE_GH_DIR": str(GH), "CLAUDE_CODE_OAUTH_TOKEN": OTHER, "XDG_CONFIG_HOME": "", "XDG_CACHE_HOME": "", "XDG_DATA_HOME": ""}
 ENV["TEST_CONSOLE"] = CMD[0]
+ENV.update(FAKE_TEXT=str(HERE / "fake-text-engine"), FAKE_TEXT_LOG=str(TMP / "text.log"))  # CON-508
 ENV.pop("DALAN_CONSOLE_HOME", None)
 ENV.pop("CODEX_HOME", None)
 PC_CODEX = HOME / ".codex"
@@ -967,6 +968,56 @@ if sys.stdin.readline().strip() == "apply":
             p.wait()
             print(f"real {name} asked the route for {sorted(set(hosts))}", flush=True)
             self.assertTrue(any(f"CONNECT {host}:443" in h for h in hosts), (hosts, (folder / f"{name}.log").read_text()[-1500:]))
+
+    # Rules: CON-510, CON-511, CON-519
+    def test_the_real_claude_and_codex_are_text_only(self):
+        """The console's own check of an engine, on the real programs of today: no account, nothing leaves the computer."""
+        import gateway_test
+        try:
+            done = self.npm is not None and self.npm.wait(150) == 0
+        except subprocess.TimeoutExpired:
+            done = False
+        if not done and not os.environ.get("CI"):
+            self.skipTest("npm did not install them")
+        self.assertTrue(done, (TMP / "npm.log").read_text()[-1500:])
+        w = gateway_test.World("real", programs=TMP / "real/node_modules/.bin")
+        self.addCleanup(shutil.rmtree, gateway_test.TMP, True)
+        self.addCleanup(w.end)
+        w.settings(gateway_check_timeout=90)
+        w.start()
+        engines = lambda: {e["name"]: e for e in w.page("/api/gateway")[1]["engines"]}
+        gateway_test.until(200, lambda: not {e["check"] for e in engines().values()} & {"unchecked", "checking"})
+        print("the real engines:", json.dumps(engines()), flush=True)
+        self.assertEqual({n: e["check"] for n, e in engines().items()}, {"claude": "passed", "codex": "passed"}, engines())
+
+    # Rules: CON-508
+    def test_a_request_of_the_ai_gateway_takes_the_network(self):
+        cache = PC_CODEX / "models_cache.json"
+        PC_CODEX.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"models": [{"slug": "gpt-6.2-sol", "visibility": "list", "shell_type": "shell_command", "apply_patch_tool_type": "freeform",
+                                                 "tool_mode": "auto", "supports_search_tool": True, "experimental_supported_tools": []}]}))
+        self.addCleanup(cache.unlink, missing_ok=True)
+        self.tunnel(google=[204, ""])
+        proxy = self.codex_proxy("before the gateway")
+        self.assertRegex(proxy, r"^http://127\.0\.0\.1:\d+$")
+        port = free_port()
+        self.assertEqual(self.post("/api/gateway", {"on": True, "port": port})[0], 200)
+        self.addCleanup(lambda: self.post("/api/gateway", {"on": False}))
+        token = (CONSOLE / "gateway.token").read_text().strip()
+
+        def call(path, body=None):
+            r = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/ai/requests{path}", None if body is None else json.dumps(body).encode(),
+                                       {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            return json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=10))
+        for engine, model in (("claude", "sonnet"), ("codex", "gpt-6.2-sol")):
+            with self.subTest(engine):
+                rid = call("", {"source": "bot", "prompt": f"by the route {engine}", "engine": engine, "model": model, "account": "pc"})["request_id"]
+                deadline = time.time() + 40
+                while (got := call("/" + rid))["status"] in ("queued", "running") and time.time() < deadline:
+                    time.sleep(0.1)
+                self.assertEqual(got["status"], "completed", got)
+                run, = [x for x in map(json.loads, (TMP / "text.log").read_text().splitlines()) if x.get("call") and not x["check"] and f"by the route {engine}" in json.dumps(x["call"])]
+                self.assertEqual((run["env"]["HTTPS_PROXY"], run["env"]["ALL_PROXY"]), (proxy, proxy))
 
     # Rules: CON-358, CON-365, CON-431, CON-432, CON-433, CON-434, CON-435, CON-436
     def test_xray_runs_xhttp_links_and_sing_box_the_others(self):
