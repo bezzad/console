@@ -125,7 +125,7 @@ public static class Idle
         return "";
     }
 
-    internal static string Why(Cfg cfg) => Why(Chat.AnyWorking(), Threads.Working(), SinceUse,
+    internal static string Why(Cfg cfg) => Gateway.Running > 0 ? "a request of the AI Gateway runs" : Why(Chat.AnyWorking(), Threads.Working(), SinceUse,
         TimeSpan.FromSeconds(cfg.AutoUpdateQuiet),
         () => Sessions.Running(cfg).Values.Select(s => s.Str("status") is { Length: > 0 } st ? st : s.Str("state")));
 

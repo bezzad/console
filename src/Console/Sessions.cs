@@ -215,14 +215,16 @@ static partial class Sessions
             i["busy"] = on is { Busy: true };  // CON-107: answering now
             i["origin"] = OriginOf(id, i.Bool("stamped") ? i.Num("created") : null, since);  // CON-110
             i["source"] = codex ? Sources.OfCodex(id, i.Str("originator")) : Sources.Of(id, i.Str("entrypoint"));  // CON-128
+            var api = Chat.IsApi(id, i.Str("cwd"));
+            i["api"] = api;  // CON-515: text only for ever
             i["archived"] = arch.Contains(id);
             i["pinned"] = pins.Contains(id);  // CON-156
             i["main"] = mains.Contains(id);  // CON-152: its project's main session
             i["general"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), chats);  // CON-181: a chat of the Chat tab
             if (threads.TryGetValue(id, out var th)) (i["thread_of"], i["thread_title"]) = (th.Parent, th.Title);  // CON-125
             i["active"] = act.TryGetValue(id, out var a) ? a : now - i.Num("last_activity") < Recent ? "recent" : "";
-            Named(cfg, i, name > 0);
-            if (i.Bool("allowed") && !i.Bool("named")) name--;
+            Named(cfg, i, !api && name > 0);  // CON-517: no title is ever asked for from a program's words
+            if (!api && i.Bool("allowed") && !i.Bool("named")) name--;
             res.Add(i);
         }
         foreach (var i in res) { i.Remove("first"); i.Remove("stamped"); i.Remove("custom"); i.Remove("originator"); i.Remove("subagent"); }
@@ -258,7 +260,7 @@ static partial class Sessions
         if (FileOf(sid) is not { } p) return;
         var i = (JsonObject)Info(p).DeepClone();
         i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
-        Named(cfg, i, true);
+        Named(cfg, i, !Chat.IsApi(sid, i.Str("cwd")));
     }
 
     /// <summary>CON-136: `/rename`: Claude Code's own custom-title line, so the CLI shows the same name. "" or why not.</summary>
@@ -363,6 +365,7 @@ static partial class Sessions
             if (Directory.Exists(d) && new DirectoryInfo(d).LinkTarget == null) Directory.Delete(d, true);
         if (Archived().Contains(sid)) SetArchived(sid, false);
         Reactions.Forget(sid);  // CON-285
+        if (Store.Doc.O("session_api").ContainsKey(sid)) Store.Update(d => ((JsonObject)d["session_api"]!).Remove(sid));
         return "";
     }
 

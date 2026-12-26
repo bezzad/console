@@ -196,6 +196,7 @@ static partial class Api
         {
             case "/api/network": ConsoleNetwork.Handle(r); return;
             case "/api/state": r.Reply(200, State(r)); return;
+            case "/api/gateway": r.Reply(200, Gateway.Json(cfg)); return;
             case "/api/folders": r.Reply(200, FolderList.Json(cfg, r.Q1("path"))); return;  // CON-490
             case "/api/build": r.Reply(200, new JsonObject { ["build"] = BuildId }); return;  // the page reloads on a new build
             case "/api/update": r.Reply(200, Updates.Last.Json()); return;  // CON-53: the run's step for the button
@@ -330,6 +331,12 @@ static partial class Api
                 }
                 case "/api/network": ConsoleNetwork.Handle(r, data); return;
                 case "/api/settings": Settings(r, data); return;
+                case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516: {on?, port?}
+                case "/api/gateway/token":
+                    GatewayToken.New();
+                    Audit.Write("gateway_token_new", ("user", r.User));
+                    r.Reply(200, Gateway.Json(r.Cfg));
+                    return;
                 case "/api/threads/control":  // CON-145: the owner stops, continues, cancels, closes or reprioritises a thread
                 {
                     var s = Sessions.Find(cfg, data.Str("sid"));
@@ -389,7 +396,8 @@ static partial class Api
                     Accounts.Suspend(cfg, engine, data.Str("name"), on);
                     Audit.Write(on ? "account_suspended" : "account_resumed", ("user", r.User), ("engine", engine), ("name", data.Str("name")));
                     r.Cfg = Cfg.Load();  // the default may have moved
-                    if (!on) { var latest = r.Cfg; ThreadPool.QueueUserWorkItem(_ => Threads.Schedule(latest)); }  // waiting tasks may start
+                    var latest = r.Cfg;
+                    ThreadPool.QueueUserWorkItem(_ => Threads.Schedule(latest));  // waiting work may start, or has lost its account
                     r.Reply(200, State(r));
                     return;
                 }
@@ -627,6 +635,35 @@ static partial class Api
             changed["engines_off"] = J.Arr(off);
         }
         return true;
+    }
+
+    static void GatewaySwitch(Request r, JsonObject data)
+    {
+        var changed = new Dictionary<string, JsonNode>();
+        if (data.ContainsKey("port"))
+        {
+            if (data["port"] is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.Number || !int.TryParse(v.ToJsonString(), out var port))
+            {
+                r.Error(400, "port: a number");
+                return;
+            }
+            if (GatewaySettings.PortWhy(r.Cfg, port) is { Length: > 0 } why) { r.Error(400, why); return; }
+            changed["gateway_port"] = port;
+        }
+        if (data.ContainsKey("on"))
+        {
+            if (data["on"] is not JsonValue v || v.GetValueKind() is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+            {
+                r.Error(400, "on: true or false");
+                return;
+            }
+            changed["gateway_on"] = data.Bool("on");
+        }
+        Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v.DeepClone(); });
+        r.Cfg = Cfg.Load();
+        Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, (JsonNode?)kv.Value.DeepClone()))]);
+        Gateway.Apply(r.Cfg);
+        r.Reply(200, Gateway.Json(r.Cfg));
     }
 
     static void Settings(Request r, JsonObject data)
@@ -1037,9 +1074,11 @@ static partial class Api
         new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
         new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
         new Thread(Sources.Loop) { IsBackground = true, Name = "sources" }.Start();  // CON-128
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); GatewayApi.Told(true); };
         Threads.Recover(cfg);  // CON-146, CON-333: reconcile the old queue before any new turn or resume
         new Thread(Resume.Loop) { IsBackground = true, Name = "resume" }.Start();  // CON-228
+        Gateway.Recover();  // CON-514: before its port opens
+        new Thread(Gateway.Loop) { IsBackground = true, Name = "gateway-loop" }.Start();
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");
         Tunnel.Ready(srv.Port, Version);

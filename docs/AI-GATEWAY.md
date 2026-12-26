@@ -115,7 +115,7 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 | 403 | `host_refused`, `browser_refused`, `forwarded_refused` |
 | 404 | `not_found` (also a request that is no longer kept) |
 | 405 | `method_not_allowed` |
-| 409 | `idempotency_conflict`: this key came before with another body |
+| 409 | `idempotency_conflict`: this key came before with another body (other fields or values; the order of the fields does not count) |
 | 411 | `length_required` |
 | 413 | `body_too_large` |
 | 415 | `unsupported_media_type` |

@@ -8,8 +8,9 @@ namespace Dalan.WebConsole;
 /// <summary>A tiny HTTP/1.1 server: one request per connection (the Dalan agent pools idle connections, and one this
 /// server had dropped failed the next request with a 502), one thread per connection (event streams stay open).</summary>
 #pragma warning disable CA1001 // lives as long as the process; Stop() ends the listener
-sealed class HttpServer(IPAddress ip, int port, Action<Request> handle)
+sealed class HttpServer(IPAddress ip, int port, Action<Request> handle, Func<int>? connections = null, Func<int>? seconds = null)
 {
+    int open;  // CON-503: `connections` at once and `seconds` for a whole call; without them there is no such limit
     readonly TcpListener listener = new(ip, port);
     volatile bool stopped;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -24,7 +25,17 @@ sealed class HttpServer(IPAddress ip, int port, Action<Request> handle)
             try { s = listener.AcceptSocket(); }
             catch (Exception e) when (stopped && e is SocketException or InvalidOperationException) { return; }  // Stop()
             catch (SocketException) { continue; }
-            new Thread(() => Serve(s)) { IsBackground = true, Name = "http" }.Start();
+            if (Interlocked.Increment(ref open) > (connections?.Invoke() ?? int.MaxValue))
+            {
+                Interlocked.Decrement(ref open);
+                s.Dispose();
+                continue;
+            }
+            new Thread(() =>
+            {
+                try { Serve(s); }
+                finally { Interlocked.Decrement(ref open); }
+            }) { IsBackground = true, Name = "http" }.Start();
         }
     }
 
@@ -39,17 +50,43 @@ sealed class HttpServer(IPAddress ip, int port, Action<Request> handle)
     {
         using var stream = new NetworkStream(s, true);
         s.NoDelay = true;
+        // One deadline for the head and the body: a caller that sends a byte now and then has no more time (CON-503).
+        using var deadline = seconds == null ? null : new Timer(_ => Cut(s), null, seconds() * 1000, Timeout.Infinite);
         try
         {
             var req = Request.Read(s, stream);
             if (req == null) return;
+            req.Deadline = deadline;
             handle(req);
+            if (req.Unread) Drain(s);
         }
         catch (IOException) { }
         catch (SocketException) { }
         catch (Exception e)
         {
-            Health.Error($"http: {e.GetType().Name}: {e.Message}");
+            Health.Error(seconds == null ? $"http: {e.GetType().Name}: {e.Message}" : $"gateway: {e.GetType().Name}");  // CON-517
+        }
+    }
+
+    static void Cut(Socket s)
+    {
+        try { s.Shutdown(SocketShutdown.Both); }
+        catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+    }
+
+    /// <summary>The answer came before the body: closing now would reset the line and the caller would lose the answer. So say the
+    /// end, and throw away what still comes, for a short time and up to a few hundred KB.</summary>
+    static void Drain(Socket s)
+    {
+        s.Shutdown(SocketShutdown.Send);
+        s.ReceiveTimeout = 500;
+        var buf = new byte[16 * 1024];
+        var until = Environment.TickCount64 + 1000;
+        for (var left = 512 * 1024; left > 0 && Environment.TickCount64 < until;)
+        {
+            var got = s.Receive(buf);
+            if (got == 0) return;
+            left -= got;
         }
     }
 }
@@ -63,6 +100,15 @@ sealed class Request
     public Stream Net = null!;
     byte[] rest = [];
     public bool Sent;
+
+    /// <summary>A header that came more than once (<see cref="Headers"/> has the last one).</summary>
+    public readonly HashSet<string> Twice = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The time limit of the call, ended by <see cref="Whole"/>; Unread: answered before the body was read.</summary>
+    public Timer? Deadline;
+    public bool Unread;
+
+    /// <summary>The call is read: its deadline does not hold for the answer.</summary>
+    public void Whole() => Deadline?.Change(Timeout.Infinite, Timeout.Infinite);
 
     // set by the gate
     public Cfg Cfg = null!;
@@ -95,7 +141,10 @@ sealed class Request
         foreach (var l in lines.Skip(1))
         {
             var i = l.IndexOf(':');
-            if (i > 0) r.Headers[l[..i].Trim()] = Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(l[(i + 1)..].Trim()));
+            if (i <= 0) continue;
+            var name = l[..i].Trim();
+            if (r.Headers.ContainsKey(name)) r.Twice.Add(name);
+            r.Headers[name] = Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(l[(i + 1)..].Trim()));
         }
         var q = r.Target.IndexOf('?');
         r.Path = q < 0 ? r.Target : r.Target[..q];
@@ -202,8 +251,9 @@ sealed class Request
 
     static string Reason(int code) => code switch
     {
-        200 => "OK", 303 => "See Other", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
-        409 => "Conflict", 410 => "Gone", 413 => "Payload Too Large", 500 => "Internal Server Error", 503 => "Service Unavailable",
+        200 => "OK", 202 => "Accepted", 303 => "See Other", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
+        405 => "Method Not Allowed", 409 => "Conflict", 410 => "Gone", 411 => "Length Required", 413 => "Payload Too Large",
+        415 => "Unsupported Media Type", 422 => "Unprocessable Content", 429 => "Too Many Requests", 500 => "Internal Server Error", 503 => "Service Unavailable",
         _ => "Status",
     };
 

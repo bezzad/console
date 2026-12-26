@@ -38,7 +38,7 @@ sealed class Cfg(JsonObject raw)
 {
     public const int DefaultPort = 8792;  // not 8791 or 8790, so it runs beside an older console on the same PC
 
-    static JsonObject Defaults() => J.Merge(RouteSettings.Defaults(), new JsonObject
+    static JsonObject Defaults() => J.Merge(J.Merge(RouteSettings.Defaults(), GatewaySettings.Defaults()), new JsonObject
     {
         ["enabled"] = false,               // off: every request gets 503 until `dalan console enable`
         ["bind"] = "127.0.0.1",            // loopback only: the Dalan agent is the only way in
@@ -344,19 +344,23 @@ sealed class Cfg(JsonObject raw)
     /// <summary>CON-181: true when cwd is the general chats' folder (a chat of the Chat tab, of no project).</summary>
     public static bool IsGeneral(string? cwd) => !string.IsNullOrEmpty(cwd) && Policy.Inside(cwd, [Policy.Real(Paths.Chats)]);
 
-    /// <summary>The folders a session may be opened in: every project folder and the general chats' folder (CON-181).</summary>
-    public List<string> Allowed() => [.. Roots(), Policy.Real(Paths.Chats)];
+    /// <summary>The folders a session may be opened in: every project folder, the general chats' folder (CON-181) and the AI Gateway's (CON-508).</summary>
+    public List<string> Allowed() => [.. Roots(), Policy.Real(Paths.Chats), Policy.Real(Paths.ApiChats)];
+
+    /// <summary>CON-511: true when cwd is a folder of a chat of the AI Gateway: it is of no project, wherever it lies.</summary>
+    public static bool IsApi(string? cwd) => !string.IsNullOrEmpty(cwd) && Policy.Inside(cwd, [Policy.Real(Paths.ApiChats)]);
 
     /// <summary>The project of a session in cwd: the named one when cwd is inside it, else the first holding cwd.</summary>
     public Project? ProjectOf(string? cwd, string? name = null)
     {
-        if (string.IsNullOrEmpty(cwd)) return null;
+        if (string.IsNullOrEmpty(cwd) || IsApi(cwd)) return null;
         var ps = Projects().Where(p => Policy.Inside(cwd, p.Folders)).ToList();
         return ps.FirstOrDefault(p => p.Name == name) ?? ps.FirstOrDefault();
     }
 
     /// <summary>The folders a session may use: its project's (every allowed folder when cwd is in no project).</summary>
-    public List<string> ProjectRoots(string? cwd, string? name = null) => ProjectOf(cwd, name)?.Folders ?? (IsGeneral(cwd) ? [Policy.Real(Paths.Chats)] : Roots());
+    public List<string> ProjectRoots(string? cwd, string? name = null) => ProjectOf(cwd, name)?.Folders
+        ?? (IsApi(cwd) ? [Policy.Real(cwd!)] : IsGeneral(cwd) ? [Policy.Real(Paths.Chats)] : Roots());
 }
 
 static class Policy

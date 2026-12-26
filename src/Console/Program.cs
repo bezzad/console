@@ -48,6 +48,9 @@ public static class ConsoleCommand
           url https://HOST           the public address (the link, and the host Dalan forwards for); only here, never the page
           name [TEXT]                the installed app's name; no TEXT = Console
           port N                     the loopback port (default 8792)
+          gateway [on|off]           the Local AI Gateway for programs on this computer (docs/AI-GATEWAY.md)
+          gateway port N | token     its port (default 8793); a new token, in its file
+          gateway KEY VALUE          one of its limits (gateway_*)
           audit [N]                  the last N audit lines
           sessions SID... [--json]   how the Sessions page shows them: {sid: {title, allowed, archived}}
           sessions archive SID on|off
@@ -117,6 +120,39 @@ public static class ConsoleCommand
     {
         Cfg.Set(change);
         Audit.Write("settings_changed", (what, value), ("via", "cli"));
+    }
+
+    /// <summary>CON-33, CON-516: `console gateway …`. It never prints the token.</summary>
+    static int GatewayCmd(Cfg cfg, string[] args)
+    {
+        switch (args)
+        {
+            case []:
+                Say($"AI Gateway {(cfg.GatewayOn() ? "on" : "off")}: http://127.0.0.1:{cfg.GatewayPort()}");
+                Say($"token file: {Paths.GatewayToken}");
+                return 0;
+            case ["on" or "off"]:
+                SetCfg("gateway_on", args[0] == "on", c => c["gateway_on"] = args[0] == "on");
+                if (args[0] == "on") GatewayToken.Ensure();
+                Say($"AI Gateway {args[0]}");
+                return 0;
+            case ["port", var text] when int.TryParse(text, out var port):
+                if (GatewaySettings.PortWhy(cfg, port) is { Length: > 0 } why) throw new ArgumentException(why);
+                SetCfg("gateway_port", port, c => c["gateway_port"] = port);
+                Say($"AI Gateway port {port}");
+                return 0;
+            case ["token"]:
+                GatewayToken.New();
+                Audit.Write("gateway_token_new", ("via", "cli"));
+                Say($"new token in {Paths.GatewayToken}");
+                return 0;
+            case [var key, var value] when GatewaySettings.Read(key, value) is { } read:
+                SetCfg(key, read, c => c[key] = read.DeepClone());
+                Say($"{key} {value}");
+                return 0;
+            default:
+                return Usage();
+        }
     }
 
     /// <summary>CON-33: `dalan console memory ...`.</summary>
@@ -316,7 +352,10 @@ public static class ConsoleCommand
                 Say($"app name {(n.Length > 0 ? n : "Console")}");
                 return 0;
             }
+            case "gateway":
+                return GatewayCmd(cfg, args);
             case "port" when args.Length == 1 && int.TryParse(args[0], out var port) && port is > 0 and < 65536:
+                if (port == cfg.GatewayPort()) throw new ArgumentException("this is the AI Gateway's port");
                 SetCfg("port", port, c => c["port"] = port);
                 Say($"port {port} (restart the service)");
                 return 0;

@@ -30,7 +30,8 @@ static class Sources
     /// <summary>The source of a Claude session: made here; a person's Claude Code, Desktop or VS Code (its entrypoint);
     /// a headless one (`claude -p`, entrypoint sdk-*) by the app seen running it; else other.</summary>
     public static string Of(string sid, string entrypoint) =>
-        Store.Doc.O("session_origins").Str(sid) == "dalan" ? "console"
+        Store.Doc.O("session_api").Str(sid) is { Length: > 0 } asked ? "app:" + asked  // CON-128: a program asked it
+        : Store.Doc.O("session_origins").Str(sid) == "dalan" ? "console"
         : entrypoint switch
         {
             "cli" => "cli",
@@ -41,7 +42,8 @@ static class Sources
 
     /// <summary>The source of a Codex session file: a thread the console drove, or its `originator`.</summary>
     public static string OfCodex(string thread, string originator) =>
-        thread.Length > 0 && (Store.Doc.O("codex_threads").Any(kv => kv.Value.Text() == thread) || Sessions.CodexSummary(thread).Length > 0) ? "console"
+        Store.Doc.O("session_api").Str(thread) is { Length: > 0 } asked ? "app:" + asked
+        : thread.Length > 0 && (Store.Doc.O("codex_threads").Any(kv => kv.Value.Text() == thread) || Sessions.CodexSummary(thread).Length > 0) ? "console"
         : originator switch
         {
             "codex-tui" or "codex_cli_rs" or "codex_cli" => "codex",

@@ -90,7 +90,7 @@ The gateway SHALL limit connections at once, the time to send a call, the body, 
 - **THEN** it gets 400 and no request exists
 
 ### Requirement: CON-505 The same request once
-With an `Idempotency-Key`, a POST with the same `source`, key and body SHALL give the first request with 200 and run nothing, also at the same moment and after a restart, while that request is kept. The same key with another body SHALL get 409 `idempotency_conflict`.
+With an `Idempotency-Key`, a POST with the same `source`, key and body SHALL give the first request with 200 and run nothing, also at the same moment and after a restart, while that request is kept. The same key with another body SHALL get 409 `idempotency_conflict`. The same body means the same fields with the same values, in any order; the sealed record SHALL keep a hash of it for this, and the hash SHALL never be logged.
 
 #### Scenario: The answer was lost
 - **GIVEN** a POST with a key whose answer never arrived
@@ -224,7 +224,7 @@ The chat SHALL be on the Sessions page in the section of its program (CON-129), 
 - **THEN** the AI has no tools, and the request's result is as before
 
 ### Requirement: CON-516 Settings of the gateway
-Settings › AI Gateway SHALL have a switch, the port, the state (on, off, port in use), the path of the token file with Copy, New token, which asks first, and which engines passed the check (CON-519). `console gateway` SHALL do the same and set each `gateway_*` limit. The page's routes SHALL be behind the console's lock and CSRF check, and SHALL never give the token.
+Settings › AI Gateway SHALL have a switch, the port, the state (on, off, port in use), the path of the token file with Copy, New token, which asks first, and which engines passed the check (CON-519). `console gateway` SHALL show whether it is on, its address and the token file's path, never the token, and SHALL switch it, set the port, make a token and set each `gateway_*` limit. The page's routes SHALL be behind the console's lock and CSRF check, and SHALL never give the token.
 
 #### Scenario: Turn on
 - **WHEN** the owner turns the switch on

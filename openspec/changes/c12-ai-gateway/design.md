@@ -164,7 +164,7 @@ As the main session decided: off by default, the token file, `running` never aga
 
 1. A second port and server, not a route on the console's port: the lock there stays whole.
 2. `timeout_seconds` counts the run only. A wait for room can take hours and says nothing about the answer; it has its own limit and its own code.
-3. The key is the header `Idempotency-Key`, per `source`. Another body with the same key is 409.
+3. The key is the header `Idempotency-Key`, per `source`. Another body with the same key is 409. Bodies are compared by the SHA-256 of the body as sent, written with its names sorted and no spaces, so the order, the spaces and the escapes do not count, and a field sent with its default does. The sealed record keeps this hash, not the body, so it also works after a restart and after the prompts left the record. The hash is never logged.
 4. Cancel is `POST …/cancel` and may be repeated.
 5. An unknown field is refused, so a wrong name is seen at once.
 6. One token for all programs; `source` is a name, not a proof. A token per program can come later without a change of the contract.
