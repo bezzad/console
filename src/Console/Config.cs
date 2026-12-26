@@ -117,6 +117,7 @@ sealed class Cfg(JsonObject raw)
         ["ollama"] = "",
         ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
         ["send_wait"] = 10,                // CON-113: seconds the page waits for the console to take a message before it sends it again
+        ["sends_kept"] = 500,              // CON-113: the last message ids kept, so one that is sent again is taken once
         ["time_gap"] = 10,                 // CON-114: minutes between two messages that bring a new day-and-hour line
         ["memory_chars"] = 8000,           // CON-33: the most characters the memory holds, all rules together
         ["auto_update"] = true,            // CON-67: check for an update by itself and install it when the console is idle
@@ -251,6 +252,7 @@ sealed class Cfg(JsonObject raw)
     }
     public int SwitchWait => (int)Math.Clamp(Raw.Long("switch_wait", 5), 1, 120);
     public int SendWait => (int)Math.Clamp(Raw.Long("send_wait", 10), 2, 120);
+    public int SendsKept => (int)Math.Clamp(Raw.Long("sends_kept", 500), 20, 10000);
     public int TimeGap => (int)Math.Clamp(Raw.Long("time_gap", 10), 1, 1440);
     public int MemoryChars => (int)Math.Clamp(Raw.Long("memory_chars", 8000), 0, 200000);
     public bool AutoUpdate => Raw.Bool("auto_update", true);

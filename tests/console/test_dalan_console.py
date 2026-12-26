@@ -1766,6 +1766,99 @@ serve(d["inbounds"][0]["port"])
         self.assertFalse(no["ok"])
         s.send({"t": "close"}); s.close(); time.sleep(0.3)
 
+    # Rule: CON-113 CON-317
+    def test_a_taken_id_is_known_after_its_chat_closed_and_after_a_restart(self):
+        for engine, sid in (("claude", "abababab-4920-cccc-dddd-eeeeeeeeeeee"), ("codex", None)):
+            with self.subTest(engine=engine):
+                one, count = f"once-{engine}", lambda: sum("only this one" in str(x.get("prompt") or x.get("message")) for x in (codex_log() if engine == "codex" else fake_log()))
+                for log in ("fake.log", "codex.log"):
+                    (TMP / log).write_text("")
+                if sid:
+                    transcript(sid, WORK, "start")
+                    s, h, _ = self.chat(sid=sid, account="pc")
+                else:
+                    s, h, _ = self.chat(cwd=str(WORK), project="work", engine="codex", model="default", effort="default", mode="default", codex_account="pc")
+                s.until(lambda e: e.get("t") == "state")
+                s.send({"t": "send", "id": one, "text": "plain keep me, only this one"})
+                _, seen = s.until(lambda e: e.get("t") == "done")
+                acks = [e for e in seen if e.get("t") == "ack"]
+                if not acks:
+                    acks = [s.until(lambda e: e.get("t") == "ack")[0]]
+                self.assertEqual([(e["id"], e["ok"]) for e in acks], [(one, True)])
+                sid = sid or next(e["sid"] for e in seen if e.get("t") == "init")
+                self.assertEqual(count(), 1)
+                for restart in (False, True):
+                    s.send({"t": "close"}); s.close(); time.sleep(0.3)
+                    if restart:
+                        self.restart_server()
+                    s, h, _ = self.chat(sid=sid, account="pc")
+                    s.until(lambda e: e.get("t") == "state")
+                    s.send({"t": "send", "id": one, "text": "plain keep me, only this one"})
+                    self.assertTrue(s.until(lambda e: e.get("t") == "ack" and e.get("id") == one)[0]["ok"])
+                    time.sleep(0.5)
+                    self.assertEqual(count(), 1, f"taken again (restart: {restart})")
+                # the history says which of the asked ids it took
+                self.assertEqual(json.loads(self.req("GET", f"/api/history?sid={sid}&sent={one},never", h)[2])["taken"], [one])
+                s.send({"t": "close"}); s.close(); time.sleep(0.3)
+        self.post("/api/settings", {"main_engine": "claude"})  # CON-321: the Codex pick made Codex the one default
+
+    # Rule: CON-113 CON-492
+    def test_a_changed_message_withdraws_the_one_that_did_not_arrive(self):
+        s, _, _ = self.chat(cwd=str(WORK), account="pc")
+        s.until(lambda e: e.get("t") == "state")
+        (TMP / "fake.log").write_text("")
+        ack = lambda i: s.until(lambda e: e.get("t") == "ack" and e.get("id") == i)
+        said = lambda text: sum(text in json.dumps(x.get("message")) for x in fake_log() if x.get("type") == "user")
+        s.send({"t": "send", "id": "w-new", "instead": ["w-old"], "text": "plain changed words"})
+        self.assertTrue(ack("w-new")[0]["ok"])
+        s.until(lambda e: e.get("t") == "done")
+        s.send({"t": "send", "id": "w-old", "text": "plain first words"})  # late on a slow line
+        no, seen = ack("w-old")
+        self.assertFalse(no["ok"])
+        self.assertEqual([e["t"] for e in seen if e.get("t") in ("user", "error")], [])
+        # one that had arrived stays, and its id is still taken
+        s.send({"t": "send", "id": "w-next", "instead": ["w-new"], "text": "plain next words"})
+        self.assertTrue(ack("w-next")[0]["ok"])
+        s.until(lambda e: e.get("t") == "done")
+        s.send({"t": "send", "id": "w-new", "instead": [], "text": "plain changed words"})
+        self.assertTrue(ack("w-new")[0]["ok"])
+        # the same words with an id of their own are another message
+        s.send({"t": "send", "id": "w-again", "text": "plain next words"})
+        self.assertTrue(ack("w-again")[0]["ok"])
+        s.until(lambda e: e.get("t") == "done")
+        self.assertEqual((said("first words"), said("changed words"), said("next words")), (0, 1, 2))
+        # a refusal is marked, so the page shows a toast; the same id hears it again
+        for _ in range(2):
+            s.send({"t": "send", "id": "w-photo", "text": "with a photo", "images": ["/api/image/gone"]})
+            no, seen = ack("w-photo")
+            self.assertFalse(no["ok"])
+            self.assertEqual([(e.get("unsent"), "photo" in e["text"]) for e in seen if e.get("t") == "error"], [(True, True)])
+        s.send({"t": "close"}); s.close(); time.sleep(0.3)
+
+    # Rule: CON-493
+    def test_a_new_chat_is_one_chat_over_a_dropped_line(self):
+        (TMP / "fake.log").write_text("")
+        said = lambda: sum("first of a new chat" in json.dumps(x.get("message")) for x in fake_log() if x.get("type") == "user")
+        run = lambda s: s.until(lambda e: e.get("t") == "hello")[0]["run"]
+        a, _, _ = self.chat(cwd=str(WORK), account="pc", new="chat-one")
+        first = run(a)
+        a.send({"t": "send", "id": "n-1", "text": "plain first of a new chat"})
+        a.close()  # the line drops: the page heard nothing
+        b, _, _ = self.chat(cwd=str(WORK), account="pc", new="chat-one")
+        self.assertEqual(run(b), first)
+        _, seen = b.until(lambda e: e.get("t") == "ack" and e.get("id") == "n-1")  # from the backlog
+        self.assertEqual(sum(e.get("t") == "user" for e in seen), 1)
+        b.send({"t": "send", "id": "n-1", "text": "plain first of a new chat"})
+        b.until(lambda e: e.get("t") == "ack" and e.get("id") == "n-1")
+        self.assertEqual(said(), 1)
+        c, _, _ = self.chat(cwd=str(WORK), account="pc", new="chat-two")
+        self.assertNotEqual(run(c), first)
+        d, _, _ = self.chat(cwd=str(WORK), account="pc")  # a page of before has no name: a chat of its own, as always
+        self.assertNotIn(run(d), (first, ""))
+        for s in (b, c, d):
+            s.send({"t": "close"}); s.close()
+        time.sleep(0.3)
+
     # Rule: CON-317
     def test_a_message_sent_while_claude_works_stays_in_the_history(self):
         sid = "abababab-3170-cccc-dddd-eeeeeeeeeeee"
@@ -2841,7 +2934,7 @@ serve(d["inbounds"][0]["port"])
             s.until(lambda e: e.get("t") == "state")
             # Done one and Hand one each finish a task and keep a second one queued after Busy one (CON-324: a thread takes a
             # new task only while it is at work, so the one that goes on later is queued now)
-            s.send({"t": "send", "id": "f1", "text": self.say("Planned.", self.hand("Done one", "worker fa"), self.hand("Busy one", "worker fb wait 10"),
+            s.send({"t": "send", "id": "fa1", "text": self.say("Planned.", self.hand("Done one", "worker fa"), self.hand("Busy one", "worker fb wait 10"),
                 self.hand("Hand one", "worker fc"), self.hand("Done one", "worker fa again", after=["Busy one"]), self.hand("Hand one", "worker fc again", after=["Busy one"]))})
             s.until(lambda e: e.get("t") == "done")
             first = lambda x: x["tasks"][0]["state"] == "done" and x.get("sid")
@@ -3638,11 +3731,11 @@ serve(d["inbounds"][0]["port"])
         s, h, csrf = self.chat(sid=main, account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "c1", "text": self.say("Go.", self.hand("Task A", "worker ca wait 30"), self.hand("Task C", "worker cc wait 30"))})
+            s.send({"t": "send", "id": "ctl1", "text": self.say("Go.", self.hand("Task A", "worker ca wait 30"), self.hand("Task C", "worker cc wait 30"))})
             t = self.wait_threads(main, h, lambda t: len(t) == 2 and all(x["state"] == "working" and x.get("sid") for x in t.values()))  # its session id too
             a_sid = t["Task A"]["sid"]
             # "Stop A for now": the turn is really interrupted; the history stays
-            s.send({"t": "send", "id": "c2", "text": self.say("Stopping A.", self.control("Task A", "stop"))})
+            s.send({"t": "send", "id": "ctl2", "text": self.say("Stopping A.", self.control("Task A", "stop"))})
             told, _ = s.until(lambda e: e.get("t") == "user" and e.get("from") == "console" and "was stopped" in e.get("text", ""), timeout=20)
             self.assertIn("interrupted", told["text"])
             self.wait_threads(main, h, lambda t: t["Task A"]["state"] == "stopped")
@@ -3703,7 +3796,7 @@ serve(d["inbounds"][0]["port"])
             s, h, _ = self.chat(sid=a, account="pc", engine="claude", project="work")
             try:
                 s.until(lambda e: e.get("t") == "state")
-                s.send({"t": "send", "id": "m1", "text": self.say("Planned.", self.hand("Solo A", "worker sa"))})
+                s.send({"t": "send", "id": "solo1", "text": self.say("Planned.", self.hand("Solo A", "worker sa"))})
                 s.until(lambda e: e.get("t") == "assistant")
                 self.wait_threads(a, h, lambda t: "Solo A" in t)
             finally:
@@ -3716,7 +3809,7 @@ serve(d["inbounds"][0]["port"])
                 s.until(lambda e: e.get("t") == "state")
                 self.assertEqual({x["id"]: x["main"] for x in json.loads(self.req("GET", "/api/sessions", h)[2]) if x["id"] in (a, b)}, {a: True, b: False})
                 # the owner writes in B: B is the main session at once, and this answer already hands tasks
-                s.send({"t": "send", "id": "m2", "text": self.say("Now me.", self.hand("Solo B", "worker sb"))})
+                s.send({"t": "send", "id": "solo2", "text": self.say("Now me.", self.hand("Solo B", "worker sb"))})
                 said, _ = s.until(lambda e: e.get("t") == "assistant" and e.get("text") == "Now me.")
                 self.assertEqual(said["threads"], ["Solo B"])
                 self.wait_threads(b, h, lambda t: "Solo B" in t)
@@ -3738,7 +3831,7 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=main, account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "r1", "text": self.say("Go.", self.hand("Task A", "worker ra wait 30"), self.hand("Task B", "worker rb"))})
+            s.send({"t": "send", "id": "qr1", "text": self.say("Go.", self.hand("Task A", "worker ra wait 30"), self.hand("Task B", "worker rb"))})
             self.wait_threads(main, h, lambda t: len(t) == 2 and t["Task A"]["state"] == "working" and t["Task A"]["sid"] and t["Task B"]["state"] == "queued")
         finally:
             s.close()
@@ -4752,7 +4845,7 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=main, account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "mv1", "text": self.say("Go.", self.hand("Task A", "worker ma wait 30"), self.hand("Task B", "worker mb wait 30"))})
+            s.send({"t": "send", "id": "mvm1", "text": self.say("Go.", self.hand("Task A", "worker ma wait 30"), self.hand("Task B", "worker mb wait 30"))})
             self.wait_threads(main, h, lambda t: len(t) == 2 and all(x["state"] == "working" for x in t.values()))
             self.post("/api/threads/control", {"sid": main, "title": "Task B", "action": "stop"})  # stopped by the owner
         finally:
@@ -5386,8 +5479,9 @@ serve(d["inbounds"][0]["port"])
         return main, s, h
 
     def turn_over(self, main, h, title, timeout=20):
-        """The thread's state once its turn is over."""
-        return self.wait_threads(main, h, lambda t: t.get(title, {}).get("state") not in (None, "queued", "blocked", "starting", "working"), timeout)[title]
+        """The thread's state once its turn is over. A Codex process ends a moment before its turn is judged: "stopped" is passed
+        over, and a thread that really stays stopped ends in the timeout."""
+        return self.wait_threads(main, h, lambda t: t.get(title, {}).get("state") not in (None, "queued", "blocked", "starting", "working", "stopped"), timeout)[title]
 
     def restart_server(self):
         self.srv.terminate(); self.srv.wait(10)
@@ -5457,7 +5551,7 @@ serve(d["inbounds"][0]["port"])
             self.pr(83, checks=[("build", "FAILURE")])
             self.play("st82", {"say": "I read https://github.com/o/r/pull/82 for you: it is fine.\n[[console:done]]"})
             self.play("cl83", {"create": 83, "write": {str(GH / "o_r_83.json"): self.pr_text(83, state="CLOSED")}, "say": "Not needed: I closed it.\n[[console:done]]"})
-            s.send({"t": "send", "id": "st1", "text": self.say("Go.", self.hand("Study", "worker st82"), self.hand("Drop", "worker cl83"))})
+            s.send({"t": "send", "id": "study1", "text": self.say("Go.", self.hand("Study", "worker st82"), self.hand("Drop", "worker cl83"))})
             t = self.wait_threads(main, h, lambda t: t.get("Study", {}).get("state") == "done" and t.get("Drop", {}).get("state") == "done", timeout=20)
             self.assertEqual(t["Study"]["summary"], "I read https://github.com/o/r/pull/82 for you: it is fine.")
             self.wait_told('The thread "Study" is done')
@@ -5525,7 +5619,7 @@ serve(d["inbounds"][0]["port"])
             self.pr(86, checks=[("build", None)])
             merged = {str(GH / "o_r_86.json"): self.pr_text(86, state="MERGED"), **dict([self.runs(86, (31, "deploy", "success"))])}
             self.play("cx86", {"create": 86, "say": "Opened it, now CI runs."}, {"write": merged, "say": "Merged and live.\n[[console:done]]"})
-            s.send({"t": "send", "id": "cx1", "text": self.say("Go.", self.hand("Codex ship", "keep me worker cx86", engine="codex"), self.hand("Next", "worker cn86", after=["Codex ship"]))})
+            s.send({"t": "send", "id": "cxw1", "text": self.say("Go.", self.hand("Codex ship", "keep me worker cx86", engine="codex"), self.hand("Next", "worker cn86", after=["Codex ship"]))})
             ship = self.turn_over(main, h, "Codex ship")
             self.assertEqual((ship["engine"], ship["state"]), ("codex", "outside"))
             self.assertIn("PR #86", ship["waits"])
@@ -7112,7 +7206,7 @@ echo "npm ERR! code EACCES" >&2; echo "npm ERR! path {root}/lib/node_modules/x" 
         s, _, _ = self.chat(cwd=str(WORK), project="work", account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "r1", "text": self.say("Now.", *lines, self.control("rs", "reset"))})
+            s.send({"t": "send", "id": "rs-ctl1", "text": self.say("Now.", *lines, self.control("rs", "reset"))})
             s.until(lambda e: e.get("t") == "done")
             time.sleep(1)
         finally:

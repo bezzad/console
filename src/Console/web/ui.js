@@ -281,6 +281,7 @@ function toast(text, kind = "ok") {
   const el = h("div", { class: "toast " + kind, role: kind === "error" ? "alert" : "status", dir: "auto", onclick: () => el.remove() }, text);
   box.append(el);
   setTimeout(() => el.remove(), kind === "error" ? 8000 : 3500);
+  return el;
 }
 
 /* ---- the page's own question box, never the browser's confirm(), alert() or prompt() ---- */

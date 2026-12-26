@@ -1174,7 +1174,8 @@ test("CON-113 with no ack at all the text stays and the page says it was not sen
   await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));
   await page.locator("#input").fill("هیچ‌وقت نرسید");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-  await expect(page.locator("#messages .note.bad").last()).toContainText("فرستاده نشد", { timeout: 8000 });
+  await expect(page.locator("#toasts .toast.error")).toContainText("فرستاده نشد", { timeout: 8000 });
+  await expect(page.locator("#messages .note.bad")).toHaveCount(0);  // an error of sending is never a line of the chat
   await expect(page.locator("#input")).toHaveValue("هیچ‌وقت نرسید");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
 });
@@ -1184,14 +1185,18 @@ test("CON-113 a refused message stays in the box", async ({ page }) => {
   await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));
   await page.locator("#input").fill("too soon");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-  await page.evaluate("onEvent({ t: 'error', text: 'still answering: wait, or stop it (■) first' }); onEvent({ t: 'ack', id: S.pending.id, ok: false })");
+  await page.evaluate("onEvent({ t: 'error', text: 'still answering: wait, or stop it (■) first', unsent: true }); onEvent({ t: 'ack', id: S.pending.id, ok: false })");
+  await expect(page.locator("#toasts .toast.error")).toContainText("still answering");
+  await expect(page.locator("#messages")).not.toContainText("still answering");
   await expect(page.locator("#input")).toHaveValue("too soon");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
 });
 
 test("CON-113 text not yet taken comes back when the session opens again, unless the chat has it", async ({ page }) => {
-  let items: any[] = [{ kind: "user", text: "earlier" }];
-  await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items } }));
+  let items: any[] = [{ kind: "user", text: "kept across a reload" }];  // an older message with the same words is not this one
+  let arrived = false;
+  const taken = (url: string) => arrived ? new URL(url).searchParams.get("sent")!.split(",") : [];
+  await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items, taken: taken(route.request().url()) } }));
   await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));  // never acked
   await page.goto("/console/#sessions");
   await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
@@ -1201,19 +1206,20 @@ test("CON-113 text not yet taken comes back when the session opens again, unless
   await page.goto("/console/#sessions");
   await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
   await expect(page.locator("#input")).toHaveValue("kept across a reload");
-  items = [{ kind: "user", text: "kept across a reload" }];  // it had arrived after all: not put back
+  items = [...items, ...items]; arrived = true;  // it had arrived after all: not put back
   await page.evaluate("input.value = ''");
   await page.goto("/console/#sessions");
   await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
-  await expect(page.locator("#messages .msg.user")).toContainText("kept across a reload");
+  await expect(page.locator("#messages .msg.user")).toHaveCount(2);
   await expect(page.locator("#input")).toHaveValue("");
 });
 
 // CON-317: the owner sends on a slow line and opens a thread before the ack: on the way back the message goes again
-// (the same id, so the console takes it once) and the box is freed by its ack; when the chat already shows it, it is not sent again.
+// (the same id, so the console takes it once) and the box is freed by its ack; when the console says it took it, it is not sent again.
 test("CON-317 a message with no ack yet survives a visit to a thread", async ({ page }) => {
-  let items: any[] = [{ kind: "user", text: "earlier" }];
-  await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items } }));
+  let items: any[] = [{ kind: "user", text: "with a photo, on a slow line" }], arrived = false;  // the same words, said before
+  await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items,
+    taken: arrived ? new URL(route.request().url()).searchParams.get("sent")!.split(",") : [] } }));
   const ids: string[] = [];
   let drop = true;
   await page.route("**/console/api/stream", async route => {
@@ -1242,7 +1248,7 @@ test("CON-317 a message with no ack yet survives a visit to a thread", async ({ 
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
   await expect.poll(() => ids.length).toBe(3);
   await page.evaluate("openSession({ id: 'thread-317', cwd: S.cwd, title: 'A thread' })");
-  items = [{ kind: "user", text: "earlier" }, { kind: "user", text: "arrived before the ack" }];
+  items = [...items, { kind: "user", text: "arrived before the ack" }]; arrived = true;
   await page.evaluate(`openSession(${JSON.stringify(main)})`);
   await expect(page.locator("#messages .msg.user").last()).toContainText("arrived before the ack");
   await expect(page.locator("#input")).toHaveValue("");

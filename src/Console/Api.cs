@@ -245,7 +245,8 @@ static partial class Api
                 var items = Sessions.History(s.Str("id"));
                 open?.WithUnrecorded(items);  // CON-317: a message Claude Code has not written yet
                 Files.Annotate(s.Str("id"), items);  // CON-382
-                var reply = new JsonObject { ["session"] = s, ["items"] = items, ["reactions"] = Reactions.ForSession(s.Str("id")) };
+                var reply = new JsonObject { ["session"] = s, ["items"] = items, ["reactions"] = Reactions.ForSession(s.Str("id")),
+                    ["taken"] = J.Arr(r.Q1("sent").Split(',', StringSplitOptions.RemoveEmptyEntries).Where(Sends.Taken)) };  // CON-317
                 if (mark is (long seq, string run))
                 {
                     reply["seq"] = seq;
@@ -929,8 +930,10 @@ static partial class Api
     static void SseChat(Request r)
     {
         var sid = r.Q1("sid") is { Length: > 0 } s ? s : null;
-        var (chat, why) = Chat.Open(r.Cfg, sid, Account(r), CodexAccount(r), r.Q1("cwd") is { Length: > 0 } c ? c : null, r.User,
-            Setup(r, "engine", "model", "effort", "mode"), r.Q1("fork") == "1", r.Q1("project") is { Length: > 0 } p ? p : null);
+        var fork = r.Q1("fork") == "1";
+        (Chat?, string) Open() => Chat.Open(r.Cfg, sid, Account(r), CodexAccount(r), r.Q1("cwd") is { Length: > 0 } c ? c : null, r.User,
+            Setup(r, "engine", "model", "effort", "mode"), fork, r.Q1("project") is { Length: > 0 } p ? p : null);
+        var (chat, why) = (sid == null || fork) && r.Q1("new") is { Length: > 0 and <= 64 } name ? Chat.OpenNamed(name, r.User, Open) : Open();  // CON-493
         var sse = r.Sse();
         if (chat == null)
         {
