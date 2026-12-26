@@ -1376,7 +1376,7 @@ function add(html, cls) {
   msgHead(el);
   return el;
 }
-/* ---- CON-186: the approved design's conversation: a heading (mark, You or Dalan, the hour) over the first message of each
+/* ---- CON-186: the approved design's conversation: a heading (mark, You or Console, the hour) over the first message of each
    turn, the user's words in a framed box, and one "Today" line where a day starts. Copy is only on code (CON-221). ---- */
 const msgRole = (el) => el?.matches?.(".msg.user:not(.console-note)") ? "user" : el?.matches?.(".msg.assistant") ? "assistant" : "";
 function msgHead(el) {
@@ -1386,7 +1386,7 @@ function msgHead(el) {
   if (msgRole(prev) === role) return;  // the same turn goes on: no new heading
   const time = h("time", {}, hourOf(Date.now() / 1000));
   el._head = h("div", { class: "msg-head " + role, "aria-hidden": "true" },
-    h("span", { class: "msg-mark" }, role === "user" ? icon("user", 14) : "D"), h("b", {}, t(role === "user" ? "you" : "dalanName")), time);
+    h("span", { class: "msg-mark" }, role === "user" ? icon("user", 14) : "C"), h("b", {}, t(role === "user" ? "you" : "consoleName")), time);
   el.before(el._head);
 }
 const note = (text, bad) => add(esc(text), "note" + (bad ? " bad" : ""));
