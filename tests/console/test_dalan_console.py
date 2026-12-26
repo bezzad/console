@@ -4289,7 +4289,7 @@ serve(d["inbounds"][0]["port"])
             s, h, _ = self.chat(cwd=str(WORK), account="wr1", engine="claude", model="default")
             s.until(lambda e: e.get("t") == "state")
             s.send({"t": "send", "id": "wr%d" % int(time.time() * 1000), "text": "calm"})  # a 7-day limit event: 10%
-            s.until(lambda e: e.get("t") == "result", timeout=30)
+            s.until(lambda e: e.get("t") == "done", timeout=30)
             after = {a["name"]: a for a in json.loads(self.req("GET", "/api/usage", h)[2])}["wr1"]
             self.assertEqual((after["seven_day"]["used"], after["at"]), (10, whole["at"]), after)
         finally:

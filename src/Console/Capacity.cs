@@ -21,8 +21,8 @@ public sealed record QuotaPolicy(int Fresh, int Low, int High, int Margin, int U
     /// unknown, never room. `previous` is the last band, for the hysteresis.</summary>
     public QuotaBand Read(JsonObject data, DateTimeOffset now, string previous = "")
     {
-        if (data.ContainsKey("error") || data.ContainsKey("stale")) return new("unknown", 0);
-        if (!DateTimeOffset.TryParse(data.Str("at"), out var at) || at > now.AddMinutes(1) || now - at > TimeSpan.FromSeconds(Fresh))
+        if (data.ContainsKey("error") || Usage.Old(data)) return new("unknown", 0);
+        if (!DateTimeOffset.TryParse(data.ContainsKey("seen") ? data.Str("seen") : data.Str("at"), out var at) || at > now.AddMinutes(1) || now - at > TimeSpan.FromSeconds(Fresh))
             return new("unknown", 0);
         var room = 100d;
         var known = 0;

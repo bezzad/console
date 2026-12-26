@@ -136,7 +136,7 @@ static class Usage
             var stale = (JsonObject)old.DeepClone();  // CON-319: the last good numbers, with their time and why they are old
             stale["stale"] = true;
             stale["why"] = data.Str("error");
-            foreach (var k in Windows) stale.O(k).Remove("live");
+            stale.Remove("seen");
             data = stale;
         }
         Cache[name] = (Sessions.Now, data);
@@ -179,16 +179,16 @@ static class Usage
 
     /// <summary>CON-98: when the account's full window (100% used) resets, from the last numbers read, or null.</summary>
     public static string? FullResetOf(string name) =>
-        Cache.TryGetValue(name, out var c) ? Windows.Where(k => Current(c.Data, k)).Select(k => c.Data.O(k))
+        Cache.TryGetValue(name, out var c) && !Old(c.Data) ? Windows.Select(k => c.Data.O(k))
             .Where(w => w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)  // a passed reset is not known
             .Select(w => w.Str("resets_at")).FirstOrDefault() : null;
 
     /// <summary>CON-227: which window of the account is full now (`five_hour`, `seven_day`), from the last numbers read, or "".</summary>
     public static string FullWindowOf(string name) =>
-        Cache.TryGetValue(name, out var c) ? Windows.FirstOrDefault(k => Current(c.Data, k) && c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
+        Cache.TryGetValue(name, out var c) && !Old(c.Data) ? Windows.FirstOrDefault(k => c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
 
-    /// <summary>A window of the last read, or one a chat reported since a read that failed.</summary>
-    static bool Current(JsonObject data, string key) => !data.ContainsKey("stale") || data.O(key).Bool("live");
+    /// <summary>CON-319, CON-495: numbers of a read that failed, with nothing heard from a chat since: not numbers of now.</summary>
+    public static bool Old(JsonObject data) => data.ContainsKey("stale") && !data.ContainsKey("seen");
 
     internal static readonly string[] Windows = ["seven_day", "five_hour"];
 
@@ -196,7 +196,7 @@ static class Usage
     /// reset; ("", 0, "") when none is known or its reset has passed.</summary>
     public static (string Window, double Used, string Reset) Peek(string name)
     {
-        if (!Cache.TryGetValue(name, out var c) || c.Data.ContainsKey("stale") || c.Data.ContainsKey("error")) return ("", 0, "");
+        if (!Cache.TryGetValue(name, out var c) || Old(c.Data) || c.Data.ContainsKey("error")) return ("", 0, "");
         return Windows.Select(k => (k, w: c.Data.O(k)))
             .Where(x => x.w["used"] is JsonValue && DateTimeOffset.TryParse(x.w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)
             .Select(x => (x.k, x.w.Num("used"), x.w.Str("resets_at"))).OrderByDescending(x => x.Item2).FirstOrDefault(("", 0d, ""));
@@ -214,7 +214,7 @@ static class Usage
     /// <summary>CON-226: the capacity from one read's numbers.</summary>
     public static Capacity Judge(JsonObject data, DateTimeOffset now)
     {
-        if (data.ContainsKey("error") || data.ContainsKey("stale")) return Capacity.Unknown;  // CON-319: old numbers are not known now
+        if (data.ContainsKey("error") || Old(data)) return Capacity.Unknown;  // CON-319: old numbers are not known now
         var known = 0;
         Capacity? full = null;
         foreach (var k in Windows)
@@ -241,8 +241,8 @@ static class Usage
     static JsonObject Entry(JsonObject d, string key, double pct, string? at)
     {
         var old = d.O(key);
-        // CON-495: one window of now; the time of the last whole read, and a stale mark, stay
-        d[key] = new JsonObject { ["used"] = Math.Clamp(pct, 0, 100), ["resets_at"] = at ?? old["resets_at"]?.DeepClone(), ["live"] = true };
+        d[key] = new JsonObject { ["used"] = Math.Clamp(pct, 0, 100), ["resets_at"] = at ?? old["resets_at"]?.DeepClone() };
+        d["seen"] = Stamp();  // CON-495: numbers of now for the scheduler; the time of the last whole read (`at`) and a stale mark stay
         return d;
     }
 
