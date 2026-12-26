@@ -380,6 +380,7 @@ public static class ConsoleCommand
                 return ok ? 0 : 1;
             case "default" when args.Length > 1:
                 if (!CodexAccounts.Exists(args[1])) throw new ArgumentException($"no Codex account {args[1]}");
+                if (Accounts.Suspended("codex", args[1])) throw new ArgumentException($"the Codex account {args[1]} is suspended");
                 CodexAccounts.SetDefault(args[1], "cli");
                 Say($"{args[1]} (Codex) is the default account");  // CON-321: one default for both engines
                 return 0;

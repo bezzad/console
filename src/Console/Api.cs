@@ -381,6 +381,18 @@ static partial class Api
                     Audit.Write("account_edited", ("user", r.User), ("name", data.Str("name")));
                     r.Reply(200, State(r));
                     return;
+                case "/api/accounts/suspend":  // CON-497: {name, suspended}
+                case "/api/codex-accounts/suspend":
+                {
+                    var engine = r.Path == "/api/accounts/suspend" ? "claude" : "codex";
+                    var on = data.Bool("suspended", true);
+                    Accounts.Suspend(cfg, engine, data.Str("name"), on);
+                    Audit.Write(on ? "account_suspended" : "account_resumed", ("user", r.User), ("engine", engine), ("name", data.Str("name")));
+                    r.Cfg = Cfg.Load();  // the default may have moved
+                    if (!on) { var latest = r.Cfg; ThreadPool.QueueUserWorkItem(_ => Threads.Schedule(latest)); }  // waiting tasks may start
+                    r.Reply(200, State(r));
+                    return;
+                }
                 case "/api/accounts/remove":
                     var ok = Accounts.Remove(data.Str("name"));
                     Usage.Forget(data.Str("name"));
@@ -421,7 +433,7 @@ static partial class Api
                     var name = data.Str("name");
                     if (!AgentProof.FromPage(cfg.Auth.Str("provider", "proxy"), r.H(AgentProof.Header))) { r.Error(403, "only from the console's own site"); return; }
                     if (!data.Bool("confirm") || !Guid.TryParseExact(data.Str("press"), "D", out _)) { r.Error(400, "a confirmed press is needed"); return; }
-                    if (name == Accounts.PC || !CodexAccounts.List().Any(a => a.Str("name") == name && a.Bool("ready"))) { r.Error(400, "no such signed-in Codex account"); return; }
+                    if (name == Accounts.PC || Accounts.Suspended("codex", name) || !CodexAccounts.List().Any(a => a.Str("name") == name && a.Bool("ready"))) { r.Error(400, "no such signed-in Codex account"); return; }
                     var end = CodexResets.Redeem(cfg, name, data.Str("press"));
                     Audit.Write("codex_reset", ("user", r.User), ("name", name), ("outcome", end.Str("outcome")));
                     r.Reply(200, end);
@@ -635,6 +647,7 @@ static partial class Api
         {
             var name = data["default_account"]?.ToString() ?? "";
             if (!Accounts.Exists(name)) { r.Error(400, $"no account {name}"); return; }
+            if (Accounts.Suspended("claude", name)) { r.Error(400, $"the account {name} is suspended: resume it first"); return; }  // CON-497
             changed["default_account"] = name;  // CON-32: new sessions only; the open ones keep their own
             changed["main_engine"] = "claude";  // CON-321: one default account for both engines
         }
@@ -642,6 +655,7 @@ static partial class Api
         {
             var name = data["default_codex_account"]?.ToString() ?? "";
             if (!CodexAccounts.Exists(name)) { r.Error(400, $"no Codex account {name}"); return; }
+            if (Accounts.Suspended("codex", name)) { r.Error(400, $"the Codex account {name} is suspended: resume it first"); return; }  // CON-497
             changed["default_codex_account"] = name;  // CON-64: new Codex chats only
             changed["main_engine"] = "codex";  // CON-321: the one default is now this Codex account
         }

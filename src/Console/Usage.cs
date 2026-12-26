@@ -122,6 +122,7 @@ static class Usage
     static void Read(Cfg cfg, string name)
     {
         JsonObject data;
+        if (Accounts.Suspended("claude", name)) return;  // CON-497: its usage is not read
         try { data = name == Accounts.PC ? Pc(cfg) : Tokened(Accounts.Token(name), Timeout(cfg)); }
         catch (Exception e) { data = new JsonObject { ["error"] = e.GetType().Name }; }
         if (!Accounts.Exists(name)) return;  // removed while it was read
@@ -154,6 +155,9 @@ static class Usage
         if (!data.ContainsKey("error") && !data.ContainsKey("stale")) { data["stale"] = true; data["why"] = "timeout"; }
         return data;
     }
+
+    /// <summary>CON-497: what a suspended account's usage says.</summary>
+    public static JsonObject Suspended() => new() { ["suspended"] = true, ["error"] = "suspended" };
 
     static string Stamp() => DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz");
 
@@ -252,12 +256,13 @@ static class Usage
         var names = Accounts.Names().ToList();
         var tasks = new List<Task>();
         foreach (var n in names)
-            if (fresh || !Cache.TryGetValue(n, out var hit) || Sessions.Now - hit.At >= Ttl)
+            if (!Accounts.Suspended("claude", n) && (fresh || !Cache.TryGetValue(n, out var hit) || Sessions.Now - hit.At >= Ttl))
                 tasks.Add(Reading.GetOrAdd(n, x => Task.Run(() => { try { Read(cfg, x); } finally { Reading.TryRemove(x, out _); } })));
         Task.WaitAll(tasks.ToArray(), TimeSpan.FromSeconds(waitSec));  // a slow read shows "…" and fills in next time
         return new JsonArray(names.Select(n =>
         {
-            var o = Cache.TryGetValue(n, out var hit) ? (JsonObject)hit.Data.DeepClone() : new JsonObject { ["error"] = "…" };
+            var o = Accounts.Suspended("claude", n) ? Suspended()
+                : Cache.TryGetValue(n, out var hit) ? (JsonObject)hit.Data.DeepClone() : new JsonObject { ["error"] = "…" };
             if (fresh && Reading.ContainsKey(n)) Late(o);
             o.Insert(0, "name", n);
             return (JsonNode?)o;
@@ -280,6 +285,7 @@ static class Titles
     public static void Want(string sid, string account, string text)
     {
         if (Environment.GetEnvironmentVariable("CLAUDE_PROJECTS") != null || sid.Length == 0 || text.Trim().Length == 0) return;
+        if (Accounts.Suspended("claude", account)) return;  // CON-497
         lock (Queued)
         {
             if (Queued.Contains(sid) || Failed.Contains(sid) || Get(sid).Length > 0) return;

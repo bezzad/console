@@ -1039,7 +1039,7 @@ sealed partial class Chat : Hub
                     if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
                         Threads.SetMain(Project, me, "opened");
                     notSent = "";
-                    var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : Hold(id, said, links, after) || Send(said, links);
+                    var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : SuspendedWhy().Length == 0 && Hold(id, said, links, after) || Send(said, links);
                     // CON-112: only the owner's own message, once it is taken, brings an archived session back
                     if (ok && Sid is { } back && Sessions.Archived().Contains(back))
                     {
@@ -1087,6 +1087,7 @@ sealed partial class Chat : Hub
                 {
                     var cn = msg.Str("name");
                     if (!CodexAccounts.Exists(cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown Codex account {cn}" }); break; }
+                    if (Accounts.Suspended("codex", cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"the Codex account {cn} is suspended: resume it first" }); break; }
                     SwitchCodexAccount(cn);
                     stay = true;
                     break;
@@ -1094,6 +1095,7 @@ sealed partial class Chat : Hub
                 case "account":
                     var name = msg.Str("name");
                     if (!Accounts.Exists(name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown account {name}" });
+                    else if (Accounts.Suspended("claude", name)) Emit(new JsonObject { ["t"] = "error", ["text"] = $"the account {name} is suspended: resume it first" });
                     else
                     {
                         SwitchAccount(name);  // CON-32: this session only; the app's default stays
@@ -1103,6 +1105,10 @@ sealed partial class Chat : Hub
             }
         }
     }
+
+    /// <summary>CON-498: why this chat's account takes no message now, or "". A local model needs no account.</summary>
+    string SuspendedWhy() => Model.StartsWith(Accounts.Local, StringComparison.Ordinal) ? ""
+        : Accounts.Blocked(Cfg.Load(), Engine, Engine == "codex" ? CodexAccount : Account);
 
     /// <summary>A message to the AI; true when it was taken (sent now, or read mid-answer), false when refused.</summary>
     bool Send(string text, List<string> links, string? from = null, bool quiet = false, bool show = true, bool receipt = false)
@@ -1126,6 +1132,14 @@ sealed partial class Chat : Hub
         if (text.Length == 0 && pics.Count == 0 && stored.Count == 0) return false;
         var agentText = stored.Count == 0 ? text : (text.Length > 0 ? text + "\n\n" : "") + string.Join("\n", stored.Select(Files.AttachedLine));
         if (!Busy && !receipt && nextSetup is { } next) Configure(next);  // CON-104: the setup picked while it was answering
+        if (SuspendedWhy() is { Length: > 0 } off)  // CON-498: nothing goes to a suspended account
+        {
+            if (from == null) return NotSent(off);
+            var qid = "q" + Guid.NewGuid().ToString("N")[..12];  // the console's own message waits for another account
+            held.Add((qid, text, links));
+            Emit(HeldEvent(qid, text, links));
+            return true;
+        }
         var seen = from == "console" ? Files.HideWorkingPaths(text) : text;  // CON-423: a thread's report names working copies
         var head = seen.Length > 500 ? seen[..500] : seen;
         var shown = new JsonObject { ["t"] = "user", ["text"] = seen, ["from"] = from };
@@ -1229,7 +1243,7 @@ sealed partial class Chat : Hub
     {
         lock (Gate)
         {
-            if (Closed || held.Count == 0) return;
+            if (Closed || held.Count == 0 || SuspendedWhy().Length > 0) return;  // CON-498: they wait
             if (IsLimited && DateTimeOffset.TryParse(limitedUntil, out var at))
             {
                 Wake(at);  // a new limit came: wait for its reset (with no reset time known, they go now and the turn says why)
@@ -1444,6 +1458,7 @@ sealed partial class Chat : Hub
     bool Compact(string why)
     {
         var c = Cfg.Load();
+        if (SuspendedWhy().Length > 0) return false;  // CON-497: no new turn on it
         if (!c.CompactAuto || Closed || Busy || Engine != "claude" || Model.StartsWith(Accounts.Local) || !Running || IsLimited || compacted || ctx[0] < c.CompactMinTokens) return false;
         (compacted, compactWhy, Busy) = (true, why, true);
         Audit.Write("auto_compact", ("sid", Sid), ("account", Account), ("why", why), ("tokens", ctx[0]));
@@ -1466,7 +1481,7 @@ sealed partial class Chat : Hub
     {
         if (!Closed && !Busy && nextSetup is { } next) Configure(next);  // CON-315: use the pick the page shows
         var onCodex = Engine == "codex";
-        var why = Closed ? "closed" : Busy || clearAt > 0 ? "busy" : Model.StartsWith(Accounts.Local) ? "engine" : Sid == null ? "new" : !onCodex && IsLimited ? "limited" : null;
+        var why = Closed ? "closed" : Busy || clearAt > 0 ? "busy" : SuspendedWhy().Length > 0 ? "suspended" : Model.StartsWith(Accounts.Local) ? "engine" : Sid == null ? "new" : !onCodex && IsLimited ? "limited" : null;
         if (why == null && !onCodex && Sessions.NeedsClaudeCarry(Sid)) why = "engine";  // no Claude context until the first turn after a switch
         if (why == null && !onCodex && !Running)
             try { Start(); }

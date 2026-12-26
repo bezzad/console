@@ -39,7 +39,7 @@ static class CodexUsage
 
     /// <summary>CON-460: the numbers of an account from its last read, when that read worked; null when they are stale or unknown.</summary>
     public static JsonObject? Kept(string name) =>
-        Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") && !c.Data.ContainsKey("error") ? c.Data : null;
+        !Accounts.Suspended("codex", name) && Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") && !c.Data.ContainsKey("error") ? c.Data : null;
 
     /// <summary>[{name, five_hour: {used, resets_at}, seven_day, resets?, at, stale?, why?} or {name, error}] for every Codex
     /// account, read again when older than `ttl` seconds (codex_usage_ttl); error is a short code: "…" (reading), not_ready, signed_out, unsupported, no_limits, timeout, no_codex, failed.</summary>
@@ -51,6 +51,7 @@ static class CodexUsage
         foreach (var a in accounts)
         {
             var n = a.Str("name");
+            if (a.Bool("suspended")) continue;  // CON-497
             if (!a.Bool("ready")) { Cache[n] = (Sessions.Now, Error("not_ready")); continue; }  // never the default sign-in instead
             if (fresh || !Cache.TryGetValue(n, out var hit) || Sessions.Now - hit.At >= ttl || Passed(hit.Data))
                 tasks.Add(Reading.GetOrAdd(n, x => Task.Run(() => { try { Read(cfg, x); } finally { Reading.TryRemove(x, out _); } })));
@@ -59,7 +60,7 @@ static class CodexUsage
         return new JsonArray(accounts.Select(a =>
         {
             var n = a.Str("name");
-            var o = Cache.TryGetValue(n, out var hit) ? Shown(hit.Data) : Error("…");
+            var o = a.Bool("suspended") ? Usage.Suspended() : Cache.TryGetValue(n, out var hit) ? Shown(hit.Data) : Error("…");
             if (fresh && a.Bool("ready") && Reading.ContainsKey(n)) Usage.Late(o);
             o.Insert(0, "name", n);
             return (JsonNode?)o;
@@ -93,6 +94,7 @@ static class CodexUsage
 
     static void Read(Cfg cfg, string name)
     {
+        if (Accounts.Suspended("codex", name)) return;  // CON-497
         var gen = Gen.GetValueOrDefault(name);
         JsonObject data;
         Slots.Wait();

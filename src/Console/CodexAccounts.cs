@@ -40,6 +40,7 @@ static partial class CodexAccounts
                 ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"),
                 ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),  // CON-447
                 ["has_plan"] = !ByKey(name),
+                ["suspended"] = v.Bool("suspended"),  // CON-499
                 ["ready"] = File.Exists(Path.Combine(Home(name), "auth.json")),
             });
         return res;
@@ -96,7 +97,7 @@ static partial class CodexAccounts
 
     public static void SetDefault(string name, string by = "chat")
     {
-        if (!Exists(name)) return;
+        if (!Exists(name) || Accounts.Suspended("codex", name)) return;  // CON-497
         var cfg = Cfg.Load();
         if (Default(cfg) == name && cfg.Raw.Str("main_engine", "claude") == "codex") return;
         Cfg.Set(c => { c["default_codex_account"] = name; c["main_engine"] = "codex"; });  // CON-321: the one default
@@ -125,11 +126,13 @@ static partial class CodexAccounts
         Store.Update(d =>
         {
             var old = d.O("codex_accounts").O(name);
-            ((JsonObject)d["codex_accounts"]!)[name] = new JsonObject
+            var made = new JsonObject
             {
                 ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note.Trim(), 200), ["label"] = Clean(label),
                 ["plan_end"] = old.Str("plan_end"), ["plan_repeat"] = old.Str("plan_repeat"),  // CON-447: a new sign-in keeps them
             };
+            if (old.Bool("suspended")) made["suspended"] = true;  // CON-497
+            ((JsonObject)d["codex_accounts"]!)[name] = made;
         });
     }
 

@@ -72,7 +72,7 @@ static class CodexResets
     {
         var res = new JsonArray();
         if (cfg.CodexResetNotice == 0) return res;
-        var names = CodexAccounts.List().Where(a => a.Bool("ready") && a.Str("name") != Accounts.PC).Select(a => a.Str("name")).ToList();
+        var names = CodexAccounts.List().Where(a => a.Bool("ready") && a.Str("name") != Accounts.PC && !a.Bool("suspended")).Select(a => a.Str("name")).ToList();
         if (names.Count == 0) return res;
         CodexUsage.All(cfg, maxAge: cfg.CodexResetCheck);
         var seen = Store.Doc.O("codex_resets").O("seen");

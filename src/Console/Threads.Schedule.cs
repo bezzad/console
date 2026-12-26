@@ -111,10 +111,12 @@ static partial class Threads
                 : c.Engine == "codex" ? t.Str("codex_account", CodexAccounts.PC) : t.Str("account", Accounts.PC);
             var a = pool.Eligible(c, pin.Account, preferred, finishing, confirmed, heavy, model.Free, avoid).FirstOrDefault()?.Name;
             if (a == null && model.Free && !confirmed) a = pin.Account.Length > 0 ? pin.Account : preferred;  // a free model needs no room
-            if (a == null) continue;
+            if (a == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && Accounts.Blocked(cfg, c.Engine, a).Length > 0)) continue;  // CON-497
             result = (c, a, model, plan.Reason);
             return true;
         }
+        if (pin.Account.Length > 0 && (Accounts.Suspended("claude", pin.Account) || Accounts.Suspended("codex", pin.Account)))
+            why = $"the account \"{pin.Account}\" is suspended";  // CON-497: its card says so
         return false;
     }
 

@@ -772,6 +772,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .acct-meters .meter-head { white-space: normal; flex-wrap: wrap; }
 .acct-meters > .note { grid-column: 1 / -1; font-size: var(--console-text-12); }  /* CON-301: the time of stale numbers */
 .acct-limit { display: flex; align-items: flex-start; gap: var(--console-space-xs); margin: 0; color: var(--danger); font-size: var(--text-small); }
+.acct-suspended { display: inline-flex; align-items: center; gap: var(--console-space-xs); color: var(--warn); }
 .acct-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
 .acct-tools .badge { margin-inline-start: 0; margin-inline-end: auto; }
 @media (max-width: 40em) { .acct-grid, .acct-meters { grid-template-columns: minmax(0, 1fr); } }

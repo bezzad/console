@@ -241,15 +241,17 @@ function accountMenu(scope) {
     const claude = isClaudeRow(name), provider = gpt || (codex && !claude) ? "codex" : "claude";
     const acct = claude ? claudeName(name) : gpt ? codexName(name) : name;
     const ready = provider !== "codex" || (S.st?.codex_accounts || []).find((a) => a.name === acct)?.ready !== false;
+    const off = !local && isSuspended(provider, acct);  // CON-499: it cannot be picked
+    if (off) choose.disabled = true;
     const below = local ? h("small", { class: "note" }, t("localNote"))
-      : !ready ? h("small", { class: "note" }, `Codex · ${t("codexNoSignIn")}`)
+      : !ready && !off ? h("small", { class: "note" }, `Codex · ${t("codexNoSignIn")}`)
       : h("div", { class: "account-windows", "data-provider": provider, "data-account": acct }, ...usageParts(acct, true, provider));
     // CON-303: an account row has a grip when its engine shows more than one account; CON-310: a local model's when more
     // than one local model shows, and it moves only among them
     const sort = local ? "local" : provider, acctKey = local ? name : acct;
     const moves = local ? locals.length > 1 : items.filter((x) => !isLocal(x) && rowEngine(x) === provider).length > 1;
     return h("div", { class: "account-option" + (local ? " local" : gpt ? " codex" : "") + (moves ? " has-grip" : ""), "data-choice": name,
-      "data-key": acctKey, "data-sort": sort, onclick: () => pickChoice(scope, name) },
+      "data-key": acctKey, "data-sort": sort, onclick: () => { if (!off) pickChoice(scope, name); } },
       moves ? grip(t("moveAccount", { name: choiceLabel(scope, name) })) : null, choose, below);
   };
   const rowEngine = (x) => isCodexRow(x) || (codex && !isClaudeRow(x)) ? "codex" : "claude";
@@ -282,8 +284,10 @@ function busyRefresh(b) {
   b.classList.toggle("waiting", !!S.usageRefreshing);
   if (S.usageRefreshing) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
 }
+/** CON-499: the account the owner suspended (CON-497). */
+const isSuspended = (provider, name) => !!(provider === "codex" ? S.st?.codex_accounts : S.st?.accounts)?.find((a) => a.name === name)?.suspended;
 /** Codex states the owner must fix by hand: a refresh cannot change them, so they never count as "not read". */
-const SETTLED = new Set(["not_ready", "signed_out", "unsupported", "no_limits", "no Claude login on the PC"]);
+const SETTLED = new Set(["not_ready", "signed_out", "unsupported", "no_limits", "no Claude login on the PC", "suspended"]);
 /** A reason that means the network (or the proxy) did not answer. */
 const offline = (a) => /no answer|network/i.test(a.why || a.error || "") || ["timeout", "failed"].includes(a.why || a.error);
 /** CON-494: why an account's numbers are old, in short safe words, or "" when not known; never the provider's own text. */
@@ -1123,6 +1127,7 @@ const CODEX_WHY = { not_ready: "codexNoSignIn", signed_out: "codexWhySignedOut",
     Every engine shows the percent used (CON-332). */
 function usageParts(name, small, provider = "claude") {
   const codex = provider === "codex", u = usageOf(provider, name), m = small ? miniMeter : meter;
+  if (isSuspended(provider, name) || u?.error === "suspended") return [h("span", { class: "note acct-suspended" }, icon("pause", 14), t(small ? "suspendedWord" : "suspendedNote"))];
   if (u && !u.error && (u.five_hour || u.seven_day)) {
     const parts = [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
     parts.push(...[readNote(u)].filter(Boolean));  // a read that failed keeps the last good numbers, with their time
@@ -2173,6 +2178,11 @@ async function submitMessage() {
   if (S.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }  // CON-304: never without a file the owner attached
   if (!text && !S.files.length) return;
   if (noAccount() && !isLocal(S.model)) { askAccount(); return; }  // CON-455
+  const mine = onCodex() ? S.codexAccount : S.account;
+  if (!isLocal(S.model) && isSuspended(onCodex() ? "codex" : "claude", mine)) {  // CON-499: the text stays in the box
+    if (await ask(t("suspendedSend", { name: (onCodex() ? codexLabel : acctLabel)(mine) }), t("manageAccounts"))) openAccounts();
+    return;
+  }
   if (S.cwd && S.closing) {  // ended or refused: keep the text, it has nowhere to go
     toast(t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), "error"); return;
   }

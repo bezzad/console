@@ -82,8 +82,11 @@ static class Resume
                     caps[account] = c = account.StartsWith("codex:", StringComparison.Ordinal) ? CodexUsage.Of(cfg, account[6..]) : Usage.Of(cfg, account);
                 return c;
             }
+            bool Off(string account) => account.StartsWith("codex:", StringComparison.Ordinal)  // CON-497: it waits for a resume
+                ? Accounts.Blocked(cfg, "codex", account[6..]).Length > 0 : Accounts.Blocked(cfg, "claude", account).Length > 0;
             foreach (var m in Mains())
             {
+                if (Off(m.Account)) continue;
                 if (projects.FirstOrDefault(p => p.Name == m.Project) is not { AutoResume: true }) continue;  // off, or the project is gone
                 var (go, kept) = Judge(cfg, now, m, Cap);
                 if (!go) { Keep(m, kept, SetMain); continue; }
@@ -95,6 +98,7 @@ static class Resume
             }
             foreach (var t in Threads.Limited())
             {
+                if (Off(t.Account)) continue;
                 if (projects.FirstOrDefault(p => p.Name == t.Project) is { AutoResume: false }) continue;
                 var (go, kept) = Judge(cfg, now, t, Cap);
                 if (!go) { Keep(t, kept, Threads.SetResume); continue; }
