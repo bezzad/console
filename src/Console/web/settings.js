@@ -648,7 +648,7 @@ async function loadPrograms() {
     if (!programJobs.has(id) || !job || job.state === "running") continue;  // a fast job may end before the first look
     programJobs.delete(id);
     changed = true;
-    if (job.state !== "ok") { toast(t("programFailed", { name }) + " " + jobWhy(job), "error"); continue; }
+    if (job.state !== "ok") { toast(t(was[id]?.found ? "programUpdateFailed" : "programFailed", { name }) + " " + jobWhy(job), "error"); continue; }
     if (!p.found) { toast(t("programLost", { name }), "error"); continue; }
     toast(t(was[id]?.found ? "programUpdated" : "programReady", { name, version: p.version || "" }), "ok");
     if (programAfter === id) { programAfter = null; const add = accountForms().add; if (!add.hidden && add.checkValidity()) add.requestSubmit(); }
@@ -790,7 +790,7 @@ async function loadPlugins() {
   if (Object.values(now).includes("running")) pluginPoll = setTimeout(loadPlugins, 1500);
 }
 /** CON-118: why a job failed, in one short sentence; its output is only in the agent's log. */
-const jobWhy = (job) => t("why_" + (["denied", "network", "timeout", "missing"].includes(job.why) ? job.why + (job.what ? "" : "_any") : "failed"), { what: job.what || "" });
+const jobWhy = (job) => t("why_" + (["denied", "network", "refused", "http", "disk", "timeout", "missing"].includes(job.why) ? job.why : "failed") + (job.what ? "" : "_any"), { what: job.what || "" });
 const jobOut = (job) => job?.state === "failed" ? h("p", { class: "bad job-why", dir: "auto" }, jobWhy(job)) : null;
 async function startJob(path, body) {
   try { await api(path, body); } catch (e) { toast(e.message, "error"); return; }

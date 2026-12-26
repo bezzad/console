@@ -84,7 +84,7 @@ static class Plugins
         public readonly string Key = key;
         public string State = "running";  // running, ok, failed
         public string Market = "";  // CON-185: the marketplace the `@market` step found
-        public string Why = "", What = "";  // CON-118: denied, network, timeout, missing, failed; a folder or a program
+        public string Why = "", What = "";  // CON-118: denied, network, refused, http, disk, timeout, missing, failed; one short word about it
         public readonly List<string> Out = new();
         public JsonObject Json()
         {
@@ -362,11 +362,10 @@ static class Plugins
                 if (!Own(job, argv, folder)) { ok = false; break; }
                 continue;
             }
-            var engine = argv[0] is "claude" or "codex";
             var shown = "$ " + string.Join(" ", argv);
             argv[0] = argv[0] == "claude" ? cfg.Claude : Bin(argv[0]) ?? argv[0];  // a program the step before installed
             Say(job, shown);
-            if (Step(job, argv, folder, until, engine)) continue;
+            if (Step(job, argv, folder, until)) continue;
             if (optional) { Say(job, "could not get the latest version: the one on this PC is used"); lock (job.Out) job.Why = job.What = ""; continue; }
             ok = false;
             break;
@@ -466,11 +465,17 @@ static class Plugins
 
     static readonly System.Text.RegularExpressions.Regex Denied = new(@"EACCES|EPERM|permission denied|access to the path .* is denied|operation not permitted",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    static readonly System.Text.RegularExpressions.Regex Offline = new(@"ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|could not resolve host|failed to connect|network is unreachable",
+    static readonly System.Text.RegularExpressions.Regex Offline = new(@"ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|could not resolve host|failed to connect|network is unreachable|timed out|curl: \((?:6|7|28|35|52|56)\)",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly System.Text.RegularExpressions.Regex Full = new(@"ENOSPC|no space left on device|disk quota exceeded",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly System.Text.RegularExpressions.Regex Status = new(@"(?:status(?: code)?:?\s*|returned error:\s*|HTTP(?:/[\d.]+)?\s+|\bE)([45]\d\d)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    static readonly System.Text.RegularExpressions.Regex Exit = new(@"^exit code (-?\d+)$");
     static readonly System.Text.RegularExpressions.Regex PathIn = new(@"(?:\bpath\s+|')(/[^\s']+)");
 
-    /// <summary>CON-118: why a job failed, from its last lines: (denied, the folder), (network, ""), or (failed, "").</summary>
+    /// <summary>CON-118: why a job failed, from its last lines, and one short word about it, never a line itself:
+    /// (denied, the folder), (disk, ""), (refused or http, the status), (network, ""), or (failed, the exit code).</summary>
     internal static (string, string) WhyOf(IReadOnlyList<string> lines)
     {
         var first = lines.ToList().FindIndex(l => Denied.IsMatch(l));
@@ -479,7 +484,11 @@ static class Plugins
             var where = lines.Skip(first).Select(l => PathIn.Match(l)).FirstOrDefault(m => m.Success)?.Groups[1].Value ?? "";
             return ("denied", where);
         }
-        return lines.Any(l => Offline.IsMatch(l)) ? ("network", "") : ("failed", "");
+        if (lines.Any(l => Full.IsMatch(l))) return ("disk", "");
+        if (Last(Status) is { Length: > 0 } status) return (status is "401" or "403" or "451" ? "refused" : "http", status);
+        return lines.Any(l => Offline.IsMatch(l)) ? ("network", "") : ("failed", Last(Exit));
+
+        string Last(System.Text.RegularExpressions.Regex r) => lines.Reverse().Select(l => r.Match(l)).FirstOrDefault(m => m.Success)?.Groups[1].Value ?? "";
     }
 
     /// <summary>CON-118: `npm install -g` on Linux and macOS into ~/.local when npm's global folder is not the user's (a
@@ -517,11 +526,11 @@ static class Plugins
         }
     }
 
-    static bool Step(Job job, List<string> argv, string folder, DateTime until, bool engine)
+    static bool Step(Job job, List<string> argv, string folder, DateTime until)
     {
         var npmPrefix = NpmUserPrefix(job, argv, folder);
         var psi = Proc.Info(argv);
-        if (engine) ConsoleNetwork.Apply(psi.Environment);
+        ConsoleNetwork.Apply(psi.Environment);  // CON-496: a step and its child processes take the connection that is on
         psi.WorkingDirectory = folder;
         psi.RedirectStandardOutput = psi.RedirectStandardError = true;
         psi.RedirectStandardInput = true;  // an installer that asks gets an empty answer, never a hang

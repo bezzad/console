@@ -73,6 +73,21 @@ for (const lang of ["en", "fa"] as const) {
     await expect.poll(() => sent.at(-1)).toEqual({ id: "claude", update: true });
   });
 
+  test(`CON-118 a refused update says why, not "read the log" (${lang})`, async ({ page }) => {
+    let now: object = { claude: found("claude", "2.1.354"), codex: found("codex", "0.179.0") };
+    await fake(page, lang, () => now, []);
+    await page.goto("/console/#settings/accounts");
+    const row = page.locator('#acct-programs .program-row[data-program="claude"]');
+    await expect(row).toContainText("2.1.354");
+    now = { claude: { ...found("claude", "2.1.354"), job: { state: "failed", why: "refused", what: "403" } }, codex: found("codex", "0.179.0") };
+    await row.locator("button.program-update").click();
+    const why = lang === "en" ? "The download site refused this computer (HTTP 403). Turn on or change the connection in Settings › Network."
+      : "سایت دانلود این رایانه را نپذیرفت (HTTP 403). در تنظیمات › شبکه اتصال را روشن یا عوض کنید.";
+    await expect(row.locator(".job-why")).toHaveText(why);
+    await expect(page.locator(".toast", { hasText: lang === "en" ? "Claude Code was not updated." : "Claude Code به‌روز نشد." })).toContainText("403");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
   test(`CON-283 where the installer cannot run, the box says why and links the download page (${lang})`, async ({ page }) => {
     const sent: any[] = [];
     await fake(page, lang, () => ({ claude: missing("claude", { can_install: false, blocked: "windows" }), codex: missing("codex") }), sent);
