@@ -33,7 +33,7 @@ sealed partial class Chat
     bool stay;           // CON-420: the owner's own pick wins: no move from it until the account has room again or cuts a turn
 
     /// <summary>CON-420: the project's main session, on an account with a usage limit.</summary>
-    bool CanMove => !Closed && !Busy && clearAt == 0 && ThreadId == null && Project != null && nextAccount == null
+    bool CanMove => !Closed && !Busy && clearAt == 0 && ThreadId == null && Project != null && nextAccount == null && SuspendedWhy().Length == 0
         && !Chosen.StartsWith(Accounts.Local, StringComparison.Ordinal) && !Accounts.IsFree(Chosen)
         && (Sid ?? parent) is { } me && Threads.MainOf(cfg, Project) == me;
 

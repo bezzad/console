@@ -97,10 +97,10 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
         var list = new List<QuotaAccount>();
         if (models.Any(m => m.Engine == "claude" && !m.Free))
             foreach (var a in Usage.All(cfg, waitSec: 0).OfType<JsonObject>())
-                list.Add(new("claude", a.Str("name"), a, []));
+                if (Dalan.WebConsole.Accounts.Blocked(cfg, "claude", a.Str("name")).Length == 0) list.Add(new("claude", a.Str("name"), a, []));  // CON-497
         if (models.Any(m => m.Engine == "codex" && !m.Free))
             foreach (var a in CodexUsage.All(cfg, waitSec: 0).OfType<JsonObject>())
-                if (a.Str("error") != "not_ready") list.Add(new("codex", a.Str("name"), a, CodexAccounts.Offered(null, a.Str("name"))));
+                if (a.Str("error") != "not_ready" && Dalan.WebConsole.Accounts.Blocked(cfg, "codex", a.Str("name")).Length == 0) list.Add(new("codex", a.Str("name"), a, CodexAccounts.Offered(null, a.Str("name"))));
         return new(QuotaPolicy.Of(cfg), list);
     }
 

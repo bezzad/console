@@ -500,8 +500,8 @@ function renderAccounts() {
   /* one card per account: its pick (CON-321: the one default, of either engine), note, the two limit bars, then Edit and Remove */
   const row = (provider, a) => {
     const codex = provider === "codex", mine = codex ? codexDef : def, on = provider === de && a.name === mine;
-    const usage = codex && a.ready === false ? [] : usageParts(a.name, false, provider), bars = usage.length > 1;  // CON-301
-    const resets = codex && a.ready !== false ? resetsOf(a.name) : null;  // CON-461
+    const usage = codex && a.ready === false && !a.suspended ? [] : usageParts(a.name, false, provider), bars = usage.length > 1;  // CON-301
+    const resets = codex && a.ready !== false && !a.suspended ? resetsOf(a.name) : null;  // CON-461
     const links = [planPage(provider, a), codex ? (resets?.redeem || resetRuns.has(a.name)) && resetButton(a.name) : usagePage(a)].filter(Boolean);  // CON-450, CON-463, CON-464
     const detail = [a.label && a.label !== a.name ? a.name : "", a.note, a.added, codex && !a.ready ? t("codexNoSignIn") : ""].filter(Boolean).join(" · ");
     const full = (usedOf(a.name, "five_hour", provider) ?? 0) >= 100 || (usedOf(a.name, "seven_day", provider) ?? 0) >= 100;
@@ -512,7 +512,7 @@ function renderAccounts() {
         moves ? grip(t("moveAccount", { name: codex ? codexLabel(a.name) : acctLabel(a.name) })) : null,
         h("span", { class: "acct-mark" }, icon(codex ? "code" : "bot", 22)),
         h("span", { class: "acct-name" }, h("b", { dir: "auto" }, codex ? codexLabel(a.name) : acctLabel(a.name)), h("small", { class: "note", dir: "ltr" }, `${pname} · ${a.name}`)),
-        h("input", { type: "radio", id: `acct-${provider}-${a.name}`, name: "default-account", value: `${provider}:${a.name}`, checked: on, "aria-label": t("useForNew", { provider: pname, name: codex ? codexLabel(a.name) : acctLabel(a.name) }),
+        h("input", { type: "radio", id: `acct-${provider}-${a.name}`, name: "default-account", value: `${provider}:${a.name}`, checked: on, disabled: !!a.suspended, "aria-label": t("useForNew", { provider: pname, name: codex ? codexLabel(a.name) : acctLabel(a.name) }),
           onchange: () => (codex ? setCodexDefault : setDefault)(a.name) }),
         h("span", { class: "acct-check", "aria-hidden": "true" }, icon("check", 14))),
       h("p", { class: "acct-note", dir: "auto" }, detail),
@@ -522,6 +522,8 @@ function renderAccounts() {
       h("div", { class: "acct-tools" },
         on ? h("span", { class: "badge" }, t("defaultPill")) : null,
         [
+          button({ class: "small suspend-account", onclick: (e) => suspendAccount(e.currentTarget, provider, a) },  // CON-499
+            icon(a.suspended ? "play" : "pause", 14), t(a.suspended ? "resumeAccount" : "suspendAccount")),
           button({ class: "small edit-account", onclick: () => openEdit(provider, a) }, icon("edit", 14), t("edit")),
           button({ class: "small", onclick: async () => {
             if (!await ask(t(codex ? "removeCodexAsk" : "removeAccountAsk", { name: codex ? codexLabel(a.name) : acctLabel(a.name) }), t("remove"), true)) return;
@@ -545,6 +547,22 @@ function renderAccounts() {
   drawIcons(el);
   drawPrograms();
   if (at !== document.activeElement && el.contains(at)) at.focus({ preventScroll: true });  // the forms are put back: so is the focus
+}
+/** CON-497, CON-499: suspend or resume; the console may move the default, and the page takes what it says. */
+async function suspendAccount(b, provider, a) {
+  const codex = provider === "codex", label = codex ? codexLabel : acctLabel, key = codex ? "default_codex_account" : "default_account";
+  const was = S.st[key], wasEngine = defaultEngine();
+  b.disabled = true;
+  try {
+    const st = await api(codex ? "/api/codex-accounts/suspend" : "/api/accounts/suspend", { name: a.name, suspended: !a.suspended });
+    S.st = { ...S.st, ...st };
+    if (!a.suspended && !S.cwd) Object.assign(S, { account: S.st.default_account || "pc", codexAccount: S.st.default_codex_account || "pc" });
+    const moved = !a.suspended && (S.st[key] !== was || (st.default_engine && st.default_engine !== wasEngine));
+    if (st.default_engine && st.default_engine !== wasEngine) prefs.set("engine", st.default_engine);
+    toast(t(a.suspended ? "resumedDone" : moved ? "suspendedMoved" : "suspendedDone", { name: label(a.name), other: moved ? defaultName() : "" }));
+    afterDefault();
+    if (codex) loadCodexUsage(false); else loadUsage(false);
+  } catch (e) { toast(e.message, "error"); b.disabled = false; }
 }
 async function setDefault(name) {
   try {

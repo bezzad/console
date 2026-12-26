@@ -241,7 +241,8 @@ static partial class Threads
                 : h.Spec.Engine.Length > 0 ? h.Spec.Engine
                 : named.Length > 0 && Accounts.Exists(named) != CodexAccounts.Exists(named) ? (Accounts.Exists(named) ? "claude" : "codex")
                 : "";
-            var error = h.Bad.Count > 0 ? "invalid " + string.Join("; ", h.Bad) : Check(cfg, engine.Length > 0 ? engine : cfg.ThreadEngine, h.Setup);
+            var error = named.Length > 0 && (Accounts.Suspended("claude", named) || Accounts.Suspended("codex", named)) ? $"the account \"{named}\" is suspended"  // CON-497
+                : h.Bad.Count > 0 ? "invalid " + string.Join("; ", h.Bad) : Check(cfg, engine.Length > 0 ? engine : cfg.ThreadEngine, h.Setup);
             var plan = error.Length == 0 ? Plan(cfg, main.Project, h.Spec with { Engine = engine }, WithPin(cfg, catalog, h.Setup.Model, engine), h.Setup, 0, cfg.ThreadEngine) : null;
             if (error.Length == 0 && plan is { Ok: false }) error = plan.Refused;
             if (error.Length > 0)
@@ -797,6 +798,7 @@ static partial class Threads
                     var engine = EngineOf(t);
                     var k = t.Str("state") == "limited" ? run : tasks.LastOrDefault(x => x.Str("state") is "stopped" or "failed");
                     if (!(engine == "codex" ? CodexAccounts.Exists(account) : Accounts.Exists(account))) { res = $"There is no {engine} account \"{account}\"."; break; }
+                    if (Accounts.Suspended(engine, account)) { res = $"The {engine} account \"{account}\" is suspended."; break; }  // CON-497
                     if (k == null || (run != null && run != k)) { res = $"\"{title}\" has no paused, stopped or failed task to continue."; break; }
                     Pin(id, new Pick(account, "", ""), engine);
                     PickedByHand(id);
@@ -1013,7 +1015,7 @@ static partial class Threads
             mine = Doc.Where(kv => kv.Value is JsonObject t && !t.Bool("account_hand") && t.Str("parent") is { Length: > 0 } p && (p == sid || Sessions.Latest(p) == sid))
                 .Select(kv => (kv.Key, (JsonObject)kv.Value!)).ToList();
         mine = mine.Where(x => EngineOf(x.T) == engine && Movable(x.T) != null).ToList();
-        if (mine.Count == 0) return;
+        if (mine.Count == 0 || Accounts.Blocked(cfg, engine, account).Length > 0) return;  // CON-497
         if (engine == "claude" && Usage.Of(cfg, account).State == "exhausted") return;  // CON-226: it stays paused; nothing is sent
         var moved = new List<string>();
         lock (Gate)

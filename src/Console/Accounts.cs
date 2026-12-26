@@ -33,13 +33,63 @@ static partial class Accounts
         var res = new JsonArray((JsonNode)new JsonObject { ["name"] = PC, ["label"] = PC, ["added"] = "", ["note"] = "this PC's own sign-in" });
         foreach (var (name, v) in Store.Doc.O("accounts").OrderBy(kv => kv.Key, StringComparer.Ordinal))
             res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"), ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),
-                ["has_plan"] = !v.Str("token").StartsWith("sk-ant-api", StringComparison.Ordinal) });  // CON-450: an API key has no plan
+                ["has_plan"] = !v.Str("token").StartsWith("sk-ant-api", StringComparison.Ordinal),  // CON-450: an API key has no plan
+                ["suspended"] = v.Bool("suspended") });  // CON-499
         return res;
     }
 
     public static IEnumerable<string> Names() => List().Select(a => a.Str("name"));
 
     public static bool Exists(string? name) => name == PC || (name != null && Store.Doc.O("accounts").ContainsKey(name));
+
+    // ---- CON-497: a suspended account gets no new work -------------------------------------------------------------
+    static string Section(string engine) => engine == "codex" ? "codex_accounts" : "accounts";
+
+    public static bool Suspended(string engine, string? name) => name != null && Store.Doc.O(Section(engine)).O(name).Bool("suspended");
+
+    /// <summary>CON-498: why `account` of `engine` takes no new work, or "". `pc` is stopped only when every named account
+    /// of its engine is suspended and it is not the default: it never takes their work silently.</summary>
+    public static string Blocked(Cfg cfg, string engine, string? account)
+    {
+        var mine = Store.Doc.O(Section(engine));
+        if (account is null or PC)
+        {
+            if (mine.Count == 0 || !mine.All(kv => kv.Value.Bool("suspended")) || DefaultOf(cfg, engine) == PC) return "";
+        }
+        else if (!Suspended(engine, account)) return "";
+        var every = AllSuspended("accounts") && AllSuspended("codex_accounts");
+        var label = account is null or PC ? "" : Store.Doc.O(Section(engine)).O(account).Str("label");
+        var head = account is null or PC ? "" : $"the account \"{(label.Length > 0 ? label : account)}\" is suspended; ";
+        return head + (every || head.Length == 0 ? "every account is suspended: resume one in Settings › AI accounts"
+            : "pick another account or resume it in Settings › AI accounts");
+    }
+
+    static bool AllSuspended(string section) => Store.Doc.O(section).All(kv => kv.Value.Bool("suspended"));
+
+    static string DefaultOf(Cfg cfg, string engine) => engine == "codex" ? CodexAccounts.Default(cfg) : Default(cfg);
+
+    /// <summary>CON-497: suspend or resume a named account. It keeps its sign-in; a suspended default moves to another one.</summary>
+    public static void Suspend(Cfg cfg, string engine, string name, bool on)
+    {
+        if (name == PC || !Store.Doc.O(Section(engine)).ContainsKey(name)) throw new ArgumentException($"no account {name} to suspend");
+        Store.Update(d =>
+        {
+            var a = (JsonObject)((JsonObject)d[Section(engine)]!)[name]!;
+            if (on) a["suspended"] = true; else a.Remove("suspended");
+        });
+        if (engine == "codex") CodexUsage.Forget(name); else Usage.Forget(name);
+        if (on && DefaultOf(cfg, engine) == name) MoveDefault(cfg, engine);
+    }
+
+    static void MoveDefault(Cfg cfg, string engine)
+    {
+        static string? Other(string e) => (e == "codex" ? CodexAccounts.List() : List()).OfType<JsonObject>()
+            .FirstOrDefault(a => a.Str("name") != PC && !a.Bool("suspended") && (e != "codex" || a.Bool("ready")))?.Str("name");
+        static string Key(string e) => e == "codex" ? "default_codex_account" : "default_account";
+        var other = engine == "codex" ? "claude" : "codex";
+        if (Other(engine) is { } same) Cfg.Set(c => c[Key(engine)] = same);
+        else if (DefaultEngine(cfg) == engine && Other(other) is { } next) Cfg.Set(c => { c[Key(other)] = next; c["main_engine"] = other; });
+    }
 
     public static void Add(string name, string token, string note = "", string label = "")
     {
@@ -49,11 +99,13 @@ static partial class Accounts
         Store.Update(d =>
         {
             var old = d.O("accounts").O(name);
-            ((JsonObject)d["accounts"]!)[name] = new JsonObject
+            var made = new JsonObject
             {
                 ["token"] = token, ["added"] = DateTime.Now.ToString("yyyy-MM-dd"), ["note"] = Cut(note, 200), ["label"] = CleanLabel(label),
                 ["plan_end"] = old.Str("plan_end"), ["plan_repeat"] = old.Str("plan_repeat"),  // CON-447: a new token keeps them
             };
+            if (old.Bool("suspended")) made["suspended"] = true;  // CON-497: a new token does not resume it
+            ((JsonObject)d["accounts"]!)[name] = made;
         });
     }
 
