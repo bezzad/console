@@ -69,7 +69,7 @@ function consoleAnswer(request, response, path) {
   if ((!shared && !file.startsWith(consoleWeb)) || !existsSync(file) || statSync(file).isDirectory()) { response.writeHead(404).end(); return true; }
   let body = readFileSync(file);
   if (name === "index.html") {
-    body = body.toString("utf8").replaceAll("{{NAME}}", "Dalan Console").replaceAll("{{V}}", "test")
+    body = body.toString("utf8").replaceAll("{{NAME}}", "Console").replaceAll("{{V}}", "test")
       .replaceAll("{{BUILD}}", "fixture").replaceAll("{{VERSION}}", "2.1.0")
       .replaceAll("{{TOUCH_ICON}}", "static/apple-touch-icon.png").replaceAll("{{MANIFEST}}", "static/manifest.webmanifest");
   } else if (extname(file) === ".js") body = body.toString("utf8").replaceAll("{{V}}", "test");

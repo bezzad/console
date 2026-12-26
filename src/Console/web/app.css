@@ -175,7 +175,7 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 /* ---- header ---- */
 .top { --top-pad: calc(env(safe-area-inset-top) + var(--console-size-10)); display: flex; align-items: center; gap: var(--space-s); min-block-size: calc(env(safe-area-inset-top) + var(--console-topbar-h)); padding: var(--top-pad) var(--space-m) var(--console-size-10); border-bottom: var(--console-border) solid var(--line); background: var(--surface); }
 @media (display-mode: standalone) { .top { --top-pad: calc(env(safe-area-inset-top) + var(--console-size-22)); } }  /* iPhone app: iOS blurs a strip under the status bar; the header starts below it */
-/* CON-160: the brand "Dalan Console v2" of the approved design: the C mark in the accent, then the name, always left to right */
+/* CON-160: the brand of the approved design: the C mark in the accent, then the name, always left to right */
 .brand { display: inline-flex; align-items: center; gap: var(--console-size-7); flex: 0 1 auto; inline-size: fit-content; max-inline-size: 100%; margin-inline-end: auto; min-width: 0; color: inherit; font: 650 var(--console-text-15)/1.2 var(--console-font); letter-spacing: -.02em; text-decoration: none; white-space: nowrap; unicode-bidi: isolate; }
 .brand-mark { inline-size: var(--console-size-34); block-size: var(--console-size-34); flex: none; perspective: var(--console-size-300); }
 /* CON-189: the C mark turns over to Dalan's gate when pointed at or focused (the approved prototype's brand.js) */
@@ -190,7 +190,7 @@ dialog.modal form { display: flex; flex-direction: column; gap: var(--console-si
 .brand strong { font-weight: 650; }  /* CON-189: not the browser's bolder 900 */
 /* CON-256: the logo and the app's name are the only part of the header that hovers, turns the logo and opens the chat:
    as wide as its words (the header reads left to right in both languages), the rest of the bar is empty */
-.brand-product, .brand .build { color: var(--muted); font-size: var(--console-text-13); font-weight: 400; letter-spacing: 0; }
+.brand .build { color: var(--muted); font-size: var(--console-text-13); font-weight: 400; letter-spacing: 0; }
 .brand .build { font-family: var(--console-font); overflow: hidden; text-overflow: ellipsis; }
 .top-setup { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--console-text-12); color: var(--muted); }
 @media (max-width: 22.5em) { .brand { gap: var(--console-space-xs); } .brand-mark { inline-size: var(--console-size-28); block-size: var(--console-size-28); } .usage-btn { gap: var(--console-space-xs); } .usage-num { font-size: var(--console-text-11); } }  /* CON-159: at 320 px the name and the version stay whole */
@@ -687,7 +687,7 @@ body.kb .tabs { display: none; }  /* the phone keyboard is open (CON-49) */
 .sess > .sess-row.last { grid-column: 2 / -1; }
 .sess > .sess-act { position: absolute; inset-inline-end: var(--space-s); inset-block-end: var(--console-space-xs); display: flex; align-items: center; gap: var(--console-space-xs); }  /* CON-126, CON-175: Pin, Threads, Archive on the card's last line, at its end */
 .sess:not(.ext):hover, .sess.on { border-color: var(--brand); }
-.sess.ext { border-color: var(--text); }                                        /* CON-110: made outside Dalan */
+.sess.ext { border-color: var(--text); }                                        /* CON-110: made outside the console */
 .sess.ext.on { box-shadow: 0 0 0 var(--console-focus) var(--surface), 0 0 0 calc(var(--console-focus) * 2) var(--brand); }  /* and open: a green ring outside */
 .sess.arch { background: var(--surface-2); }
 .sess.off { opacity: .55; cursor: default; }
@@ -2134,7 +2134,7 @@ dialog.modal.folder-dialog:not([open]) { display: none; }
 .chat-empty .chat-empty-icon .icon { inline-size: var(--console-size-34); block-size: var(--console-size-34); }
 .chat-empty h1 { margin: 0; font-size: var(--console-text-16); font-weight: 650; }
 .chat-empty .note { margin: 0; color: var(--muted); font-size: var(--console-text-14); }
-:is(.sessions, .gallery-sessions) > .sess.ext { border-color: var(--text); }  /* CON-110: made outside Dalan */
+:is(.sessions, .gallery-sessions) > .sess.ext { border-color: var(--text); }  /* CON-110: made outside the console */
 
 /* ---- m263 (CON-236 to CON-238): the Settings frame as the approved prototype ---- */
 /* CON-238: rows in a box have a 1px line between them */

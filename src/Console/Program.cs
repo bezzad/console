@@ -14,7 +14,7 @@ public static class ConsoleCommand
     public static Func<Action<UpdateStep>, Task<UpdateStep>>? Update { get; set; }
 
     const string Help = """
-        dalan console: a web page for AI chat and a terminal on this PC (chat + terminal), behind the Dalan gateway.
+        Console: a web page for AI chat and a terminal on this PC (chat + terminal), behind the Dalan gateway.
 
           setup [--name NAME] [--no-service] [--no-open]
                                      all of it once, on Linux: the Dalan site (only you, with your passkey), on, a

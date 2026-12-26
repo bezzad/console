@@ -66,7 +66,7 @@ test("CON-75 the account menu drops its empty parts, so no \"null\" shows under 
   assert.match(menu, /\]\.filter\(Boolean\);/);
 });
 
-/* CON-160: the approved Console v2 look: its palette reads in both themes, and the brand is "Dalan Console" with the C mark. */
+/* CON-160: the approved Console v2 look: its palette reads in both themes, and the brand is "Console" with the C mark. */
 const hexRgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 const luminance = (hex: string) => {
   const [r = 0, g = 0, b = 0] = hexRgb(hex).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
