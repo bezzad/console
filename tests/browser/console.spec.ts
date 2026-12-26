@@ -1674,12 +1674,14 @@ for (const lang of ["en", "fa"] as const) {
     const answer = { claude: [{ name: "pc", error: "Claude answered 401: secret words" }, read("friend", { stale: true, why: "Claude answered 401: secret words" }), read("work")], codex: [] };
     await page.route("**/console/api/usage/refresh", route => route.fulfill({ json: answer }));
     await openNewSession(page, lang, "dark");
+    await page.evaluate('S.account = "work"');  // the chat runs on a named account, so `pc` is nowhere on the page
     await page.locator("#btn-usage").click();
     await page.locator("#acct-pop .pop-refresh").click();
     const toast = page.locator(".toast").last();
     await expect(toast).toContainText("Friend");
     await expect(toast).not.toContainText(lang === "en" ? "2 accounts" : "۲ حساب");
     await expect(toast).not.toContainText("Work");
+    await expect(toast).not.toContainText("Claude");
     const note = page.locator('#acct-pop [data-choice="friend"] .usage-stale');
     await expect(note).toContainText(lang === "en" ? "sign-in expired or was refused" : "ورود منقضی یا رد شده است");
     await expect(note).not.toContainText("secret words");

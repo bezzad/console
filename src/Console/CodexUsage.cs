@@ -60,6 +60,7 @@ static class CodexUsage
         {
             var n = a.Str("name");
             var o = Cache.TryGetValue(n, out var hit) ? Shown(hit.Data) : Error("…");
+            if (fresh && a.Bool("ready") && Reading.ContainsKey(n)) Usage.Late(o);
             o.Insert(0, "name", n);
             return (JsonNode?)o;
         }).ToArray());
@@ -100,6 +101,7 @@ static class CodexUsage
         finally { Slots.Release(); }
         if (Gen.GetValueOrDefault(name) != gen || !CodexAccounts.Exists(name)) return;  // removed or signed in again meanwhile
         var now = Sessions.Now;
+        if (!data.ContainsKey("error") && Good.TryGetValue(name, out var last) && Usage.Half(data, last.Data)) data = Error("partial");
         if (!data.ContainsKey("error"))
         {
             data["at"] = DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz");

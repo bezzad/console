@@ -286,6 +286,27 @@ function busyRefresh(b) {
 const SETTLED = new Set(["not_ready", "signed_out", "unsupported", "no_limits", "no Claude login on the PC"]);
 /** A reason that means the network (or the proxy) did not answer. */
 const offline = (a) => /no answer|network/i.test(a.why || a.error || "") || ["timeout", "failed"].includes(a.why || a.error);
+/** CON-494: why an account's numbers are old, in short safe words, or "" when not known; never the provider's own text. */
+function staleReason(why = "") {
+  const key = /answered 40[13]|signed_out/.test(why) ? "staleSignIn" : /answered 429/.test(why) ? "staleBusy"
+    : /no answer|network|^timeout$/.test(why) ? "staleNetwork" : /half an answer|^partial$/.test(why) ? "staleHalf" : "";
+  return key ? t(key) : "";
+}
+/** When the numbers were read (CON-319), or that they could not be read now and why (CON-494). */
+function readNote(u) {
+  const at = Date.parse(u.at), when = Number.isFinite(at) ? hourOf(at / 1000) : "";
+  if (!u.stale) return when ? h("span", { class: "note usage-at" }, t("usageAt", { t: when })) : null;
+  return h("span", { class: "note usage-stale" }, [when ? t("codexStale", { t: when }) : t("staleNow"), staleReason(u.why)].filter(Boolean).join(" · "));
+}
+/** CON-302: `pc` is an account of the page only while the default or the shown chat runs on it. */
+const onPage = (a, codex) => a.name !== "pc" || appChoice() === (codex ? "codex:pc" : "pc")
+  || (!!S.cwd && onCodex() === codex && (codex ? S.codexAccount : S.account) === "pc");
+/** CON-494: the names of the accounts for one sentence; the engine after a name both have. */
+function accountNames(list) {
+  const names = list.map((x) => (x.codex ? codexLabel : acctLabel)(x.a.name));
+  return names.map((n, i) => "\u2068" + n + (names.indexOf(n) !== names.lastIndexOf(n) ? ` (${list[i].codex ? "Codex" : "Claude"})` : "") + "\u2069")
+    .join(t("listSep"));
+}
 /** CON-318, CON-320: every Claude and Codex account read again now (never from the console's cache), then one toast. */
 async function refreshUsage(e) {
   e?.stopPropagation();
@@ -296,15 +317,21 @@ async function refreshUsage(e) {
     const r = await api("/api/usage/refresh", {});
     S.usage = r.claude || S.usage;
     S.codexUsage = r.codex || S.codexUsage;
-    const all = [...S.usage, ...S.codexUsage].filter((a) => !SETTLED.has(a.error) && a.error !== "…");
-    const bad = all.filter((a) => a.stale || a.error);
+    const all = [...S.usage.map((a) => ({ a, codex: false })), ...S.codexUsage.map((a) => ({ a, codex: true }))]
+      .filter(({ a, codex }) => !SETTLED.has(a.error) && onPage(a, codex));
+    const bad = all.filter(({ a }) => a.stale || a.error);
     if (!bad.length) toast(t("usageRefreshed"), "ok");
-    else if (bad.length === all.length) toast(t(bad.every(offline) ? "usageOffline" : "usageUnread", { n: L.num(bad.length) }), "error");
-    else toast(t("usageUnread", { n: L.num(bad.length) }), "info");
+    else {
+      const every = bad.length === all.length;
+      toast(every && bad.every(({ a }) => offline(a)) ? t("usageOffline") : t("usageUnread", { names: accountNames(bad) }), every ? "error" : "info");
+    }
     shareUsage();  // CON-331: the other pane's pill shows the same fresh numbers at once
     if (S.usage.some((a) => a.error === "…")) setTimeout(() => loadUsage(false), 4000);  // still reading: fills in soon
     if (S.codexUsage.some((a) => a.error === "…")) { clearTimeout(S.codexUsageTimer); S.codexUsageTimer = setTimeout(() => loadCodexUsage(false), 4000); }
   } catch (err) {
+    const old = (a) => (a.error ? a : { ...a, stale: true, why: "" });  // CON-494: no card says it was read now
+    S.usage = S.usage.map(old);
+    S.codexUsage = S.codexUsage.map(old);
     toast(err instanceof TypeError ? t("usageOffline") : err.message, "error");  // the console itself did not answer
   } finally {
     S.usageRefreshing = false;
@@ -1098,9 +1125,7 @@ function usageParts(name, small, provider = "claude") {
   const codex = provider === "codex", u = usageOf(provider, name), m = small ? miniMeter : meter;
   if (u && !u.error && (u.five_hour || u.seven_day)) {
     const parts = [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
-    // a read that failed keeps the last good numbers of the same sign-in, with their time
-    if (u.stale) parts.push(h("span", { class: "note usage-stale" }, t("codexStale", { t: hourOf(Date.parse(u.at) / 1000) })));
-    else if (Number.isFinite(Date.parse(u.at))) parts.push(h("span", { class: "note usage-at" }, t("usageAt", { t: hourOf(Date.parse(u.at) / 1000) })));  // CON-319
+    parts.push(...[readNote(u)].filter(Boolean));  // a read that failed keeps the last good numbers, with their time
     return parts;
   }
   if (!u || u.error === "…") return [h("span", { class: "note" }, t("reading"))];
@@ -1289,7 +1314,7 @@ function usagePanel() {
   const u = local || codex ? null : S.usage.find((a) => a.name === name);  // CON-321: a Codex default shows what is used
   const close = iconButton("x", t("close"), (e) => { e.stopPropagation(); popUsage(false); $("#btn-usage").focus({ preventScroll: true }); }, "pop-close");
   const body = local ? [h("p", { class: "note usage-local" }, t("localNote"))]
-    : u && !u.error && (u.five_hour || u.seven_day) ? [meter(t("fiveHourWindow"), u.five_hour), meter(t("sevenDayWindow"), u.seven_day)]
+    : u && !u.error && (u.five_hour || u.seven_day) ? [meter(t("fiveHourWindow"), u.five_hour), meter(t("sevenDayWindow"), u.seven_day), readNote(u)].filter(Boolean)
       : usageParts(name, false, codex ? "codex" : "claude");
   return [
     h("div", { class: "pop-head" },

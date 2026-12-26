@@ -1,11 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: CON-494 A refresh names the accounts it could not read
-The toast of a refresh that could not read some accounts SHALL name each of them. It SHALL name and count only accounts the
-page shows: the machine's own sign-in (`pc`, CON-302) only while a chat or the default runs on it. When no account could be
-reached over the network, the toast SHALL say so instead. A card with old numbers SHALL say that they could not be read now,
-and why in short words when a safe reason is known (the sign-in expired or was refused, too many requests, no answer, a
-half answer), never a token or a provider's own text.
+The toast of a refresh that could not read some accounts SHALL name each of them, only accounts the page shows: `pc`
+(CON-302) only while a chat or the default runs on it. With no network for any of them the toast SHALL say that instead. A
+card with old numbers SHALL say that they could not be read now, with a short safe reason when one is known (CON-91), never a
+token or a provider's own text.
 
 #### Scenario: One of two accounts fails, the hidden sign-in too
 - **GIVEN** the accounts "Friend" and "Work", "Work" the default, and the hidden `pc`
@@ -27,3 +26,21 @@ NOT change the time or remove the stale mark.
 - **GIVEN** an account read with both windows
 - **WHEN** a chat on it reports its 7-day window
 - **THEN** that number changes and the time stays
+
+## MODIFIED Requirements
+
+### Requirement: CON-318 The account menu refreshes every account's usage
+The account menu (the header's and a chat's) SHALL have a round Refresh icon button beside Close. One press SHALL read
+every Claude and Codex account again, never from the cache, with the button busy (`aria-busy`, the moving skeleton) until
+the answer. Then the menu SHALL show the new numbers and one toast the result: `ok`, `error` with a plain reason when the
+network is down, or `info` with the names of the accounts that were not read (CON-494).
+
+#### Scenario: A refresh reads every account again
+- **GIVEN** the account menu open, with Claude and Codex accounts
+- **WHEN** the owner presses Refresh
+- **THEN** the button is busy until the console answers, the menu shows the new numbers and an `ok` toast says they are updated
+
+#### Scenario: No network
+- **GIVEN** no account can be reached
+- **WHEN** the owner presses Refresh
+- **THEN** an `error` toast says the network is not reachable and the button is ready again

@@ -125,6 +125,7 @@ static class Usage
         try { data = name == Accounts.PC ? Pc(cfg) : Tokened(Accounts.Token(name), Timeout(cfg)); }
         catch (Exception e) { data = new JsonObject { ["error"] = e.GetType().Name }; }
         if (!Accounts.Exists(name)) return;  // removed while it was read
+        if (!data.ContainsKey("error") && Good.TryGetValue(name, out var last) && Half(data, last)) data = new JsonObject { ["error"] = HalfAnswer };
         if (!data.ContainsKey("error"))
         {
             data["at"] = Stamp();  // CON-319: when these numbers were read
@@ -135,9 +136,23 @@ static class Usage
             var stale = (JsonObject)old.DeepClone();  // CON-319: the last good numbers, with their time and why they are old
             stale["stale"] = true;
             stale["why"] = data.Str("error");
+            foreach (var k in Windows) stale.O(k).Remove("live");
             data = stale;
         }
         Cache[name] = (Sessions.Now, data);
+    }
+
+    public const string HalfAnswer = "half an answer";
+
+    /// <summary>CON-495: an answer without a window the last read had and that has not reset since is not a read.</summary>
+    public static bool Half(JsonObject data, JsonObject last) => Windows.Any(k => !data.ContainsKey(k)
+        && last.O(k) is { } w && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now);
+
+    /// <summary>CON-495: a fresh read still under way says so: the kept numbers go out marked as not read.</summary>
+    public static JsonObject Late(JsonObject data)
+    {
+        if (!data.ContainsKey("error") && !data.ContainsKey("stale")) { data["stale"] = true; data["why"] = "timeout"; }
+        return data;
     }
 
     static string Stamp() => DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz");
@@ -153,7 +168,9 @@ static class Usage
         var at = ResetAt(info);
         var entry = Cache.AddOrUpdate(name, _ => (0, Entry(new JsonObject(), key, pct, at)),
             (_, old) => (old.At, Entry(old.Data.ContainsKey("error") ? new JsonObject() : (JsonObject)old.Data.DeepClone(), key, pct, at)));
-        Good[name] = entry.Data;
+        var good = (JsonObject)entry.Data.DeepClone();
+        good.Remove("stale"); good.Remove("why");
+        Good[name] = good;
     }
 
     /// <summary>A rate_limit_event's resetsAt (Unix seconds, or text) as ISO time, or null.</summary>
@@ -162,13 +179,16 @@ static class Usage
 
     /// <summary>CON-98: when the account's full window (100% used) resets, from the last numbers read, or null.</summary>
     public static string? FullResetOf(string name) =>
-        Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") ? Windows.Select(k => c.Data.O(k))
+        Cache.TryGetValue(name, out var c) ? Windows.Where(k => Current(c.Data, k)).Select(k => c.Data.O(k))
             .Where(w => w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now)  // a passed reset is not known
             .Select(w => w.Str("resets_at")).FirstOrDefault() : null;
 
     /// <summary>CON-227: which window of the account is full now (`five_hour`, `seven_day`), from the last numbers read, or "".</summary>
     public static string FullWindowOf(string name) =>
-        Cache.TryGetValue(name, out var c) && !c.Data.ContainsKey("stale") ? Windows.FirstOrDefault(k => c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
+        Cache.TryGetValue(name, out var c) ? Windows.FirstOrDefault(k => Current(c.Data, k) && c.Data.O(k) is { } w && w.Num("used") >= 100 && DateTimeOffset.TryParse(w.Str("resets_at"), out var at) && at > DateTimeOffset.Now) ?? "" : "";
+
+    /// <summary>A window of the last read, or one a chat reported since a read that failed.</summary>
+    static bool Current(JsonObject data, string key) => !data.ContainsKey("stale") || data.O(key).Bool("live");
 
     internal static readonly string[] Windows = ["seven_day", "five_hour"];
 
@@ -221,9 +241,8 @@ static class Usage
     static JsonObject Entry(JsonObject d, string key, double pct, string? at)
     {
         var old = d.O(key);
-        d[key] = new JsonObject { ["used"] = Math.Clamp(pct, 0, 100), ["resets_at"] = at ?? old["resets_at"]?.DeepClone() };
-        d.Remove("stale"); d.Remove("why");  // an answer of a chat: numbers of now
-        d["at"] = Stamp();
+        // CON-495: one window of now; the time of the last whole read, and a stale mark, stay
+        d[key] = new JsonObject { ["used"] = Math.Clamp(pct, 0, 100), ["resets_at"] = at ?? old["resets_at"]?.DeepClone(), ["live"] = true };
         return d;
     }
 
@@ -239,6 +258,7 @@ static class Usage
         return new JsonArray(names.Select(n =>
         {
             var o = Cache.TryGetValue(n, out var hit) ? (JsonObject)hit.Data.DeepClone() : new JsonObject { ["error"] = "…" };
+            if (fresh && Reading.ContainsKey(n)) Late(o);
             o.Insert(0, "name", n);
             return (JsonNode?)o;
         }).ToArray());
