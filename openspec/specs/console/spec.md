@@ -2137,7 +2137,7 @@ The Projects tab of the console SHALL show one plain folder icon, as in the appr
 ### Requirement: CON-181 The Chat tab holds general chats
 As in the approved design, the Chat tab SHALL list general chats, never a project's main session or a thread. New chat
 SHALL sit at the bottom of the column and start a chat of no project in the console's own chats folder (only this user,
-outside the console folder), with no project to pick, "General chat" under its title, no project gear and "Ask Dalan
+outside the console folder), with no project to pick, "General chat" under its title, no project gear and "Ask Console
 anything…" in its box. In Persian the tab is «گفت‌وگو».
 
 #### Scenario: New chat
@@ -2196,13 +2196,13 @@ first folder with Claude's CLI at local scope and count as on only after its job
 - **THEN** nothing is saved and the form says why
 
 ### Requirement: CON-186 Chat messages as the approved design
-The first message of each turn SHALL have a heading: a round user mark or a "D" tile, "You" or "Dalan", and its hour. The
+The first message of each turn SHALL have a heading: a round user mark or a "C" tile, "You" or "Console" (in Persian «کنسول», the same "C" tile), and its hour. The
 user's words SHALL sit in a framed box and answers SHALL be indented under the heading (not on a phone), in one centred
 column. Copy SHALL be only on code blocks (CON-221), never under an answer.
 
 #### Scenario: A turn
 - **WHEN** the owner sends a message and the answer comes
-- **THEN** "You" with the hour heads the framed message, "Dalan" with the hour heads the answer, and no Copy sits under it
+- **THEN** "You" with the hour heads the framed message, "Console" with the hour heads the answer, and no Copy sits under it
 
 ### Requirement: CON-187 Appearance and Console page as the approved design
 Appearance SHALL show the theme as three cards with a small picture, an accent grid with Custom, a Custom color box with a
@@ -5488,7 +5488,7 @@ prototype's C mark.
 ### Requirement: CON-220 The message box names the project
 In a project's main chat (and a new chat of a project) the message box SHALL say "Message to <name> project…", in
 Persian «پیام به پروژه‌ی <name>…», with the project's real name isolated in its own direction. A thread SHALL keep
-"Message this thread…" and a general chat "Ask Dalan anything…". No text the owner sees (placeholders, notes, toasts,
+"Message this thread…" and a general chat "Ask Console anything…". No text the owner sees (placeholders, notes, toasts,
 tooltips, labels) SHALL say "parent session": it is the project's main chat («گفت‌وگوی اصلی پروژه»).
 
 #### Scenario: The Dalan project

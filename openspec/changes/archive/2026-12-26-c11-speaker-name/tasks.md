@@ -1,3 +1,3 @@
 - [x] 1. Failing browser tests (CON-186, CON-220)
 - [x] 2. The heading, the tile and the box text
-- [ ] 3. Archive the change after the merge
+- [x] 3. Archive the change after the merge
