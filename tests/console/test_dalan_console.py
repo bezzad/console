@@ -2934,7 +2934,7 @@ serve(d["inbounds"][0]["port"])
             s.until(lambda e: e.get("t") == "state")
             # Done one and Hand one each finish a task and keep a second one queued after Busy one (CON-324: a thread takes a
             # new task only while it is at work, so the one that goes on later is queued now)
-            s.send({"t": "send", "id": "f1", "text": self.say("Planned.", self.hand("Done one", "worker fa"), self.hand("Busy one", "worker fb wait 10"),
+            s.send({"t": "send", "id": "fa1", "text": self.say("Planned.", self.hand("Done one", "worker fa"), self.hand("Busy one", "worker fb wait 10"),
                 self.hand("Hand one", "worker fc"), self.hand("Done one", "worker fa again", after=["Busy one"]), self.hand("Hand one", "worker fc again", after=["Busy one"]))})
             s.until(lambda e: e.get("t") == "done")
             first = lambda x: x["tasks"][0]["state"] == "done" and x.get("sid")
@@ -3731,11 +3731,11 @@ serve(d["inbounds"][0]["port"])
         s, h, csrf = self.chat(sid=main, account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "c1", "text": self.say("Go.", self.hand("Task A", "worker ca wait 30"), self.hand("Task C", "worker cc wait 30"))})
+            s.send({"t": "send", "id": "ctl1", "text": self.say("Go.", self.hand("Task A", "worker ca wait 30"), self.hand("Task C", "worker cc wait 30"))})
             t = self.wait_threads(main, h, lambda t: len(t) == 2 and all(x["state"] == "working" and x.get("sid") for x in t.values()))  # its session id too
             a_sid = t["Task A"]["sid"]
             # "Stop A for now": the turn is really interrupted; the history stays
-            s.send({"t": "send", "id": "c2", "text": self.say("Stopping A.", self.control("Task A", "stop"))})
+            s.send({"t": "send", "id": "ctl2", "text": self.say("Stopping A.", self.control("Task A", "stop"))})
             told, _ = s.until(lambda e: e.get("t") == "user" and e.get("from") == "console" and "was stopped" in e.get("text", ""), timeout=20)
             self.assertIn("interrupted", told["text"])
             self.wait_threads(main, h, lambda t: t["Task A"]["state"] == "stopped")
@@ -3796,7 +3796,7 @@ serve(d["inbounds"][0]["port"])
             s, h, _ = self.chat(sid=a, account="pc", engine="claude", project="work")
             try:
                 s.until(lambda e: e.get("t") == "state")
-                s.send({"t": "send", "id": "m1", "text": self.say("Planned.", self.hand("Solo A", "worker sa"))})
+                s.send({"t": "send", "id": "solo1", "text": self.say("Planned.", self.hand("Solo A", "worker sa"))})
                 s.until(lambda e: e.get("t") == "assistant")
                 self.wait_threads(a, h, lambda t: "Solo A" in t)
             finally:
@@ -3809,7 +3809,7 @@ serve(d["inbounds"][0]["port"])
                 s.until(lambda e: e.get("t") == "state")
                 self.assertEqual({x["id"]: x["main"] for x in json.loads(self.req("GET", "/api/sessions", h)[2]) if x["id"] in (a, b)}, {a: True, b: False})
                 # the owner writes in B: B is the main session at once, and this answer already hands tasks
-                s.send({"t": "send", "id": "m2", "text": self.say("Now me.", self.hand("Solo B", "worker sb"))})
+                s.send({"t": "send", "id": "solo2", "text": self.say("Now me.", self.hand("Solo B", "worker sb"))})
                 said, _ = s.until(lambda e: e.get("t") == "assistant" and e.get("text") == "Now me.")
                 self.assertEqual(said["threads"], ["Solo B"])
                 self.wait_threads(b, h, lambda t: "Solo B" in t)
@@ -3831,7 +3831,7 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=main, account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "r1", "text": self.say("Go.", self.hand("Task A", "worker ra wait 30"), self.hand("Task B", "worker rb"))})
+            s.send({"t": "send", "id": "qr1", "text": self.say("Go.", self.hand("Task A", "worker ra wait 30"), self.hand("Task B", "worker rb"))})
             self.wait_threads(main, h, lambda t: len(t) == 2 and t["Task A"]["state"] == "working" and t["Task A"]["sid"] and t["Task B"]["state"] == "queued")
         finally:
             s.close()
@@ -4845,7 +4845,7 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=main, account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "mv1", "text": self.say("Go.", self.hand("Task A", "worker ma wait 30"), self.hand("Task B", "worker mb wait 30"))})
+            s.send({"t": "send", "id": "mvm1", "text": self.say("Go.", self.hand("Task A", "worker ma wait 30"), self.hand("Task B", "worker mb wait 30"))})
             self.wait_threads(main, h, lambda t: len(t) == 2 and all(x["state"] == "working" for x in t.values()))
             self.post("/api/threads/control", {"sid": main, "title": "Task B", "action": "stop"})  # stopped by the owner
         finally:
@@ -5550,7 +5550,7 @@ serve(d["inbounds"][0]["port"])
             self.pr(83, checks=[("build", "FAILURE")])
             self.play("st82", {"say": "I read https://github.com/o/r/pull/82 for you: it is fine.\n[[console:done]]"})
             self.play("cl83", {"create": 83, "write": {str(GH / "o_r_83.json"): self.pr_text(83, state="CLOSED")}, "say": "Not needed: I closed it.\n[[console:done]]"})
-            s.send({"t": "send", "id": "st1", "text": self.say("Go.", self.hand("Study", "worker st82"), self.hand("Drop", "worker cl83"))})
+            s.send({"t": "send", "id": "study1", "text": self.say("Go.", self.hand("Study", "worker st82"), self.hand("Drop", "worker cl83"))})
             t = self.wait_threads(main, h, lambda t: t.get("Study", {}).get("state") == "done" and t.get("Drop", {}).get("state") == "done", timeout=20)
             self.assertEqual(t["Study"]["summary"], "I read https://github.com/o/r/pull/82 for you: it is fine.")
             self.wait_told('The thread "Study" is done')
@@ -5618,7 +5618,7 @@ serve(d["inbounds"][0]["port"])
             self.pr(86, checks=[("build", None)])
             merged = {str(GH / "o_r_86.json"): self.pr_text(86, state="MERGED"), **dict([self.runs(86, (31, "deploy", "success"))])}
             self.play("cx86", {"create": 86, "say": "Opened it, now CI runs."}, {"write": merged, "say": "Merged and live.\n[[console:done]]"})
-            s.send({"t": "send", "id": "cx1", "text": self.say("Go.", self.hand("Codex ship", "keep me worker cx86", engine="codex"), self.hand("Next", "worker cn86", after=["Codex ship"]))})
+            s.send({"t": "send", "id": "cxw1", "text": self.say("Go.", self.hand("Codex ship", "keep me worker cx86", engine="codex"), self.hand("Next", "worker cn86", after=["Codex ship"]))})
             ship = self.turn_over(main, h, "Codex ship")
             self.assertEqual((ship["engine"], ship["state"]), ("codex", "outside"))
             self.assertIn("PR #86", ship["waits"])
@@ -7205,7 +7205,7 @@ echo "npm ERR! code EACCES" >&2; echo "npm ERR! path {root}/lib/node_modules/x" 
         s, _, _ = self.chat(cwd=str(WORK), project="work", account="pc", engine="claude")
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "r1", "text": self.say("Now.", *lines, self.control("rs", "reset"))})
+            s.send({"t": "send", "id": "rs-ctl1", "text": self.say("Now.", *lines, self.control("rs", "reset"))})
             s.until(lambda e: e.get("t") == "done")
             time.sleep(1)
         finally:
