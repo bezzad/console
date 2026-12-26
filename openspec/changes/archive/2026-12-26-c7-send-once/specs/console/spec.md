@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: CON-113 A sent message stays in the box until the console has it
-Each message sent from the page SHALL carry an id, and the console SHALL answer it with an `ack` event that says
-whether it was taken. One id SHALL be taken only once, also on another connection, after the chat closed and after a
-restart (the last `sends_kept` ids). The page SHALL keep the text and photos in the box, with the send button waiting,
-until a taken ack, and resend once on a fresh stream after `send_wait` seconds with no ack. An error that says a message
-was not sent SHALL be an error toast, never a line in the chat, in main chats and threads, for Claude and Codex.
+Each message sent from the page SHALL carry an id, and an `ack` event SHALL say whether it was taken. One id SHALL be
+taken only once, also on another connection, after the chat closed and after a restart (the last `sends_kept` ids). The
+page SHALL keep the text and photos in the box, send waiting, until a taken ack, and resend once on a fresh stream after
+`send_wait` seconds with no ack. A "not sent" error SHALL be an error toast, never a line in a main chat or thread, for
+Claude and Codex.
 
 #### Scenario: No ack at all
 - **GIVEN** a message sent and resent with no ack
