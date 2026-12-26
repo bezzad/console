@@ -54,7 +54,7 @@ for (const [lang, theme] of [["en", "light"], ["en", "dark"], ["fa", "light"], [
       await expect(exportButton).toBeVisible();
       const download = page.waitForEvent("download");
       await exportButton.click();
-      expect((await download).suggestedFilename()).toMatch(/^dalan-console-log-.*\.txt$/);
+      expect((await download).suggestedFilename()).toMatch(/^console-log-.*\.txt$/);
       expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       const anchor = log.getByText(/recent_event_15 /);

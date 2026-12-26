@@ -96,12 +96,21 @@ test("CON-160 the approved palette has readable text and accent in light and dar
   }
 });
 
-test("CON-160 the brand is Dalan Console with the C mark, and the accent swatches are the approved ones", () => {
+test("CON-160 the brand is Console with the C mark, and the accent swatches are the approved ones", () => {
   const html = read("index.html");
-  assert.match(html, /<a class="brand"[^>]*dir="ltr"[^>]*>.*class="brand-mark".*<strong>Dalan<\/strong><span class="brand-product">Console<\/span>/s);
+  assert.match(html, /<a class="brand"[^>]*dir="ltr"[^>]*>.*class="brand-mark".*<strong data-t="appName">Console<\/strong><small/s);
   assert.match(html, /<meta name="theme-color" content="#0c0c14">/);
   assert.match(read("icon.svg"), /M44 19H32a13 13 0 0 0 0 26h12/);
   const i18n = read("i18n.js");
   for (const [id, hex] of [["purple", "#7947C7"], ["persian-blue", "#2838B8"], ["persian-green", "#009B8B"], ["green", "#56812B"]] as const)
     assert.ok(i18n.includes(`["${id}", "${hex}"]`), id);
+});
+
+/* CON-160: the program is Console; "Dalan" names only the separate program, so only these texts may say it. */
+test("CON-160 no text calls this program Dalan", () => {
+  const texts = [...read("i18n.js").matchAll(/(\w+): "((?:[^"\\\n]|\\.)*)"/g)].filter(m => /Dalan|دالان/.test(m[2])).map(m => m[1]);
+  assert.deepEqual([...new Set(texts)].sort(), ["devComputerIntro", "devNoDalan", "netScope", "restartSlow"]);
+  assert.doesNotMatch(read("index.html") + read("settings.js") + read("gallery.js"), /Dalan Console|dalan-console-log|دالان/);
+  assert.doesNotMatch(read("../Program.cs"), /dalan console: a web page/);
+  assert.doesNotMatch(read("../NetworkSsh.cs"), /Description=Dalan/);
 });
