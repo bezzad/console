@@ -123,6 +123,8 @@ sealed class Term : Hub
     public static (Term?, string) Open(Cfg cfg, string kind, string? sid, string account, string name, string who, JsonObject setup, int cols, int rows)
     {
         var key = kind switch { "claude" => $"claude:{sid}", "codex" => $"codex:{sid ?? setup.Str("cwd")}", _ => $"shell:{name}" };
+        // CON-515: a session of the AI Gateway is text only, a terminal is not
+        if (kind != "shell" && Chat.IsApi(sid, Sessions.Find(cfg, sid)?.Str("cwd") ?? setup.Str("cwd"))) return (null, "this chat answered a program: it opens as a chat only");
         lock (All) if (All.TryGetValue(key, out var open)) return (open, "");
         string cwd;
         if (kind == "shell")

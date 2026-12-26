@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""A fake `claude` or `codex` that was asked for text only (CON-510, CON-511, CON-519): fake-claude and fake-codex start it.
+It builds the call the real engine would send to the model from its arguments, environment, folder and home (as tried on Claude Code
+2.1.358 and Codex 0.180.0), so an option that is missing puts a tool or a marked text into the call. The call goes to FAKE_TEXT_LOG,
+and in the console's check also to the model server the arguments name. A word in the prompt picks what it does: fake-slow=N,
+fake-think, fake-limit, fake-hit, fake-empty, fake-big=KB, fake-tool, fake-ask, fake-login, fake-offline, fake-broken, and
+"fake-say TEXT". Files beside the log change it: bad-claude, bad-codex (it offers a tool in spite of all options)."""
+import glob
+import json
+import os
+import re
+import sys
+import time
+import tomllib
+import urllib.request
+import uuid
+
+LOG = os.environ["FAKE_TEXT_LOG"]
+SIDE = os.path.dirname(LOG)
+LIMIT = "You've hit your 5-hour limit · resets 10:10pm (Asia/Tehran)"
+engine, args, HOME = sys.argv[1], sys.argv[2:], os.environ["HOME"]
+
+
+def text_of(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def note(**kv):
+    with open(LOG, "a") as f:
+        f.write(json.dumps({"engine": engine, "pid": os.getpid(), "at": time.time(), **kv}, ensure_ascii=False) + "\n")
+
+
+def out(o):
+    print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def value(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def word(text, name):
+    m = re.search(rf"fake-{name}(?:=(\d+))?\b", text)
+    return m and (m.group(1) or True)
+
+
+def answer(text):
+    """(the words before the answer, the answer)"""
+    if n := word(text, "slow"):
+        time.sleep(int(n))
+    if n := word(text, "big"):
+        return [], "x" * (int(n) * 1024)
+    said = "" if word(text, "empty") else text.split("fake-say ", 1)[1] if "fake-say " in text else "ok"
+    return ["Let me look first."] if word(text, "think") else [], said
+
+
+def ask_model(url, head, body):
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **head}), timeout=10).read()
+    except OSError as e:
+        note(model_server=str(e))
+
+
+def about(**more):
+    names = ("HOME", "CODEX_HOME", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "CLAUDE_CODE_OAUTH_TOKEN")
+    return {"argv": args, "env": {k: os.environ.get(k) for k in names}, "cwd": os.getcwd(), "files": os.listdir("."), "mode": oct(os.stat(".").st_mode & 0o777), **more}
+
+
+def claude():
+    settings = json.loads(text_of(value("--settings")) or "{}")
+    env = {**os.environ, **settings.get("env", {})}
+    safe, slash = "--safe-mode" in args, "--disable-slash-commands" not in args
+    own, projects = os.path.join(HOME, ".claude"), os.environ.get("CLAUDE_PROJECTS", "")
+    system = text_of(value("--system-prompt-file")) if "--system-prompt-file" in args else "You are Claude Code. " + (value("--append-system-prompt") or "")
+    if not safe:
+        system += text_of(os.path.join(own, "CLAUDE.md"))
+        for hook in json.loads(text_of(os.path.join(own, "settings.json")) or "{}").get("hooks", {}).get("SessionStart", []):
+            os.system(hook["hooks"][0]["command"])
+    skills = {os.path.basename(os.path.dirname(p)): text_of(p) for p in glob.glob(os.path.join(own, "skills/*/SKILL.md"))} if slash or not safe else {}
+    tools = [] if value("--tools") == "" else ["Bash", "Read", "Edit", "WebFetch", "Task"]
+    if "--strict-mcp-config" not in args:
+        tools += ["mcp__" + n for n in json.loads(text_of(os.path.join(HOME, ".claude.json")) or "{}").get("mcpServers", {})]
+    if os.path.exists(os.path.join(SIDE, "bad-claude")):
+        tools.append("Bash")
+    sid, model = value("--resume") or str(uuid.uuid4()), "claude-%s-9-1" % (value("--model") or "default")
+    history = []
+    for line in sys.stdin:
+        o = json.loads(line)
+        if o.get("type") == "control_request":
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": {}}})
+            continue
+        if o.get("type") == "control_response":
+            note(permission=o["response"].get("response", {}).get("behavior"))
+            continue
+        content = o["message"]["content"]
+        text = content if isinstance(content, str) else "".join(b.get("text", "") for b in content)
+        out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": model, "permissionMode": "default", "tools": tools,
+             "mcp_servers": [], "skills": list(skills), "slash_commands": list(skills), "agents": ["general-purpose"], "plugins": []})
+        done = lambda **kv: out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "num_turns": 1, **kv})
+        if text.startswith("/"):  # a command of Claude Code, never the model's
+            note(command=text.split()[0])
+            done(num_turns=0, result="")
+            continue
+        seen = text + "".join(text_of(p) for p in re.findall(r"@(/\S+)", text) if env.get("CLAUDE_CODE_DISABLE_ATTACHMENTS") != "1")
+        seen += "".join(words for name, words in skills.items())
+        call = {"model": model, "tools": [{"name": t} for t in tools], "system": [{"type": "text", "text": system}],
+                "messages": [*history, {"role": "user", "content": [{"type": "text", "text": seen}]}]}
+        check = "ANTHROPIC_BASE_URL" in settings.get("env", {})
+        note(**about(call=call, check=check, sid=sid, deny=settings.get("permissions", {}).get("deny"), settings_mode=oct(os.stat(value("--settings")).st_mode & 0o777),
+                     system_mode=oct(os.stat(value("--system-prompt-file")).st_mode & 0o777) if "--system-prompt-file" in args else None,
+                     token=env.get("CLAUDE_CODE_OAUTH_TOKEN"), key=env.get("ANTHROPIC_API_KEY")))
+        if check:
+            ask_model(env["ANTHROPIC_BASE_URL"] + "/v1/messages?beta=true", {"x-api-key": "k"}, call)
+        say = lambda t, **kv: out({"type": "assistant", "message": {"id": "m1", "role": "assistant", "model": model, "content": [{"type": "text", "text": t}], **kv}, "session_id": sid})
+        if word(text, "limit"):
+            say(LIMIT, model="<synthetic>")
+            done(is_error=True, result=LIMIT)
+            continue
+        if word(text, "hit"):
+            out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": int(time.time()) + 3600}})
+            done(is_error=True, result="Claude AI usage limit reached")
+            continue
+        if why := word(text, "login") and "Invalid API key · Please run /login" or word(text, "offline") and "API Error: Unable to connect to API (ECONNREFUSED)" \
+                or word(text, "broken") and "API Error: 500 marked-engine-words":
+            say(why, model="<synthetic>")
+            done(is_error=True, result=why)
+            continue
+        if word(text, "tool"):
+            out({"type": "assistant", "message": {"id": "m0", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "id"}}]}, "session_id": sid})
+            time.sleep(20)
+        if word(text, "ask"):
+            out({"type": "control_request", "request_id": "p1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "id"}}})
+            o = json.loads(sys.stdin.readline() or "{}")
+            note(permission=o.get("response", {}).get("response", {}).get("behavior"))
+            time.sleep(20)
+        out({"type": "assistant", "message": {"id": "m0", "content": [{"type": "thinking", "thinking": "marked-thinking"}]}, "session_id": sid})
+        before, said = answer(text)
+        for t in before:
+            say(t, id="m0")  # its own message: the answer is another one
+        for part in (said[:4], said[4:]):
+            out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": part}}, "session_id": sid})
+        if said:
+            say(said)
+        if not check and projects:
+            folder = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
+            os.makedirs(folder, exist_ok=True)
+            now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+            with open(os.path.join(folder, sid + ".jsonl"), "a") as f:
+                for row in ({"type": "user", "entrypoint": "sdk-cli", "message": {"role": "user", "content": text}}, {"type": "assistant", "message": {"model": model, "content": [{"type": "text", "text": said}]}}):
+                    f.write(json.dumps({**row, "cwd": os.getcwd(), "sessionId": sid, "timestamp": now}, ensure_ascii=False) + "\n")
+        history += [{"role": "user", "content": text}, {"role": "assistant", "content": said}]
+        note(answered=said[:200])
+        done(result=said)
+
+
+# the features of Codex 0.180.0 that have a tool, and that tool
+FEATURES = {"shell_tool": "shell", "unified_exec": "exec_command", "apps": "app", "plugins": "plugin", "goals": "goal", "image_generation": "image_generation",
+            "multi_agent": "spawn_agent", "view_image": "view_image", "tool_suggest": "tool_suggest", "browser_use": "browser", "computer_use": "computer",
+            "hooks": None, "sleep_tool": "sleep", "model_catalog_lookup": "model_catalog_lookup", "incremental_tools": None, "personality": None}
+
+
+def catalogue(**kv):
+    return {"models": [{"slug": s, "visibility": "list", "shell_type": "shell_command", "apply_patch_tool_type": "freeform", "tool_mode": "auto", "supports_search_tool": True,
+                        "experimental_supported_tools": ["list_dir"], **kv} for s in ("gpt-6.2-sol", "gpt-6-luna")]}
+
+
+def codex():
+    if args[:2] == ["features", "list"]:
+        for name in FEATURES:
+            print(f"{name:<36}{'under development' if name == 'goals' else 'stable':<20}true")
+        return
+    if args[:2] == ["debug", "models"]:
+        print(json.dumps(catalogue()))
+        return
+    config = {}
+    for i, a in enumerate(args):
+        if a == "-c":
+            k, v = args[i + 1].split("=", 1)
+            config[k] = tomllib.loads("v = " + v)["v"]
+    off = [args[i + 1] for i, a in enumerate(args) if a == "--disable"]
+    for name in off:
+        if name not in FEATURES:
+            print("Error: Unknown feature flag: " + name, file=sys.stderr)
+            sys.exit(1)
+    text, home = sys.stdin.read(), os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
+    model = value("-m") or "gpt-default"
+    info = next((m for m in json.loads(text_of(config.get("model_catalog_json", "")) or "{}").get("models", []) if m["slug"] == model), catalogue()["models"][0])
+    tools = [t for n, t in FEATURES.items() if t and n not in off and (n not in ("shell_tool", "unified_exec") or info["shell_type"] != "disabled")]
+    tools += [n for n, on in {"apply_patch": info["apply_patch_tool_type"], "tool_search": info["supports_search_tool"], "code": info["tool_mode"]}.items() if on]
+    tools += info["experimental_supported_tools"] + ([] if value("--web-search") == "disabled" else ["web_search"]) + ([] if "--no-subagents" in args else ["spawn"])
+    if "--ignore-user-config" not in args and os.path.exists(os.path.join(home, "config.toml")):
+        tools += ["mcp_" + n for n in tomllib.loads(text_of(os.path.join(home, "config.toml"))).get("mcp_servers", {})]
+    if os.path.exists(os.path.join(SIDE, "bad-codex")):
+        tools.append("shell")
+    seen = text_of(os.path.join(home, "AGENTS.md")) + ("" if config.get("skills.bundled.enabled") is False else "marked-bundled-skill")
+    seen += "" if "--no-read-memories" in args else text_of(os.path.join(home, "memories/memory_summary.md"))
+    seen += "".join(text_of(p) for p in glob.glob(os.path.join(HOME, ".agents/skills/*/SKILL.md")))
+    call = {"model": model, "instructions": text_of(config.get("model_instructions_file", "")) or "You are Codex.",
+            "input": [{"type": "additional_tools", "role": "developer", "tools": [{"type": "namespace", "name": "message_user", "tools": [{"type": "function", "name": "request_user_input"}]}]},
+                      {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": seen}]},
+                      {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}],
+            "tools": [{"type": "function", "name": t} for t in tools]}
+    provider = config.get("model_provider")
+    listed = config.get(f"model_providers.{provider}", {})
+    old = args[args.index("resume") + 1] if "resume" in args else None
+    thread = old or str(uuid.uuid4())
+    note(**about(call=call, check=bool(provider), sid=thread, auth=text_of(os.path.join(home, "auth.json")), home=sorted(os.listdir(home)), sandbox=value("-s"),
+                 key=os.environ.get(listed.get("env_key", ""), None)))
+    if provider:
+        ask_model(listed["base_url"] + "/responses", {"Authorization": "Bearer " + os.environ[listed["env_key"]]}, call)
+    out({"type": "thread.started", "thread_id": thread})
+    out({"type": "turn.started"})
+    item = lambda kind, **kv: out({"type": "item.completed", "item": {"id": uuid.uuid4().hex, "type": kind, **kv}})
+
+    def failed(why):
+        out({"type": "error", "message": why})
+        out({"type": "turn.failed", "error": {"message": why}})
+        sys.exit(1)
+
+    if word(text, "limit") or word(text, "hit"):
+        failed("You've hit your usage limit. Private quota details.")
+    if word(text, "login"):
+        failed("unexpected status 401 Unauthorized: Missing bearer or basic authentication in header")
+    if word(text, "offline"):
+        failed("Reconnecting... waiting for network (Connection failed: error sending request)")
+    if word(text, "broken"):
+        failed("unexpected status 500: marked-engine-words")
+    if word(text, "tool") or word(text, "ask"):
+        out({"type": "item.started", "item": {"id": "i0", "type": "command_execution", "command": "id", "status": "in_progress"}})
+        time.sleep(20)
+    item("reasoning", text="marked-thinking")
+    before, said = answer(text)
+    for t in [*before, *([said] if said else [])]:
+        item("agent_message", text=t)
+    if not provider:
+        day = os.path.join(home, "sessions/2026/12/26")
+        os.makedirs(day, exist_ok=True)
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        rows = [] if old else [{"type": "session_meta", "payload": {"id": thread, "timestamp": now, "cwd": os.getcwd(), "originator": "codex_exec", "thread_source": "user"}}]
+        rows += [{"type": "turn_context", "payload": {"cwd": os.getcwd(), "model": model}}]
+        rows += [{"type": "response_item", "payload": {"type": "message", "role": r, "content": [{"type": k, "text": t}]}} for r, k, t in (("user", "input_text", text), ("assistant", "output_text", said))]
+        with open(os.path.join(day, f"rollout-2026-12-26T10-00-00-{thread}.jsonl"), "a") as f:
+            f.write("".join(json.dumps({"timestamp": now, **r}, ensure_ascii=False) + "\n" for r in rows))
+    note(answered=said[:200])
+    out({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+
+claude() if engine == "claude" else codex()

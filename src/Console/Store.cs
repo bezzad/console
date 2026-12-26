@@ -41,6 +41,14 @@ static class Paths
     public static string Files => Environment.GetEnvironmentVariable("DALAN_CONSOLE_FILES") is { Length: > 0 } env ? Path.GetFullPath(env)
         : Path.Combine(Path.GetDirectoryName(Chats)!, "console-files");
 
+    /// <summary>CON-508, CON-511: a new empty folder for each request of the AI Gateway, of no project; DALAN_CONSOLE_API moves it.</summary>
+    public static string ApiChats => Environment.GetEnvironmentVariable("DALAN_CONSOLE_API") is { Length: > 0 } env ? Path.GetFullPath(env)
+        : Path.Combine(Path.GetDirectoryName(Chats)!, "console-api");
+
+    /// <summary>CON-501, CON-518: the AI Gateway's token, and its folder (requests, the engines' own files).</summary>
+    public static string GatewayToken => Path.Combine(Home, "gateway.token");
+    public static string Gateway => Path.Combine(Home, "gateway");
+
     /// <summary>The PC's own Claude Code folder (the "pc" account), and its transcripts (shared by every account).</summary>
     public static string Claude => Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } c ? c : Path.Combine(User, ".claude");
     public static string Projects => Environment.GetEnvironmentVariable("CLAUDE_PROJECTS") is { Length: > 0 } p ? p : Path.Combine(Claude, "projects");
@@ -196,7 +204,7 @@ static class Store
         var v = d.Long("v", Version);
         if (v > Version) throw new InvalidDataException($"{Paths.Data} is schema v{v}; this binary knows v{Version}: update it");
         d["v"] = Version;
-        foreach (var k in new[] { "config", "secrets", "accounts", "titles", "session_projects", "session_accounts", "session_engines", "codex_threads", "codex_accounts", "session_codex_accounts", "pr_watch", "session_parents", "session_origins", "session_models", "session_efforts", "threads", "session_sources", "project_mains", "resume", "session_clears", "session_reactions", "model_names", "codex_resets" })
+        foreach (var k in new[] { "config", "secrets", "accounts", "titles", "session_projects", "session_accounts", "session_engines", "codex_threads", "codex_accounts", "session_codex_accounts", "pr_watch", "session_parents", "session_origins", "session_models", "session_efforts", "threads", "session_sources", "project_mains", "resume", "session_clears", "session_reactions", "model_names", "codex_resets", "session_api" })
             if (d[k] is not JsonObject) d[k] = new JsonObject();
         if (d["archived"] is not JsonArray) d["archived"] = new JsonArray();
         if (d["main_moves"] is not JsonArray) d["main_moves"] = new JsonArray();  // CON-420

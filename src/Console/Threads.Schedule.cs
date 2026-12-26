@@ -126,14 +126,66 @@ static partial class Threads
         var count = active.Count(x => Occupied(Get(x.Id)));
         var paid = active.Where(x => Occupied(Get(x.Id)) && !x.Task.Bool("free"))
             .Select(x => x.Task.Str("engine", EngineOf(Get(x.Id)!)) + "/" + x.Task.Str("account", Get(x.Id)!.Str(x.Task.Str("engine") == "codex" ? "codex_account" : "account", "pc"))).ToList();
+        count += Gateway.Running;  // CON-509
+        paid.AddRange(Gateway.Held().Where(x => x.Length > 0));
         pool.Begin(now, cfg.ThreadSlots, paid);
         return (count, paid.Count);
+    }
+
+    /// <summary>CON-509: give a request of the AI Gateway its place, under the same numbers as a thread's task. It is text only, so
+    /// only an engine that passed the console's check gets it (CON-519). False: it waits, or it goes to `refused`.</summary>
+    static bool Give(Cfg cfg, GatewayItem r, QuotaPool pool, List<ModelInfo> models, ref int paidCount, List<(string Id, string Code)> refused,
+        HashSet<string> checks)
+    {
+        if (Gateway.Running >= cfg.Gateway("gateway_parallel")) return false;
+        bool No(string code)
+        {
+            refused.Add((r.Id, code));
+            return false;
+        }
+        if (r.Account.Length > 0 && Accounts.Blocked(cfg, r.Engine, r.Account).Length > 0) return No("account_suspended");
+        var pin = r.Model == "auto" ? "" : r.Model;
+        var engines = new List<string>();
+        var unknown = false;
+        foreach (var engine in r.Engine == "auto" ? ["claude", "codex"] : new[] { r.Engine })
+        {
+            // CON-509: `auto` takes Codex only when the owner says so, or the model named is a Codex one.
+            if (r.Engine == "auto" && engine == "codex" && pin.Length == 0 && !cfg.Raw.Bool(GatewaySettings.CodexAuto)) continue;
+            switch (TextOnly.State(cfg, engine).State)
+            {
+                case "passed": engines.Add(engine); break;
+                case "failed" or "missing": break;
+                default: unknown = true; checks.Add(engine); break;
+            }
+        }
+        if (engines.Count == 0) return !unknown && No("text_only_unavailable");
+        var fitting = models.Where(m => engines.Contains(m.Engine) && (m.Id == pin || !m.Id.StartsWith(Accounts.Local, StringComparison.Ordinal))).ToList();
+        var plan = Routing.Decide(TaskSpec.None with { Engine = r.Engine == "auto" ? "" : r.Engine }, fitting, Routing.RulesFor(cfg, null),
+            pin, r.Effort, 0, cfg.Raw.Bool("route_auto"), cfg.Raw.Str("route_missing"));
+        if (plan.Refused.Length > 0) return !unknown && No(plan.Refused.Contains("effort", StringComparison.Ordinal) ? "effort_unsupported" : "model_unavailable");
+        foreach (var c in plan.Candidates)
+        {
+            var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
+            var preferred = c.Engine == "codex" ? CodexAccounts.Default(cfg) : Accounts.Default(cfg);
+            var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free).FirstOrDefault()?.Name;
+            if (account == null && model.Free) account = r.Account.Length > 0 ? r.Account : preferred;
+            if (account == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && Accounts.Blocked(cfg, c.Engine, account).Length > 0)) continue;
+            if (!model.Free && paidCount >= pool.Limit) return false;
+            if (!Gateway.Take(r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, account, model.Free)) return false;
+            if (!model.Free)
+            {
+                paidCount++;
+                if (pool.Accounts.FirstOrDefault(a => a.Engine == c.Engine && a.Name == account) is { } used) used.Active++;
+            }
+            return true;
+        }
+        return false;
     }
 
     /// <summary>CON-143, CON-404..CON-408: start what may start now, across every project.</summary>
     public static void Schedule(Cfg cfg)
     {
-        if (ShuttingDown || !AllTasks().Any(x => x.Task.Str("state") == "queued")) return;
+        if (ShuttingDown || !(AllTasks().Any(x => x.Task.Str("state") == "queued") || Gateway.Waiting)) return;
         cfg = Cfg.Load();
         var models = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache"));
         var pool = QuotaPool.Snapshot(cfg, models);
@@ -144,6 +196,9 @@ static partial class Threads
         var launch = new List<(string Id, JsonObject Task)>();
         var reports = new List<(string Parent, string Message)>();
         var changes = new HashSet<string>();
+        var requests = new List<string>();  // CON-509: those of the AI Gateway wait in the same queue
+        var refused = new List<(string Id, string Code)>();
+        var checks = new HashSet<string>();
         lock (Gate)
         {
             if (ShuttingDown) return;
@@ -158,11 +213,20 @@ static partial class Threads
             var waiters = all.Where(x => x.Task.Str("state") == "queued").SelectMany(x => x.Task.Strings("after")).CountBy(x => x).ToDictionary();
             var heads = all.Where(x => x.Task.Str("state") == "queued" && !busy.Contains(x.Id))
                 .GroupBy(x => x.Id).Select(g => g.MinBy(x => x.Task.Long("seq"))).DistinctBy(x => x.Task.Str("id")).ToDictionary(x => x.Task.Str("id"));
+            var asked = Gateway.Queue().ToDictionary(x => x.Id);
             var order = TaskGraph.Order(heads.Values.Select(x => new QueueItem(x.Task.Str("id"), x.Task.Str("priority"),
                 now.ToUnixTimeSeconds() - (long)x.Task.Num("wake_at", x.Task.Num("created")), x.Task.Bool("resume"), waiters.GetValueOrDefault(x.Task.Str("id")),
-                x.Task.Long("seq"))), cfg.Raw.Long("queue_aging"));
+                x.Task.Long("seq"))).Concat(asked.Values.Select(x => new QueueItem(x.Id, "normal", now.ToUnixTimeSeconds() - x.Created.ToUnixTimeSeconds(), false, 0, x.Seq))),
+                cfg.Raw.Long("queue_aging"));
             foreach (var item in order)
             {
+                if (asked.TryGetValue(item.Key, out var request))
+                {
+                    if (count >= cfg.ThreadSlots || !Give(cfg, request, pool, models, ref paidCount, refused, checks)) continue;
+                    requests.Add(request.Id);
+                    count++;
+                    continue;
+                }
                 var (id, k) = heads[item.Key];
                 if (Get(id) is not { } t || !looks.TryGetValue(id, out var look)) continue;
                 var title = t.Str("title");
@@ -228,6 +292,9 @@ static partial class Threads
             foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "queued").ToList())  // CON-442: what each waiting task would run on now
                 if (looks.TryGetValue(id, out var look) && Get(id) is { } t && Choose(cfg, id, t, k, look, models)) changes.Add(id);
         }
+        foreach (var (id, code) in refused) Gateway.Fail(id, code);
+        foreach (var engine in checks) TextOnly.Look(cfg, engine, Gateway.Poke);
+        foreach (var id in requests) Gateway.Start(cfg, id);
         foreach (var (id, task) in launch)
         {
             Audit.Write("thread_task_started", ("id", id), ("task_id", task.Str("id")), ("priority", task.Str("priority")),
@@ -254,7 +321,7 @@ static partial class Threads
             if (Get(id) is not { } t || t.Str("state") != "limited" || TasksOf(t).FirstOrDefault(k => k.Str("lease") == lease && k.Str("state") == "running") is not { } k
                 || k.Str("pin_account").Length > 0) return false;
             var paid = AllTasks().Where(x => x.Task.Str("state") == "running" && Occupied(Get(x.Id)) && !x.Task.Bool("free"))
-                .Select(x => x.Task.Str("engine") + "/" + x.Task.Str("account")).ToList();
+                .Select(x => x.Task.Str("engine") + "/" + x.Task.Str("account")).Concat(Gateway.Held().Where(x => x.Length > 0)).ToList();
             pool.Begin(DateTimeOffset.Now, cfg.ThreadSlots, paid);
             var avoid = k.Str("engine", look.Engine) + "/" + k.Str("account", look.Account);
             var probe = (JsonObject)k.DeepClone();

@@ -250,14 +250,21 @@ static partial class Accounts
             env["PATH"] = env.TryGetValue("PATH", out var p) && p is { Length: > 0 } ? dir + Path.PathSeparator + p : dir;
     }
 
+    /// <summary>The variables in the settings of a spawned Claude: the account's token (or the local model) and the Network connection.</summary>
+    public static Dictionary<string, string> RunEnv(Cfg cfg, string account, string model)
+    {
+        if (model.StartsWith(Local)) return LocalEnv(cfg, model);
+        var env = new Dictionary<string, string> { ["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account) };
+        foreach (var (key, value) in ConsoleNetwork.Variables()) env[key] = value;
+        return env;
+    }
+
     /// <summary>The --settings file of one spawned Claude (0600 in runtime/, deleted when it ends): the token key
     /// (always), deny rules and the project's other folders. A local model gets the Ollama env instead.</summary>
     public static string RunSettings(Cfg cfg, string cwd, string account, string model, string? project)
     {
         var others = cfg.ProjectRoots(cwd, project).Where(r => !Policy.Inside(cwd, [r])).Append(Policy.Real(Paths.Dir(Paths.Uploads))).Append(Files.Root);  // CON-384: the owner's files are readable
-        var env = model.StartsWith(Local) ? LocalEnv(cfg, model) : new() { ["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account) };
-        if (!model.StartsWith(Local))
-            foreach (var (key, value) in ConsoleNetwork.Variables()) env[key] = value;
+        var env = RunEnv(cfg, account, model);
         var o = new JsonObject
         {
             ["permissions"] = new JsonObject

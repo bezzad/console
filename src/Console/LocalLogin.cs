@@ -67,7 +67,7 @@ static partial class LocalLogin
     [GeneratedRegex(@"\A(localhost|127\.0\.0\.1)(:\d{1,5})?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Here();
 
-    static bool Forwarded(string header) => header.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)
+    internal static bool Forwarded(string header) => header.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)
         || header.StartsWith("X-Dalan-", StringComparison.OrdinalIgnoreCase)
         || header.Equals("Forwarded", StringComparison.OrdinalIgnoreCase) || header.Equals("Via", StringComparison.OrdinalIgnoreCase);
 

@@ -48,6 +48,10 @@ if args[:1] == ["agents"]:
     sys.exit(0)
 
 
+if "--safe-mode" in args or "--tools" in args:  # CON-510: asked for text only: the fake that shows what the model gets
+    os.execv(sys.executable, [sys.executable, os.environ["FAKE_TEXT"], "claude", *args])
+
+
 def settings_env(path):
     try:
         return json.load(open(path)).get("env") or {}

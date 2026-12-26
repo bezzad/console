@@ -256,6 +256,7 @@ sealed partial class Chat : Hub
     {
         var o = new JsonObject { ["t"] = "state", ["account"] = Account, ["codex_account"] = CodexAccount, ["cwd"] = Cwd, ["sid"] = Sid, ["busy"] = busy ?? Busy, ["next_account"] = nextAccount,
             ["limited"] = IsLimited, ["limited_until"] = IsLimited ? limitedUntil : null, ["real_model"] = realModel,
+            ["api"] = api, ["api_open"] = request != null,  // CON-515
             ["clearing"] = clearAt > 0, ["queued"] = new JsonArray(afterClear.Select(q => (JsonNode?)JsonValue.Create(q.Text)).ToArray()) };  // CON-272, CON-273
         foreach (var (k, v) in SetupJson()) o[k] = v?.DeepClone();
         foreach (var (k, v) in nextSetup ?? []) o[k] = v?.DeepClone();  // CON-104: the setup the next message uses
@@ -407,10 +408,14 @@ sealed partial class Chat : Hub
         var claude = cfg.Claude;
         if (Proc.Which(claude) == null)
             throw new IOException($"the claude program was not found (not on PATH, not in ~/.local/bin or the other usual install folders); install Claude Code (claude.ai/install.sh) or put it on the console's PATH");
-        settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
-        memo = Memory.Prompt(Project);
-        orchestrator = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-122, CON-152: one per project
-        var argv = Proc.Resolve(Argv(claude));  // CON-84
+        if (api) ApiPrepare();  // CON-511: no memory, no rule of the console
+        else
+        {
+            settings = Accounts.RunSettings(cfg, Cwd, Account, Model, Project);
+            memo = Memory.Prompt(Project);
+            orchestrator = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-122, CON-152: one per project
+        }
+        var argv = Proc.Resolve(api ? ApiArgv(claude) : Argv(claude));  // CON-84
         var psi = new ProcessStartInfo(argv[0])
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
@@ -420,9 +425,10 @@ sealed partial class Chat : Hub
         foreach (var x in argv.Skip(1)) psi.ArgumentList.Add(x);
         Accounts.ChildEnv(psi.Environment, Account, cfg, Model);
         Accounts.FirstOnPath(psi.Environment, claude);  // CON-198
+        if (api) TextOnly.ClaudeEnv(psi.Environment, Cwd);
         Process p;
         try { p = Process.Start(psi)!; }
-        catch { Accounts.Delete(settings); settings = null; throw; }
+        catch { Accounts.Delete(settings); settings = null; DropRun(); throw; }
         proc = p;
         new Thread(() => ReadOut(p)) { IsBackground = true, Name = "chat-out" }.Start();
         new Thread(() => ReadErr(p)) { IsBackground = true, Name = "chat-err" }.Start();
@@ -455,6 +461,7 @@ sealed partial class Chat : Hub
         }
         Accounts.Delete(settings);
         settings = null;
+        if (p != null) DropRun();
     }
 
     bool Write(JsonObject o)
@@ -498,9 +505,9 @@ sealed partial class Chat : Hub
             string? line;
             while ((line = p.StandardOutput.ReadLine()) != null)
             {
-                if (J.Obj(line) is not { } o) { Health.Error("not JSON from claude: " + (line.Length > 120 ? line[..120] : line)); continue; }
-                try { lock (Gate) OnMessage(o); }
-                catch (Exception e) { Health.Error($"{o.Str("type")}: {e.GetType().Name}: {e.Message}"); }  // a changed format must never kill the reader
+                if (J.Obj(line) is not { } o) { Health.Error("not JSON from claude" + (api ? "" : ": " + (line.Length > 120 ? line[..120] : line))); continue; }
+                try { lock (Gate) if (!api || p == proc) OnMessage(o); }  // CON-507: a late answer of a stopped request changes nothing
+                catch (Exception e) { Health.Error(api ? $"gateway chat: {e.GetType().Name}" : $"{o.Str("type")}: {e.GetType().Name}: {e.Message}"); }  // a changed format must never kill the reader
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
@@ -514,6 +521,7 @@ sealed partial class Chat : Hub
             string err;
             lock (stderr) err = string.Join("\n", stderr.TakeLast(8));
             Emit(new JsonObject { ["t"] = "exit", ["code"] = code, ["stderr"] = err });
+            if (api) { Stop(); ApiDied(TextOnly.CodeOf(err)); return; }
             if (clearAt > 0) ClearEnded();  // CON-272: failed; the waiting messages still go (CON-273)
             threadTurn |= selfTurn && Threads.Judged(ThreadId!, lease);  // CON-479
             selfTurn = false;
@@ -549,6 +557,14 @@ sealed partial class Chat : Hub
             case "system" when o.Str("subtype") == "init":
                 if (o.Str("session_id") is { Length: > 0 } sid && Sid == null) Adopt(sid);
                 if (o.Str("model") is { Length: > 0 } rm && rm != realModel) { realModel = rm; ModelNames.Learn(Model, rm); Emit(State()); }  // CON-133, CON-443
+                if (api && TextOnly.InitWhy(o) is { Length: > 0 } tools)  // CON-519: at each real run too
+                {
+                    TextOnly.Fail("claude", tools);
+                    ApiEnded("text_only_unavailable");
+                    ApiKill();
+                    return;
+                }
+                if (request != null && realModel != null) Gateway.Runs(request.Id, realModel);
                 Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid, ["model"] = o["model"]?.DeepClone(), ["cwd"] = o["cwd"]?.DeepClone(), ["mode"] = o["permissionMode"]?.DeepClone() });
                 break;
             case "system" when o.Str("subtype") == "background_tasks_changed":  // CON-479: the whole list each time
@@ -583,7 +599,7 @@ sealed partial class Chat : Hub
                 var ev = o.O("event");
                 var d = ev.O("delta");
                 if (ev.Str("type") != "content_block_delta") return;
-                if (d.Str("type") == "text_delta" && VisibleDelta(d.Str("text")) is { Length: > 0 } delta)
+                if (d.Str("type") == "text_delta" && (api ? d.Str("text") : VisibleDelta(d.Str("text"))) is { Length: > 0 } delta)
                     Emit(new JsonObject { ["t"] = "delta", ["i"] = ev["index"]?.DeepClone(), ["text"] = delta });
                 else if (d.Str("type") == "thinking_delta" && Sessions.Now - thinking > 1)  // a sign of life while it thinks, once a second
                 {
@@ -592,6 +608,12 @@ sealed partial class Chat : Hub
                 }
                 break;
             }
+            case "assistant" when api:
+                ApiAssistant(o);
+                break;
+            case "user" when api && o.O("message").A("content").Any(b => b.Str("type") == "tool_result"):
+                ApiTool("tool_result");
+                break;
             case "assistant" when Sessions.IsNotice(o):  // CON-138: a limit or error notice: shown, never content
             {
                 if (o.Str("parent_tool_use_id").Length > 0) return;
@@ -724,6 +746,7 @@ sealed partial class Chat : Hub
         if (isError && Sessions.LimitText().IsMatch(o["result"]?.ToString() ?? ""))
         {
             Limit(limitedUntil ?? Usage.FullResetOf(Account));
+            apiCode = "usage_limit";
             Emit(State(false));
             threadTurn |= selfTurn;  // CON-446: a limit in Claude's own turn pauses the thread like any other
         }
@@ -739,6 +762,17 @@ sealed partial class Chat : Hub
                 ? tu.Long("input_tokens") + tu.Long("cache_read_input_tokens") + tu.Long("cache_creation_input_tokens") + tu.Long("output_tokens") : null,
         });
         noticed = false;
+        if (api)  // CON-511: nothing of what follows a turn of the owner
+        {
+            ApiEnded(isError || o.Str("subtype") is not ("success" or "") ? apiCode.Length > 0 ? apiCode : TextOnly.CodeOf(o["result"]?.ToString() ?? "") : apiCode);
+            if (nextAccount is { } to)
+            {
+                nextAccount = null;
+                SwitchAccount(to, nextBy);
+            }
+            ReleaseHeld();
+            return;
+        }
         if (Sid != null) Sessions.WantTitle(cfg, Sid);  // CON-136: once, from the first message of its first id
         if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115: the code index catches up
         edited = false;
@@ -864,6 +898,7 @@ sealed partial class Chat : Hub
         BindPending();  // CON-384
         lock (All) All[sid] = this;
         Sessions.Adopt(sid, "chat");
+        if (api) MarkApi(sid);  // CON-515: before anything can list or open it
         Sessions.SetOrigin(sid);  // CON-110: made here, by Dalan
         Sessions.SetProject(sid, Project);
         Sessions.SetAccount(sid, Account);
@@ -893,6 +928,12 @@ sealed partial class Chat : Hub
             return;
         }
         var tool = req.Str("tool_name");
+        if (api)  // CON-510: never asked, never allowed
+        {
+            Write(Response(rid, new JsonObject { ["behavior"] = "deny", ["message"] = "This chat is text only: there are no tools." }));
+            ApiTool(tool);
+            return;
+        }
         var input = req.O("input");
         var blocked = req.Str("blocked_path");
         var why = Policy.CheckTool(cfg, Cwd, input, blocked, Project);
@@ -1016,6 +1057,7 @@ sealed partial class Chat : Hub
     {
         lock (Gate)
         {
+            if (api && ApiClient(msg)) return;
             switch (msg.Str("t"))
             {
                 case "send":
@@ -1113,6 +1155,7 @@ sealed partial class Chat : Hub
     /// <summary>A message to the AI; true when it was taken (sent now, or read mid-answer), false when refused.</summary>
     bool Send(string text, List<string> links, string? from = null, bool quiet = false, bool show = true, bool receipt = false)
     {
+        if (api && links.Count > 0) return NotSent("this chat is text only: it takes no photo or file");  // CON-510
         // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
         // CON-384: and its files (links into the store); each is bound to this chat and its path told to the agent
         var photoLinks = links.Where(l => !Files.IsLink(l)).ToList();
@@ -1141,7 +1184,7 @@ sealed partial class Chat : Hub
             return true;
         }
         var seen = from == "console" ? Files.HideWorkingPaths(text) : text;  // CON-423: a thread's report names working copies
-        var head = seen.Length > 500 ? seen[..500] : seen;
+        var head = api ? $"({seen.Length} characters)" : seen.Length > 500 ? seen[..500] : seen;  // CON-517
         var shown = new JsonObject { ["t"] = "user", ["text"] = seen, ["from"] = from };
         var (shownImages, shownFiles) = ShowLinks(links);
         if (shownImages.Count > 0) shown["images"] = shownImages;
@@ -1176,9 +1219,9 @@ sealed partial class Chat : Hub
         if (!quiet && show) { Emit(shown); Unrecorded(shown, agentText); }
         Emit(State(true));
         if (Engine == "claude" && !Running && Sessions.NeedsClaudeCarry(Sid)) LeaveCodex();  // CON-296, CON-315
-        var prompt = Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + agentText;  // CON-135
-        if (Engine == "codex") codexLead = ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-311: a Codex main session leads too
-        if (Engine == "codex" && (codexLead ? Threads.Rule + "\n\n" : "") + Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33, CON-311: Codex hears it once, and again after a change
+        var prompt = api ? ApiPrompt(text) : Engine == "claude" && text.Trim() == "/compact" ? CompactText() : Missed(Engine) + agentText;  // CON-135
+        if (Engine == "codex") codexLead = !api && ThreadId == null && Threads.MayLead(cfg, Project, Sid ?? parent);  // CON-311: a Codex main session leads too
+        if (!api && Engine == "codex" && (codexLead ? Threads.Rule + "\n\n" : "") + Memory.Prompt(Project) is var m && m != codexMemo)  // CON-33, CON-311: Codex hears it once, and again after a change
         {
             prompt = $"[Console memory and rules:]\n{m}\n[End of console memory.]\n" + prompt;
             codexMemo = m;
@@ -1187,14 +1230,15 @@ sealed partial class Chat : Hub
         caughtUp[Engine] = turns.Count;
         if (Engine == "codex") return Taken(CodexTurn(prompt, pics));
         if (Running && !Model.StartsWith(Accounts.Local) && networkAtStart != ConsoleNetwork.Address) Stop();
-        if (Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
-        if (Running && ThreadId == null && orchestrator != Threads.MayLead(cfg, Project, Sid ?? parent)) Stop();  // CON-152: it became (or stopped being) the main session: it starts again with its rules
+        if (!api && Running && memo != Memory.Prompt(Project)) Stop();  // CON-33: the memory changed: the Claude starts again (--resume) with it
+        if (!api && Running && ThreadId == null && orchestrator != Threads.MayLead(cfg, Project, Sid ?? parent)) Stop();  // CON-152: it became (or stopped being) the main session: it starts again with its rules
         if (!Running)
         {
             try { Start(); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
             {
                 Busy = false;
+                apiCode = TextOnly.CodeOf(e);
                 ThreadTurnEnded(true, "Claude could not start");
                 Emit(new JsonObject { ["t"] = "done", ["subtype"] = "start", ["error"] = true, ["text"] = $"cannot start claude: {e.Message}" });
                 return false;
@@ -1459,7 +1503,7 @@ sealed partial class Chat : Hub
     {
         var c = Cfg.Load();
         if (SuspendedWhy().Length > 0) return false;  // CON-497: no new turn on it
-        if (!c.CompactAuto || Closed || Busy || Engine != "claude" || Model.StartsWith(Accounts.Local) || !Running || IsLimited || compacted || ctx[0] < c.CompactMinTokens) return false;
+        if (api || !c.CompactAuto || Closed || Busy || Engine != "claude" || Model.StartsWith(Accounts.Local) || !Running || IsLimited || compacted || ctx[0] < c.CompactMinTokens) return false;
         (compacted, compactWhy, Busy) = (true, why, true);
         Audit.Write("auto_compact", ("sid", Sid), ("account", Account), ("why", why), ("tokens", ctx[0]));
         Emit(State(true));
@@ -1662,6 +1706,7 @@ sealed partial class Chat : Hub
     /// <summary>Both requests use this chat's account and model. A summary has no writable folders or saved thread.</summary>
     ProcessStartInfo CodexStartInfo(List<string> files, bool summarize)
     {
+        if (api) return ApiCodex();
         var codexFile = cfg.Codex;
         var psi = new ProcessStartInfo(codexFile)
         {
@@ -1701,12 +1746,13 @@ sealed partial class Chat : Hub
     bool CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
     {
         var files = pics.Select(p => TempPhoto(p.Mime, p.Data)).ToList();  // CON-54: Codex takes a photo only as a file
-        var psi = CodexStartInfo(files, false);
-        try { codex = Process.Start(psi)!; }
-        catch (System.ComponentModel.Win32Exception e)
+        try { codex = Process.Start(CodexStartInfo(files, false))!; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception || api && e is IOException)
         {
             DeleteAll(files);
+            DropRun();
             Busy = false;
+            apiCode = TextOnly.CodeOf(e);
             ThreadTurnEnded(true, "Codex could not start");
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = true, ["text"] = $"cannot start codex: {e.Message}" });
             return false;
@@ -1714,9 +1760,10 @@ sealed partial class Chat : Hub
         var p = codex;
         var account = CodexAccount;
         if (ThreadId != null) Threads.Note(ThreadId, "working");
+        if (request is { } mine) Gateway.Runs(mine.Id, Model);
         try { p.StandardInput.Write(prompt); p.StandardInput.Close(); }
         catch (IOException) { try { p.Kill(true); } catch (InvalidOperationException) { } }
-        new Thread(() => { try { CodexRead(p, Sessions.Now, files, account); } finally { DeleteAll(files); } }) { IsBackground = true, Name = "codex" }.Start();
+        new Thread(() => { try { CodexRead(p, Sessions.Now, files, account); } finally { DeleteAll(files); if (api) TextOnly.CodexEnded(account); } }) { IsBackground = true, Name = "codex" }.Start();
         return true;
     }
 
@@ -1797,6 +1844,17 @@ sealed partial class Chat : Hub
                     Emit(new JsonObject { ["t"] = "init", ["sid"] = Sid });
                 }
             }
+            else if (api && t.StartsWith("item.", StringComparison.Ordinal) && kind is not ("agent_message" or "assistant_message" or "reasoning" or "error"))
+            {
+                lock (Gate) ApiTool(kind);  // CON-510: a command, a file, a search, another agent
+                try { p.Kill(true); } catch (InvalidOperationException) { }
+                break;
+            }
+            else if (api && t == "item.completed" && kind is "agent_message" or "assistant_message")
+            {
+                reply = item.Str("text");
+                lock (Gate) if (!Closed) ApiText(reply, "");
+            }
             else if (t == "item.started" && kind == "command_execution")
             {
                 edited = true;  // CON-115
@@ -1855,6 +1913,7 @@ sealed partial class Chat : Hub
                 var m = o.O("error").Str("message") is { Length: > 0 } em ? em : o.Str("message") is { Length: > 0 } om ? om : "failed";
                 quota |= CodexLimit(m) || CodexLimit(o.O("error").Str("code")) || CodexLimit(o.O("error").Str("type"));
                 if (quota) reset ??= CodexReset(o.O("error")) ?? CodexReset(o);
+                if (apiCode.Length == 0) apiCode = quota ? "usage_limit" : TextOnly.CodeOf(m);
                 var said = $"Codex: {Cut(CodexShort(m), 400)}";
                 if (said != failed) Emit(new JsonObject { ["t"] = "error", ["text"] = said });
                 failed = said;
@@ -1871,6 +1930,7 @@ sealed partial class Chat : Hub
         if (quota && !Closed) reset ??= CodexUsage.Of(cfg, account).Until;
         lock (Gate)
         {
+            if (api) DropRun();
             if (quota) Limit(reset?.ToString("o"));
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
@@ -1880,6 +1940,14 @@ sealed partial class Chat : Hub
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0 || failed != null, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 || failed != null ? string.Join("\n", err) : null, ["shown"] = failed != null });
             Emit(State(false));
+            if (api)  // CON-511: nothing of what follows a turn of the owner
+            {
+                if (failed != null || code == 0) ApiEnded(failed != null ? apiCode : "");
+                else ApiDied(quota ? "usage_limit" : TextOnly.CodeOf(string.Join("\n", err)));
+                if (request == null) ReleaseHeld();
+                p.Dispose();
+                return;
+            }
             if (edited) Plugins.AfterTurn(cfg, Cwd, Project);  // CON-115
             edited = false;
             var reason = failed == null ? $"Codex exited with code {code}"
@@ -1914,6 +1982,9 @@ sealed partial class Chat : Hub
         lock (Gate)
         {
             if (Closed) return;
+            if (request is { } r && why != "server stopped")  // CON-507; a stop of the console leaves it to Gateway.Recover (CON-514)
+                Gateway.Ended(r.Id, why.StartsWith("start failed:", StringComparison.Ordinal) ? apiCode.Length > 0 ? apiCode : "engine_error" : "cancelled_by_owner", "", null);
+            request = null;
             Closed = true;
             DenyAll("The web console closed this session.", "close");
             if (codex != null) try { codex.Kill(true); } catch (InvalidOperationException) { }
@@ -1937,7 +2008,7 @@ sealed partial class Chat : Hub
     /// <summary>The session's chat (an open one joined, or a new one): (chat, "") or (null, why not). fork: a copy of
     /// sid under a new id (for a session busy on the PC). project: a new session's project (it starts in cwd when that
     /// is one of its folders, else in its first folder); an old session keeps its own.</summary>
-    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread = null)
+    public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread = null, ApiRequest? request = null)
     {
         if (sid != null && !fork) sid = Sessions.Latest(sid);  // CON-137: a carried session opens its newest id
         if (sid != null && !fork) lock (All) if (All.TryGetValue(sid, out var open)) return (open, "");
@@ -1947,6 +2018,8 @@ sealed partial class Chat : Hub
             var s = Sessions.Find(cfg, sid);
             if (s == null || !s.Bool("allowed") || !Directory.Exists(s.Str("cwd"))) return (null, "no such session in the allowed workspace folders");
             (source, sid, cwd, project) = (sid, null, s.Str("cwd"), s.Str("project"));
+            if (IsApi(source, cwd))  // CON-515: a copy is on the engine and the model of the first, and text only like it
+                (setup["engine"], setup["model"], setup["effort"]) = (Sessions.EngineOf(source), Sessions.ModelOf(source) ?? "default", Sessions.EffortOf(source) ?? "default");
         }
         if (sid != null)
         {
@@ -1957,7 +2030,7 @@ sealed partial class Chat : Hub
                 Audit.Write("session_refused", ("sid", sid), ("cwd", s.Str("cwd")), ("why", "outside workspaces"));
                 return (null, $"{s.Str("cwd")} is outside the allowed workspace folders");
             }
-            if (Cfg.IsGeneral(s.Str("cwd"))) Directory.CreateDirectory(s.Str("cwd"));  // CON-198: a general chat needs no folder of the owner's
+            if (Cfg.IsGeneral(s.Str("cwd")) || Cfg.IsApi(s.Str("cwd"))) Directory.CreateDirectory(s.Str("cwd"));  // CON-198: a general chat needs no folder of the owner's
             if (!Directory.Exists(s.Str("cwd"))) return (null, $"the folder {s.Str("cwd")} no longer exists");
             if (Term.HasSession(sid)) return (null, "open in the console's terminal tab");
             var why = Sessions.Acquire(cfg, sid, "chat");
@@ -1982,25 +2055,30 @@ sealed partial class Chat : Hub
             var p = cfg.Projects().FirstOrDefault(x => x.Name == project);
             if (p != null && !(cwd != null && Policy.Inside(cwd, p.Folders))) cwd = p.Folders[0];
             if (p == null && Cfg.IsGeneral(cwd)) cwd = Cfg.ChatsDir();  // CON-181: a general chat, in the console's own chats folder
-            if (string.IsNullOrEmpty(cwd) || !Policy.Inside(cwd, cfg.Allowed()) || !Directory.Exists(cwd)) return (null, "pick a folder inside the allowed workspaces");
+            if (string.IsNullOrEmpty(cwd) || !Policy.Inside(cwd, cfg.Allowed()) || !Directory.Exists(cwd) || Cfg.IsApi(cwd) != (request != null)) return (null, "pick a folder inside the allowed workspaces");
             cwd = Policy.Real(cwd);
         }
         project = cfg.ProjectOf(cwd, project)?.Name;
         if (!Modes.Contains(setup.Str("mode"))) setup["mode"] = cfg.MainMode;  // CON-251: opened by the console itself: the PC's permissions
         // CON-291: the model decides the engine (a project's GPT thread model runs on Codex, on the thread's Codex account)
         var model0 = setup.Str("model") is { Length: > 0 } m ? m : "default";
-        if (sid == null && Accounts.IsOff(cfg, model0)) model0 = "default";  // CON-297: a new chat or thread never starts on a model that is off
+        if (sid == null && request == null && Accounts.IsOff(cfg, model0)) model0 = "default";  // CON-297: a new chat or thread never starts on a model that is off
         var engine0 = Accounts.EngineOf(cfg, model0, setup.Str("engine") is { Length: > 0 } e ? e : "claude");
         var effort0 = setup.Str("effort", "default");  // CON-142: no default effort; a thread brings its main chat's (CON-375)
         var tid = thread ?? (source == null ? Threads.OfSid(sid) : null);  // CON-125: a thread stays a thread
         effort0 = Accounts.EffortFor(engine0, model0, effort0);
-        if (tid == null)
+        if (tid == null && request == null)
         {
             (model0, effort0) = Routing.MainSetup(cfg, engine0, model0, effort0, codexAccount);  // CON-419: a main session has no "default"
             Sessions.SetModel(sid, model0, effort0);  // and an old kept one is replaced
         }
         var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, engine0, model0, effort0,
             setup.Str("mode") is { Length: > 0 } md ? md : "default", project) { Fork = source, ThreadId = tid };
+        if (request != null || IsApi(sid ?? source, cwd))
+        {
+            (c.api, c.apiName, c.request, c.apiSystem, c.apiTitle) = (true, request?.Name ?? ApiOf(sid ?? source) ?? "", request, request?.System, request?.Title);
+            if (source != null && c.Engine == "codex") (c.copyOf, c.Fork) = (source, null);  // Codex has no copy of a session: its words come along
+        }
         if (sid != null) lock (All) All[sid] = c;
         // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
@@ -2010,6 +2088,7 @@ sealed partial class Chat : Hub
         try { lock (c.Gate) c.Start(); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
         {
+            c.apiCode = TextOnly.CodeOf(ex);
             c.Close($"start failed: {ex.Message}");
             return (null, $"cannot start claude: {ex.Message}");
         }
