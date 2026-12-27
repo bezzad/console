@@ -20,7 +20,7 @@ With the owner's permission a program can start a chat in a registered project a
 | `Content-Type` | `application/json` (UTF-8), for a `POST` with a body |
 | `Content-Length` | needed for a body; chunked bodies are refused |
 
-A request with `Origin`, a `Sec-Fetch-*` header or a header of a proxy (`Forwarded`, `Via`, `X-Forwarded-*`, `X-Dalan-*`,
+A request with `Origin`, a `Sec-Fetch-*` header or a proxy or tunnel header (such as `Forwarded`, `Via`, `X-Forwarded-*` or
 `X-Tunnel-Proof`) is refused: a web page or a tunnel can never use this API. There is no CORS.
 
 ## Make a request

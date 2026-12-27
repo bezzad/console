@@ -255,6 +255,7 @@ sealed partial class Chat : Hub
 
     // A project request uses the normal engine and tool paths. Only api (the empty-folder chat) is text only.
     bool GatewayTurn => api || request != null;
+    bool projectProcess;  // still true during cancellation, after the request has been detached
 
     public JsonObject State(bool? busy = null)
     {
@@ -441,11 +442,12 @@ sealed partial class Chat : Hub
         Process p;
         try { p = Process.Start(psi)!; }
         catch { Accounts.Delete(settings); settings = null; DropRun(); throw; }
+        projectProcess = !api && request != null;
         proc = p;
         new Thread(() => ReadOut(p)) { IsBackground = true, Name = "chat-out" }.Start();
         new Thread(() => ReadErr(p)) { IsBackground = true, Name = "chat-err" }.Start();
         Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"init-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "initialize" } });
-        Emit(State(false));
+        Emit(State(projectProcess && Busy));
         if (ctx[0] == 0 && (Sid ?? Fork) != null) ctx[0] = Sessions.ContextUsed(Sid ?? Fork);  // a resumed session: how full it is already
         if (ctx[0] > 0) Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = ctx[1] });
     }
@@ -459,6 +461,7 @@ sealed partial class Chat : Hub
         background = [];
         if (p != null)
         {
+            if (!projectProcess) try { p.StandardInput.Close(); } catch (IOException) { }
             try
             {
                 if (!p.HasExited)
@@ -469,12 +472,17 @@ sealed partial class Chat : Hub
                 }
             }
             catch (InvalidOperationException) { }
-            try { p.StandardInput.Close(); } catch (IOException) { }
             p.Dispose();
+            if (projectProcess)
+            {
+                projectProcess = false;
+                Mode = cfg.MainMode;
+                foreach (var id in pending.Keys.ToList()) CancelPending(id);
+            }
         }
         Accounts.Delete(settings);
         settings = null;
-        DropRun();
+        if (p != null) DropRun();
     }
 
     bool Write(JsonObject o)
@@ -724,13 +732,7 @@ sealed partial class Chat : Hub
                 OnControl(o);
                 break;
             case "control_cancel_request":
-                if (pending.Remove(o.Str("request_id"), out var gone))
-                {
-                    WaitChanged();
-                    Emit(gone.Str("tool") == AskTool
-                        ? new JsonObject { ["t"] = "question_done", ["id"] = o.Str("request_id"), ["cancelled"] = true }
-                        : new JsonObject { ["t"] = "permission_done", ["id"] = o.Str("request_id"), ["allow"] = false, ["by"] = "cancelled" });
-                }
+                CancelPending(o.Str("request_id"));
                 break;
             case "result":
                 OnResult(o);
@@ -794,7 +796,6 @@ sealed partial class Chat : Hub
                 if (edited) Plugins.AfterTurn(cfg, Cwd, Project);
                 edited = false;
                 Stop();  // the extra instructions and gateway permissions end here
-                Mode = cfg.MainMode;
             }
             ApiEnded(isError || o.Str("subtype") is not ("success" or "") ? apiCode.Length > 0 ? apiCode : TextOnly.CodeOf(o["result"]?.ToString() ?? "") : apiCode);
             if (nextAccount is { } to)
@@ -973,7 +974,7 @@ sealed partial class Chat : Hub
         var summary = Sessions.ShortInput(input);
         if (why.Length > 0)
         {
-            Audit.Write("tool_denied_policy", ("sid", Sid), ("tool", tool), ("input", GatewayTurn ? null : summary), ("why", why));
+            Audit.Write("tool_denied_policy", ("sid", Sid), ("tool", tool), ("input", GatewayTurn ? null : summary), ("why", GatewayTurn ? null : why));
             Answer(rid, false, $"Denied by the web console: {why}. Stay inside this project's folders.");
             Emit(new JsonObject { ["t"] = "policy_denied", ["tool"] = tool, ["summary"] = summary, ["why"] = why });
             return;
@@ -1040,6 +1041,15 @@ sealed partial class Chat : Hub
 
     static JsonObject Response(string rid, JsonObject resp) =>
         new() { ["type"] = "control_response", ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = rid, ["response"] = resp } };
+
+    void CancelPending(string id)
+    {
+        if (!pending.Remove(id, out var gone)) return;
+        WaitChanged();
+        Emit(gone.Str("tool") == AskTool
+            ? new JsonObject { ["t"] = "question_done", ["id"] = id, ["cancelled"] = true }
+            : new JsonObject { ["t"] = "permission_done", ["id"] = id, ["allow"] = false, ["by"] = "cancelled" });
+    }
 
     void WaitChanged()
     {
@@ -1805,7 +1815,8 @@ sealed partial class Chat : Hub
         if (request is { } mine) Gateway.Runs(mine.Id, Model);
         try { p.StandardInput.Write(prompt); p.StandardInput.Close(); }
         catch (IOException) { try { p.Kill(true); } catch (InvalidOperationException) { } }
-        new Thread(() => { try { CodexRead(p, Sessions.Now, files, account); } finally { DeleteAll(files); if (api) TextOnly.CodexEnded(account); } }) { IsBackground = true, Name = "codex" }.Start();
+        var gateway = GatewayTurn;
+        new Thread(() => { try { CodexRead(p, Sessions.Now, files, account, gateway); } finally { DeleteAll(files); if (api) TextOnly.CodexEnded(account); } }) { IsBackground = true, Name = "codex" }.Start();
         return true;
     }
 
@@ -1858,7 +1869,7 @@ sealed partial class Chat : Hub
         return v.TryGetValue(out string? iso) && DateTimeOffset.TryParse(iso, out var at) && at > DateTimeOffset.Now ? at : null;
     }
 
-    void CodexRead(Process p, double t0, List<string> files, string account)
+    void CodexRead(Process p, double t0, List<string> files, string account, bool gateway)
     {
         var errTask = p.StandardError.ReadToEndAsync();
         var reply = "";
@@ -1870,6 +1881,7 @@ sealed partial class Chat : Hub
         while ((line = p.StandardOutput.ReadLine()) != null)
         {
             if (J.Obj(line) is not { } o) continue;
+            if (gateway && !api && request == null) continue;  // late output after a cancellation
             var t = o.Str("type");
             Progress();
             var item = o.O("item");
@@ -1892,7 +1904,7 @@ sealed partial class Chat : Hub
                 try { p.Kill(true); } catch (InvalidOperationException) { }
                 break;
             }
-            else if (GatewayTurn && t == "item.completed" && kind is "agent_message" or "assistant_message")
+            else if (gateway && t == "item.completed" && kind is "agent_message" or "assistant_message")
             {
                 reply = item.Str("text");
                 lock (Gate) if (!Closed) ApiText(reply, "");
@@ -1904,7 +1916,7 @@ sealed partial class Chat : Hub
             }
             else if (t == "item.completed" && kind == "command_execution")
             {
-                if (request == null) PrWatch.Scan(cfg, Sid, item.Str("aggregated_output"), MadeFor(MakesPr().IsMatch(item.Str("command"))));  // CON-92
+                if (!gateway) PrWatch.Scan(cfg, Sid, item.Str("aggregated_output"), MadeFor(MakesPr().IsMatch(item.Str("command"))));  // CON-92
                 Emit(new JsonObject { ["t"] = "result", ["id"] = item.Str("id"), ["error"] = item.Long("exit_code") != 0, ["text"] = Cut(item.Str("aggregated_output"), 3000) });
             }
             else if (t == "item.completed" && kind == "file_change")
@@ -1982,8 +1994,9 @@ sealed partial class Chat : Hub
             Audit.Write("codex_turn", ("sid", Sid), ("account", CodexAccount), ("model", Model), ("code", code));
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = code != 0 || failed != null, ["ms"] = (long)((Sessions.Now - t0) * 1000), ["text"] = code != 0 || failed != null ? string.Join("\n", err) : null, ["shown"] = failed != null });
             Emit(State(false));
-            if (GatewayTurn)
+            if (gateway)
             {
+                if (!api) Mode = cfg.MainMode;
                 if (!api && edited) Plugins.AfterTurn(cfg, Cwd, Project);
                 edited = false;
                 if (failed != null || code == 0) ApiEnded(failed != null ? apiCode : "");
@@ -2135,6 +2148,8 @@ sealed partial class Chat : Hub
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
             c.Limit(until.Length > 0 ? until : c.Engine == "codex" ? null : Usage.FullResetOf(account));
         Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
+        // Start a project engine in Send, after the request can stop the chat and its children.
+        if (request != null && !c.api) return (c, "");
         if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(sid)) { c.Emit(c.State(false)); return (c, ""); }
         try { lock (c.Gate) c.Start(); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)

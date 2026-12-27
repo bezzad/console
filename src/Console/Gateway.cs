@@ -468,7 +468,13 @@ static partial class Gateway
 
     public static void Adopt(string id, string sid)
     {
-        lock (Gate) if (Items.TryGetValue(id, out var item) && item.Status == "running") item.Sid = sid;
+        lock (Gate)
+        {
+            if (!Items.TryGetValue(id, out var item) || item.Status != "running") return;
+            item.Sid = sid;
+            try { Save(item); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Health.Error($"gateway: {e.GetType().Name}"); }
+        }
     }
 
     /// <summary>Both kinds of request use Chat.Open and one turn of the selected account.</summary>
@@ -488,6 +494,7 @@ static partial class Gateway
             {
                 cfg = Cfg.Load();
                 var why = i.CheckProject(cfg);
+                if (why.Length == 0 && !(i.RunEngine == "codex" ? CodexAccounts.Exists(i.RunAccount) : Accounts.Exists(i.RunAccount))) why = "account_suspended";
                 if (why.Length == 0 && !cfg.SupportsProject(i.RunEngine)) why = "mode_unsupported";
                 if (why.Length > 0) { Ended(id, why, "", null); return; }
                 cwd = i.Folder;
@@ -559,7 +566,7 @@ static partial class Threads
                 var fitting = models.Where(m => compatible.Contains(m.Engine) && (r.Engine == "auto"
                     ? m.Engine == "claude" || pin.Length > 0 || cfg.Raw.Bool(GatewaySettings.CodexAuto) : m.Engine == r.Engine)
                     && (m.Id == pin || !m.Id.StartsWith(Accounts.Local, StringComparison.Ordinal))).ToList();
-                var plan = Routing.Decide(TaskSpec.None, fitting, Routing.RulesFor(cfg, r.ProjectName),
+                var plan = Routing.Decide(TaskSpec.None with { Engine = r.Engine == "auto" ? "" : r.Engine }, fitting, Routing.RulesFor(cfg, r.ProjectName),
                     pin, r.Effort, 0, cfg.Raw.Bool("route_auto"), cfg.Raw.Str("route_missing"));
                 if (plan.Refused.Length > 0 || fitting.Count == 0)
                 {
