@@ -1,15 +1,14 @@
 # The AI Gateway: contract v1
 
 A program on the same computer sends a prompt to the console and gets the text of the answer. The console picks the account and
-the model and uses its own Network connection, so the program needs no sign-in and no VPN. Every request is a new chat, text only:
-the AI has no tools and sees nothing but this request.
+the model and uses its own Network connection, so the program needs no sign-in and no VPN. Every request starts a new chat.
+Without `project` it is text only. The AI has no tools and sees only this request.
+With the owner's permission a program can start a chat in a registered project and use tools there.
 
 ## Before the first request
 
 1. In Settings › AI Gateway, turn on the switch, or run `console gateway on`. It is off after an install. If the port is in use, enter a free port and choose Save port.
-2. The token is in a file only your user can read. Settings and `console gateway` show its path, never its value:
-   Linux `~/.config/dalan/console/gateway.token`, macOS `~/Library/Application Support/dalan/console/gateway.token`,
-   Windows `%APPDATA%\dalan\console\gateway.token`. Use Copy path to copy its path. Read the file for each request, so a new token works at once.
+2. Settings and `console gateway` show the path to the token file. Use Copy path. Read the file for each request so a new token works at once.
 3. The base URL is `http://127.0.0.1:8793/api/v1/ai` (the port is a setting). Use no proxy for it.
 
 ## Every request
@@ -21,7 +20,7 @@ the AI has no tools and sees nothing but this request.
 | `Content-Type` | `application/json` (UTF-8), for a `POST` with a body |
 | `Content-Length` | needed for a body; chunked bodies are refused |
 
-A request with `Origin`, a `Sec-Fetch-*` header or a header of a proxy (`Forwarded`, `Via`, `X-Forwarded-*`, `X-Dalan-*`,
+A request with `Origin`, a `Sec-Fetch-*` header or a proxy or tunnel header (such as `Forwarded`, `Via`, `X-Forwarded-*` or
 `X-Tunnel-Proof`) is refused: a web page or a tunnel can never use this API. There is no CORS.
 
 ## Make a request
@@ -30,7 +29,7 @@ A request with `Origin`, a `Sec-Fetch-*` header or a header of a proxy (`Forward
 
 ```json
 {
-  "source": "ArcaneBot",
+  "source": "MyApp",
   "title": "Summary of ticket 42",
   "prompt": "Summarize this text: …",
   "system_prompt": "You write short summaries in Persian.",
@@ -43,15 +42,17 @@ A request with `Origin`, a `Sec-Fetch-*` header or a header of a proxy (`Forward
 
 | Field | | Default | Rule |
 |---|---|---|---|
-| `source` | required | | The program's name, 1 to 40 characters, with a letter or a digit. The console shows letters and digits only: `arcane-bot` is `ArcaneBot` |
+| `source` | required | | The program's name, 1 to 40 characters, with a letter or a digit. The console shows letters and digits only: `my-app` is `MyApp` |
 | `prompt` | required | | Text, not empty |
 | `title` | optional | first line of the prompt | At most 120 characters |
-| `system_prompt` | optional | a short neutral one | Text |
+| `system_prompt` | optional | neutral for text, normal instructions for projects | Extra instructions in a project chat |
 | `engine` | optional | `auto` | `auto`, `claude` or `codex` |
 | `model` | optional | `auto` | `auto` or the name of a model that is on in Settings › Models |
 | `effort` | optional | `medium` | `low`, `medium`, `high`, `xhigh` or `max`; the model must know it |
 | `timeout_seconds` | optional | 600 | Whole number, 10 to 3600: the time of the run only (see Times) |
 | `account` | optional | none | The name of one account. When both engines have it, `engine` must say which |
+| `project` | optional | text only | Registered project name or full path of a registered root folder |
+| `files` | optional | none | Array of relative file paths, only with `project` |
 
 An unknown field, a wrong type or a NUL character is refused. Header `Idempotency-Key` (optional, 1 to 128 visible ASCII
 characters): the same `source` and key with the same body give the first request again; nothing new runs.
@@ -85,7 +86,7 @@ When this answer comes, the request is saved on disk and goes on after a restart
 | Status | Meaning | `result` | `error` |
 |---|---|---|---|
 | `queued` | It waits for a place or for room on an account | null | null |
-| `running` | The AI works | null | null |
+| `running` | The AI works or waits for the owner in the chat | null | null |
 | `completed` | Done | the final answer | null |
 | `failed` | It did not work | null | code and message |
 | `cancelled` | The program or the owner stopped it | null | code and message |
@@ -117,6 +118,7 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 | 413 | `body_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `unknown_account`, `account_ambiguous`, `account_suspended`, `model_unavailable`, `effort_unsupported`, `text_only_unavailable` |
+| 422 | `projects_off`, `unknown_project`, `project_ambiguous`, `project_missing`, `invalid_file`, `mode_unsupported` |
 | 429 | `queue_full`, `rate_limited`, with `Retry-After` in seconds |
 | 500 | `internal_error` |
 | 503 | `storage_error`, `token_unsafe` (other users can read the token file), `stopping`, with `Retry-After` |
@@ -125,11 +127,11 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 
 | Status | `error.code` |
 |---|---|
-| `failed` | `interrupted_by_restart`, `usage_limit`, `account_suspended`, `model_unavailable`, `not_signed_in`, `text_only_unavailable`, `tool_refused`, `network_error`, `engine_not_found`, `engine_error`, `empty_answer`, `result_too_large`, `storage_error` |
+| `failed` | `interrupted_by_restart`, `usage_limit`, `account_suspended`, `model_unavailable`, `not_signed_in`, `text_only_unavailable`, `tool_refused`, `network_error`, `engine_not_found`, `engine_error`, `empty_answer`, `result_too_large`, `storage_error`; for a project also the codes in [Project chats](#project-chats) |
 | `timeout` | `queue_timeout`, `run_timeout` |
-| `cancelled` | `cancelled_by_client`, `cancelled_by_owner`, `gateway_off` |
+| `cancelled` | `cancelled_by_client`, `cancelled_by_owner`, `gateway_off`, `projects_off` |
 
-`auto` takes Claude. It takes Codex only when the owner sets `console gateway gateway_codex_auto true`, or `model` is a Codex model. On Windows Codex is not available here (`text_only_unavailable`).
+`auto` takes Claude. It takes Codex only when the owner sets `console gateway gateway_codex_auto true`, or `model` is a Codex model. On Windows Codex cannot run text requests (`text_only_unavailable`).
 
 The console never runs a request a second time. To try again, post it again with a **new** `Idempotency-Key`.
 
@@ -145,7 +147,9 @@ console is off. The owner can change every number (`console gateway KEY VALUE`):
 | Body of a request | 512 KB |
 | Answer | 1024 KB |
 | Requests that wait | 20 |
-| Requests that run at once | 1 |
+| Text requests that run at once | 1 |
+| Project chats that run at once | 1 |
+| File paths in a project request | 20 |
 | New requests per minute | 30 |
 | Other calls per minute | 600 |
 | Wrong tokens per minute, then 429 | 10 |
@@ -158,47 +162,76 @@ After that a read gives `404`. The chat stays in the console until the owner del
 In v1 a field or an error code may be added; none is removed or gets another meaning. Ignore a field you do not know, and treat an
 unknown `error.code` like `engine_error`. Anything else becomes `/api/v2`.
 
-## Requests with tools: not released
+## Project chats
 
-**This part is a plan. No release has it yet:** today the field `profile` gives `400 unknown_field`, and the two reads give `404`.
+In Settings › AI Gateway turn on **Allow project chats**. It starts off on a new install and on upgrade.
+Set **Project chat permissions** and the number of simultaneous project chats there. The same settings on the command line are
 
-The owner can make a **profile**: a folder, the tools and commands the AI may use there, and the programs that may use it. A program
-sends only its name. No call of this API makes, changes or shows the rules of one, and a request without `profile` stays text only.
-
-```json
-{"source": "ArcaneBot", "profile": "code-review", "title": "Review 42", "prompt": "Review merge request 42 …"}
+```sh
+console gateway gateway_project_mode acceptEdits
+console gateway gateway_project_parallel 1
+console gateway gateway_projects true
+console gateway on
 ```
 
-- `system_prompt` is added to the engine's own one. It is text and changes no rule.
-- Without `engine`, `model` or `effort` those of the profile hold. `timeout_seconds` is then the profile's longest time, which is also the
-  most a request may ask for (else `400 invalid_field`).
-- The AI is never stopped by a call the profile does not allow: the call is denied, and the AI goes on.
-- `result` is the text of the AI's last message, as it is. Treat it as an opinion: a text the AI read can have changed it.
-- These requests have their own places and queue, so a long one does not hold up a text request. `request_id`, statuses, cancel,
-  `Idempotency-Key` and a restart work as for every request.
+**Only enable this for trusted programs and projects.** Anyone with the token can ask the AI to act in any registered project,
+including its other folders. Another program running as your OS user can read the token. A program name proves nothing.
+Code, comments and tool output can contain instructions that trick the AI into changing files or disclosing data in its answer.
+Project settings, memory, skills, hooks and tools can run as in a normal chat. Check prompts, permissions and changes.
+The console keeps its normal deny rules for its own data and sign-ins. Tool commands have the usual network access,
+including internal services. These rules do not isolate a malicious program running under your account.
 
-| `error.code` | When | What to do |
-|---|---|---|
-| `unknown_profile` | No profile has this name | Check the name, or ask the owner |
-| `profile_off` | The owner turned it off or deleted it | Do not repeat by yourself |
-| `source_not_allowed` | The profile does not list this `source` | The owner adds it |
-| `folder_missing` | Its folder is gone, or is no longer in a project | The owner fixes the profile |
-| `rules_not_enforceable` | This computer or engine cannot enforce the rules (at first everything but Claude on Linux) | The owner looks at Settings › AI Gateway |
-| `mcp_server_missing` | An MCP server of the profile is not set up | The owner sets it up |
+| Owner's mode | What happens |
+|---|---|
+| `default` | Claude asks about actions it has no permission for. |
+| `acceptEdits` (default) | Claude can edit files without asking. Other permissions still appear in the chat. |
+| `auto` | Claude assesses tool calls automatically where supported. |
+| `plan` | Claude can investigate and propose a plan before making changes. |
+| `bypassPermissions` | Full access lets Claude run commands without asking. The page asks for confirmation first. Deny rules still apply. |
 
-Each comes with `422` at the `POST`. They are checked again before the start, so a request that waited can end as `failed` with one of
-them. A running request ends as `cancelled` with `profile_off` when the owner turns its profile off or deletes it.
+Codex exec cannot ask for approval. It supports `acceptEdits` here with the console's protected writable workspace
+and network on supported Linux and macOS installations. It refuses actions outside that policy. An engine that
+cannot honor the chosen mode gives `mode_unsupported`. The client cannot specify permissions, tools, arguments or environment.
 
-**Which profiles may I use?** `GET /api/v1/ai/profiles?source=ArcaneBot`, with the token. `why` is null, `checking` or a code of the
-table. A profile of other programs is not in the list.
+### List choices
+
+Call `GET /api/v1/ai/options` with the same Bearer token. The response includes only account names, engines, usability and
+project names. `usable` describes local availability, including suspension. It does not check live quota or guarantee a successful login.
+The project array is empty while project chats are off. Names that look like paths, addresses or credentials are omitted.
 
 ```json
-{"profiles": [{"name": "code-review", "on": true, "ready": false, "why": "folder_missing"}]}
+{"accounts":[{"name":"work","engine":"claude","usable":true},{"name":"pc","engine":"codex","usable":false}],"projects":["Store"]}
 ```
 
-**Is this port the console?** `GET /api/v1/ai/proof?nonce=<32 to 64 hex characters>`, without a token, gives `{"proof": "<hex>"}`: the
-HMAC-SHA256 of the text `console-gateway-proof-v1:<port>:<nonce>` with the token as its key. Compute it too and compare, with a new
-nonce each time, before you send the token: another user of the computer can take the port while the console is off.
+### Start a chat
+
+Use the usual `POST /api/v1/ai/requests` and poll the returned ID as before.
+
+```json
+{"source":"MyApp","engine":"claude","account":"work","project":"Store","files":["src/cart.py","tests/test_cart.py"],"prompt":"Review the cart and its tests."}
+```
+
+A name selects the project's first folder. A full path must resolve to a registered folder. Use a name if two projects share it.
+Give paths relative to that folder. New files are allowed. Leave out absolute paths, `..` and links that lead outside.
+**The list tells the AI which files to work on. It is not a sandbox.** Change the list limit with `console gateway gateway_files_max 20`.
+
+Extra instructions join Claude's normal system prompt. Codex receives them with the chat instructions before the prompt.
+Permissions and questions appear in the console chat. Answer there or press Stop. Denying a tool lets the AI continue.
+While the owner decides, the status stays `running` and the run clock continues. Only the final text, including line breaks,
+is returned. Project chats have their own running limit. Account capacity still applies. Cancel, timeout and turning the
+gateway off stop the engine and its child commands.
+
+| Project error | What to do |
+|---|---|
+| `projects_off` | Ask the owner to enable project chats. Turning them off cancels open project requests. |
+| `unknown_project` | Choose a registered name or folder. |
+| `project_ambiguous` | Send a unique project name. |
+| `project_missing` | The owner checks the project folder. |
+| `invalid_file` | Send relative paths inside the selected project folder. |
+| `mode_unsupported` | Choose a compatible engine or ask the owner to review the mode. |
+
+These errors return 422 on submission. A changed folder, file or mode can also fail a queued request before launch.
+A malformed list, too many files or `files` without `project` gives 400 `invalid_field`.
 
 ## The token
 
@@ -249,7 +282,7 @@ POST /api/v1/ai/requests
 Authorization: Bearer <token>
 Idempotency-Key: conn-test-<word>
 
-{"source": "ArcaneBot", "title": "Gateway connection test",
+{"source": "MyApp", "title": "Gateway connection test",
  "prompt": "What is 2+3? Answer with the number, a space, then this word: <word>", "effort": "low"}
 ```
 
@@ -273,15 +306,15 @@ refused by the computer: retry with the same key. This is tested in CI (`tests/c
 
 ## Python, standard library only
 
-The whole client: it sends with an idempotency key, asks with a growing pause, handles errors and a deadline, and cancels
+Set `GATEWAY_TOKEN_FILE` to the file path shown in Settings. The client sends with an idempotency key, asks with a growing pause, handles errors and a deadline, and cancels
 when it gives up.
 
 ```python
-import json, time, urllib.error, urllib.request, uuid
+import json, os, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8793/api/v1/ai/requests"
-TOKEN_FILE = Path.home() / ".config/dalan/console/gateway.token"  # macOS, Windows: see above
+TOKEN_FILE = Path(os.environ["GATEWAY_TOKEN_FILE"])  # set this to the path shown in Settings
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
 
 
@@ -326,8 +359,8 @@ def retrying(url, tries=5, **kw):
 
 
 def submit(prompt, title=None, key=None, **options):
-    """options: system_prompt, engine, model, effort, account, timeout_seconds."""
-    body = {"source": "ArcaneBot", "prompt": prompt, **options}
+    """options: system_prompt, engine, model, effort, account, project, files, timeout_seconds."""
+    body = {"source": "MyApp", "prompt": prompt, **options}
     if title:
         body["title"] = title
     return retrying(BASE, method="POST", body=body, key=key or str(uuid.uuid4()))["request_id"]

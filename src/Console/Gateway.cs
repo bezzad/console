@@ -15,6 +15,9 @@ sealed class GatewayItem
 {
     public string Id = "", Source = "", Title = "", Prompt = "", SystemPrompt = "", Engine = "auto", Model = "auto", Effort = "medium", Account = "";
     public string Key = "", Hash = "", Status = "queued", RunEngine = "", RunModel = "", RunAccount = "", Code = "";
+    public string Project = "", ProjectName = "", Folder = "", Sid = "";
+    public List<string> Files = [];
+    public bool InProject => Project.Length > 0;
     public int Timeout, PromptChars, ResultChars;
     public long Seq;
     public bool Free;
@@ -36,6 +39,12 @@ sealed class GatewayItem
             ["status"] = Status, ["run_engine"] = RunEngine, ["run_model"] = RunModel, ["run_account"] = RunAccount, ["free"] = Free, ["code"] = Code, ["timeout"] = Timeout,
             ["prompt_chars"] = PromptChars, ["result_chars"] = ResultChars, ["created"] = At(Created), ["started"] = At(Started), ["finished"] = At(Finished),
         };
+        if (InProject && Open)
+        {
+            (o["project"], o["project_name"], o["folder"]) = (Project, ProjectName, Folder);
+            o["files"] = J.Arr(Files);
+        }
+        if (Sid.Length > 0) o["sid"] = Sid;
         if (Open) (o["prompt"], o["system"]) = (Prompt, SystemPrompt);
         else if (result != null) o["result"] = result;
         return o;
@@ -43,11 +52,73 @@ sealed class GatewayItem
 
     public static GatewayItem From(JsonObject o) => new()
     {
+        Project = o.Str("project"), ProjectName = o.Str("project_name"), Folder = o.Str("folder"), Files = o.Strings("files"), Sid = o.Str("sid"),
         Id = o.Str("id"), Source = o.Str("source"), Title = o.Str("title"), Engine = o.Str("engine"), Model = o.Str("model"), Effort = o.Str("effort"), Account = o.Str("account"),
         Key = o.Str("key"), Hash = o.Str("hash"), Status = o.Str("status"), RunEngine = o.Str("run_engine"), RunModel = o.Str("run_model"), RunAccount = o.Str("run_account"),
         Free = o.Bool("free"), Code = o.Str("code"), Timeout = (int)o.Long("timeout"), PromptChars = (int)o.Long("prompt_chars"), ResultChars = (int)o.Long("result_chars"),
         Created = Time(o, "created") ?? DateTimeOffset.UnixEpoch, Started = Time(o, "started"), Finished = Time(o, "finished"), Prompt = o.Str("prompt"), SystemPrompt = o.Str("system"),
     };
+
+    // CON-539: only a registered root. A name selects its first folder, as on the page.
+    // Bind both at admission and check the same choice again after waiting or recovery.
+    public string CheckProject(Cfg cfg)
+    {
+        if (!cfg.GatewayProjects()) return "projects_off";
+        var error = "unknown_project";
+        try
+        {
+            var full = Path.IsPathFullyQualified(Project);
+            if (full && (Project.Split('/', '\\').Contains("..") || OperatingSystem.IsWindows() && Project.StartsWith(@"\\", StringComparison.Ordinal))) return error;
+            var path = full ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(Project)) : "";
+            if (full && !OperatingSystem.IsWindows()) path = Libc.RealPath(path) ?? path;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var matches = cfg.Projects().Where(p => full ? p.Folders.Any(f => f.Equals(path, comparison)) : p.Name == Project).ToList();
+            if (matches.Count == 0) return error;
+            if (matches.Count != 1) return "project_ambiguous";
+            var selected = matches[0];
+            var cwd = full ? selected.Folders.First(f => f.Equals(path, comparison)) : selected.Folders[0];
+            if (Folder.Length > 0 && (selected.Name != ProjectName || !cwd.Equals(Folder, comparison))) return error;
+            if (!Directory.Exists(cwd) || Cfg.IsApi(cwd) || Cfg.IsGeneral(cwd) || Policy.Inside(cwd, [Policy.Real(Paths.Home)])) return "project_missing";
+            // Registration saves real paths. Refuse a registered directory replaced by a link since then.
+            var registered = cfg.Raw.A("projects").First(p => p.Str("name").Trim() == selected.Name).Strings("folders");
+            if (registered.Any(f => !Path.TrimEndingDirectorySeparator(f).Equals(Policy.Real(f), comparison))) return error;
+            if (OperatingSystem.IsWindows())
+                foreach (var folder in selected.Folders)
+                    for (var dir = new DirectoryInfo(folder); dir != null; dir = dir.Parent)
+                        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return error;
+
+            error = "invalid_file";
+            if (Files.Count > cfg.Gateway("gateway_files_max") || Files.Any(file => !RelativeFile(cwd, file))) return error;
+            (ProjectName, Folder) = (selected.Name, cwd);
+            return "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return error; }
+    }
+
+    // CON-540: allow a new file, but check existing parents, dangling links and Windows junctions.
+    static bool RelativeFile(string root, string file)
+    {
+        if (file.Contains(':') || !OperatingSystem.IsWindows() && file.Contains('\\') || file.StartsWith('~') || Path.IsPathRooted(file)) return false;
+        var path = root;
+        var parts = file.Split('/', '\\');
+        if (parts.Any(part => part is "" or "." or ".." || OperatingSystem.IsWindows() && (part.EndsWith(' ') || part.EndsWith('.')))) return false;
+        var home = Policy.Real(Paths.Home);
+        foreach (var part in parts)
+        {
+            path = Path.Combine(path, part);
+            // Path.Exists can be true for a dangling link. Policy.Real deliberately keeps
+            // missing tails, so require a real target for every existing link first.
+            if (new FileInfo(path).LinkTarget != null)
+            {
+                if (OperatingSystem.IsWindows() || Libc.RealPath(path) is not { } target ||
+                    !Policy.Inside(target, [root]) || Policy.Inside(target, [home])) return false;
+                path = target;
+            }
+            else if (!Path.Exists(path)) return !Policy.Inside(path, [home]);
+            else if (OperatingSystem.IsWindows() && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return false;
+        }
+        return !Directory.Exists(path) && Policy.Inside(path, [root]) && !Policy.Inside(path, [home]);
+    }
 }
 
 /// <summary>The Local AI Gateway (docs/AI-GATEWAY.md): its port, and the requests with their states. Each change of a request is under one
@@ -104,6 +175,7 @@ static partial class Gateway
             }
         }
         if (state == "off") EndAll("cancelled", "gateway_off");
+        else if (!cfg.GatewayProjects()) EndAll("cancelled", "projects_off", projectsOnly: true);
     }
 
     static readonly string[] Engines = ["claude", "codex"];
@@ -116,6 +188,7 @@ static partial class Gateway
         return new JsonObject
         {
             ["on"] = cfg.GatewayOn(), ["port"] = cfg.GatewayPort(), ["state"] = state, ["address"] = $"http://127.0.0.1:{cfg.GatewayPort()}", ["token_path"] = Paths.GatewayToken,
+            ["projects"] = cfg.GatewayProjects(), ["project_mode"] = cfg.ProjectMode(), ["project_parallel"] = cfg.Gateway("gateway_project_parallel"),
             ["queued"] = queued, ["running"] = running,
             ["engines"] = new JsonArray(Engines.Select(e =>
             {
@@ -140,7 +213,7 @@ static partial class Gateway
                 Times(cfg);
                 Keep(cfg);
                 GatewayApi.Told(false);
-                if (n % cfg.ResumeTick == 0 && Waiting) Threads.Schedule(cfg);
+                if (n % cfg.ResumeTick == 0 && Waiting) Move();
             }
             catch (Exception e) { Health.Error($"gateway: {e.GetType().Name}"); }
         }
@@ -249,9 +322,10 @@ static partial class Gateway
     /// <summary>CON-515: expose the state only, including after a restart. A copy shares the folder but cannot stop the original.</summary>
     public static string? SessionStatus(string? sid, string cwd, string? request = null)
     {
-        var id = request ?? ("req_" + Path.GetFileName(cwd));
         lock (Gate)
         {
+            var id = request ?? (Cfg.IsApi(cwd) ? "req_" + Path.GetFileName(cwd) : Items.Values.FirstOrDefault(x => sid != null && x.Sid == sid)?.Id);
+            if (id == null) return null;
             if (!Items.TryGetValue(id, out var item)) return null;
             return !item.Open || request != null || (sid != null && item.Chat?.Sid == sid) ? item.Status : null;
         }
@@ -291,10 +365,10 @@ static partial class Gateway
         Move();
     }
 
-    static void EndAll(string status, string code)
+    static void EndAll(string status, string code, bool projectsOnly = false)
     {
         List<string> open;
-        lock (Gate) open = Items.Values.Where(i => i.Open).Select(i => i.Id).ToList();
+        lock (Gate) open = Items.Values.Where(i => i.Open && (!projectsOnly || i.InProject)).Select(i => i.Id).ToList();
         foreach (var id in open) End(id, status, code);
     }
 
@@ -335,6 +409,12 @@ static partial class Gateway
     /// <summary>`error.message`: for people; it may change.</summary>
     public static string Words(string code) => code switch
     {
+        "projects_off" => "The owner has turned off project chats in AI Gateway settings.",
+        "unknown_project" => "Choose a registered project name or a full project folder path.",
+        "project_ambiguous" => "Several projects use that folder. Send the project name.",
+        "project_missing" => "The project folder is missing or unavailable.",
+        "invalid_file" => "Use file paths relative to the project folder and within it.",
+        "mode_unsupported" => "This engine cannot use the project permission mode on this computer.",
         "interrupted_by_restart" => "The console stopped while the request ran. It is not run again.",
         "usage_limit" => "The account reached its usage limit.",
         "account_suspended" => "The account is suspended in the console, or is not there any more.",
@@ -359,9 +439,13 @@ static partial class Gateway
     // ---- the queue (CON-509): Threads.Schedule asks and takes ---------------------------------------------------------------------
     public static bool Waiting { get { lock (Gate) return Items.Values.Any(i => i.Status == "queued"); } }
 
-    public static int Running { get { lock (Gate) return Items.Values.Count(i => i.Status == "running"); } }
+    public static int Running => CountRunning(false);
+    public static int CountRunning(bool projects) { lock (Gate) return Items.Values.Count(i => i.Status == "running" && i.InProject == projects); }
 
-    public static List<GatewayItem> Queue() { lock (Gate) return Items.Values.Where(i => i.Status == "queued").ToList(); }
+    public static List<GatewayItem> Queue(bool projects = false)
+    {
+        lock (Gate) return Items.Values.Where(i => i.Status == "queued" && i.InProject == projects).ToList();
+    }
 
     /// <summary>What the requests that run hold: "engine/account", "" for a free model.</summary>
     public static List<string> Held() { lock (Gate) return Items.Values.Where(i => i.Status == "running").Select(i => i.Free ? "" : i.RunEngine + "/" + i.RunAccount).ToList(); }
@@ -390,7 +474,18 @@ static partial class Gateway
         lock (Gate) if (Items.TryGetValue(id, out var i) && i.Status == "running") i.RunModel = model;
     }
 
-    /// <summary>Start a request that has its place: a new chat in a new empty folder, opened and run like every other chat.</summary>
+    public static void Adopt(string id, string sid)
+    {
+        lock (Gate)
+        {
+            if (!Items.TryGetValue(id, out var item) || item.Status != "running") return;
+            item.Sid = sid;
+            try { Save(item); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Health.Error($"gateway: {e.GetType().Name}"); }
+        }
+    }
+
+    /// <summary>Both kinds of request use Chat.Open and one turn of the selected account.</summary>
     public static void Start(Cfg cfg, string id)
     {
         GatewayItem i;
@@ -402,12 +497,26 @@ static partial class Gateway
         }
         try
         {
-            var cwd = Path.Combine(Policy.Real(Paths.Dir(Paths.ApiChats)), id["req_".Length..]);
-            if (Directory.Exists(cwd)) throw new IOException("the folder is there");
-            Paths.Dir(cwd);
-            var setup = new JsonObject { ["engine"] = i.RunEngine, ["model"] = i.RunModel, ["effort"] = i.Effort, ["mode"] = "default" };
+            string cwd;
+            if (i.InProject)
+            {
+                cfg = Cfg.Load();
+                var why = i.CheckProject(cfg);
+                if (why.Length == 0 && !(i.RunEngine == "codex" ? CodexAccounts.Exists(i.RunAccount) : Accounts.Exists(i.RunAccount))) why = "account_suspended";
+                if (why.Length == 0 && !cfg.SupportsProject(i.RunEngine)) why = "mode_unsupported";
+                if (why.Length > 0) { Ended(id, why, "", null); return; }
+                cwd = i.Folder;
+                if (i.Files.Count > 0) prompt = "Files to work on (relative to the project): " + J.Dump(J.Arr(i.Files)) + "\n\n" + prompt;
+            }
+            else
+            {
+                cwd = Path.Combine(Policy.Real(Paths.Dir(Paths.ApiChats)), id["req_".Length..]);
+                if (Directory.Exists(cwd)) throw new IOException("the folder is there");
+                Paths.Dir(cwd);
+            }
+            var setup = new JsonObject { ["engine"] = i.RunEngine, ["model"] = i.RunModel, ["effort"] = i.Effort, ["mode"] = i.InProject ? cfg.ProjectMode() : "default" };
             var codex = i.RunEngine == "codex";
-            var (chat, _) = Chat.Open(cfg, null, codex ? Accounts.Default(cfg) : i.RunAccount, codex ? i.RunAccount : CodexAccounts.Default(cfg), cwd, "gateway", setup, false, null,
+            var (chat, _) = Chat.Open(cfg, null, codex ? Accounts.Default(cfg) : i.RunAccount, codex ? i.RunAccount : CodexAccounts.Default(cfg), cwd, "gateway", setup, false, i.InProject ? i.ProjectName : null,
                 request: new ApiRequest(id, i.Name, i.Title, system));
             if (chat == null) { Ended(id, "engine_error", "", null); return; }
             bool open;
@@ -428,9 +537,68 @@ static partial class Gateway
     static void Move() => ThreadPool.QueueUserWorkItem(_ =>
     {
         if (Threads.ShuttingDown) return;
-        try { Threads.Schedule(Cfg.Load()); }
+        try
+        {
+            var cfg = Cfg.Load();
+            Threads.Schedule(cfg);
+            if (cfg.GatewayProjects() && Queue(true).Count > 0) Threads.ScheduleProjects(cfg);
+        }
         catch (Exception e) { Health.Error($"gateway: {e.GetType().Name}"); }
     });
+}
+
+// CON-543: a separate running limit, with the same scheduler lock, account reservations and launch path.
+static partial class Threads
+{
+    internal static void ScheduleProjects(Cfg cfg)
+    {
+        var models = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache"));
+        var pool = QuotaPool.Snapshot(cfg, models);
+        var compatible = models.Select(m => m.Engine).Distinct().Where(cfg.SupportsProject).ToHashSet();
+        var launch = new List<string>();
+        var refused = new List<(string Id, string Code)>();
+        lock (Gate)
+        {
+            if (!Gateway.Takes) return;
+            var active = AllTasks().Where(x => x.Task.Str("state") == "running").ToList();
+            var (_, paid) = Reservations(cfg, pool, DateTimeOffset.Now, active);
+            foreach (var r in Gateway.Queue(true).OrderBy(i => i.Seq))
+            {
+                if (Gateway.CountRunning(true) >= cfg.Gateway("gateway_project_parallel")) break;
+                if (r.Account.Length > 0 && Accounts.Blocked(cfg, r.Engine, r.Account).Length > 0)
+                {
+                    refused.Add((r.Id, "account_suspended"));
+                    continue;
+                }
+                var pin = r.Model == "auto" ? "" : r.Model;
+                var fitting = models.Where(m => compatible.Contains(m.Engine) && (r.Engine == "auto"
+                    ? m.Engine == "claude" || pin.Length > 0 || cfg.Raw.Bool(GatewaySettings.CodexAuto) : m.Engine == r.Engine)
+                    && (m.Id == pin || !m.Id.StartsWith(Accounts.Local, StringComparison.Ordinal))).ToList();
+                var plan = Routing.Decide(TaskSpec.None with { Engine = r.Engine == "auto" ? "" : r.Engine }, fitting, Routing.RulesFor(cfg, r.ProjectName),
+                    pin, r.Effort, 0, cfg.Raw.Bool("route_auto"), cfg.Raw.Str("route_missing"));
+                if (plan.Refused.Length > 0 || fitting.Count == 0)
+                {
+                    refused.Add((r.Id, fitting.Count == 0 ? "mode_unsupported" : plan.Refused.Contains("effort", StringComparison.Ordinal) ? "effort_unsupported" : "model_unavailable"));
+                    continue;
+                }
+                foreach (var c in plan.Candidates)
+                {
+                    var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
+                    if (!model.Free && paid >= pool.Limit) continue;
+                    var preferred = c.Engine == "codex" ? CodexAccounts.Default(cfg) : Accounts.Default(cfg);
+                    var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free).FirstOrDefault();
+                    var name = account?.Name ?? (r.Account.Length > 0 ? r.Account : preferred);
+                    if (account == null && !model.Free || Accounts.Blocked(cfg, c.Engine, name).Length > 0) continue;
+                    if (!Gateway.Take(r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, name, model.Free)) break;
+                    if (!model.Free) { paid++; account!.Active++; }
+                    launch.Add(r.Id);
+                    break;
+                }
+            }
+        }
+        foreach (var (id, code) in refused) Gateway.Fail(id, code);
+        foreach (var id in launch) Gateway.Start(cfg, id);
+    }
 }
 
 /// <summary>CON-501: the gateway's token, only in its own file, read for each call so a new one ends the old one at once.</summary>

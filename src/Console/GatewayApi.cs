@@ -5,13 +5,13 @@ using System.Text.Json.Nodes;
 
 namespace Dalan.WebConsole;
 
-/// <summary>The only handler of the AI Gateway's port (docs/AI-GATEWAY.md): three calls and nothing of the console. The gate runs before
+/// <summary>The only handler of the AI Gateway's port (docs/AI-GATEWAY.md): only gateway calls and nothing of the console. The gate runs before
 /// anything of the body is read, and what it does not know it refuses (CON-501, CON-502). No prompt, answer or token is logged.</summary>
 static class GatewayApi
 {
     const string Root = "/api/v1/ai/requests";
     static readonly string[] Single = ["Host", "Authorization", "Content-Length", "Content-Type", "Idempotency-Key"];
-    static readonly string[] Fields = ["source", "title", "prompt", "system_prompt", "engine", "model", "effort", "timeout_seconds", "account"];
+    static readonly string[] Fields = ["source", "title", "prompt", "system_prompt", "engine", "model", "effort", "timeout_seconds", "account", "project", "files"];
 
     public static void Handle(Request r)
     {
@@ -55,7 +55,8 @@ static class GatewayApi
 
         var parts = r.Path.StartsWith(Root, StringComparison.Ordinal) && (r.Path.Length == Root.Length || r.Path[Root.Length] == '/')
             ? r.Path[Root.Length..].Split('/') : null;  // "" | "", id | "", id, "cancel"
-        var allow = parts switch { [""] => "POST", ["", ""] => "", ["", _] => "GET", ["", _, "cancel"] => "POST", _ => "" };
+        var options = r.Path == "/api/v1/ai/options";
+        var allow = options ? "GET" : parts switch { [""] => "POST", ["", ""] => "", ["", _] => "GET", ["", _, "cancel"] => "POST", _ => "" };
         var make = allow == "POST" && parts!.Length == 1;
         if (Slow(make && r.Method == "POST" ? Made : Reads, cfg.Gateway(make && r.Method == "POST" ? "gateway_rate" : "gateway_read_rate")) is > 0 and var wait)
         {
@@ -68,6 +69,7 @@ static class GatewayApi
             Refuse(r, 405, "method_not_allowed", "This address does not take this method.", 0, ("Allow", allow));
             return;
         }
+        if (options) { r.Reply(200, Options(cfg)); return; }
         if (make) { Make(r, cfg); return; }
         var id = parts![1];
         if (!Gateway.IdRe().IsMatch(id) || Gateway.Read(id) is not { } found) { Refuse(r, 404, "not_found", "There is no such request."); return; }
@@ -77,6 +79,35 @@ static class GatewayApi
             found = Gateway.Read(id) ?? found;
         }
         r.Reply(200, found);
+    }
+
+    // CON-542: project names are free text, so omit names that look like paths, addresses or credentials.
+    static JsonObject Options(Cfg cfg)
+    {
+        static bool Safe(string name) => !name.Any(c => char.IsControl(c) || c is '/' or '\\' or '@' or ':')
+            && !name.StartsWith("cgw_", StringComparison.Ordinal) && !name.StartsWith("sk-", StringComparison.Ordinal);
+        var accounts = new JsonArray();
+        void Add(string engine, JsonArray list, string program)
+        {
+            var installed = Proc.Which(program) != null && !cfg.Raw.Strings("engines_off").Contains(engine);
+            foreach (var row in list)
+            {
+                var name = row.Str("name");
+                if (!Accounts.ValidName(name) || !Safe(name)) continue;
+                accounts.Add((JsonNode)new JsonObject
+                {
+                    ["name"] = name, ["engine"] = engine,
+                    ["usable"] = installed && row.Bool("ready", true) && Accounts.Blocked(cfg, engine, name).Length == 0,
+                });
+            }
+        }
+        Add("claude", Accounts.List(), cfg.Claude);
+        Add("codex", CodexAccounts.List(), cfg.Codex);
+        return new JsonObject
+        {
+            ["accounts"] = accounts,
+            ["projects"] = cfg.GatewayProjects() ? J.Arr(cfg.Projects().Select(p => p.Name).Where(Safe)) : new JsonArray(),
+        };
     }
 
     static void Refuse(Request r, int status, string code, string message, int retry = 0, params (string, string)[] headers)
@@ -200,7 +231,7 @@ static class GatewayApi
 
         if (body.Any(p => !Fields.Contains(p.Key))) return No(400, "unknown_field", "The body has a field this API does not know.");
         var text = new Dictionary<string, string>();
-        foreach (var name in Fields.Where(n => n != "timeout_seconds" && body.ContainsKey(n)))
+        foreach (var name in Fields.Where(n => n is not ("timeout_seconds" or "files") && body.ContainsKey(n)))
         {
             if (body[name] is not JsonValue v || v.GetValueKind() != JsonValueKind.String) return Invalid(name);
             string s;
@@ -237,6 +268,28 @@ static class GatewayApi
             key = given;
         }
 
+        var project = Of("project");
+        if (text.ContainsKey("project") && (string.IsNullOrWhiteSpace(project) || project.Any(char.IsControl))) return Invalid("project");
+        var files = new List<string>();
+        if (body.ContainsKey("files"))
+        {
+            if (project.Length == 0 || body["files"] is not JsonArray list || list.Count > cfg.Gateway("gateway_files_max")) return Invalid("files");
+            foreach (var file in list)
+            {
+                string path;
+                try { path = file.Text(); }
+                catch (InvalidOperationException) { return Invalid("files"); }
+                if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl)) return Invalid("files");
+                files.Add(path);
+            }
+        }
+        var item = new GatewayItem { Source = source, Key = key, Project = project, Files = files };
+        if (item.InProject)
+        {
+            // A retry still identifies the original request when a folder or setting has changed.
+            if (key.Length > 0 && Known(r, item, GatewayBody.Hash(body))) return null;
+            if (item.CheckProject(cfg) is { Length: > 0 } why) return No(422, why, Gateway.Words(why));
+        }
         if (account.Length > 0)
         {
             var claude = engine != "codex" && Accounts.Exists(account);
@@ -250,18 +303,19 @@ static class GatewayApi
         {
             var found = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache")).Where(m => m.Id == model && (engine == "auto" || m.Engine == engine)).ToList();
             if (found.Count == 0) return No(422, "model_unavailable", "The model is not on in the console.");
+            if (item.InProject && engine == "auto" && found.All(m => m.Engine == found[0].Engine)) engine = found[0].Engine;
             if (body.ContainsKey("effort") && !found.Any(m => m.Efforts.Count == 0 || m.Efforts.Contains(effort)))
                 return No(422, "effort_unsupported", "The model does not have this effort.");
         }
-        if (engine != "auto" && TextOnly.State(cfg, engine).State is "failed" or "missing")
+        if (item.InProject && engine != "auto" && !cfg.SupportsProject(engine)) return No(422, "mode_unsupported", Gateway.Words("mode_unsupported"));
+        if (!item.InProject && engine != "auto" && TextOnly.State(cfg, engine).State is "failed" or "missing")
             return No(422, "text_only_unavailable", "The console could not prove that the engine has no tools.");
 
         var title = Of("title").Trim();
         if (title.Length == 0) title = prompt.Trim().Split('\n')[0].Trim();
-        return new GatewayItem
-        {
-            Source = source, Title = title.Length > 120 ? title[..120] : title, Prompt = prompt, SystemPrompt = Of("system_prompt"),
-            Engine = engine, Model = model, Effort = effort, Timeout = timeout, Account = account, Key = key,
-        };
+        item.Title = title.Length > 120 ? title[..120] : title;
+        (item.Prompt, item.SystemPrompt) = (prompt, Of("system_prompt"));
+        (item.Engine, item.Model, item.Effort, item.Timeout, item.Account) = (engine, model, effort, timeout, account);
+        return item;
     }
 }

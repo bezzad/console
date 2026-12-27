@@ -331,7 +331,7 @@ static partial class Api
                 }
                 case "/api/network": ConsoleNetwork.Handle(r, data); return;
                 case "/api/settings": Settings(r, data); return;
-                case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516: {on?, port?}
+                case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516, CON-538: {on?, port?, projects?, project_mode?, project_parallel?}
                 case "/api/gateway/token":
                     GatewayToken.New();
                     Audit.Write("gateway_token_new", ("user", r.User));
@@ -658,6 +658,25 @@ static partial class Api
                 return;
             }
             changed["gateway_on"] = data.Bool("on");
+        }
+        if (data.ContainsKey("projects"))  // CON-538
+        {
+            if (data["projects"] is not JsonValue v || v.GetValueKind() is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+            {
+                r.Error(400, "projects: true or false");
+                return;
+            }
+            changed["gateway_projects"] = data.Bool("projects");
+        }
+        foreach (var (key, kind) in new[] { ("project_mode", System.Text.Json.JsonValueKind.String), ("project_parallel", System.Text.Json.JsonValueKind.Number) })
+        {
+            if (!data.ContainsKey(key)) continue;
+            if (data[key] is not JsonValue v || v.GetValueKind() != kind || GatewaySettings.Read("gateway_" + key, v.ToString()) is not { } read)
+            {
+                r.Error(400, key == "project_mode" ? "project_mode: a permission mode of the console" : "project_parallel: a number in its range");
+                return;
+            }
+            changed["gateway_" + key] = read;
         }
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v.DeepClone(); });
         r.Cfg = Cfg.Load();

@@ -2,6 +2,8 @@
 
 Status: plan only
 
+Paused. c19-gateway-projects comes first.
+
 ## Why
 
 A program can ask the console for text (c12), but not for work that needs tools, such as a code review in a project folder.

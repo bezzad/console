@@ -6,5 +6,6 @@ cd "$(dirname "$0")/../.."
 : "${CONSOLE_BIN:?the built console}" "${DALAN_BIN:?the dalan of the tests (tests/contract/get_dalan.sh)}"
 python3 tests/console/alone_test.py
 python3 tests/console/gateway_test.py
+python3 tests/console/gateway_projects.py
 python3 tests/console/profile_test.py
 exec python3 -m unittest discover -s tests/console -v "$@"

@@ -1531,6 +1531,7 @@ function drawSetPage() {
   $("#view-settings").scrollTop = 0;
   watchLog();
   if (p === "tokens") loadHistory();
+  showGatewayCard();
   if (p === "gateway") loadGateway();
   if (p === "changes" && !changes?.list && !changes?.busy) loadChanges();
   focusProjectPart(p);
@@ -1882,6 +1883,26 @@ function renderChanges() {
 
 /** CON-500, CON-501, CON-516, CON-519. The response has the path only. */
 let gatewayRead, gatewayUpdating = false;
+function gatewayProjectFields(data, change) {
+  const limit = h("input", { name: "gateway_project_parallel", type: "number", value: data.project_parallel, min: 1, max: 20,
+    step: 1, dir: "ltr", required: true, "aria-label": t("gatewayProjectParallel") });
+  limit.onchange = () => {
+    if (limit.reportValidity()) change({ project_parallel: limit.valueAsNumber });
+    else limit.value = data.project_parallel;
+  };
+  const mode = choice(MODES.map(x => [x, t(x === "acceptEdits" ? "gatewayEditMode" : "mode_" + x)]), data.project_mode, async value => {
+    if (value === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) {
+      mode.value = data.project_mode;
+      return;
+    }
+    change({ project_mode: value });
+  }, { name: "gateway_project_mode", "aria-label": t("gatewayProjectMode") });
+  return [
+    setSwitch("folder", "gateway_projects", "gatewayProjects", "gatewayProjectsNote", data.projects, box => change({ projects: box.checked })),
+    setField("lock", t("gatewayProjectMode"), t("gatewayProjectModeNote"), mode),
+    setField("threads", t("gatewayProjectParallel"), null, h("div", { class: "gateway-actions" }, limit)),
+  ];
+}
 function gatewayFields(data, change, replace, copy) {
   const port = h("input", { type: "number", value: data.port, step: 1, dir: "ltr", required: true,
     "aria-label": t("gatewayPort") });
@@ -1900,34 +1921,45 @@ function gatewayFields(data, change, replace, copy) {
       null, h("div", { id: "gateway-token-actions", class: "gateway-actions" },
         button({ class: "small", onclick: () => copy(data.token_path) }, t("gatewayCopyPath")),
         button({ class: "small", onclick: replace }, t("gatewayNewToken")))),
+    ...("projects" in data ? gatewayProjectFields(data, change) : []),
     ...(data.engines || []).map(e => setField("bot", e.name === "codex" ? "Codex" : "Claude",
       e.why && h("bdi", { dir: "auto" }, e.why),
       h("span", { class: "status-pill " + (e.check === "passed" ? "ok" : e.check === "failed" ? "bad" : "idle") },
         t("gatewayCheck_" + e.check)))));
 }
+// CON-516: show either a loading/error notice or the complete form, including after navigating away.
+function showGatewayCard() {
+  $("#gateway-loading").hidden = S.setPage !== "gateway" || !!gatewayRead;
+  $("#card-gateway").hidden = S.setPage !== "gateway" || !gatewayRead;
+}
 function renderGateway() {
   const data = gatewayRead;
-  setPage("gateway", "gatewayTitle", "", data ? gatewayFields(data,
+  if (!data) return;
+  setPage("gateway", "gatewayTitle", "", gatewayFields(data,
     body => updateGateway("/api/gateway", body),
     async () => { if (await ask(t("gatewayReplaceAsk"), t("gatewayNewToken"), true)) updateGateway("/api/gateway/token", {}, "gatewayNewTokenDone"); },
-    async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); })
-    : h("p", { class: "note" }, t("gatewayLoading")));
+    async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); }));
+  showGatewayCard();
 }
 let gatewayLoading = false;
 async function loadGateway(quiet = false) {
   if (gatewayUpdating || gatewayLoading) return;
   gatewayLoading = true;
   const previous = gatewayRead;
+  if (!previous && !quiet) $("#gateway-loading").textContent = t("gatewayLoading");
   try {
     const data = await api("/api/gateway");
     if (gatewayUpdating || gatewayRead !== previous || JSON.stringify(data) === JSON.stringify(gatewayRead)) return;
     const port = $("#card-gateway input[type=number]");
-    if (quiet && (port === document.activeElement || (port && port.valueAsNumber !== gatewayRead?.port))) return;
+    if (quiet && ($("#card-gateway :focus") || (port && port.valueAsNumber !== gatewayRead?.port))) return;
     gatewayRead = data;
     renderGateway();
   } catch {
-    if (!quiet) setPage("gateway", "gatewayTitle", "", h("div", { class: "note" },
-      h("p", {}, t("gatewayLoadFailed")), button({ class: "small", onclick: () => loadGateway() }, t("tryAgain"))));
+    if (!quiet) {
+      gatewayRead = null;
+      $("#gateway-loading").replaceChildren(h("p", {}, t("gatewayLoadFailed")), button({ class: "small", onclick: () => loadGateway() }, t("tryAgain")));
+      showGatewayCard();
+    }
   } finally { gatewayLoading = false; }
 }
 async function updateGateway(path, body, done = "saved") {
@@ -1935,9 +1967,10 @@ async function updateGateway(path, body, done = "saved") {
   gatewayUpdating = true;
   const card = $("#card-gateway");
   card?.setAttribute("aria-busy", "true");
-  for (const control of $$("input, button", card)) control.disabled = true;
+  for (const control of $$("input, select, button", card)) control.disabled = true;
   try {
     gatewayRead = await api(path, body);
+    if (Object.keys(body).some(k => gatewayRead[k] !== body[k])) throw new Error(t("gatewaySaveFailed"));
     toast(t(done));
   } catch {
     toast(t("port" in body ? "gatewayInvalidPort" : "gatewaySaveFailed"), "error");
@@ -1955,6 +1988,7 @@ function renderSettings() {
   if (!S.st) return;
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
+    h("div", { id: "gateway-loading", class: "set-card note", role: "status", hidden: true }, t("gatewayLoading")),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderModelsCard(); renderAccounts(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
   renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory(); renderChanges(); renderGateway();

@@ -2,8 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Dalan.WebConsole;
 
-/// <summary>CON-516: the numbers of the AI Gateway, each with its default and its range. `gateway_on` and `gateway_codex_auto`
-/// are its two switches, `gateway_port` its port (<see cref="PortWhy"/>).</summary>
+/// <summary>CON-516: the settings of the AI Gateway, with defaults and ranges.</summary>
 static class GatewaySettings
 {
     public const int DefaultPort = 8793, LowPort = 1024, HighPort = 65535;
@@ -17,7 +16,9 @@ static class GatewaySettings
         ["gateway_read_rate"] = (600, 10, 6000),       // CON-503: other calls in a minute
         ["gateway_fail_max"] = (10, 1, 1000),          // CON-503: wrong tokens in a minute, then 429
         ["gateway_queue_max"] = (20, 1, 500),          // CON-503: requests that may wait
-        ["gateway_parallel"] = (1, 1, 20),             // CON-509: requests that may run at once
+        ["gateway_parallel"] = (1, 1, 20),             // CON-509: text requests
+        ["gateway_project_parallel"] = (1, 1, 20),     // CON-543: project chats
+        ["gateway_files_max"] = (20, 1, 100),          // CON-540: relative paths in one request
         ["gateway_timeout_max"] = (3600, 10, 86400),   // CON-513: the largest timeout_seconds
         ["gateway_timeout"] = (600, 10, 86400),        // CON-513: timeout_seconds when a program gives none
         ["gateway_queue_timeout"] = (3600, 10, 604800),  // CON-513: seconds a request may wait
@@ -35,6 +36,8 @@ static class GatewaySettings
         {
             ["gateway_on"] = false,          // CON-500: off after an install
             ["gateway_port"] = DefaultPort,  // CON-500
+            ["gateway_projects"] = false,
+            ["gateway_project_mode"] = "acceptEdits",
             [CodexAuto] = false              // CON-509: Codex runs when it is named; true: also for `auto`
         };
         foreach (var (key, range) in Numbers) o[key] = range.Initial;
@@ -48,6 +51,13 @@ static class GatewaySettings
         return key == "gateway_timeout" ? Math.Min(n, cfg.Gateway("gateway_timeout_max")) : n;
     }
 
+    public static bool GatewayProjects(this Cfg cfg) => cfg.Raw.Bool("gateway_projects");
+    public static string ProjectMode(this Cfg cfg) => cfg.Raw.Str("gateway_project_mode", "acceptEdits");
+
+    // Codex exec cannot ask for permission. Only use its existing protected workspace with network access.
+    public static bool SupportsProject(this Cfg cfg, string engine) => Chat.Modes.Contains(cfg.ProjectMode())
+        && (engine == "claude" || engine == "codex" && cfg.ProjectMode() == "acceptEdits" && CodexGit.Fits(cfg));
+
     public static bool GatewayOn(this Cfg cfg) => cfg.Raw.Bool("gateway_on");
     public static int GatewayPort(this Cfg cfg) => (int)Math.Clamp(cfg.Raw.Long("gateway_port", DefaultPort), LowPort, HighPort);
 
@@ -56,6 +66,7 @@ static class GatewaySettings
         : port == cfg.Port ? "this is the console's own port" : "";
 
     /// <summary>The checked value of `console gateway KEY VALUE`, or null.</summary>
-    public static JsonNode? Read(string key, string text) => key == CodexAuto ? bool.TryParse(text, out var on) ? on : null
+    public static JsonNode? Read(string key, string text) => key is CodexAuto or "gateway_projects" ? bool.TryParse(text, out var on) ? on : null
+        : key == "gateway_project_mode" ? Chat.Modes.Contains(text) ? text : null
         : Numbers.TryGetValue(key, out var r) && int.TryParse(text, System.Globalization.NumberStyles.None, null, out var n) && n >= r.Low && n <= r.High ? n : null;
 }
