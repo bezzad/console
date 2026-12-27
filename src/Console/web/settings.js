@@ -1881,7 +1881,7 @@ function renderChanges() {
     rest > 0 ? button({ type: "button", id: "chg-more", onclick: () => { changesShown += 30; renderChanges(); } }, t("showMore", { n: L.num(Math.min(30, rest)) })) : null);
 }
 
-/** CON-500, CON-501, CON-516, CON-519. The response has the path only. */
+/** CON-500, CON-516, CON-519, CON-544. */
 let gatewayRead, gatewayUpdating = false;
 function gatewayProjectFields(data, change) {
   const limit = h("input", { name: "gateway_project_parallel", type: "number", value: data.project_parallel, min: 1, max: 20,
@@ -1903,7 +1903,7 @@ function gatewayProjectFields(data, change) {
     setField("threads", t("gatewayProjectParallel"), null, h("div", { class: "gateway-actions" }, limit)),
   ];
 }
-function gatewayFields(data, change, replace, copy) {
+function gatewayFields(data, change) {
   const port = h("input", { type: "number", value: data.port, step: 1, dir: "ltr", required: true,
     "aria-label": t("gatewayPort") });
   const form = h("form", { class: "gateway-actions", onsubmit: (e) => {
@@ -1917,10 +1917,6 @@ function gatewayFields(data, change, replace, copy) {
     setSwitch("code", "gateway_on", "gatewayEnabled", "gatewayEnabledNote", data.on, box => change({ on: box.checked })),
     setField("globe", t("gatewayPort"), null, form),
     setField("globe", h("span", {}, t("gatewayAddress"), h("bdi", { class: "note gateway-value", dir: "ltr" }, data.address)), null),
-    setField("lock", h("span", {}, t("gatewayTokenPath"), h("bdi", { class: "note gateway-value", dir: "ltr" }, data.token_path)),
-      null, h("div", { id: "gateway-token-actions", class: "gateway-actions" },
-        button({ class: "small", onclick: () => copy(data.token_path) }, t("gatewayCopyPath")),
-        button({ class: "small", onclick: replace }, t("gatewayNewToken")))),
     ...("projects" in data ? gatewayProjectFields(data, change) : []),
     ...(data.engines || []).map(e => setField("bot", e.name === "codex" ? "Codex" : "Claude",
       e.why && h("bdi", { dir: "auto" }, e.why),
@@ -1935,10 +1931,7 @@ function showGatewayCard() {
 function renderGateway() {
   const data = gatewayRead;
   if (!data) return;
-  setPage("gateway", "gatewayTitle", "", gatewayFields(data,
-    body => updateGateway("/api/gateway", body),
-    async () => { if (await ask(t("gatewayReplaceAsk"), t("gatewayNewToken"), true)) updateGateway("/api/gateway/token", {}, "gatewayNewTokenDone"); },
-    async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); }));
+  setPage("gateway", "gatewayTitle", "", gatewayFields(data, updateGateway));
   showGatewayCard();
 }
 let gatewayLoading = false;
@@ -1962,16 +1955,16 @@ async function loadGateway(quiet = false) {
     }
   } finally { gatewayLoading = false; }
 }
-async function updateGateway(path, body, done = "saved") {
+async function updateGateway(body) {
   if (gatewayUpdating) return;
   gatewayUpdating = true;
   const card = $("#card-gateway");
   card?.setAttribute("aria-busy", "true");
   for (const control of $$("input, select, button", card)) control.disabled = true;
   try {
-    gatewayRead = await api(path, body);
+    gatewayRead = await api("/api/gateway", body);
     if (Object.keys(body).some(k => gatewayRead[k] !== body[k])) throw new Error(t("gatewaySaveFailed"));
-    toast(t(done));
+    toast(t("saved"));
   } catch {
     toast(t("port" in body ? "gatewayInvalidPort" : "gatewaySaveFailed"), "error");
   } finally {
