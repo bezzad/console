@@ -13,6 +13,9 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "contract"))
+from normal_user import as_user  # CON-20
+
 FILE, OLD, NEW = sys.argv[1:]
 TMP = Path(tempfile.mkdtemp(prefix="console-update-")).resolve()
 HOME = TMP / "home"
@@ -73,7 +76,7 @@ urllib.request.urlretrieve(address, PROGRAM)
 PROGRAM.chmod(0o755)
 assert cli("version").strip() == f"console {OLD}"
 cli("port", str(PORT))
-with open(LOG, "wb") as log:
+with open(LOG, "wb") as log, as_user():
     run = subprocess.Popen([str(PROGRAM), "start"], env=ENV, cwd=HOME, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 try:
     until(60, lambda: ask("/")[0], "the old console did not serve")

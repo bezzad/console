@@ -57,8 +57,8 @@ class User:
         self.run = None
         assert self.cli("port", str(self.port))[0] == 0
 
-    def cli(self, *args, program=(CONSOLE,)):
-        r = subprocess.run([*program, *args], env=self.env, cwd=self.home / "app", capture_output=True, text=True, timeout=30)
+    def cli(self, *args, program=(CONSOLE,), stdin=""):
+        r = subprocess.run([*program, *args], env=self.env, cwd=self.home / "app", input=stdin, capture_output=True, text=True, timeout=30)
         return r.returncode, r.stdout + r.stderr
 
     def start(self):
@@ -312,6 +312,148 @@ exit 75
         reader.join(5)
         self.assertIn('"stopped"', lines[-1])
         self.assertFalse(listens(user.port))
+
+
+def sealed(key, text):
+    """What Seal.Lock makes of this text (AES-256-GCM), with openssl and no package."""
+    magic, nonce, plain = b"DLC1", os.urandom(12), text.encode()
+
+    def ctr(first, data):
+        return subprocess.run(["openssl", "enc", "-aes-256-ctr", "-K", key.hex(), "-iv", first.hex()], input=data, capture_output=True, check=True).stdout
+
+    h = int.from_bytes(subprocess.run(["openssl", "enc", "-aes-256-ecb", "-nopad", "-K", key.hex()], input=bytes(16), capture_output=True, check=True).stdout, "big")
+    body = ctr(nonce + (2).to_bytes(4, "big"), plain)
+    whole = b"".join(part + bytes(-len(part) % 16) for part in (magic, body)) + (len(magic) * 8).to_bytes(8, "big") + (len(body) * 8).to_bytes(8, "big")
+    y = 0
+    for at in range(0, len(whole), 16):
+        x, v, y = y ^ int.from_bytes(whole[at:at + 16], "big"), h, 0
+        for bit in range(127, -1, -1):
+            if x >> bit & 1:
+                y ^= v
+            v = v >> 1 ^ (0xE1 << 120 if v & 1 else 0)
+    return magic + nonce + ctr(nonce + (1).to_bytes(4, "big"), y.to_bytes(16, "big")) + body
+
+
+class TheDataFolder(unittest.TestCase):
+    # Rule: CON-05
+    def test_the_temporary_files_of_a_stopped_write_go_at_the_next_start(self):
+        user = User("cut")
+        folder = user.home / ".config/dalan/console"
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        alive = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(alive.wait)
+        self.addCleanup(alive.kill)
+        left = [folder / f"{name}.{ended.pid}.tmp" for name in ("store", "key", "audit.sealed", "gateway.token", "files/0123456789abcdef.json")]
+        kept = [folder / f"store.{alive.pid}.tmp",  # its writer lives
+                folder / "notes.tmp", folder / f"notes.{ended.pid}.tmp", folder / f"files/notes.json.{ended.pid}.tmp",  # not the console's
+                folder / f"codex/work/auth.json.{ended.pid}.tmp"]
+        for file in (*left, *kept):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("half")
+        user.start()
+        self.addCleanup(user.end)
+        self.assertTrue(until(10, lambda: not any(f.exists() for f in left)), [f.name for f in left if f.exists()])
+        self.assertEqual([f.name for f in kept if not f.exists()], [])
+        self.assertIn(str(user.port), user.cli("info")[1])  # the last whole store
+        # CON-469: a second console does not get the port, so it removes nothing
+        left[0].write_text("half")
+        self.assertEqual(user.cli("serve")[0], 2)
+        self.assertTrue(left[0].exists())
+
+    # Rule: CON-05
+    def test_a_newer_store_stops_the_console_and_stays(self):
+        user = User("newer")
+        folder = user.home / ".config/dalan/console"
+        store, key = folder / "store", (folder / "key").read_bytes()
+        port = {"config": {"port": user.port}}
+        store.write_bytes(sealed(key, json.dumps({"v": 1, **port})))
+        code, out = user.cli("info")
+        self.assertEqual((code, str(user.port) in out), (0, True), out)  # the seal of this test is a good one
+        store.write_bytes(sealed(key, json.dumps({"v": 2, **port})))
+        before = store.read_bytes()
+        for args in (("serve",), ("start",), ("port", "9999"), ("uninstall",)):
+            with self.subTest(args[0]):
+                code, out = user.cli(*args, stdin="yes\n" * 9)
+                self.assertNotEqual(code, 0)
+                self.assertIn("update it", out)
+                self.assertFalse(listens(user.port))
+                self.assertEqual(store.read_bytes(), before)
+
+
+class Uninstall(unittest.TestCase):
+    def user(self, name, **env):
+        user = User(name)
+        user.env.update({k: str(v) for k, v in env.items()})
+        user.data = user.home / ".local/share/dalan"
+        for file in (".claude/settings.json", ".codex/auth.json", "app/code.txt", ".config/dalan/dalan.json", ".cache/dalan/console-uploads/a.txt",
+                     ".local/share/dalan/console-chats/talk/a.txt", ".local/share/dalan/console-files/0123456789abcdef/b.txt"):
+            (user.home / file).parent.mkdir(parents=True, exist_ok=True)
+            (user.home / file).write_text("mine")
+        return user
+
+    def stays(self, user):
+        """What is the owner's, Claude's, Codex's or Dalan's."""
+        for file in (".claude/settings.json", ".codex/auth.json", "app/code.txt", ".config/dalan/dalan.json"):
+            self.assertEqual((user.home / file).read_text(), "mine", file)
+
+    # Rule: CON-06
+    def test_it_shows_asks_and_removes(self):
+        user = self.user("uninstall")
+        folder = user.home / ".config/dalan/console"
+        self.assertEqual(user.cli("projects", "add", "app", str(user.home / "app"))[0], 0)
+        (folder / "codex/work").mkdir(parents=True)
+        (folder / "codex/work/sessions").symlink_to(user.home / ".codex")  # as every Codex account of the console has
+        user.start()
+        code, out = user.cli("uninstall", stdin="yes\n" * 9)
+        self.assertEqual(code, 1, out)
+        self.assertIn("console runs", out)
+        self.assertTrue((folder / "key").exists())
+        user.end()
+        for answer in ("", "\n", "no\n", "y\n"):  # only the whole word
+            code, out = user.cli("uninstall", stdin=answer)
+            self.assertEqual(code, 1, out)
+            for path in (folder, user.versions, user.home / ".cache/dalan/console-uploads"):
+                self.assertIn(str(path), out)
+                self.assertTrue(path.exists())
+        code, out = user.cli("uninstall", stdin="yes\nno\n")  # the chats and the files are asked for by themselves
+        self.assertEqual(code, 0, out)
+        for path in (folder, user.versions, user.home / ".cache/dalan/console-uploads"):
+            self.assertFalse(path.exists(), path)
+        self.assertTrue((user.data / "console-chats/talk/a.txt").exists())
+        self.assertTrue((user.data / "console-files/0123456789abcdef/b.txt").exists())
+        self.stays(user)
+        code, out = user.cli("uninstall", stdin="yes\n" * 9)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list(user.data.iterdir()), [])
+        self.stays(user)
+        self.assertIn("nothing", user.cli("uninstall")[1])
+        self.assertIn("uninstall", user.cli("help")[1])
+
+    # Rule: CON-06
+    def test_a_folder_of_a_variable_keeps_what_is_not_the_consoles(self):
+        folder = TMP / "named" / "mine"
+        user = self.user("named", DALAN_CONSOLE_HOME=folder, DALAN_CONSOLE_CHATS=folder / "chats", DALAN_CONSOLE_FILES=folder / "given")
+        self.assertEqual(user.cli("port", str(user.port))[0], 0)
+        own = [folder / f for f in ("notes.txt", "keys", "files/photo.jpg", "network/plan.txt", "codex/readme.txt", "chats/a.txt", "given/b.txt", "locks/door.txt")]
+        made = [folder / f for f in ("store", "key", "files/0123456789abcdef/x.txt", "files/0123456789abcdef.json", "network/sing-box", "given/0123456789abcdef/c.txt")]
+        for file in own + made[2:]:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("mine")
+        code, out = user.cli("uninstall", stdin="yes\n" * 9)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([str(f) for f in own if not f.exists()], [])
+        self.assertEqual([str(f) for f in made if f.exists()], [])
+        self.stays(user)
+
+    # Rule: CON-06
+    def test_a_project_inside_a_folder_of_the_console_stays(self):
+        user = self.user("inside")
+        self.assertEqual(user.cli("projects", "add", "talk", str(user.data / "console-chats/talk"))[0], 0)
+        code, out = user.cli("uninstall", stdin="yes\n" * 9)
+        self.assertEqual(code, 0, out)
+        self.assertTrue((user.data / "console-chats/talk/a.txt").exists())
+        self.assertFalse((user.home / ".config/dalan/console").exists())
 
 
 if __name__ == "__main__":
