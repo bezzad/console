@@ -1,4 +1,4 @@
-Start only after the owner's yes to the proposal. Each part is one thread and one or more pull requests, green alone. Until part H the
+The owner said yes to the proposal on 2026-12-27. Each part is one thread and one or more pull requests, green alone. Until part H the
 code is not reachable: `profile` stays an unknown field while the hidden setting `gateway_profiles_ready` is false; H removes that setting. For each rule the failing test comes first, in
 the same pull request as its code. Fakes only, never an account. Check again that the IDs are free before each merge.
 

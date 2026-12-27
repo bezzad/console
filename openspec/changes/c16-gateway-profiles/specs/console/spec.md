@@ -64,7 +64,7 @@ A request whose profile cannot run SHALL be refused with 422 and one code: `unkn
 - **THEN** it is `failed` with `profile_off` or `folder_missing`, and no engine started
 
 #### Scenario: Turned off while it runs
-- **WHEN** the owner turns off the profile of a running request
+- **WHEN** the owner turns off or deletes the profile of a running request
 - **THEN** the request is `cancelled` with `profile_off`, and its processes are gone
 
 ### Requirement: CON-525 A program can see its profiles
@@ -182,9 +182,10 @@ A run SHALL load only what its profile says, and all of it SHALL be off when the
 The engine of a run with a profile and every process it starts, also MCP servers and the children of commands, SHALL run in a cage of the operating system. In it the console's folder SHALL be empty but for the private files of this run, the disk SHALL be read-only but for what the run needs and what the profile lets it write, and no process outside SHALL be seen or signalled. The session bus SHALL not be there; with `keyring` on, only the keyring's service SHALL answer on it.
 
 #### Scenario: What a command has
-- **WHEN** an allowed command runs
+- **WHEN** an allowed command or an MCP server runs
 - **THEN** its HOME, PATH and user are the owner's
-- **AND** the settings and skills of the engine and the configuration and hooks of git are read-only for it
+- **AND** the files of the profile's edit rules and its folders to write can be written
+- **AND** the settings and skills of the engine and the configuration and hooks of git are read-only for every process of the run
 
 #### Scenario: A child looks for the token
 - **GIVEN** an allowed program that reads the console's folder, `/proc` and the environment
@@ -286,7 +287,7 @@ Settings › AI Gateway SHALL list the profiles with their state and let the own
 
 #### Scenario: The command
 - **WHEN** the owner runs `console gateway profile` with `list`, `show NAME`, `add FILE`, `on NAME`, `off NAME`, `remove NAME` or `check NAME`
-- **THEN** it does that step, and `list` shows each profile as ready, off, or why not
+- **THEN** it does that step, and `list`, as the page, shows each profile as ready, off, or why not
 
 #### Scenario: Make one
 - **WHEN** the owner fills in the form, or runs `console gateway profile add review.json`

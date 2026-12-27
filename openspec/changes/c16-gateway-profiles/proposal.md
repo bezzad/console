@@ -38,9 +38,11 @@ Today such a program starts Claude Code itself, with its own sign-in, network an
 
 Nothing is built by this text. The pull request that builds the last part removes the line "Status: plan only".
 
-## Open questions (the owner decides)
+## Decisions of the owner
 
-| # | Question | Recommended |
+On 2026-12-27 the owner said yes to the design and to all four:
+
+| # | Question | Decision |
 |---|---|---|
 | 1 | Profiles only on Linux at first; macOS and Windows refuse them | Yes |
 | 2 | Hooks never run in a profile, not even the owner's own | Yes: with hooks on, an installed mod can approve a call past the console (design 5) |
