@@ -1655,14 +1655,40 @@ line under the title (CON-217). The threads chip
 - **THEN** the bar shows the back button, the thread's title and its state, and no threads chip
 
 ### Requirement: CON-150 The parent's threads grouped by state in the threads panel
-The threads panel of a main session SHALL show its threads as the approved prototype: a group per state (Running,
-Waiting on you, Queued, Blocked, Stopped, Resolved, Cancelled) with its count and a fold, and one card per thread: its
-state's icon, title, model, done steps in percent, time and a meter. Each card SHALL offer the controls that fit its
-current task (CON-145); a tap on the card opens the thread.
+The threads panel of a main session SHALL show a group per state (Running, Waiting on you, Queued, Blocked, Stopped,
+Resolved, Cancelled) with its count and a fold, and one card per thread (state, title, model, done steps, time, meter)
+with the controls of its current task (CON-145); a tap opens the thread. A step that cancels a task or closes a thread
+SHALL first ask in the page's own box, and send nothing until confirmed.
 
 #### Scenario: Controls
-- **WHEN** the owner taps Stop on a running thread, or the priority step or Cancel on a waiting one
+- **WHEN** the owner taps Stop on a running thread, or the priority step on a waiting one, or confirms its Cancel
 - **THEN** the console gets that control for the thread (`POST /api/threads/control`) and the card moves to its new group
+
+#### Scenario: What the box says
+- **WHEN** a card's Cancel, Close all stopped, or End or Archive in a thread's own chat is tapped
+- **THEN** the box names the thread (or the count), says that this is for good and that the chat history stays where
+  there is one, and has a keep button (never labelled Cancel) and a red one with the step's own word
+- **AND** it is never the browser's `confirm()`
+
+#### Scenario: A Cancel by accident
+- **WHEN** the owner taps Cancel on a thread, then Keep it, Esc or outside the box
+- **THEN** no control is sent and the task stays as it was
+
+#### Scenario: The task changed meanwhile
+- **WHEN** the owner confirms, and the task is no longer the one asked about
+- **THEN** it is not cancelled and the page says so
+
+#### Scenario: Close all stopped asks once
+- **WHEN** the owner taps Close all stopped and confirms the box with the count
+- **THEN** those threads that are still stopped are closed
+
+#### Scenario: End in a thread's chat
+- **WHEN** the owner taps End or Archive in a thread's own chat
+- **THEN** the chat ends only after the box is confirmed
+
+#### Scenario: No question
+- **WHEN** the owner uses the pane's Back, a sheet's Close or Stop, or finished threads are cleaned up by themselves
+- **THEN** nothing is asked; `[[console:control]]` lines and the API are unchanged
 
 #### Scenario: Groups
 - **GIVEN** a main session with a done thread, a running thread, a queued one and one blocked by the running one
