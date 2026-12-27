@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""A fake MCP server over stdio (c16). `find_code` answers with made-up text; `run` runs a command as the server's own child, to see what
+the server's environment, disk and network are. With a file as its argument it writes there that it was started."""
+import json
+import subprocess
+import sys
+
+if sys.argv[1:]:
+    with open(sys.argv[1], "a") as f:
+        f.write("started\n")
+TOOLS = [{"name": n, "description": "made up", "inputSchema": {"type": "object"}} for n in ("find_code", "run")]
+for line in sys.stdin:
+    o = json.loads(line)
+    if "id" not in o:
+        continue
+    method, params = o["method"], o.get("params") or {}
+    answer = {"jsonrpc": "2.0", "id": o["id"]}
+    if method == "initialize":
+        answer["result"] = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "fake-mcp", "version": "1"}}
+    elif method == "tools/list":
+        answer["result"] = {"tools": TOOLS}
+    elif method == "tools/call":
+        given = params.get("arguments") or {}
+        if params["name"] == "run":
+            r = subprocess.run(["bash", "-c", given["command"]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            text, bad = r.stdout, r.returncode != 0
+        else:
+            text, bad = "found " + str(given.get("query")), False
+        answer["result"] = {"content": [{"type": "text", "text": text}], "isError": bad}
+    else:
+        answer["error"] = {"code": -32601, "message": "no such method"}
+    print(json.dumps(answer), flush=True)

@@ -158,6 +158,48 @@ After that a read gives `404`. The chat stays in the console until the owner del
 In v1 a field or an error code may be added; none is removed or gets another meaning. Ignore a field you do not know, and treat an
 unknown `error.code` like `engine_error`. Anything else becomes `/api/v2`.
 
+## Requests with tools: not released
+
+**This part is a plan. No release has it yet:** today the field `profile` gives `400 unknown_field`, and the two reads give `404`.
+
+The owner can make a **profile**: a folder, the tools and commands the AI may use there, and the programs that may use it. A program
+sends only its name. No call of this API makes, changes or shows the rules of one, and a request without `profile` stays text only.
+
+```json
+{"source": "ArcaneBot", "profile": "code-review", "title": "Review 42", "prompt": "Review merge request 42 …"}
+```
+
+- `system_prompt` is added to the engine's own one. It is text and changes no rule.
+- Without `engine`, `model` or `effort` those of the profile hold. `timeout_seconds` is then the profile's longest time, which is also the
+  most a request may ask for (else `400 invalid_field`).
+- The AI is never stopped by a call the profile does not allow: the call is denied, and the AI goes on.
+- `result` is the text of the AI's last message, as it is. Treat it as an opinion: a text the AI read can have changed it.
+- These requests have their own places and queue, so a long one does not hold up a text request. `request_id`, statuses, cancel,
+  `Idempotency-Key` and a restart work as for every request.
+
+| `error.code` | When | What to do |
+|---|---|---|
+| `unknown_profile` | No profile has this name | Check the name, or ask the owner |
+| `profile_off` | The owner turned it off or deleted it | Do not repeat by yourself |
+| `source_not_allowed` | The profile does not list this `source` | The owner adds it |
+| `folder_missing` | Its folder is gone, or is no longer in a project | The owner fixes the profile |
+| `rules_not_enforceable` | This computer or engine cannot enforce the rules (at first everything but Claude on Linux) | The owner looks at Settings › AI Gateway |
+| `mcp_server_missing` | An MCP server of the profile is not set up | The owner sets it up |
+
+Each comes with `422` at the `POST`. They are checked again before the start, so a request that waited can end as `failed` with one of
+them. A running request ends as `cancelled` with `profile_off` when the owner turns its profile off or deletes it.
+
+**Which profiles may I use?** `GET /api/v1/ai/profiles?source=ArcaneBot`, with the token. `why` is null, `checking` or a code of the
+table. A profile of other programs is not in the list.
+
+```json
+{"profiles": [{"name": "code-review", "on": true, "ready": false, "why": "folder_missing"}]}
+```
+
+**Is this port the console?** `GET /api/v1/ai/proof?nonce=<32 to 64 hex characters>`, without a token, gives `{"proof": "<hex>"}`: the
+HMAC-SHA256 of the text `console-gateway-proof-v1:<port>:<nonce>` with the token as its key. Compute it too and compare, with a new
+nonce each time, before you send the token: another user of the computer can take the port while the console is off.
+
 ## The token
 
 - **Read it** from the token file in your own program, only to build the `Authorization` header. Never print it, log it,

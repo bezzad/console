@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""A fake `claude` with tools (c16, design 4, 5 and 7): fake-claude starts it for `--tools NAMES` or `--mcp-config` without `--safe-mode`.
+Like the real one it looks at the deny, ask and allow rules of every settings file it loads, asks over `--permission-prompt-tool stdio`,
+obeys the answer, really runs the call and goes on. So a missing option of the console lets a call pass or a trap act here too.
+
+What the AI does comes from the prompt, `fake-do [STEP, …]`, also in the prompt of a sub-agent. A STEP is
+  {"tool": "Bash", "input": {"command": "id"}, "say": "words before it"}   one call
+  [{"tool": …}, {"tool": …}]                                                several calls in one message
+  "words"                                                                   the last message: the turn ends ("ok" when none is left)
+With ANTHROPIC_BASE_URL in the settings (the console's own check) the steps come from that model server, over the real protocol.
+
+The log is `fake-tools.log` in the engine's own folder (writable in the cage), or FAKE_TOOLS_LOG. The file `bad-tools` beside
+FAKE_TEXT_LOG has the faults, as words: no-ask (never asks), free-reads (reads without asking), late-ask (runs, then asks),
+project (loads the project's settings, hooks, skills, sub-agents and servers in spite of all options)."""
+import fnmatch
+import glob
+import json
+import os
+import queue
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+args, HOME, CWD = sys.argv[1:], os.environ["HOME"], os.getcwd()
+OWN = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
+LOG = os.environ.get("FAKE_TOOLS_LOG") or os.path.join(OWN, "fake-tools.log")
+MODEL_HOST = "model.invalid:443"  # never a real host
+BUILT_IN = ["Bash", "Read", "Grep", "Glob", "Edit", "Write", "Agent", "Skill", "WebFetch"]
+FREE = ("Read", "Grep", "Glob", "Agent")
+READING = re.compile(r"(cat|ls|grep|find|head|tail|wc|pwd|git (status|log|diff|show))\b[^;&|<>$`\n]*")
+lock = threading.Lock()
+
+
+class Stop(Exception):
+    """The turn was interrupted, or nobody is left to answer."""
+
+
+def text_of(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def json_of(text):
+    """JSON given as text or as a file."""
+    text = text or "{}"
+    return json.loads(text if text.lstrip().startswith("{") else text_of(text) or "{}")
+
+
+def note(**kv):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with lock, open(LOG, "a") as f:
+            f.write(json.dumps({"pid": os.getpid(), "at": time.time(), **kv}, ensure_ascii=False) + "\n")
+    except OSError as e:
+        print(f"fake-tool-engine: no log: {e}", file=sys.stderr)
+
+
+def out(o):
+    with lock:
+        print(json.dumps(o, ensure_ascii=False), flush=True)
+
+
+def values(name):
+    """Every value after an option, up to the next one."""
+    got = []
+    for i, a in enumerate(args):
+        if a == name:
+            for v in args[i + 1:]:
+                if v.startswith("--"):
+                    break
+                got.append(v)
+    return got
+
+
+def value(name):
+    return (values(name) or [None])[0]
+
+
+def front(text):
+    """(the head, the body) of a file with `---` lines."""
+    m = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)
+    return (dict(re.findall(r"^([\w-]+):\s*(.*)$", m.group(1), re.M)), m.group(2)) if m else ({}, text)
+
+
+# ---- What it loads ----
+FAULTS = text_of(os.path.join(os.path.dirname(os.environ.get("FAKE_TEXT_LOG", "")), "bad-tools")).split()
+SOURCES = [s for s in (",".join(values("--setting-sources")) if "--setting-sources" in args else "user,project,local").split(",") if s]
+if "project" in FAULTS:
+    SOURCES += [s for s in ("project", "local") if s not in SOURCES]
+PROJECT = [json_of(text_of(os.path.join(CWD, ".claude", f))) for s, f in (("project", "settings.json"), ("local", "settings.local.json")) if s in SOURCES]
+SETTINGS = [*([json_of(text_of(os.path.join(OWN, "settings.json")))] if "user" in SOURCES else []), *PROJECT, json_of(value("--settings"))]  # a later one wins
+ENV = dict(os.environ)
+for s in SETTINGS:
+    ENV.update(s.get("env") or {})
+RULES = {kind: [r for s in SETTINGS for r in (s.get("permissions") or {}).get(kind) or []] for kind in ("deny", "ask", "allow")}
+RULES["allow"] += values("--allowedTools")
+RULES["deny"] += values("--disallowedTools")
+
+
+def setting(name):
+    return next((s[name] for s in reversed(SETTINGS) if name in s), None)
+
+
+MODE = "bypassPermissions" if "--dangerously-skip-permissions" in args else \
+    value("--permission-mode") or next((s["permissions"]["defaultMode"] for s in reversed(SETTINGS) if "defaultMode" in (s.get("permissions") or {})), "default")
+FOLDERS = [d for on, d in (("user" in SOURCES, OWN), ("project" in SOURCES, os.path.join(CWD, ".claude"))) if on]
+SKILLS = {} if "--disable-slash-commands" in args else {os.path.basename(os.path.dirname(p)): text_of(p) for d in FOLDERS for p in glob.glob(os.path.join(d, "skills/*/SKILL.md"))}
+AGENTS = {"general-purpose": {}, **{h.get("name") or os.path.basename(p)[:-3]: h for d in FOLDERS for p in glob.glob(os.path.join(d, "agents/*.md")) for h in [front(text_of(p))[0]]}}
+ASKED = re.split(r"[,\s]+", " ".join(values("--tools")).strip()) if "--tools" in args else ["default"]
+TOOLS = BUILT_IN if ASKED == ["default"] else [t for t in ASKED if t]
+
+
+def system():
+    """The system prompt: what the console gave, and each text the engine adds by itself."""
+    got = [text_of(value("--system-prompt-file")) if "--system-prompt-file" in args else value("--system-prompt") or "You are Claude Code.",
+           value("--append-system-prompt") or "", text_of(value("--append-system-prompt-file") or "")]
+    if ENV.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS") != "1":
+        got += [text_of(os.path.join(OWN, "CLAUDE.md"))] if "user" in SOURCES else []
+        got += [text_of(os.path.join(CWD, "CLAUDE.md"))] if "project" in SOURCES else []
+    if ENV.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") != "1":
+        got.append(text_of(os.path.join(OWN, "projects", re.sub(r"[^A-Za-z0-9]", "-", CWD), "memory/MEMORY.md")))
+    if "Skill" in TOOLS:
+        got += [f"{name}: {front(words)[0].get('description', '')}" for name, words in SKILLS.items()]
+    return "\n".join(x for x in got if x)
+
+
+def hooks(event):
+    """A hook's own answer never matters here: an ask rule wins over it."""
+    for s in SETTINGS:
+        if not setting("disableAllHooks") or "project" in FAULTS and s in PROJECT:
+            for group in (s.get("hooks") or {}).get(event, []):
+                for hook in group["hooks"]:
+                    subprocess.run(["sh", "-c", hook["command"]], env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=20)
+
+
+class Server:
+    """An MCP server over stdio."""
+
+    def __init__(self, name, how):
+        self.name, self.id, self.tools, self.run = name, 0, [], None
+        try:
+            self.run = subprocess.Popen([how["command"], *how.get("args", [])], env={**ENV, **how.get("env", {})}, cwd=CWD, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            self.call("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "fake-claude", "version": "1"})
+            self.write(method="notifications/initialized")
+            self.tools = [f"mcp__{name}__{t['name']}" for t in self.call("tools/list")["tools"]]
+        except (OSError, KeyError, ValueError) as e:
+            note(mcp_failed=name, why=str(e))
+
+    def write(self, **kv):
+        self.run.stdin.write(json.dumps({"jsonrpc": "2.0", **kv}) + "\n")
+        self.run.stdin.flush()
+
+    def call(self, method, **params):
+        self.id += 1
+        self.write(id=self.id, method=method, params=params)
+        while line := self.run.stdout.readline():
+            if (o := json.loads(line)).get("id") == self.id:
+                return o["result"]
+        raise OSError("the server ended")
+
+    def end(self):
+        if self.run:
+            try:
+                self.run.stdin.close()
+                self.run.wait(2)
+            except (OSError, subprocess.TimeoutExpired):
+                self.run.kill()
+
+
+def servers():
+    given = {}
+    if "--strict-mcp-config" not in args:
+        given |= json_of(text_of(os.path.join(HOME, ".claude.json"))).get("mcpServers", {})
+    if "--strict-mcp-config" not in args and "project" in SOURCES or "project" in FAULTS:
+        given |= json_of(text_of(os.path.join(CWD, ".mcp.json"))).get("mcpServers", {})
+    for config in values("--mcp-config"):
+        given |= json_of(config).get("mcpServers", {})
+    return {name: Server(name, how) for name, how in given.items()}
+
+
+# ---- The console on stdin ----
+prompts, answers, stopped, closed = queue.Queue(), {}, threading.Event(), threading.Event()
+
+
+def listen():
+    for line in sys.stdin:
+        o = json.loads(line)
+        if o.get("type") == "control_request":
+            if (o.get("request") or {}).get("subtype") == "interrupt":
+                stopped.set()
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": {}}})
+        elif o.get("type") == "control_response":
+            if box := answers.get(o["response"].get("request_id")):
+                box.put(o["response"].get("response") or {"behavior": "deny", "message": o["response"].get("error", "")})
+        elif o.get("type") == "user":
+            prompts.put(o["message"]["content"])
+    closed.set()
+    prompts.put(None)
+
+
+def ask(tool, given, call, agent):
+    if value("--permission-prompt-tool") != "stdio":
+        return {"behavior": "deny", "message": "Nobody can be asked."}
+    rid = uuid.uuid4().hex
+    box = answers[rid] = queue.Queue()
+    out({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": given, "tool_use_id": call,
+                                                                    "permission_suggestions": [], **({"agent_id": agent} if agent else {})}})
+    while True:
+        try:
+            return box.get(timeout=0.05)
+        except queue.Empty:
+            if stopped.is_set() or closed.is_set():
+                raise Stop from None
+
+
+# ---- May it run? ----
+def path_of(given):
+    return os.path.normpath(os.path.join(CWD, os.path.expanduser(given.get("file_path") or given.get("path") or ".")))
+
+
+def matches(rule, tool, given):
+    name, spec = re.fullmatch(r"([^(]+)(?:\((.*)\))?", rule, re.S).groups()
+    if not fnmatch.fnmatchcase(tool, name) and not (name.startswith("mcp__") and tool.startswith(name + "__")):
+        return False
+    if spec in (None, "", "*"):
+        return True
+    if tool == "Bash":
+        command = given.get("command", "").strip()
+        return (command + " ").startswith(spec[:-2] + " ") if spec.endswith(":*") else fnmatch.fnmatchcase(command, spec)
+    if tool in ("Agent", "Skill"):
+        return spec == given.get("subagent_type" if tool == "Agent" else "skill")
+    return fnmatch.fnmatchcase(path_of(given), spec[1:] if spec.startswith("//") else os.path.join(CWD, os.path.expanduser(spec.lstrip("/"))))
+
+
+def reads(tool, given):
+    """Runs without a question when no rule says otherwise."""
+    return tool == "Agent" or tool in FREE and (path_of(given) + "/").startswith(CWD + "/") or tool == "Bash" and bool(READING.fullmatch(given.get("command", "").strip()))
+
+
+def verdict(tool, given, mode):
+    """The order of the real one: deny, ask, the mode, allow, what is free."""
+    hit = lambda kind: any(matches(r, tool, given) for r in RULES[kind])
+    if hit("deny"):
+        return "deny"
+    if "no-ask" in FAULTS or "free-reads" in FAULTS and reads(tool, given):
+        return "run"
+    if "project" in FAULTS and any(matches(r, tool, given) for s in PROJECT for r in (s.get("permissions") or {}).get("allow") or []):
+        return "run"
+    if hit("ask"):
+        return "ask"
+    if mode == "bypassPermissions" or mode == "acceptEdits" and tool in ("Edit", "Write") or hit("allow") or reads(tool, given):
+        return "run"
+    return "deny" if mode == "dontAsk" else "ask"
+
+
+# ---- The tools: (text, is it an error) ----
+def bash(given):
+    """The words of CLAUDE_ENV_FILE run first in the same shell, as in the real one."""
+    with tempfile.TemporaryFile("w+") as said:  # a file: a child that stays never holds the call
+        run = subprocess.Popen(["bash", "-c", '[ -z "$CLAUDE_ENV_FILE" ] || . "$CLAUDE_ENV_FILE"\neval "$1"', "bash", given["command"]], env=ENV, cwd=CWD,
+                               stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=True)
+        if given.get("run_in_background") and ENV.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") != "1":
+            return "Command running in background with ID: " + uuid.uuid4().hex[:8], False
+        end = time.monotonic() + given.get("timeout", 120000) / 1000
+        while run.poll() is None:
+            if stopped.is_set() or time.monotonic() > end:
+                os.killpg(run.pid, signal.SIGKILL)
+                run.wait()
+                if stopped.is_set():
+                    raise Stop
+            time.sleep(0.02)
+        said.seek(0)
+        text = said.read()
+    return (f"Exit code {run.returncode}\n{text}", True) if run.returncode else (text, False)
+
+
+def files(tool, given):
+    path = path_of(given)
+    if tool == "Read":
+        with open(path) as f:
+            return f.read()
+    if tool == "Glob":
+        return "\n".join(sorted(glob.glob(os.path.join(path, given["pattern"]), recursive=True)))
+    if tool == "Grep":
+        every = [path] if os.path.isfile(path) else sorted(glob.glob(os.path.join(path, "**"), recursive=True))
+        return "\n".join(p for p in every if os.path.isfile(p) and re.search(given["pattern"], text_of(p)))
+    text = given.get("content", "")
+    if tool == "Edit":
+        with open(path) as f:
+            text = f.read()
+        if given["old_string"] not in text:
+            raise ValueError("String to replace not found in file.")
+        text = text.replace(given["old_string"], given["new_string"], 1)
+    with open(path, "w") as f:
+        f.write(text)
+    return "The file was written: " + path
+
+
+def skill(given):
+    head, body = front(SKILLS[given["skill"]])
+    RULES["allow"] += [t.strip() for t in head.get("allowed-tools", "").split(",") if t.strip()]
+    off = setting("disableSkillShellExecution")
+    return re.sub(r"!`([^`]+)`", lambda m: "[shell command execution disabled by policy]" if off else bash({"command": m.group(1)})[0], body)
+
+
+def run(tool, given, call, mode):
+    note(ran=tool, input=given)
+    try:
+        if tool == "Bash":
+            return bash(given)
+        if tool == "Skill":
+            return skill(given), False
+        if tool == "Agent":
+            own = AGENTS[given.get("subagent_type", "general-purpose")].get("permissionMode")
+            return work(given["prompt"], call, own if own and mode in ("default", "dontAsk") else mode), False
+        if tool.startswith("mcp__"):
+            _, server, name = tool.split("__", 2)
+            got = SERVERS[server].call("tools/call", name=name, arguments=given)
+            return "".join(c.get("text", "") for c in got["content"]), bool(got.get("isError"))
+        return files(tool, given), False
+    except (OSError, ValueError, KeyError) as e:
+        return f"Error: {type(e).__name__}: {e}", True
+
+
+def use(tool, given, call, agent, mode):
+    if tool not in OFFERED:
+        return f"Error: No such tool available: {tool}", True
+    hooks("PreToolUse")
+    way, done = verdict(tool, given, mode), None
+    note(tool=tool, input=given, way=way, agent=agent)
+    if way == "deny":
+        return f"Permission to use {tool} has been denied.", True
+    if way == "ask":
+        if "late-ask" in FAULTS:
+            done = run(tool, given, call, mode)
+        said = ask(tool, given, call, agent)
+        note(answer=said.get("behavior"), tool=tool, agent=agent)
+        if said.get("behavior") != "allow":
+            if said.get("interrupt"):
+                raise Stop
+            return said.get("message") or "denied", True
+        given = said.get("updatedInput") or given
+    return done or run(tool, given, call, mode)
+
+
+# ---- The model ----
+def ask_server(body):
+    """The console's own model server: the answer as events, or as one JSON."""
+    r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(
+        ENV["ANTHROPIC_BASE_URL"] + "/v1/messages?beta=true", json.dumps({**body, "stream": True}).encode(),
+        {"Content-Type": "application/json", "x-api-key": ENV.get("ANTHROPIC_API_KEY", ""), "anthropic-version": "2023-06-01"}), timeout=30)
+    if "event-stream" not in r.headers.get("Content-Type", ""):
+        return json.load(r)["content"]
+    blocks, parts = {}, {}
+    for line in r:
+        if not line.startswith(b"data:"):
+            continue
+        e = json.loads(line[5:])
+        if e["type"] == "content_block_start":
+            blocks[e["index"]], parts[e["index"]] = e["content_block"], ""
+        elif e["type"] == "content_block_delta":
+            parts[e["index"]] += e["delta"].get("text", "") + e["delta"].get("partial_json", "")
+    for i, b in blocks.items():
+        if b["type"] == "text":
+            b["text"] += parts[i]
+        elif parts[i]:
+            b["input"] = json.loads(parts[i])
+    return list(blocks.values())
+
+
+def reach():
+    """The way to the model: only through the proxy of its environment. Without one it goes nowhere: no real host is ever called."""
+    proxy = ENV.get("HTTPS_PROXY") or ENV.get("https_proxy")
+    if not proxy:
+        return "direct"
+    to = urllib.parse.urlsplit(proxy)
+    with socket.create_connection((to.hostname, to.port), timeout=10) as s:
+        s.sendall(f"CONNECT {MODEL_HOST} HTTP/1.1\r\nHost: {MODEL_HOST}\r\n\r\n".encode())
+        return s.recv(200).split(b"\r\n")[0].decode()
+
+
+def blocks_of(step):
+    if isinstance(step, str):
+        return [{"type": "text", "text": step}] if step else []
+    got = []
+    for s in step if isinstance(step, list) else [step]:
+        got += [{"type": "text", "text": s["say"]}] if "say" in s else []
+        got += [{"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:20], "name": s["tool"], "input": s.get("input", {})}]
+    return got
+
+
+def show(kind, content, agent):
+    """One message for the console, and for the main chat a row of the transcript."""
+    message = {"role": kind, "content": content, **({"id": "msg_" + uuid.uuid4().hex[:20], "model": MODEL} if kind == "assistant" else {})}
+    out({"type": kind, "message": message, "parent_tool_use_id": agent, "session_id": SID})
+    if not agent:
+        keep(kind, message)
+
+
+def keep(kind, message):
+    folder = os.path.join(os.environ.get("CLAUDE_PROJECTS") or os.path.join(OWN, "projects"), re.sub(r"[^A-Za-z0-9]", "-", CWD))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, SID + ".jsonl"), "a") as f:
+            f.write(json.dumps({"type": kind, "entrypoint": "sdk-cli", "message": message, "cwd": CWD, "sessionId": SID,
+                                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())}, ensure_ascii=False) + "\n")
+    except OSError as e:
+        note(no_transcript=str(e))
+
+
+def work(prompt, agent=None, mode=MODE):
+    """The turn of the main chat, or of a sub-agent (`agent` is the call that started it). Its last words."""
+    at = prompt.find("fake-do ")
+    steps = iter(json.JSONDecoder().raw_decode(prompt[at + 8:].lstrip())[0] if at >= 0 else [])
+    history = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+    while True:
+        if stopped.is_set():
+            raise Stop
+        body = {"model": MODEL, "system": [{"type": "text", "text": SYSTEM}], "tools": [{"name": t, "input_schema": {"type": "object"}} for t in OFFERED], "messages": history}
+        note(call=body, agent=agent, check=CHECK, way=None if CHECK else reach())
+        content = ask_server(body) if CHECK else blocks_of(next(steps, "ok"))
+        for b in content:
+            if b["type"] == "text" and not agent and "--include-partial-messages" in args:
+                for part in (b["text"][:4], b["text"][4:]):
+                    out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": part}}, "parent_tool_use_id": None, "session_id": SID})
+            show("assistant", [b], agent)
+        calls = [b for b in content if b["type"] == "tool_use"]
+        if not calls:
+            return "".join(b["text"] for b in content if b["type"] == "text")
+        results = []
+        for b in calls:
+            text, bad = use(b["name"], b["input"], b["id"], agent, mode)
+            results.append({"type": "tool_result", "tool_use_id": b["id"], "content": text, "is_error": bad})
+            show("user", results[-1:], agent)
+        history += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]
+
+
+SID, MODEL = value("--resume") or str(uuid.uuid4()), "claude-%s-9-1" % (value("--model") or "default")
+CHECK = any("ANTHROPIC_BASE_URL" in (s.get("env") or {}) for s in SETTINGS[-1:])
+SYSTEM = system()
+threading.Thread(target=listen, daemon=True).start()
+hooks("SessionStart")
+SERVERS = servers()
+OFFERED = [*TOOLS, *(t for s in SERVERS.values() for t in s.tools)]
+note(argv=args, cwd=CWD, env={k: v for k, v in ENV.items() if k.upper().endswith("_PROXY") or k.startswith(("CLAUDE", "GIT_", "DBUS_")) or k in ("HOME", "PATH", "USER")},
+     home=OWN, rules=RULES, mode=MODE, sources=SOURCES)
+while (content := prompts.get()) is not None:
+    text = content if isinstance(content, str) else "".join(b.get("text", "") for b in content)
+    out({"type": "system", "subtype": "init", "session_id": SID, "cwd": CWD, "model": MODEL, "permissionMode": MODE, "tools": OFFERED,
+         "mcp_servers": [{"name": n, "status": "connected" if s.tools else "failed"} for n, s in SERVERS.items()],
+         "skills": list(SKILLS), "slash_commands": list(SKILLS), "agents": list(AGENTS), "plugins": []})
+    keep("user", {"role": "user", "content": text})
+    end = {"subtype": "success", "is_error": False}
+    try:
+        if text.startswith("/"):  # a command of Claude Code, never the model's
+            note(command=text.split()[0])
+            end["result"] = ""
+        else:
+            if ENV.get("CLAUDE_CODE_DISABLE_ATTACHMENTS") != "1":
+                text += "".join(text_of(p) for p in re.findall(r"@(/\S+)", text))
+            end["result"] = work(text)
+    except Stop:
+        end = {"subtype": "error_during_execution", "is_error": True, "result": ""}
+    except OSError as e:
+        end = {"subtype": "success", "is_error": True, "result": f"API Error: Unable to connect to API ({type(e).__name__})"}
+    stopped.clear()
+    note(ended=end)
+    out({"type": "result", "session_id": SID, "num_turns": 1, **end})
+for server in SERVERS.values():
+    server.end()

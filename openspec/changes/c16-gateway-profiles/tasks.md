@@ -13,10 +13,10 @@ A is first. B, C and D can go at the same time (B: `Gateway*.cs`, `Profiles.cs`;
 
 ## A. Contract and fakes
 
-- [ ] A.1 `docs/AI-GATEWAY.md`: `profile`, the new codes, the two reads, marked "not released" (design 2)
-- [ ] A.2 `fake-claude`: ask over the permission protocol and obey the answer; run a command and a sub-agent; start MCP servers; read `CLAUDE_ENV_FILE`. Modes with a fault: does not ask, asks too late, loads project settings
-- [ ] A.3 A fake internal server, a fake proxy, a fake bus with a keyring service, and a child that detaches itself
-- [ ] A.4 `pr-checks`: `bubblewrap`, `xdg-dbus-proxy` and the AppArmor profile on the Linux jobs, x64 and arm64
+- [x] A.1 `docs/AI-GATEWAY.md`: `profile`, the new codes, the two reads, marked "not released" (design 2)
+- [x] A.2 `fake-claude`: ask over the permission protocol and obey the answer; run a command and a sub-agent; start MCP servers; read `CLAUDE_ENV_FILE`. Modes with a fault: does not ask, asks too late, loads project settings
+- [x] A.3 A fake internal server, a fake proxy, a fake bus with a keyring service, and a child that detaches itself
+- [x] A.4 `pr-checks`: `bubblewrap`, `xdg-dbus-proxy` and the AppArmor profile on the Linux jobs, x64 and arm64
 
 ## B. Backend: profiles and the door (CON-522, CON-523, CON-524, CON-525, CON-537)
 

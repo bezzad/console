@@ -48,6 +48,8 @@ if args[:1] == ["agents"]:
     sys.exit(0)
 
 
+if "--safe-mode" not in args and ("--mcp-config" in args or any(a == "--tools" and b for a, b in zip(args, args[1:]))):  # c16: a run with tools
+    os.execv(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.environ["FAKE_TEXT"]), "fake-tool-engine"), *args])
 if "--safe-mode" in args or "--tools" in args:  # CON-510: asked for text only: the fake that shows what the model gets
     os.execv(sys.executable, [sys.executable, os.environ["FAKE_TEXT"], "claude", *args])
 
