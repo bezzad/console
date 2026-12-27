@@ -1,10 +1,10 @@
 /* ---- CON-168: a project's own settings, from its gear (the Projects list or the chat header), as the approved design:
-   one dialog with General, Memory, Folders and Usage at the start side, the page beside them and Save at the bottom.
+   one dialog with General, Memory, Folders, Plugins (CON-520) and Usage at the start side, the page beside them and Save at the bottom.
    Nothing here is a sample: name, icon, colour, folders, goal, instructions, models and auto-continue are the project's
    own (POST /api/settings, a new name through /api/projects/rename); its rules are the console's memory (CON-33); its
    usage is read from the transcripts (/api/projects/usage). ---- */
 "use strict";
-const PS_TABS = [["general", "cog", "general"], ["memory", "database", "memory"], ["sources", "folder", "psFolders"], ["usage", "chart", "psUsage"]];
+const PS_TABS = [["general", "cog", "general"], ["memory", "database", "memory"], ["sources", "folder", "psFolders"], ["plugins", "box", "plugins"], ["usage", "chart", "psUsage"]];
 let ps = null;  // {name, tab, draft, dirty, status, error, leave, mem, usage, adding, note, el}
 
 /** Open the settings of the project `name` on its tab. */
@@ -23,6 +23,7 @@ function openProjectSettings(name, tab = "general") {
   psDraw();
   el.showModal();
   psLoad();
+  loadPlugins();  // CON-520: a job that runs since the dialog was last open shows again
 }
 
 async function psLoad() {
@@ -119,6 +120,64 @@ function psSources() {
     h("div", { class: "ps-sources" }, ...d.folders.map(card)),
     h("div", { class: "ps-memory-summary" }, h("span", {}, icon("folder", 17)), h("p", { class: "ps-help" }, t("psFolderPolicy"))));
 }
+/* CON-520, CON-521: the project's plugins, each with its state here in words. The requests, jobs and ask are those of
+   Settings › Plugins (/api/projects/tool); they work at once and leave the draft alone. */
+function psPluginRow(id, name, mark, x, offData) {
+  const busy = x.job?.state === "running", installed = x.installed !== false;
+  const state = busy ? "psWorking" : x.custom ? (x.on ? "psOn" : "psOffHere") : x.on ? (installed ? "psOn" : "psOnMissing") : installed ? "psInstalledOff" : "psMissing";
+  let sw = null;
+  if (installed || x.on) {
+    sw = h("input", { type: "checkbox", role: "switch", class: "switch", "data-key": "switch:" + id, disabled: busy,
+      "aria-label": t("enableFor", { name, project: ps.name }), onchange: () => toolSwitch(sw, ps.name, id, name, offData) });
+    sw.checked = !!x.on;
+  }
+  const install = installed ? null : x.can_install
+    ? button({ class: "small primary install" + (busy ? " busy" : ""), "data-key": "install:" + id, disabled: busy, "aria-busy": busy ? "true" : null,
+        onclick: () => startJob("/api/projects/tool", { project: ps.name, tool: id, on: true }) }, t(busy ? "installing" : "psInstallOn"))
+    : h("small", { class: "note" }, t("unixOnly"));
+  return h("article", { class: "ps-plugin", "data-plugin": id },
+    h("div", { class: "ps-plugin-top" },
+      h("span", { class: "plugin-mark" }, icon(mark, 20)),
+      h("span", { class: "plugin-name" }, h("b", { dir: "auto" }, name), h("small", { class: "ps-plugin-state" + (x.on && installed && !busy ? " ok" : "") }, t(state))),
+      h("span", { class: "ps-plugin-acts" }, install, sw && h("label", { class: "check" }, sw))),
+    jobOut(x.job), ...(x.actions || []).map((a) => psIndex(a, id)));
+}
+/** CON-521: Reindex, how the run went and, when the console knows it, when the last index was. */
+function psIndex(a, tool) {
+  const state = a.job?.state, btn = actionButton(a, ps.name, tool);
+  btn.dataset.key = "action:" + tool + ":" + a.id;
+  return h("div", { class: "ps-plugin-index" },
+    h("div", { class: "ps-plugin-said", role: "status" },
+      state === "running" ? h("small", { class: "note" }, t("psIndexing")) : state === "ok" ? h("small", { class: "note" }, t("psIndexed")) : jobOut(a.job),
+      a.at ? h("small", { class: "note ps-plugin-at" }, t("psIndexAt", { time: new Date(a.at * 1000).toLocaleString(L.lang === "fa" ? "fa-IR" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) })) : null),
+    btn);
+}
+function psPlugins() {
+  const data = S.plugins, pr = data?.projects?.find((x) => x.name === ps.name);
+  const tools = Object.fromEntries((pr?.tools || []).map((x) => [x.id, x]));
+  const pc = Object.fromEntries((data?.plugins || []).map((p) => [p.id, p]));
+  const rows = !pr ? [] : [
+    ...[...new Set([...PLUGIN_ORDER, ...Object.keys(tools)])].filter((id) => tools[id]).map((id) => {
+      const x = tools[id], other = pc[id]?.job;  // an install from Settings › Plugins that runs now
+      return psPluginRow(id, pluginName(id), PLUGIN_ICON[id] || "box", other?.state === "running" ? { ...x, job: other } : x,
+        OFF_DATA[id] !== undefined ? id.replace(/-/g, "_") : "plugin");
+    }),
+    ...(data.custom || []).map((p) => {
+      const st = pr.custom?.find((x) => x.id === p.id);
+      return psPluginRow(p.id, p.name, CUSTOM_ICON[p.kind] || "box", { custom: true, on: !!st?.on, job: st?.job }, p.kind === "claude" ? "plugin" : "mcp");
+    })];
+  return h("div", { class: "ps-content ps-plugins-page" }, h("h3", { class: "ps-page-title" }, t("plugins")),
+    h("p", { class: "ps-help ps-lead" }, t("psPluginsNote")),
+    !data ? h("p", { class: "ps-help" }, t("reading")) : rows.length ? h("div", { class: "ps-plugins" }, ...rows) : h("p", { class: "ps-help" }, t("psNoPlugins")));
+}
+/** A job moved: draw the tab's content again, keeping the focus; the other tabs and the draft stay. */
+function psPluginsDraw() {
+  if (ps?.tab !== "plugins") return;
+  const old = ps.el.querySelector(".ps-plugins-page"); if (!old) return;
+  const key = old.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+  old.replaceWith(psPlugins());
+  if (key) ps.el.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+}
 function psUsage() {
   const u = ps.usage;
   if (!u) return h("div", { class: "ps-content" }, h("h3", { class: "ps-page-title" }, t("psUsage")), h("p", { class: "ps-help" }, t("reading")));
@@ -145,7 +204,7 @@ function psUnsaved() {
 function psDraw(keepScroll = false) {
   if (!ps) return;
   const top = keepScroll ? ps.el.querySelector(".ps-body")?.scrollTop || 0 : 0;
-  const page = { general: psGeneral, memory: psMemory, sources: psSources, usage: psUsage }[ps.tab]();
+  const page = { general: psGeneral, memory: psMemory, sources: psSources, plugins: psPlugins, usage: psUsage }[ps.tab]();
   ps.el.replaceChildren(h("div", { class: "ps-modal" },
     h("header", { class: "ps-header" }, h("div", {}, h("h2", { class: "ps-title", id: "ps-title" }, t("projectSettings")), h("span", { class: "ps-subtitle", dir: "auto" }, ps.name)),
       iconButton("x", t("psCloseLabel"), () => psClose(), "ps-close")),
@@ -157,6 +216,7 @@ function psDraw(keepScroll = false) {
       button({ class: "primary ps-save", onclick: async () => { if (await psSave()) psDraw(true); } }, t("psSaveChanges")))));
   if (keepScroll) ps.el.querySelector(".ps-body").scrollTop = top;
   psFoot();
+  ps.el.querySelector('.ps-tab[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });  // five tabs on a narrow phone
   if (ps.leave) ps.el.querySelector("#ps-keep")?.focus();
 }
 function psFoot() {
@@ -164,7 +224,7 @@ function psFoot() {
   s.textContent = ps.error || (ps.dirty ? t("psUnsaved") : ps.status || t("psAllSaved"));
   s.classList.toggle("is-error", !!ps.error);
 }
-function psTab(id) { ps.tab = id; ps.adding = false; psDraw(); ps.el.querySelector(`#ps-tab-${id}`)?.focus(); }
+function psTab(id) { ps.tab = id; ps.adding = false; psDraw(); ps.el.querySelector(`#ps-tab-${id}`)?.focus(); if (id === "plugins") loadPlugins(); }
 function psTabKey(e) {
   const i = PS_TABS.findIndex(([id]) => id === ps.tab), n = PS_TABS.length;
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
@@ -205,6 +265,7 @@ async function psSave(extra = {}) {
     me.dirty = false; me.error = ""; me.status = t("psSaved");
     toast(t("psSaved"));
     psRefresh();
+    loadPlugins();  // CON-520: the plugins of a new name or new folders
     psFoot();
     return true;
   } catch (e) {
@@ -244,6 +305,7 @@ async function psAddNote(e) {
     if (typeof renderMemory === "function" && $("#card-memory")?.childElementCount) renderMemory();
   } catch (err) { toast(err.message, "error"); }
 }
+addEventListener("resize", () => ps?.el.querySelector('.ps-tab[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
 /* another screen (a tab, Back, a link) closes the dialog unless it holds unsaved changes */
 addEventListener("hashchange", () => { if (ps && !ps.dirty) psLeave(); });
 

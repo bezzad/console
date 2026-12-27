@@ -870,3 +870,21 @@ for (const lang of ["en", "fa"] as const) for (const width of [320, 1280]) {
       groups: [{ sel: "#gateway-token-actions > button", gaps: true }] })).toEqual([]);
   });
 }
+
+for (const lang of ["en", "fa"] as const) for (const width of [375, 1280]) {
+  test(`CON-520 the rows of a project's Plugins tab are aligned (${lang}, ${width})`, async ({ page }) => {
+    const tool = (id: string, installed: boolean) => ({ id, url: "", group: "code", installed, can_install: !installed, on: false, job: null, actions: [], options: [] });
+    await page.route("**/console/api/plugins", (route) => route.fulfill({ json: { missing: 0, plugins: [], custom: [],
+      projects: [{ name: "Dalan", folder: "/work/dalan", custom: [], tools: [tool("rtk", false), tool("openspec", true), tool("playwright", true)] }] } }));
+    await openConsole(page, lang, "/console/#projects", width);
+    await page.locator(".project-item").first().hover();
+    await page.locator(".project-item .project-gear").first().click();
+    await page.locator("#ps-tab-plugins").click();
+    await expect(page.locator(".ps-plugin")).toHaveCount(3);
+    expect(await problems(page, {
+      rows: [".ps-plugins > .ps-plugin"],
+      groups: [{ sel: '.ps-plugin[data-plugin="openspec"] .ps-plugin-top > *' }],
+      acts: [[".ps-plugin", ".ps-plugin-acts > *"]],
+    })).toEqual([]);
+  });
+}

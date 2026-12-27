@@ -98,6 +98,7 @@ static class Plugins
     }
 
     static readonly Dictionary<string, Job> Jobs = new();
+    static readonly Dictionary<string, long> Indexed = new();  // CON-521: project → its last good index run since the start (s)
     static readonly string[] UserBins = [".local/bin", ".cargo/bin", ".npm-global/bin", "bin"];
 
     /// <summary>A program on PATH, else in the usual user folders (a service's PATH is short, like CON-81).</summary>
@@ -107,6 +108,9 @@ static class Plugins
     static bool Installed(JsonObject p) =>
         p.Str("bin") is { Length: > 0 } b ? Bin(b) != null
         : p.Str("plugin") is { Length: > 0 } k && J.Obj(Net.ReadOr(Path.Combine(Paths.Claude, "plugins", "installed_plugins.json")))?.O("plugins").ContainsKey(k) == true;
+
+    /// <summary>CON-520: whether a project's tool is on this PC; one with no program or plugin of its own always is.</summary>
+    static bool ToolInstalled(JsonObject t) => t.Str("bin").Length + t.Str("plugin").Length == 0 || Installed(t);
 
     /// <summary>A command list runs here: `sh` only on Linux and macOS.</summary>
     static bool Runs(IEnumerable<JsonNode?> cmds) => !OperatingSystem.IsWindows() || cmds.All(c => (c as JsonArray)?.FirstOrDefault()?.Text() != "sh");
@@ -151,15 +155,18 @@ static class Plugins
             });
         }
         var projects = new JsonArray();
+        var tools = cfg.Raw.A("project_tools").OfType<JsonObject>()  // CON-520: looked up once, not once for each project
+            .Select(t => (T: t, Has: ToolInstalled(t), Gets: t["get"] is JsonArray g && Runs([g]) || t.Str("plugin").Length > 0)).ToList();
         foreach (var pr in cfg.Projects())
             projects.Add((JsonNode)new JsonObject
             {
                 ["name"] = pr.Name, ["folder"] = pr.Folders[0],
-                ["tools"] = new JsonArray(cfg.Raw.A("project_tools").OfType<JsonObject>().Select(t => (JsonNode)new JsonObject
+                ["tools"] = new JsonArray(tools.Select(x => (T: x.T, x.Has, x.Gets, Id: x.T.Str("id"))).Select(x => (JsonNode)new JsonObject
                 {
-                    ["id"] = t.Str("id"), ["url"] = t.Str("url"), ["group"] = t.Str("group", "code"), ["on"] = On(cfg, t, pr),
-                    ["job"] = JobOf($"project:{pr.Name}:{t.Str("id")}"),
-                    ["actions"] = ActionsOf(cfg, t, pr), ["options"] = OptionsOf(cfg, t, pr),  // CON-268, CON-269
+                    ["id"] = x.Id, ["url"] = x.T.Str("url"), ["group"] = x.T.Str("group", "code"), ["on"] = On(cfg, x.T, pr),
+                    ["installed"] = x.Has, ["can_install"] = !x.Has && x.Gets,  // CON-520: turning it on gets it
+                    ["job"] = JobOf($"project:{pr.Name}:{x.Id}"),
+                    ["actions"] = ActionsOf(cfg, x.T, pr), ["options"] = OptionsOf(cfg, x.T, pr),  // CON-268, CON-269
                 }).ToArray()),
                 ["custom"] = new JsonArray(CustomPlugins.All(cfg).Select(c => (JsonNode)new JsonObject  // CON-185
                 {
@@ -235,9 +242,13 @@ static class Plugins
 
     /// <summary>CON-268: a tool's own buttons in Settings, each with its job; only while it is on. One table for every
     /// tool: a tool kind adds its line here and the page draws it with no change.</summary>
-    static JsonArray ActionsOf(Cfg cfg, JsonObject t, Project pr) => t.Bool("reindex") && On(cfg, t, pr)
-        ? new JsonArray(new JsonObject { ["id"] = "reindex", ["job"] = JobOf("reindex:" + pr.Name) })
-        : new JsonArray();
+    static JsonArray ActionsOf(Cfg cfg, JsonObject t, Project pr)
+    {
+        if (!t.Bool("reindex") || !On(cfg, t, pr)) return new JsonArray();
+        var o = new JsonObject { ["id"] = "reindex", ["job"] = JobOf("reindex:" + pr.Name) };
+        lock (Jobs) if (Indexed.TryGetValue(pr.Name, out var at)) o["at"] = at;  // CON-521: never a made-up time
+        return new JsonArray(o);
+    }
 
     /// <summary>CON-269: a tool's own switches for one project; only while it is on.</summary>
     static JsonArray OptionsOf(Cfg cfg, JsonObject t, Project pr) => t.Bool("reindex") && On(cfg, t, pr)
@@ -372,6 +383,8 @@ static class Plugins
         }
         lock (job.Out)
         {
+            if (ok && key.StartsWith("reindex:", StringComparison.Ordinal))  // before the state: a page that sees "ok" sees the time
+                lock (Jobs) Indexed[key["reindex:".Length..]] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             job.State = ok ? "ok" : "failed";
             if (!ok && job.Why.Length == 0) (job.Why, job.What) = WhyOf(job.Out);
         }

@@ -6031,6 +6031,36 @@ serve(d["inbounds"][0]["port"])
             time.sleep(0.1)
         self.fail("the job did not end")
 
+    # Rule: CON-520
+    # Rule: CON-521
+    def test_a_projects_plugins_say_installed_and_reindex_says_when(self):
+        h, csrf = self.login()
+        fake = HOME / ".local/bin/fakeindex-tab"
+        fake.parent.mkdir(parents=True, exist_ok=True)
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        fake.chmod(0o755)
+        tools = [{"id": "codebase-memory", "url": "https://github.com/o/cbm", "bin": "fakeindex-tab", "reindex": True},
+                 {"id": "rtk", "url": "https://github.com/o/rtk", "bin": "notthere-xyz", "get": ["sh", "-c", "exit 0"], "run": ["true"]}]
+        self.assertEqual(cli("plugins", "tools", json.dumps(tools))[0], 0)
+        work = lambda: next(p for p in json.loads(self.req("GET", "/api/plugins", h)[2])["projects"] if p["name"] == "work")["tools"]
+        self.assertEqual([(t.get("installed"), t.get("can_install")) for t in work()], [(True, False), (False, True)])
+        self.assertNotIn("at", work()[0]["actions"][0])  # no index run yet: no time is made up
+        # only a known project and a known plugin; a path or a command in the request is not read
+        for body in ({"project": "nosuch", "tool": "codebase-memory", "action": "reindex"},
+                     {"project": "work", "tool": "../etc", "action": "reindex", "folder": "/etc"}):
+            self.assertEqual(self.post("/api/projects/tool/action", body, h, csrf)[0], 409)
+        start = time.time()
+        self.assertEqual(self.post("/api/projects/tool/action", {"project": "work", "tool": "codebase-memory", "action": "reindex"}, h, csrf)[0], 200)
+        for _ in range(100):
+            action = work()[0]["actions"][0]
+            if (action.get("job") or {}).get("state") == "ok":
+                break
+            time.sleep(0.1)
+        self.assertEqual(action["job"]["state"], "ok")
+        self.assertIsNotNone(action.get("at"), action)
+        self.assertTrue(start - 2 <= action["at"] <= time.time() + 2, action)
+        fake.unlink()  # a later test's turn must not find this program and wait with it (CON-115)
+
     # Rule: CON-102
     def test_plugins_are_suggested_and_installed_by_their_own_installer(self):
         h, csrf = self.login()
