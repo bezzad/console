@@ -103,6 +103,7 @@ static partial class Uninstall
 
     public static FileStream Lock()
     {
+        if (Directory.Exists(Paths.Locks) && new DirectoryInfo(Paths.Locks).LinkTarget != null) throw new IOException("the locks folder is a link");
         var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         return new FileStream(Path.Combine(Paths.Dir(Paths.Locks), "console.lock"), options);
@@ -120,16 +121,18 @@ static partial class Uninstall
         Folder[] each =
         [
             new(Paths.Chats, "the general chats' files", Named("CHATS"), () => []),
-            new(Paths.ApiChats, "the folders of the AI Gateway's chats", Named("API"), () => Entries(Paths.ApiChats, ApiChat())),
-            new(Paths.Files, "the files you sent and got", Named("FILES"),
-                () => [.. Entries(Paths.Files, GivenFile()), .. Entries(Path.Combine(Paths.Files, "handoff"), ThreadFolder())]),
+            new(Paths.ApiChats, "the folders of the AI Gateway's chats", Named("API") || Named("CHATS"), () => Entries(Paths.ApiChats, "", ApiChat())),
+            new(Paths.Files, "the files you sent and got", Named("FILES") || Named("CHATS"),
+                () => [.. Entries(Paths.Files, "", GivenFile()), .. Entries(Paths.Files, "handoff", ThreadFolder())]),
         ];
-        string[] keep = [.. cfg.Roots(), Paths.Claude, CodexAccounts.PcHome];
+        string[] keep = [.. cfg.Roots(), Paths.Claude, Paths.Projects, CodexAccounts.PcHome];
         var all = first.Concat(each).ToList();
-        // A folder that holds a project, or another folder of this list, is never removed as a whole.
-        bool Whole(Folder f) => !f.Moved && new DirectoryInfo(f.Path).LinkTarget == null
-            && !keep.Concat(all.Where(o => o != f).Select(o => o.Path)).Any(k => Policy.Inside(k, [Policy.Real(f.Path)]));
-        List<string> What(Folder f) => !Directory.Exists(f.Path) ? [] : Whole(f) ? [f.Path] : f.Made();
+        // Check each candidate too: a project can be inside an otherwise removable chat or file folder.
+        bool Protected(Folder f, string path) => keep.Concat(all.Where(o => o != f).Select(o => o.Path))
+            .Any(k => Policy.Inside(k, [Policy.Real(path)]));
+        bool Whole(Folder f) => !f.Moved && !Protected(f, f.Path);
+        List<string> What(Folder f) => !Paths.PlainFolder(f.Path, "") ? [] : Whole(f) ? [f.Path]
+            : [.. f.Made().Where(p => !Protected(f, p))];
         void Show(Folder f, List<string> what)
         {
             if (what.Count > 0) Say($"  {f.Path}  ({f.What}{(Whole(f) ? "" : "; other files in it stay")})");
@@ -166,8 +169,15 @@ static partial class Uninstall
         }
         if (Running(cfg)) return 1;  // started while we asked
 
+        // A folder may have become a link while we asked. Never expand the confirmed list.
+        var remove = go.SelectMany(x => x.What.Intersect(What(x.Folder))).ToList();
+        if (remove.Count != go.Sum(x => x.What.Count))
+        {
+            Say("The folders changed. Nothing was removed. Run uninstall again.");
+            return 1;
+        }
         var failed = false;
-        foreach (var path in go.SelectMany(x => x.What))
+        foreach (var path in remove)
             try { Remove(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -175,7 +185,7 @@ static partial class Uninstall
                 System.Console.Error.WriteLine($"cannot remove {path}: {e.Message}");
             }
         foreach (var (folder, what) in go)
-            if (what.Count > 0 && !Whole(folder)) Tidy(folder.Path);
+            if (what.Count > 0 && !Whole(folder)) Tidy(folder.Path, p => Protected(folder, p));
         Say(go.Count == 0 ? "Nothing was removed." : failed ? "Not all of it was removed." : "Removed.");
         if (File.Exists(Environment.ProcessPath)) Say($"This program itself stays: {Environment.ProcessPath}");
         return failed ? 1 : 0;
@@ -197,7 +207,7 @@ static partial class Uninstall
     static bool Running(Cfg cfg)
     {
         var runs = false;
-        if (Directory.Exists(Paths.Locks))
+        if (File.Exists(Path.Combine(Paths.Locks, "console.lock")))
             try { Lock().Dispose(); }
             catch (IOException) { runs = true; }
         try
@@ -219,14 +229,14 @@ static partial class Uninstall
         [
             .. Paths.Made().Select(m => m.Path),
             .. from sub in codex
-               from path in Entries(Path.Combine(Paths.Home, sub), null)
+               from path in Entries(Paths.Home, sub, null)
                where accounts.Contains(Path.GetFileName(path))
                select path,
         ];
     }
 
-    static List<string> Entries(string folder, Regex? name) => !Directory.Exists(folder) || new DirectoryInfo(folder).LinkTarget != null ? []
-        : [.. Directory.EnumerateFileSystemEntries(folder).Where(p => name?.IsMatch(Path.GetFileName(p)) ?? true)];
+    static List<string> Entries(string root, string sub, Regex? name) => !Paths.PlainFolder(root, sub) ? []
+        : [.. Directory.EnumerateDirectories(Path.Combine(root, sub)).Where(p => name?.IsMatch(Path.GetFileName(p)) ?? true)];
 
     /// <summary>A link goes, what it points to never does.</summary>
     static void Remove(string path)
@@ -237,12 +247,17 @@ static partial class Uninstall
     }
 
     /// <summary>The console's folders that are empty now go too.</summary>
-    static void Tidy(string folder)
+    static void Tidy(string folder, Func<string, bool> keep)
     {
         string[] own = folder == Paths.Home ? ["runtime", "locks", "files", "network", "gateway/requests", "gateway/run", "gateway/codex", "gateway", "codex", "before-outside", ""]
             : ["handoff", ""];
-        foreach (var dir in own.Select(sub => new DirectoryInfo(Path.Combine(folder, sub))))
-            try { if (dir.Exists && dir.LinkTarget == null && !dir.EnumerateFileSystemInfos().Any()) dir.Delete(); }
+        foreach (var sub in own)
+            try
+            {
+                if (!Paths.PlainFolder(folder, sub)) continue;
+                var dir = new DirectoryInfo(Path.Combine(folder, sub));
+                if (!keep(dir.FullName) && !dir.EnumerateFileSystemInfos().Any()) dir.Delete();
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
