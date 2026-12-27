@@ -1926,7 +1926,7 @@ wrong or old code, too many tries, or a console not opened through Dalan SHALL e
 
 ### Requirement: CON-168 A project's own settings as the approved prototype
 A project's gear (its row in Projects and the chat header) SHALL open "Project settings": one dialog with the tabs
-General, Memory, Folders and Usage, and "Save changes" at the bottom, where every setting of the project lives. The
+General, Memory, Folders, Plugins (CON-520) and Usage, and "Save changes" at the bottom, where every setting of the project lives. The
 project's goal and instructions SHALL go to every session and thread of the project with its memory (CON-33).
 
 #### Scenario: The tabs
@@ -1937,6 +1937,7 @@ project's goal and instructions SHALL go to every session and thread of the proj
 - **AND** Memory holds the initial goal (at most 8,000 characters), the rules of this project and of all projects, and a
   field to add a rule; Folders lists the folders with Add and Remove; Usage shows the tokens of the project's sessions
   and threads in the last 90 days, read from their own transcripts, with no sample or price
+- **AND** Plugins holds the project's plugins (CON-520, CON-521)
 - **AND** on a phone the tabs are a row on top; on a computer they sit at the start side, the page beside them
 
 #### Scenario: Settings page headings
@@ -6689,3 +6690,37 @@ Before an engine's first request, and again after a start of the console or a ch
 #### Scenario: No account in the check
 - **WHEN** the check runs
 - **THEN** the engine gets no token or sign-in of an account, and nothing leaves the computer
+
+### Requirement: CON-520 A project's Plugins tab
+Project settings SHALL have a Plugins tab with one row for each plugin of the project, built-in and custom (CON-185),
+that says its state for this project in words and installs, turns on and turns off that plugin at once, without "Save
+changes". The request SHALL name only a known project and a known plugin.
+
+#### Scenario: The states
+- **WHEN** the owner opens the Plugins tab
+- **THEN** each row says: not installed on this computer, installed but off in this project, or on in this project
+- **AND** a plugin that is not installed has "Install and turn on", which installs it for the whole computer and turns it on
+  in this project only, and the page says so; the others have a switch, and turning off asks first (CON-267)
+
+#### Scenario: A job
+- **WHEN** an install or a switch runs
+- **THEN** its row is busy, also after the dialog is closed and opened again, and says why it failed (CON-118)
+
+#### Scenario: A missing plugin
+- **GIVEN** RTK is not on the computer
+- **WHEN** the owner opens the Plugins tab of project x and presses "Install and turn on" on RTK
+- **THEN** RTK is installed, turned on in x, the row is busy until it ends, and then says "On in this project"
+
+#### Scenario: Unsaved instructions
+- **GIVEN** the owner typed instructions and did not save
+- **WHEN** they turn a plugin on in the Plugins tab
+- **THEN** the typed instructions are still there, not saved
+
+### Requirement: CON-521 Reindex a project from its settings
+While codebase-memory is on in a project, its row in the Plugins tab SHALL have Reindex (CON-268): it indexes every folder
+of the project, shows that it runs, takes no second run at the same time, and then says that the index was built, or why
+not. When the console built the project's index since it started, the row SHALL say when; otherwise it SHALL say no time.
+
+#### Scenario: By hand
+- **WHEN** the owner presses Reindex on a project with two folders
+- **THEN** both folders are indexed, the button is busy meanwhile, and the row then says when the index was built
