@@ -444,7 +444,8 @@ sealed partial class Chat : Hub
         catch { Accounts.Delete(settings); settings = null; DropRun(); throw; }
         projectProcess = !api && request != null;
         proc = p;
-        new Thread(() => ReadOut(p)) { IsBackground = true, Name = "chat-out" }.Start();
+        var forProject = projectProcess;
+        new Thread(() => ReadOut(p, forProject)) { IsBackground = true, Name = "chat-out" }.Start();
         new Thread(() => ReadErr(p)) { IsBackground = true, Name = "chat-err" }.Start();
         Write(new JsonObject { ["type"] = "control_request", ["request_id"] = $"init-{DateTime.UtcNow.Ticks}", ["request"] = new JsonObject { ["subtype"] = "initialize" } });
         Emit(State(projectProcess && Busy));
@@ -519,7 +520,7 @@ sealed partial class Chat : Hub
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
-    void ReadOut(Process p)
+    void ReadOut(Process p, bool forProject)
     {
         try
         {
@@ -527,7 +528,7 @@ sealed partial class Chat : Hub
             while ((line = p.StandardOutput.ReadLine()) != null)
             {
                 if (J.Obj(line) is not { } o) { Health.Error("not JSON from claude" + (GatewayTurn ? "" : ": " + (line.Length > 120 ? line[..120] : line))); continue; }
-                try { lock (Gate) if (p == proc) OnMessage(o); }  // CON-507: a late answer of a stopped request changes nothing
+                try { lock (Gate) if (!(api || forProject) || p == proc) OnMessage(o); }  // CON-507: a late answer of a stopped request changes nothing
                 catch (Exception e) { Health.Error(GatewayTurn ? $"gateway chat: {e.GetType().Name}" : $"{o.Str("type")}: {e.GetType().Name}: {e.Message}"); }  // a changed format must never kill the reader
             }
         }

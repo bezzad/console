@@ -44,12 +44,17 @@ class Projects(GatewayTest):
     # CON-538
     def test_owner_settings(self):
         w = self.start(False)
-        for bad in ({"projects": 1}, {"project_mode": "unsafe"}, {"project_parallel": 0}):
+        keys = ("projects", "project_mode", "project_parallel")
+        for bad in ({"projects": 1}, {"projects": "true"}, {"projects": None}, {"project_mode": "unsafe"}, {"project_mode": 1}, {"project_mode": None},
+                    {"project_parallel": 0}, {"project_parallel": 21}, {"project_parallel": 1.5}, {"project_parallel": "2"}, {"project_parallel": True}):
             with self.subTest(bad=bad):
-                self.assertEqual(w.page("/api/gateway", bad)[0], 400)
+                # a good value beside a bad one is not saved either
+                self.assertEqual(w.page("/api/gateway", {"projects": True, "project_mode": "plan", "project_parallel": 2, **bad})[0], 400)
+                kept = w.page("/api/gateway")[1]
+                self.assertEqual([kept[k] for k in keys], [False, "acceptEdits", 1])
         self.assertEqual(w.page("/api/gateway", {"projects": True, "project_mode": "plan", "project_parallel": 2})[0], 200)
         saved = w.page("/api/gateway")[1]
-        self.assertEqual([saved[k] for k in ("projects", "project_mode", "project_parallel")], [True, "plan", 2])
+        self.assertEqual([saved[k] for k in keys], [True, "plan", 2])
 
     # CON-538
     def test_client_cannot_change_permissions(self):

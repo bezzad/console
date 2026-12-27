@@ -578,7 +578,7 @@ static partial class Threads
                     pin, r.Effort, 0, cfg.Raw.Bool("route_auto"), cfg.Raw.Str("route_missing"));
                 if (plan.Refused.Length > 0 || fitting.Count == 0)
                 {
-                    refused.Add((r.Id, fitting.Count == 0 ? "mode_unsupported" : "model_unavailable"));
+                    refused.Add((r.Id, fitting.Count == 0 ? "mode_unsupported" : plan.Refused.Contains("effort", StringComparison.Ordinal) ? "effort_unsupported" : "model_unavailable"));
                     continue;
                 }
                 foreach (var c in plan.Candidates)

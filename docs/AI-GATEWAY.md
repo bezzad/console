@@ -127,9 +127,9 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 
 | Status | `error.code` |
 |---|---|
-| `failed` | `interrupted_by_restart`, `usage_limit`, `account_suspended`, `model_unavailable`, `not_signed_in`, `text_only_unavailable`, `tool_refused`, `network_error`, `engine_not_found`, `engine_error`, `empty_answer`, `result_too_large`, `storage_error` |
+| `failed` | `interrupted_by_restart`, `usage_limit`, `account_suspended`, `model_unavailable`, `not_signed_in`, `text_only_unavailable`, `tool_refused`, `network_error`, `engine_not_found`, `engine_error`, `empty_answer`, `result_too_large`, `storage_error`; for a project also the codes in [Project chats](#project-chats) |
 | `timeout` | `queue_timeout`, `run_timeout` |
-| `cancelled` | `cancelled_by_client`, `cancelled_by_owner`, `gateway_off` |
+| `cancelled` | `cancelled_by_client`, `cancelled_by_owner`, `gateway_off`, `projects_off` |
 
 `auto` takes Claude. It takes Codex only when the owner sets `console gateway gateway_codex_auto true`, or `model` is a Codex model. On Windows Codex cannot run text requests (`text_only_unavailable`).
 
