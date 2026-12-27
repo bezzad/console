@@ -1,12 +1,14 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Dalan.WebConsole;
 
 /// <summary>CON-03: the console's one folder: Linux ~/.config/dalan/console (XDG_CONFIG_HOME), macOS ~/Library/Application
 /// Support/dalan/console, Windows %APPDATA%\dalan\console; DALAN_CONSOLE_HOME moves it.</summary>
-static class Paths
+static partial class Paths
 {
     public static string Home => Environment.GetEnvironmentVariable("DALAN_CONSOLE_HOME") is { Length: > 0 } env
         ? Path.GetFullPath(env) : Path.Combine(ConfigRoot, "dalan", "console");
@@ -85,6 +87,66 @@ static class Paths
         {
             if (File.Exists(tmp)) File.Delete(tmp);
         }
+    }
+
+    /// <summary>The folders of <see cref="Home"/> with entries of <see cref="MadeRe"/>.</summary>
+    static readonly string[] MadeIn = ["", "runtime", "locks", "files", "network", "gateway/requests", "gateway/run", "before-outside"];
+
+    /// <summary>CON-05, CON-06: what the console itself puts in <see cref="Home"/>, by its path there, and the temporary file of each
+    /// (<see cref="WriteAtomic"/>). Not here: the Codex accounts, whose names the store has. `before-outside` is the copy that `dalan`
+    /// made of the store and its key (docs/CONSOLE-CONTRACT.md).</summary>
+    [GeneratedRegex(@"\A(?:(?:store|key|audit\.sealed|gateway\.token|runtime/(?:settings-[0-9a-f]{12}\.json|dalan-ssh-[0-9a-f]{32}(?:\.pem)?)"
+        + @"|files/[0-9a-f]{16}\.json|network/(?:[0-9a-f]{32}-)?(?:sing-box|xray)(?:\.exe)?|gateway/requests/req_[0-9a-f]{32})(?:\.(?<writer>[1-9][0-9]*)\.tmp)?"
+        + @"|before-outside/(?:store|key|audit\.sealed)|network\.log(?:\.[0-9]+)?|locks/(?:[0-9a-f-]{36}|audit|console)\.lock"
+        + @"|(?<folder>(?:files|gateway/run)/[0-9a-f]{16}))\z")]
+    private static partial Regex MadeRe();
+
+    /// <summary>Check every component below the console's folder, including the parent of gateway/requests.</summary>
+    public static bool PlainFolder(string root, string sub)
+    {
+        var dir = new DirectoryInfo(root);
+        if (!dir.Exists || dir.LinkTarget != null) return false;
+        foreach (var part in sub.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            dir = new DirectoryInfo(Path.Combine(dir.FullName, part));
+            if (!dir.Exists || dir.LinkTarget != null) return false;
+        }
+        return true;
+    }
+
+    /// <summary>The console's own files and folders in <see cref="Home"/>. A folder named key is never a key file.</summary>
+    public static List<(string Path, string Writer)> Made() =>
+    [
+        .. from sub in MadeIn
+           where PlainFolder(Home, sub)
+           from e in new DirectoryInfo(Path.Combine(Home, sub)).EnumerateFileSystemInfos()
+           let m = MadeRe().Match(sub.Length == 0 ? e.Name : sub + "/" + e.Name)
+           where m.Success && (e is DirectoryInfo) == m.Groups["folder"].Success && e.LinkTarget == null
+           select (e.FullName, m.Groups["writer"].Value),
+    ];
+
+    /// <summary>CON-05: the temporary files of a write that a power cut or a kill stopped, once the port is ours (CON-469). A file
+    /// whose writer's process id still runs stays: the CLI may be writing it now.</summary>
+    public static void DropTemporary()
+    {
+        try
+        {
+            foreach (var (path, writer) in Made())
+                if (writer.Length > 0 && !Runs(writer)) File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { System.Console.Error.WriteLine($"cannot remove a temporary file: {e.Message}"); }
+    }
+
+    static bool Runs(string pid)
+    {
+        if (!int.TryParse(pid, out var id)) return true;  // not a process id we wrote
+        try
+        {
+            using var p = Process.GetProcessById(id);
+            return true;
+        }
+        catch (ArgumentException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return true; }  // cannot tell: keep it
     }
 }
 

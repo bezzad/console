@@ -554,7 +554,7 @@ To connect a program (the contract, a Python example, errors and limits), see [A
 | `start` | Run the console and start it again after a crash (CON-472) |
 | `open` | A link that logs in this computer's browser, once (CON-471) |
 | `version` | The version of the program |
-| `serve` | Run the console's web server in its own process, only for `auth proxy` (loopback only; refuses root) |
+| `serve` | Run the console's web server in its own process, only for `auth proxy` (loopback only; refuses root and Administrator) |
 | `init` | Make the gateway secret and print it, once (only for `auth proxy`) |
 | `enable` / `disable` | Turn the console on or off. Off: every request gets 503 |
 | `info [--json]` | On or off, the local address and the public URL |
@@ -580,6 +580,18 @@ To connect a program (the contract, a Python example, errors and limits), see [A
 | `sessions SID... [--json]` | How the Sessions page shows these sessions |
 | `sessions archive SID on\|off` | Archive or unarchive a session |
 | `wipe` | Delete the console's whole folder (settings, accounts, key, log) |
+| `uninstall` | Remove what the console made on this computer; it shows it and asks first (CON-06, below) |
+
+**Uninstall** (CON-06). Stop the console first (Ctrl+C in the window of `console start`); behind Dalan, remove its console site
+there first, or `dalan` starts the console again. Then `console uninstall` lists the folders and asks; only the whole word `yes`
+removes them, and there is no way back:
+
+- one question for the console folder with its key and accounts, the uploads and `console-versions`;
+- one question each for the files of the general chats, the folders of the AI Gateway's chats, and the files you sent and got.
+
+Your projects, `~/.claude` (with the transcripts of all chats), `~/.codex` and the program file you ran stay. In a folder that a
+`DALAN_CONSOLE_*` variable names, only what the console made goes; it cannot tell that for `DALAN_CONSOLE_CHATS` and
+`DALAN_CONSOLE_UPLOADS`, so it leaves these two and says so. A folder that holds one of your projects stays too.
 
 ## 3. Settings
 
@@ -742,7 +754,7 @@ gateway of your own.
   a chat the console opens itself runs on the default permissions of Settings (CON-251). Claude's multiple-choice questions (`AskUserQuestion`) open a question
   form instead: Send gives Claude the chosen answers, Cancel tells it there is no answer (CON-132). Codex asks nothing
   during a turn (`codex exec`).
-- **Shell**: on by default, ⚙︎ Settings or `console shell off` turns it off, never as root, needs a fresh passkey login,
+- **Shell**: on by default, ⚙︎ Settings or `console shell off` turns it off, never as root or Administrator, needs a fresh passkey login,
   closes when idle.
 - **Frames**: only the console's own page may frame it (`frame-ancestors 'self'`, for the thread's pane); another
   site never can.
@@ -832,7 +844,8 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | "no passkey check from Dalan" | The site is not behind the passkey: `dalan passkey on <site>` |
 | "not forwarded by Dalan for public_url" | `console url` must be the exact address you open |
 | "public_url … passkey" | `dalan passkey on <site>` |
-| "refusing to run as root" | Run as your own user |
+| "refusing to run as root" or "as Administrator" (CON-20) | Run as your own user. On Windows, use a window that was not opened with "Run as administrator". With UAC off, or in the built-in Administrator account, every program has these rights: use another account. Behind Dalan, `dalan` itself must run without them: start it from a normal window, or sign out and in |
+| "this binary knows v1: update it" | A newer console wrote the store. Nothing was changed: run the newest version |
 | An account added with the CLI is not on the page | ⚙︎ Settings → Console shows the data folder; `console accounts list` prints its own. Run the CLI as the same user on the same folder, then ⚙︎ Restart |
 | Claude version warning | `console health --live`; if it passes, it is fine |
 | A thread waits "for room" | Every fitting account is full, low (only a task that goes on starts there) or unknown; `[[console:usage]]` shows the bands and resets. It starts by itself at the reset |

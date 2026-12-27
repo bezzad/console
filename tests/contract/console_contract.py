@@ -19,6 +19,8 @@ import time
 import unittest
 from pathlib import Path
 
+from normal_user import as_user, elevated
+
 faulthandler.dump_traceback_later(480, exit=True)
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 
@@ -162,7 +164,8 @@ class Console:
         self.proof = os.urandom(32).hex()
         self.log = open(home.with_suffix(".log"), "w+b")
         self.lines, self.changed = [], threading.Condition()
-        self.run = subprocess.Popen([*CONSOLE, "start", "--tunnel"], env=env(home), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log)
+        with as_user():
+            self.run = subprocess.Popen([*CONSOLE, "start", "--tunnel"], env=env(home), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log)
         threading.Thread(target=self.read, daemon=True).start()
         self.say({"v": 1, "proof": self.proof, "host": host or HOST} if first is None else first)
 
@@ -295,7 +298,8 @@ class TheConsoleAlone(unittest.TestCase):
         for pid, command in {self.console.run.pid: processes()[self.console.run.pid][1], **below(self.console.run.pid)}.items():
             self.assertNotIn(proof, command.encode())
             self.assertNotIn(proof, environment(pid))
-        for file in (f for f in self.home.rglob("*") if f.is_file()):
+        # Windows lets nobody read a lock the console holds; an empty file holds no proof.
+        for file in (f for f in self.home.rglob("*") if f.is_file() and f.stat().st_size):
             self.assertNotIn(proof, file.read_bytes(), str(file))
 
     def test_5_the_messages_the_guide_quotes_are_in_the_file(self):
@@ -337,6 +341,44 @@ class TheConsoleEnds(unittest.TestCase):
         self.assertLess(seconds_to_free(port), FREE_IN)
         console.event("stopped", 10)
         self.assertEqual(console.run.wait(20), 0)
+
+
+class NeverMoreRightsThanTheUser(unittest.TestCase):
+    # Rule: CON-20
+    def test_root_and_administrator_start_nothing(self):
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("it needs sudo with no password, or Windows as Administrator")
+        self.assertEqual(elevated(), WINDOWS, "GitHub runs Windows as Administrator")
+        home = TMP / "raised"
+        port, _ = prepare(home)
+        e = env(home)
+        raised = [] if WINDOWS else ["sudo", "-n", "env", *(f"{k}={v}" for k, v in e.items() if k == "HOME" or k.startswith("DALAN") or k == "CLAUDE_PROJECTS")]
+        hello = json.dumps({"v": 1, "proof": os.urandom(32).hex(), "host": HOST}).encode() + b"\n"
+        before = sorted(home.rglob("*"))
+        for args in (["serve"], ["run"], ["run", "--tunnel"], ["start"], ["start", "--tunnel"]):
+            with self.subTest(" ".join(args)):
+                try:
+                    r = subprocess.run([*raised, *CONSOLE, *args], env=e, input=hello, capture_output=True, timeout=30)
+                except subprocess.TimeoutExpired:
+                    self.fail(f"`console {' '.join(args)}` ran for 30 s with the rights of an Administrator")
+                self.assertEqual(r.returncode, 2, r.stderr[-500:])
+                self.assertIn(b"refusing to run as " + (b"Administrator" if WINDOWS else b"root"), r.stderr)
+                self.assertNotIn(b"ready", r.stdout)
+                self.assertFalse(listens(port))  # and so no shell either
+                self.assertEqual(sorted(home.rglob("*")), before)
+
+
+class TheConsoleIsUninstalled(unittest.TestCase):
+    # Rule: CON-06
+    def test_a_folder_of_a_variable_keeps_the_owners_files(self):
+        home = TMP / "uninstall"
+        prepare(home)
+        notes = home / "console" / "notes.txt"
+        notes.write_text("mine")
+        r = subprocess.run([*CONSOLE, "uninstall"], env=env(home), input=b"yes\n" * 9, capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1000:])
+        self.assertEqual([f.name for f in (home / "console").iterdir()], ["notes.txt"])
+        self.assertTrue((home / "app").is_dir())
 
 
 # ---- the test in the place of Dalan's server: `dalan run` and its console ---------------------------------------------
@@ -424,7 +466,7 @@ class Dalan:
         (self.home / "dalan.json").write_text(json.dumps({"server": None, "key": "dalan_test", "sites": [
             {"name": "mypc", "port": self.port, "console": True}, {"name": "shop", "port": shop.server_port}]}))
         self.log = self.home.with_suffix(".log")
-        with open(self.log, "wb") as log:
+        with open(self.log, "wb") as log, as_user():
             self.run = subprocess.Popen([*DALAN, command], cwd=self.home, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                         env=env(self.home, DALAN_SERVER=f"http://127.0.0.1:{server.server_port}"))
 

@@ -23,7 +23,8 @@ rules of it are still not built. They matter for the console as a program of its
 - Temporary files of a stopped write are removed at start; a newer store is refused and tested (CON-05).
 - `console uninstall` removes what the console made (CON-06).
 
-Nothing is built by this text. The pull request that builds it removes the line "Status: plan only".
+CON-05, CON-06 and CON-20 are built, each with its tests. CON-24 is not: the pull request that builds it removes the line
+"Status: plan only".
 
 ## Capabilities
 
