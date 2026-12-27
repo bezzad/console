@@ -214,11 +214,13 @@ for (const lang of ["en", "fa"] as const) for (const theme of ["light", "dark"])
     await expect.poll(() => posts.length).toBe(1);
     expect(posts[0]).toMatchObject({ sid: MAIN, title: "Fix login", action: "cancel" });
     // End in a thread's own chat closes the thread: it asks too, also when nothing runs
-    await page.evaluate("S.mainSid = 'another'; S.title = 'Fix login'; endSession(false); 0");
+    await page.evaluate("window.ends = 0; const s0 = send; send = (m) => { if (m.t === 'end') window.ends++; return s0(m); }; S.mainSid = 'another'; S.title = 'Fix login'; endSession(false); 0");
+    const at = page.url();
     await expect(box).toContainText("Fix login");
     await box.getByRole("button", { name: keep }).click();
     await expect(box).toHaveCount(0);
-    await expect(page.locator("#sessions")).toBeHidden();
+    expect(await page.evaluate("window.ends")).toBe(0);  // the chat is not ended
+    expect(page.url()).toBe(at);
   });
 }
 
