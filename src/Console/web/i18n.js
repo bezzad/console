@@ -6,7 +6,7 @@ const TEXTS = {
   fa: {
     gatewayTitle: "درگاه هوش مصنوعی", setDesc_gateway: "دسترسی برنامه‌های همین رایانه به چت متنی یا پروژه‌ها.",
     gatewayProjects: "اجازهٔ چت در پروژه‌ها", gatewayProjectsNote: "هر برنامه‌ای که توکن دارد می‌تواند از هوش مصنوعی بخواهد در پروژه‌های شما دستور اجرا کند یا فایل تغییر دهد.",
-    gatewayProjectMode: "مجوز چت‌های پروژه", gatewayProjectModeNote: "کدکس فقط با «ویرایش فایل بدون پرسیدن» کار می‌کند.",
+    gatewayProjectMode: "مجوز چت‌های پروژه", gatewayEditMode: "ویرایش بدون پرسش", gatewayProjectModeNote: "کدکس فقط با «ویرایش بدون پرسش» کار می‌کند.",
     gatewayProjectParallel: "چت‌های هم‌زمان در پروژه‌ها",
     gatewayEnabled: "فعال‌کردن درگاه", gatewayEnabledNote: "خاموش‌کردن درگاه درخواست‌های باز را لغو می‌کند.",
     gatewayState: "وضعیت", gatewayState_on: "روشن", gatewayState_off: "خاموش", gatewayState_port_in_use: "درگاه در حال استفاده است",
@@ -493,7 +493,7 @@ const TEXTS = {
   en: {
     gatewayTitle: "AI Gateway", setDesc_gateway: "Let local programs request text answers or start project chats.",
     gatewayProjects: "Allow project chats", gatewayProjectsNote: "Any program with the token can ask the AI to run commands or edit files in your projects.",
-    gatewayProjectMode: "Project chat permissions", gatewayProjectModeNote: "Codex requires “Edit files without asking”.",
+    gatewayProjectMode: "Project chat permissions", gatewayEditMode: "Allow edits", gatewayProjectModeNote: "Codex requires “Allow edits”. Files can be edited without asking.",
     gatewayProjectParallel: "Simultaneous project chats",
     gatewayEnabled: "Enable gateway", gatewayEnabledNote: "Turning it off cancels open requests.",
     gatewayState: "Status", gatewayState_on: "On", gatewayState_off: "Off", gatewayState_port_in_use: "Port is in use",

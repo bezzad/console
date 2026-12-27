@@ -1889,7 +1889,7 @@ function gatewayProjectFields(data, change) {
     if (limit.reportValidity()) change({ project_parallel: limit.valueAsNumber });
     else limit.value = data.project_parallel;
   };
-  const mode = choice(MODES.map(x => [x, t("mode_" + x)]), data.project_mode, async value => {
+  const mode = choice(MODES.map(x => [x, t(x === "acceptEdits" ? "gatewayEditMode" : "mode_" + x)]), data.project_mode, async value => {
     if (value === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) {
       mode.value = data.project_mode;
       return;

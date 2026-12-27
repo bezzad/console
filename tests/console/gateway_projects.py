@@ -39,11 +39,21 @@ class Projects(GatewayTest):
         self.refused(w.call(body=BODY), 422, "projects_off")
         settings = w.page("/api/gateway")[1]
         self.assertEqual([settings[k] for k in ("projects", "project_mode", "project_parallel")], [False, "acceptEdits", 1])
-        for bad in ({"projects": 1}, {"project_mode": "unsafe"}, {"project_parallel": 0}):
-            self.assertEqual(w.page("/api/gateway", bad)[0], 400)
         self.assertNotEqual(w.cli("gateway", "gateway_project_mode", "unsafe", ok=False)[0], 0)
+
+    # CON-538
+    def test_owner_settings(self):
+        w = self.start(False)
+        for bad in ({"projects": 1}, {"project_mode": "unsafe"}, {"project_parallel": 0}):
+            with self.subTest(bad=bad):
+                self.assertEqual(w.page("/api/gateway", bad)[0], 400)
         self.assertEqual(w.page("/api/gateway", {"projects": True, "project_mode": "plan", "project_parallel": 2})[0], 200)
-        self.assertEqual(w.page("/api/gateway")[1]["project_mode"], "plan")
+        saved = w.page("/api/gateway")[1]
+        self.assertEqual([saved[k] for k in ("projects", "project_mode", "project_parallel")], [True, "plan", 2])
+
+    # CON-538
+    def test_client_cannot_change_permissions(self):
+        w = self.start()
         for key in ("tools", "mode", "args", "env", "gateway_project_mode", "cwd", "environment"):
             self.refused(w.call(body={**BODY, key: "bypassPermissions"}), 400, "unknown_field")
         self.assertEqual(w.page("/api/gateway")[1]["queued"], 0)
@@ -82,7 +92,8 @@ class Projects(GatewayTest):
         for files in (None, "x", [None], [1], ["a", "b", "c"], ["x\0y"]):
             self.refused(w.call(body={**BODY, "files": files}), 400, "invalid_field")
         for file in ("../x", "dir/../x", str(w.work / "x"), "escape/other", "dangling", "C:\\outside", "..\\x"):
-            self.refused(w.call(body={**BODY, "files": [file]}), 422, "invalid_file")
+            with self.subTest(file=file):
+                self.refused(w.call(body={**BODY, "files": [file]}), 422, "invalid_file")
         w.cli("projects", "add", "other", str(w.work))
         self.refused(w.call(body={**BODY, "project": str(w.work)}), 422, "project_ambiguous")
         folder = w.home / "gone"

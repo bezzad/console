@@ -5,8 +5,8 @@
 ## 2. Project requests
 
 - [ ] 2.1 Implement owner controls, choices, path checks and the documented v1 contract. Check refusal cases and both themes at 320px.
-- [ ] 2.2 Route project work through normal chats. Check both engines, questions, denial, final text and owner stop against fakes.
-- [ ] 2.3 Preserve recovery and cancellation with separate running limits. Check child processes, key reuse and concurrent text work in CI.
+- [x] 2.2 Route project work through normal chats. Check both engines, questions, denial, final text and owner stop against fakes.
+- [x] 2.3 Preserve recovery and cancellation with separate running limits. Check child processes, key reuse and concurrent text work in CI.
 
 ## Workflow follow-up
 

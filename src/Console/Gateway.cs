@@ -102,14 +102,22 @@ sealed class GatewayItem
         var path = root;
         var parts = file.Split('/', '\\');
         if (parts.Any(part => part is "" or "." or ".." || OperatingSystem.IsWindows() && (part.EndsWith(' ') || part.EndsWith('.')))) return false;
+        var home = Policy.Real(Paths.Home);
         foreach (var part in parts)
         {
             path = Path.Combine(path, part);
-            var info = new FileInfo(path);
-            if (!Path.Exists(path)) return info.LinkTarget == null && !Policy.Inside(path, [Policy.Real(Paths.Home)]);
-            if (info.LinkTarget != null && (OperatingSystem.IsWindows() || !Policy.Inside(path, [root]) || Policy.Inside(path, [Policy.Real(Paths.Home)]))) return false;
+            // Path.Exists can be true for a dangling link. Policy.Real deliberately keeps
+            // missing tails, so require a real target for every existing link first.
+            if (new FileInfo(path).LinkTarget != null)
+            {
+                if (OperatingSystem.IsWindows() || Libc.RealPath(path) is not { } target ||
+                    !Policy.Inside(target, [root]) || Policy.Inside(target, [home])) return false;
+                path = target;
+            }
+            else if (!Path.Exists(path)) return !Policy.Inside(path, [home]);
+            else if (OperatingSystem.IsWindows() && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return false;
         }
-        return !Directory.Exists(path) && Policy.Inside(path, [root]) && !Policy.Inside(path, [Policy.Real(Paths.Home)]);
+        return !Directory.Exists(path) && Policy.Inside(path, [root]) && !Policy.Inside(path, [home]);
     }
 }
 
