@@ -18,6 +18,7 @@ commit src/VERSION 2.230;       is v2.230.0 "the start is the number in src/VERS
 commit src/Console/a.cs 1;      is v2.231.0 "code counts"
 commit src/Console/README.md 1; is v2.231.0 "a document does not"
 commit tests/a.py 1;            is v2.231.0 "a file outside src/ does not"
+git -C "$repo" tag dalan-test-9999999999ff; is v2.231.0 "a tag does not (CI-03)"
 echo 2 > "$repo/src/Console/b.cs"; commit src/Console/a.cs 2; is v2.232.0 "a commit counts once"
 
 git -C "$repo" switch -qc work
