@@ -1,7 +1,5 @@
 # Local AI Gateway
 
-Status: plan only
-
 ## Why
 
 Other programs on the owner's computer (first ArcaneBot, in Python) need an AI answer. Today each one needs its own sign-in, its
@@ -30,4 +28,3 @@ own choice of account and model, its own usage limits and its own VPN. The conso
 - The store keeps its version. It gets one optional section, `session_api`. The requests are files of their own (design 6).
 - The contract with `dalan` does not change. No package is added.
 - 17 new settings, all in the design (section 9).
-- This pull request has only the plan and the contract. The change that builds it removes the line "Status: plan only".
