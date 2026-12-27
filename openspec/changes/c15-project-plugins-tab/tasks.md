@@ -1,0 +1,5 @@
+- [ ] 1. Failing tests (CON-520, CON-521, CON-168)
+- [ ] 2. The list's new fields
+- [ ] 3. The Plugins tab
+- [ ] 4. Docs, review the pictures
+- [ ] 5. Archive the change after the merge

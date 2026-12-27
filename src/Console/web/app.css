@@ -1187,6 +1187,20 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .plugin-option { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); min-inline-size: 0; cursor: pointer; }
 .plugin-option .set-label { display: flex; flex-direction: column; min-inline-size: 0; overflow-wrap: anywhere; }
 .plugin-option .switch { flex: none; }
+/* CON-520: a project's Plugins tab: one box of rows; the name and state at the start, the control at the end */
+.ps-plugins { border: var(--console-border) solid var(--line); border-radius: var(--radius-l); margin-block-start: var(--space-m); }
+.ps-plugin { display: flex; flex-direction: column; gap: var(--space-s); min-inline-size: 0; padding: var(--space-m); border-block-start: var(--console-border) solid var(--line); }
+.ps-plugin:first-child { border-block-start: 0; }
+.ps-plugin-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+.ps-plugin-top .plugin-name { flex: 1 1 calc(var(--console-size-44) * 3); overflow-wrap: anywhere; }
+.ps-plugin-state { color: var(--muted); font-size: var(--text-small); }
+.ps-plugin-state.ok { color: var(--brand); }
+.ps-plugin-acts { display: flex; align-items: center; gap: var(--space-s); margin-inline-start: auto; }
+.ps-plugin-index { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-s); }
+.ps-plugin-said { display: flex; flex-direction: column; min-inline-size: 0; }
+.ps-plugin-said p { margin: 0; }
+.ps-plugin-index > .button, .ps-plugin-index > button { margin-inline-start: auto; }
+.ps-plugin p.job-why { margin: 0; }
 .tools-foot { display: flex; justify-content: flex-end; margin-block-start: var(--console-space-xs); }  /* CON-270 */
 .plugin-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--console-space-xs); margin-block-start: auto; padding-block-start: var(--space-s); border-block-start: var(--console-border) solid var(--line); }
 /* CON-184: the project picker and its count above the cards; the card's status at the start of its foot, actions at the end */

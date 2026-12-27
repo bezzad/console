@@ -4161,7 +4161,7 @@ for (const lang of ["en", "fa"] as const) {
     await page.locator("#projects .project-gear").first().click();
     const dlg = page.locator("dialog.ps-dialog");
     await expect(dlg).toBeVisible();
-    await expect(dlg.locator('[role="tab"]')).toHaveCount(4);
+    await expect(dlg.locator('[role="tab"]')).toHaveCount(5);  // CON-520: Plugins too
     await expect(dlg.locator('#ps-tab-general')).toHaveAttribute("aria-selected", "true");
     // General: instructions with a counter, auto-continue on by default
     await expect(async () => {  // the dialog may draw its General tab again once its data comes: fill until the text holds

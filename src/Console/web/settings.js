@@ -732,6 +732,7 @@ async function setCodexDefault(name) {
 
 /* ---- projects: a name and its folders; a session belongs to one, starts in its first folder, reaches only its folders ---- */
 function renderFolders() {
+  if (!$("#card-folders")) return;  // CON-520: the plugins load from a project's dialog too, before Settings was ever drawn
   const ps = S.st.projects || [];
   const save = async (list, done) => {
     try { S.st = { ...S.st, ...await api("/api/settings", { projects: list }) }; toast(done); renderFolders(); }
@@ -803,7 +804,7 @@ async function loadPlugins() {
   }
   S.pluginJobs = now;
   if ($("#set-plugins-n")) $("#set-plugins-n").textContent = pluginsMissing();
-  renderPlugins(); renderFolders();
+  renderPlugins(); renderFolders(); psPluginsDraw();  // CON-520
   clearTimeout(pluginPoll);
   if (Object.values(now).includes("running")) pluginPoll = setTimeout(loadPlugins, 1500);
 }
