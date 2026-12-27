@@ -145,7 +145,20 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     await expect(close).toHaveText(lang === "fa" ? "بستن همه‌ی متوقف‌ها" : "Close all stopped");
     const [c, g] = [(await close.boundingBox())!, (await group.boundingBox())!];
     expect(lang === "fa" ? Math.abs(g.x + g.width - (c.x + c.width)) : Math.abs(c.x - g.x), "at the start side").toBeLessThanOrEqual(TOL);
+    // CON-150: it asks once, with the count; Keep, Esc and a tap outside send nothing
+    const box = page.locator("dialog.thread-end");
+    for (const no of ["keep", "esc", "outside"]) {
+      await close.click();
+      await expect(box).toContainText(lang === "fa" ? "۱ ترد متوقف" : "close for good: 1.");
+      if (no === "keep") await box.getByRole("button", { name: lang === "fa" ? "نگه دار" : "Keep them" }).click();
+      else if (no === "esc") await page.keyboard.press("Escape");
+      else await page.mouse.click(5, 5);
+      await expect(box).toHaveCount(0);
+      await expect(close).toBeVisible();
+    }
+    expect(posts.length).toBe(0);
     await close.click();
+    await box.locator("button.danger").click();
     await expect(panel.locator('.thread-group[data-group="stopped"]')).toHaveCount(0);
     await expect.poll(() => posts.length).toBe(1);
     expect(posts[0]).toMatchObject({ sid: MAIN, title: "Half done", action: "close" });
@@ -156,6 +169,56 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     await page.evaluate("threadEvent({ id: 't5', state: 'working', updated: 11, tasks: [{ id: 'k2', task: 'go on', priority: 'normal', created: 2, state: 'running' }] })");
     await expect(panel.locator('.thread-card[data-thread="t5"]')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
+
+/* ---- CON-150: a thread is cancelled or closed only after the page's own box says so ---- */
+for (const lang of ["en", "fa"] as const) for (const theme of ["light", "dark"]) for (const width of [320, 1280]) {
+  test(`CON-150 Cancel of a thread and End in its chat ask first (${lang}, ${theme}, ${width}px)`, async ({ page }) => {
+    const waiting = { id: "t1", title: "Fix login", state: "queued", sid: null, tasks: tk("queued"), updated: 10 };
+    await start(page, lang, width, [waiting], theme);
+    const posts: any[] = [];
+    await page.route("**/console/api/threads/control", async route => {
+      posts.push(JSON.parse(route.request().postData() || "{}"));
+      await route.fulfill({ json: { said: "cancelled" } });
+    });
+    await page.goto("/console/#sessions");
+    await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
+    await expect(page.locator("#task-strip .task-chip")).toBeVisible();
+    if (width < 1100) await page.locator("#task-strip .task-chip").click();
+    const panel = page.locator(width < 1100 ? "#threads-pop" : "#threads-col");
+    const cancel = panel.locator('.thread-card[data-thread="t1"] .task-cancel'), box = page.locator("dialog.thread-end");
+    const keep = lang === "fa" ? "نگه دار" : "Keep it", word = lang === "fa" ? "لغو کار" : "Cancel the task";
+    for (const no of ["keep", "esc", "outside"]) {
+      await cancel.click();
+      await expect(box).toContainText("Fix login");
+      await expect(box.locator("button")).toHaveText([keep, word]);
+      await expect(box.getByRole("button", { name: keep })).toBeFocused();
+      expect(await box.evaluate(x => x.scrollWidth <= x.clientWidth)).toBe(true);
+      if (no === "keep") await box.getByRole("button", { name: keep }).click();
+      else if (no === "esc") await page.keyboard.press("Escape");
+      else await page.mouse.click(5, 5);
+      await expect(box).toHaveCount(0);
+      await expect(cancel).toBeVisible();  // the panel stays open
+    }
+    expect(posts.length).toBe(0);
+    // the task ended while the box was open: nothing is sent
+    await cancel.click();
+    await page.evaluate("threadEvent({ id: 't1', state: 'done', updated: 11, tasks: [{ id: 'kqueued', task: 'do it', priority: 'normal', created: 1, state: 'done' }] })");
+    await box.locator("button.danger").click();
+    await expect(page.locator(".toast").last()).toContainText("Fix login");
+    expect(posts.length).toBe(0);
+    await page.evaluate("threadEvent({ id: 't1', state: 'queued', updated: 12, tasks: [{ id: 'kqueued', task: 'do it', priority: 'normal', created: 1, state: 'queued' }] })");
+    await cancel.click();
+    await box.locator("button.danger").click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({ sid: MAIN, title: "Fix login", action: "cancel" });
+    // End in a thread's own chat closes the thread: it asks too, also when nothing runs
+    await page.evaluate("S.mainSid = 'another'; S.title = 'Fix login'; endSession(false); 0");
+    await expect(box).toContainText("Fix login");
+    await box.getByRole("button", { name: keep }).click();
+    await expect(box).toHaveCount(0);
+    await expect(page.locator("#sessions")).toBeHidden();
   });
 }
 

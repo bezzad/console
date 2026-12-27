@@ -557,13 +557,27 @@ function threadOver(th) {
   return !(th.tasks || []).some((k) => k.state === "stopped" || k.state === "failed");
 }
 const shownThreads = () => (S.threads || []).filter((th) => !threadOver(th));
-async function closeStopped(list) {
+/** CON-150: the question before a thread's task is cancelled or a thread is closed. Only the step's own button says yes:
+ * the keep button, Esc and a tap outside send nothing; the threads panel behind the box stays open. */
+async function askThreadEnd(text, ok, keep = "keepThread") {
+  const answer = dialog([h("p", { dir: "auto" }, text)], [{ value: "", label: t(keep) }, { value: "ok", label: ok, cls: "danger" }], "thread-end");
+  const box = $("dialog.thread-end");
+  box.addEventListener("click", (e) => { e.stopPropagation(); if (e.target === box) box.close(); });
+  box.addEventListener("keydown", (e) => e.stopPropagation());
+  return (await answer) === "ok";
+}
+async function closeStopped(asked) {
+  const sid = S.mainSid || S.sid;
+  if (!await askThreadEnd(t("stoppedCloseAsk", { n: L.num(asked.length) }), t("closeAllStopped"), "keepThreads")) return;
+  // what went on while the box was open stays
+  const list = (S.mainSid || S.sid) === sid ? shownThreads().filter((th) => groupOf(th) === "stopped" && asked.some((x) => x.id === th.id)) : [];
+  if (!list.length) { toast(t("threadChangedAll"), "info"); return; }
   const shut = store.get("thclosed", {});
   for (const th of list) shut[th.id] = th.updated || th.created || 0;
   store.set("thclosed", shut);
   drawThreads();
   toast(t("stoppedClosed", { n: L.num(list.length) }), "ok");
-  for (const th of list) api("/api/threads/control", { sid: S.mainSid || S.sid, title: th.title, action: "close" }).catch(() => {});  // frees its chat; its history stays
+  for (const th of list) api("/api/threads/control", { sid, title: th.title, action: "close" }).catch(() => {});  // frees its chat; its history stays
 }
 function drawThreads() {
   const list = shownThreads();
@@ -606,6 +620,7 @@ function stepCount(th) {
 }
 // CON-334: the task keeps its controls while its worker waits or has no recent output.
 const RESERVED = ["running", "starting", "permission", "question", "limited", "inactive", "outside", "look"];
+const canCancel = (state) => RESERVED.includes(state) || ["ready", "queued", "blocked", "stopped", "failed"].includes(state);
 const currentOf = (tasks) => tasks.find((k) => RESERVED.includes(k.state)) || tasks.find((k) => ["ready", "queued", "blocked"].includes(k.state)) || tasks.at(-1);
 /** The thread's current task as a row for its controls (CON-145). */
 function currentTask(th) {
@@ -932,7 +947,15 @@ function taskControls(r) {
   if (r.th.state === "limited" || r.state === "stopped" || r.state === "failed")
     out.push(iconButton("user", t("threadSwitchAcct"), async (e) => { e.stopPropagation(); const name = await pickThreadAccount(r.th); if (name) await go("account", { account: name })(e); }, "task-act thread-acct"));
   if (["ready", "queued", "blocked"].includes(r.state)) out.push(iconButton("bolt", t("taskPriority", { p: t("prio_" + next) }), go("priority", { priority: next }), "task-act"));
-  if (RESERVED.includes(r.state) || ["ready", "queued", "blocked", "stopped", "failed"].includes(r.state)) out.push(iconButton("x", t("taskCancel"), go("cancel"), "task-act"));
+  if (canCancel(r.state)) out.push(iconButton("x", t("taskCancel"), async (e) => {
+    e.stopPropagation();
+    const sid = S.mainSid || S.sid;
+    if (!await askThreadEnd(t(r.th.sid ? "taskCancelAskKept" : "taskCancelAsk", { name: r.th.title }), t("taskCancel"))) return;
+    const now = (S.mainSid || S.sid) === sid && (S.threads || []).find((x) => x.id === r.th.id);
+    const task = now && currentOf(now.tasks || []);
+    if (!task || task.id !== r.k.id || !canCancel(task.state)) { toast(t("threadChanged", { name: r.th.title }), "info"); return; }
+    await go("cancel")(e);
+  }, "task-act task-cancel"));
   return out;
 }
 /** CON-327: the accounts of the thread's engine as radios (the one it runs on picked); the pick, or "" when cancelled. */
@@ -2504,7 +2527,11 @@ function stamp(el, at) {
 $("#btn-stop").onclick = () => send({ t: "interrupt" });
 /** ⏻ End / 🗄 Archive: the server ends the session (its "ended" takes the page to Sessions); offline, just leave it. */
 async function endSession(archive) {
-  if (S.busy && !await ask(t("endBusyAsk"), t(archive ? "archiveSession" : "endSession"), true)) return;
+  const step = t(archive ? "archiveSession" : "endSession");
+  if (PANE || S.mainSid) {  // CON-150: in a thread's own chat both close the thread for good
+    const sid = S.sid, name = (S.threads || []).find((x) => x.sid === sid)?.title || S.title || "";
+    if (!await askThreadEnd(t("threadCloseAsk", { name }), step) || S.sid !== sid) return;
+  } else if (S.busy && !await ask(t("endBusyAsk"), step, true)) return;
   if (S.ws && S.ws.readyState === 1) return send({ t: "end", archive });
   try { if (archive && S.sid) await api("/api/sessions/archive", { sid: S.sid, archived: true }); }
   catch (e) { toast(e.message, "error"); return; }
