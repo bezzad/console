@@ -1,0 +1,202 @@
+"""Project chats on a private test server, with fake engines and fake accounts only."""
+import json
+import shutil
+import unittest
+
+from gateway_test import API, TMP, GatewayTest, alive, until
+from profile_fakes import Internal
+
+OPTIONS = "/api/v1/ai/options"
+BODY = dict(source="MyApp", prompt="fake-project-answer", account="a1", project="work")
+ANSWER = "line 1\n  line 2 \n"
+
+
+class Projects(GatewayTest):
+    def start(self, enabled=True, **env):
+        w = self.world(self._testMethodName, **env)
+        self.addCleanup(w.end)
+        if enabled:
+            w.settings(gateway_projects="true")
+        w.start()
+        self.assertEqual(w.page("/api/settings", {"resume_tick": 1})[0], 200)
+        return w
+
+    def submit(self, w, **fields):
+        status, _, made = w.call(body={**BODY, **fields})
+        self.assertEqual(status, 202, made)
+        return made["request_id"]
+
+    def live(self, w):
+        row = until(10, lambda: next((x for x in w.page("/api/state")[1]["chats"] if x["busy"] and x["sid"]), None))
+        self.assertTrue(row)
+        live = w.chat(sid=row["sid"])
+        self.addCleanup(live.close)
+        return live
+
+    # CON-538
+    def test_default_off(self):
+        w = self.start(False)
+        self.refused(w.call(body=BODY), 422, "projects_off")
+        settings = w.page("/api/gateway")[1]
+        self.assertEqual([settings[k] for k in ("projects", "project_mode", "project_parallel")], [False, "acceptEdits", 1])
+        for bad in ({"projects": 1}, {"project_mode": "unsafe"}, {"project_parallel": 0}):
+            self.assertEqual(w.page("/api/gateway", bad)[0], 400)
+        self.assertNotEqual(w.cli("gateway", "gateway_project_mode", "unsafe", ok=False)[0], 0)
+        self.assertEqual(w.page("/api/gateway", {"projects": True, "project_mode": "plan", "project_parallel": 2})[0], 200)
+        self.assertEqual(w.page("/api/gateway")[1]["project_mode"], "plan")
+        for key in ("tools", "mode", "args", "env", "gateway_project_mode", "cwd", "environment"):
+            self.refused(w.call(body={**BODY, key: "bypassPermissions"}), 400, "unknown_field")
+        self.assertEqual(w.page("/api/gateway")[1]["queued"], 0)
+
+    # CON-542
+    def test_options(self):
+        w = self.start(False)
+        self.refused(w.call(OPTIONS, Authorization=None), 401, "unauthorized")
+        for header, code in [("Host", "host_refused"), ("Origin", "browser_refused"), ("Sec_Fetch_Mode", "browser_refused"), ("Via", "forwarded_refused")]:
+            self.refused(w.call(OPTIONS, **{header: "other"}), 403, code)
+        self.refused(w.call(OPTIONS, {}), 405, "method_not_allowed")
+        status, _, data = w.call(OPTIONS)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(data), {"accounts", "projects"})
+        self.assertEqual(data["projects"], [])
+        self.assertIn({"engine": "claude", "name": "a1", "usable": True}, data["accounts"])
+        self.assertIn({"engine": "codex", "name": "pc", "usable": True}, data["accounts"])
+        self.assertTrue(all(set(a) == {"engine", "name", "usable"} for a in data["accounts"]))
+        w.settings(gateway_projects="true")
+        w.page("/api/accounts/suspend", {"name": "a1", "suspended": True})
+        data = w.call(OPTIONS)[2]
+        self.assertIn({"engine": "claude", "name": "a1", "usable": False}, data["accounts"])
+        self.assertEqual(data["projects"], ["work"])
+        self.assertNotRegex(json.dumps(data), r"[/@]|cgw_")
+
+    # CON-539, CON-540
+    def test_boundaries(self):
+        w = self.start()
+        w.settings(gateway_rate=600, gateway_files_max=2)
+        (w.work / "dir").mkdir()
+        (w.work / "escape").symlink_to(w.home)
+        (w.work / "dangling").symlink_to(w.home / "missing")
+        for project in ("missing", str(w.home), str(w.work / "dir"), str(w.work / "escape")):
+            self.refused(w.call(body={**BODY, "project": project}), 422, "unknown_project")
+        self.refused(w.call(body=dict(source="MyApp", prompt="hi", files=["a"])), 400, "invalid_field")
+        for files in (None, "x", [None], [1], ["a", "b", "c"], ["x\0y"]):
+            self.refused(w.call(body={**BODY, "files": files}), 400, "invalid_field")
+        for file in ("../x", "dir/../x", str(w.work / "x"), "escape/other", "dangling", "C:\\outside", "..\\x"):
+            self.refused(w.call(body={**BODY, "files": [file]}), 422, "invalid_file")
+        w.cli("projects", "add", "other", str(w.work))
+        self.refused(w.call(body={**BODY, "project": str(w.work)}), 422, "project_ambiguous")
+        folder = w.home / "gone"
+        folder.mkdir()
+        w.cli("projects", "add", "gone", str(folder))
+        folder.rmdir()
+        self.refused(w.call(body={**BODY, "project": "gone"}), 422, "project_missing")
+
+    # CON-541
+    def test_permission_and_question(self):
+        w = self.start()
+        w.cli("memory", "add", "--project", "work", "project-memory")
+        target = w.work / "target.py"
+        target.touch()
+        rid = self.submit(w, prompt="fake-project-ask", system_prompt="system-extra", title="Review", files=[target.name])
+        live = self.live(w)
+        perm = live.until(lambda e: e.get("t") == "permission")
+        self.assertEqual((perm["id"], w.read(rid)["status"]), ("cmd", "running"))
+        live.send(t="perm", id="cmd", allow=False)
+        live.until(lambda e: e.get("t") == "question")
+        self.assertEqual(w.read(rid)["status"], "running")
+        live.send(t="answer", id="pick", answers={"Which?": "Blue"})
+        self.assertEqual(w.wait(rid)["result"], ANSWER)
+        row = next(x for x in w.sessions() if x["title"] == "Review")
+        self.assertEqual((row["source"], row["project"]), ("app:MyApp", "work"))
+        run = next(x for x in map(json.loads, (w.home / "fake.log").read_text().splitlines()) if "argv" in x)
+        self.assertTrue(run["token"] == w.token1)
+        self.assertEqual(run["cwd"], str(w.work))
+        self.assertIn("acceptEdits", run["argv"])
+        self.assertNotIn("--safe-mode", run["argv"])
+
+    # CON-541
+    def test_internal_command_and_path(self):
+        server = Internal()
+        self.addCleanup(server.end)
+        w = self.start(FAKE_INTERNAL=server.url)
+        w.settings(gateway_project_mode="bypassPermissions")
+        link = w.home / "alias"
+        link.symlink_to(w.work)
+        rid = self.submit(w, project=str(link), prompt="fake-project-network")
+        self.assertEqual(w.wait(rid)["result"], ANSWER)
+        self.assertEqual(server.calls, [("GET", "/")])
+
+    # CON-541
+    def test_codex(self):
+        w = self.start()
+        fields = dict(account="pc", engine="codex", project=str(w.work))
+        rid = self.submit(w, **fields, prompt="keep me\nsay first\\nsecond", system_prompt="extra-rule", files=["readme.md"])
+        self.assertEqual(w.wait(rid)["result"], "first\nsecond")
+        run = next(x for x in map(json.loads, (w.home / "codex.log").read_text().splitlines()) if "prompt" in x)
+        self.assertIn(str(w.work), run["argv"])
+        self.assertIn("readme.md", run["prompt"])
+        self.assertIn("extra-rule", run["prompt"])
+        self.assertNotIn("extra-rule", str(run["argv"]))
+        self.assertIn("deny", str(run["argv"]))
+        w.settings(gateway_project_mode="auto")
+        self.refused(w.call(body={**BODY, **fields}), 422, "mode_unsupported")
+
+    # CON-540, CON-543
+    def test_separate_slots_and_recheck(self):
+        w = self.start()
+        rid = self.submit(w, prompt="fake-project-hold")
+        child = w.work / "child"
+        self.assertTrue(until(10, child.exists))
+        (w.work / "src").mkdir()
+        queued = self.submit(w, files=["src/a.py"])
+        text = w.post("fake-say quick", source="MyApp", engine="codex")
+        self.assertEqual(w.wait(text, seconds=15)["result"], "quick")
+        self.assertEqual(w.read(queued)["status"], "queued")
+        (w.work / "src").rmdir()
+        (w.work / "src").symlink_to(w.home)
+        self.live(w).send(t="interrupt")
+        self.ended(w.wait(rid), "cancelled", "cancelled_by_owner")
+        self.assertTrue(until(5, lambda: not alive(int(child.read_text()))))
+        self.ended(w.wait(queued), "failed", "invalid_file")
+
+    # CON-543
+    def test_stop_tree(self):
+        w = self.start()
+        for how in ("cancel", "timeout", "off"):
+            with self.subTest(how):
+                child = w.work / "child"
+                child.unlink(missing_ok=True)
+                rid = self.submit(w, prompt="fake-project-hold", timeout_seconds=10)
+                self.assertTrue(until(10, child.exists))
+                if how == "cancel":
+                    w.call(f"{API}/{rid}/cancel", method="POST")
+                    self.ended(w.wait(rid), "cancelled", "cancelled_by_client")
+                elif how == "timeout":
+                    self.ended(w.wait(rid), "timeout", "run_timeout")
+                else:
+                    w.page("/api/gateway", {"on": False})
+                self.assertTrue(until(5, lambda: not alive(int(child.read_text()))))
+
+    # CON-543
+    def test_restart_once(self):
+        w = self.start()
+        key = dict(Idempotency_Key="fixed")
+        body = {**BODY, "prompt": "fake-project-hold"}
+        rid = w.call(body=body, **key)[2]["request_id"]
+        self.assertTrue(until(10, (w.work / "child").exists))
+        queued = self.submit(w)
+        self.assertEqual(w.read(queued)["status"], "queued")
+        w.end(kill=True)
+        w.start()
+        self.ended(w.read(rid), "failed", "interrupted_by_restart")
+        self.assertEqual(w.wait(queued)["result"], ANSWER)
+        self.assertEqual(w.call(body=body, **key)[2]["request_id"], rid)
+        self.refused(w.call(body={**body, "files": ["b"]}, **key), 409, "idempotency_conflict")
+        self.assertEqual((w.home / "fake.log").read_text().count("fake-project-hold"), 1)
+
+
+if __name__ == "__main__":
+    try:
+        unittest.main(verbosity=2)
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)

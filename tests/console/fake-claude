@@ -166,6 +166,41 @@ for line in sys.stdin:
         sid = THREAD8 if "own switch" in text else THREAD9 if "own stop" in text else THREAD7 if "run again" in text else THREAD2 if "ask me" in text else THREAD3 if "slow work" in text else THREAD4 if "keep me" in text else THREAD5 if "my model" in text else THREAD6 if "hit the wall" in text else THREAD  # CON-122: a thread's own new session
     # CON-442: "real name" in a thread's first message: Claude reports the full name of the alias it was started with, as the real one does
     named = f'claude-{args[args.index("--model") + 1]}-9-1' if isinstance(text, str) and text.startswith("[Console thread]") and "real name" in text and "--model" in args else "fake"
+    if isinstance(text, str) and "fake-project-" in text and "FAKE_TEXT" in env:
+        # CON-541, CON-543: a normal chat, including the transcript the Sessions page reads.
+        import subprocess
+        import uuid
+        from pathlib import Path
+        sid = str(uuid.uuid4())
+        folder = Path(env["CLAUDE_PROJECTS"]) / re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
+        folder.mkdir(parents=True, exist_ok=True)
+        row = {"type": "user", "entrypoint": "sdk-cli", "sessionId": sid, "cwd": os.getcwd(),
+               "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "message": {"role": "user", "content": text}}
+        (folder / (sid + ".jsonl")).write_text(json.dumps(row) + "\n")
+        mode = args[args.index("--permission-mode") + 1] if "--permission-mode" in args else "default"
+        out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": named,
+             "permissionMode": mode, "tools": ["Read", "Bash", "Agent"], "skills": ["review"]})
+        if "fake-project-hold" in text:
+            child = subprocess.Popen(["sleep", "60"])
+            Path("child").write_text(str(child.pid))
+            child.wait()
+        if "fake-project-ask" in text:
+            opt = "--append-system-prompt-file"
+            system = Path(args[args.index(opt) + 1]).read_text() if opt in args else ""
+            perms = json.load(open(args[args.index("--settings") + 1]))["permissions"]
+            assert "system-extra" in system and "project-memory" in system and "system-extra" not in args
+            assert "target.py" in text and any("console/**" in x for x in perms["deny"])
+            assert ask("outside", "Read", {"file_path": env["HOME"] + "/outside"})["behavior"] == "deny"
+            assert ask("cmd", "Bash", {"command": "ls"})["behavior"] == "deny"
+            question = {"questions": [{"header": "Color", "question": "Which?", "options": [{"label": "Blue"}, {"label": "Red"}]}]}
+            assert ask("pick", "AskUserQuestion", question)["updatedInput"]["answers"] == {"Which?": "Blue"}
+        if "fake-project-network" in text:
+            assert ask("local", "Bash", {"command": "read internal test server"})["behavior"] == "allow"
+            assert subprocess.check_output(["curl", "-fsS", env["FAKE_INTERNAL"]]) == b"internal\n"
+        for mid, parent, part in [("before", None, "thinking aloud"), ("done", None, "line 1\n  line 2 \n"), ("agent", "a", "child reply")]:
+            out({"type": "assistant", "parent_tool_use_id": parent, "message": {"id": mid, "content": [{"type": "text", "text": part}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "line 1\n  line 2 \n"})
+        continue
     out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": named, "permissionMode": "default"})
     if isinstance(text, str) and not text.startswith("/compact") and (turn := play(text, sid)) is not None:  # CON-478..482
         if n := turn.get("create"):
