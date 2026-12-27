@@ -34,6 +34,9 @@ releases '[]'
 [ "$(plan)" = "version=2.231.0 last= new=true " ] || fail "the first release: $(plan)"
 releases '[{"tag_name":"v2.99.0"},{"tag_name":"v2.230.0"},{"tag_name":"v2.300.0","prerelease":true},{"tag_name":"v2.301.0","draft":true}]'
 [ "$(plan)" = "version=2.231.0 last=2.230.0 new=true " ] || fail "after 2.230.0: $(plan)"
+# CI-03: the programs of the contract test, even as a full release by mistake.
+releases '[{"tag_name":"dalan-test-9999999999ff","prerelease":true},{"tag_name":"dalan-test-9999999999ff"},{"tag_name":"v2.230.0"}]'
+[ "$(plan)" = "version=2.231.0 last=2.230.0 new=true " ] || fail "a dalan of the tests counts as a version: $(plan)"
 releases '[{"tag_name":"v2.231.0"},{"tag_name":"v2.230.0"}]'
 [ "$(plan)" = "version=2.231.0 last= new=false " ] || fail "out already: $(plan)"
 releases '[{"tag_name":"v2.232.0"},{"tag_name":"v2.230.0"}]'

@@ -109,17 +109,11 @@ jobs:
       - name: Console with Native AOT
         shell: bash
         run: bash scripts/build.sh console-out ${{ matrix.rid }} ${{ matrix.cross && '--no-run' || '' }}
-      # The other side of the contract is always the same `dalan`, so it is built once for each system.
-      - uses: actions/cache@v6
-        if: ${{ !matrix.cross }}
-        id: dalan
-        with:
-          path: dalan-out
-          key: dalan-${{ matrix.rid }}-${{ hashFiles('tests/contract/dalan*', 'tests/contract/build_dalan.sh') }}
+      # CI-03, CI-09: always the same `dalan`, ready-made; its source is in a repository that no workflow here reads.
       - name: The other side of the contract
-        if: ${{ !matrix.cross && steps.dalan.outputs.cache-hit != 'true' }}
+        if: ${{ !matrix.cross }}
         shell: bash
-        run: bash tests/contract/build_dalan.sh dalan-out ${{ matrix.rid }}
+        run: bash tests/contract/get_dalan.sh dalan-out ${{ matrix.rid }}
       - name: Contract test
         if: ${{ !matrix.cross }}
         shell: bash

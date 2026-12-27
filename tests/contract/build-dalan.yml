@@ -1,0 +1,50 @@
+# Builds the ready-made `dalan` of the contract test (docs/CONSOLE-CONTRACT.md, "The dalan of the tests"). It never runs in this
+# repository: it runs in the one with the source, as .github/workflows/build-dalan.yml of a throwaway branch with the same name
+# as the branch here that has the new dalan-commit and dalan.patch.
+name: build-dalan
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    name: dalan (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04 }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: win-x64, os: windows-2025 }
+          - { rid: win-arm64, os: windows-11-arm }
+          - { rid: osx-x64, os: macos-26-intel }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          repository: bezzad/console
+          ref: ${{ github.ref_name }}
+          path: console
+          persist-credentials: false
+      - id: dalan
+        run: |
+          echo "commit=$(tr -d '\r\n' < console/tests/contract/dalan-commit)" >> "$GITHUB_OUTPUT"
+          echo "tag=$(bash console/tests/contract/dalan_tag.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.dalan.outputs.commit }}
+          path: dalan
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: dalan/global.json
+      - run: bash console/tests/contract/build_dalan.sh dalan dalan-test ${{ matrix.rid }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.dalan.outputs.tag }}-${{ matrix.rid }}
+          path: dalan-test
+          if-no-files-found: error
+          retention-days: 7

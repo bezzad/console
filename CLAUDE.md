@@ -21,7 +21,7 @@ Read first:
 ```bash
 bash scripts/build.sh console-out linux-x64          # the program, one Native AOT file (needs clang)
 dotnet test --solution Console.slnx -c Release       # .NET tests (SDK of global.json)
-bash tests/contract/build_dalan.sh dalan-out linux-x64
+bash tests/contract/get_dalan.sh dalan-out linux-x64  # the pinned, ready-made dalan of the tests (docs/CONSOLE-CONTRACT.md)
 bash tests/contract/console_contract.sh dalan-out/dalan console-out/console
 DALAN_BIN=$PWD/dalan-out/dalan CONSOLE_BIN=$PWD/console-out/console tests/console/run   # black-box, a fake claude; never root
 node --test "tests/page/*.test.ts"
