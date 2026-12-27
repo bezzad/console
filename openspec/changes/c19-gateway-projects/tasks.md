@@ -1,6 +1,6 @@
 ## 1. Contract and tests
 
-- [ ] 1.1 Add fake-engine and bilingual page tests for CON-538 through CON-543. Observe missing behavior in pr-checks.
+- [x] 1.1 Add fake-engine and bilingual page tests for CON-538 through CON-543. Observe missing behavior in pr-checks.
 
 ## 2. Project requests
 
