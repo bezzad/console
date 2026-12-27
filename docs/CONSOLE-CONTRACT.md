@@ -1,6 +1,6 @@
 # The contract between `dalan` and the console, version 1
 
-`dalan run` starts the console as a child process and knows nothing else of it (CON-468). `tests/contract/console_contract.sh <dalan> <console>` tests both sides from outside, with a `dalan` built from the one Dalan commit in `tests/contract/dalan-commit` (CI-03). The number of the contract is `Contract` in `src/Console/Tunnel.cs`; each release says it in its manifest. Dalan has the same document for its side: a change goes to both.
+`dalan run` starts the console as a child process and knows nothing else of it (CON-468). `tests/contract/console_contract.sh <dalan> <console>` tests both sides from outside, with a ready-made `dalan` of one fixed commit (CI-03, last section). The number of the contract is `Contract` in `src/Console/Tunnel.cs`; each release says it in its manifest. Dalan has the same document for its side: a change goes to both.
 
 ```
 dalan start → dalan run → <console> start --tunnel
@@ -50,3 +50,16 @@ A new field is optional and an old one is never removed. A side that sees anothe
 ## Times
 
 Seconds. `dalan.json`: `"console_times": {"first_wait": 1, "max_wait": 30, "stop_wait": 8, "busy_wait": 15}`, the pause before a new start and its most, the time to end, the time to answer `ask` (no answer is busy). The console: `port_wait` 15 (a port still in use), `stop_wait` 8 (its chats' time to close). Keep `stop_wait` under 10: the launcher ends everything then.
+
+## The `dalan` of the tests
+
+The tests here run the real `dalan`: the commit in `tests/contract/dalan-commit` with `tests/contract/dalan.patch`, which only adds the variable `TEST_CONSOLE` (the console to run in place of the one inside `dalan`). Its repository may be private, so nothing here reads it (CI-09). The five programs are ready-made in the pre-release `dalan-test-…` of `bezzad/console`; `get_dalan.sh` runs one only when its SHA-256 is in `tests/contract/dalan-files`. That pre-release is not a version of the console: never delete it or make it the latest one.
+
+Renew them only when the contract changes. Whoever may write to both repositories can do it, with no build on their own computer and no secret in this repository:
+
+1. Here, on a new branch: write the new commit in `dalan-commit`, make `dalan.patch` fit it, push.
+2. In Dalan, on a throwaway branch **with the same name**: add `tests/contract/build-dalan.yml` as `.github/workflows/build-dalan.yml`, push. GitHub builds the five programs there, with Dalan's own rights.
+3. When that run is green, here: `bash tests/contract/publish_dalan.sh bezzad/Dalan <run id>`. It looks for secrets, makes the pre-release and writes `dalan-files`.
+4. Commit `dalan-files` and open the pull request. Delete the branch in Dalan.
+
+The test `tests/delivery/dalan_test.sh` fails when the commit or the patch is new and the files are not.

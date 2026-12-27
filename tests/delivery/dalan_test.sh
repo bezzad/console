@@ -10,7 +10,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # CI-09: the name of that repository, in any letter case, and a checkout of another repository in a workflow.
 reads_dalan() {
-  grep -rnIiE 'bezzad/dalan|/dalan\.git|github(usercontent)?\.com[:/][^/ ]+/dalan\b' "$1" --include='*' --exclude=dalan_test.sh --exclude-dir=node_modules ||
+  grep -rnIiE 'bezzad/dalan|/dalan\.git|github(usercontent)?\.com[:/][^/ ]+/dalan\b' "$1" --exclude=dalan_test.sh --exclude-dir=node_modules ||
     { [ -d "$1/workflows" ] && grep -rnE '^[^#]*\brepository:' "$1/workflows"; }
 }
 for bad in 'git fetch https://github.com/bezzad/Dalan.git main' 'gh run download 1 -R bezzad/dalan' 'git clone git@github.com:bezzad/Dalan' \
@@ -31,7 +31,7 @@ want=$(for rid in $rids; do case "$rid" in win-*) echo "$tag/dalan-$rid.exe" ;; 
 if grep -qvE '^[0-9a-f]{64}  [^ ]+$' tests/contract/dalan-files; then fail "dalan-files has a line with no SHA-256"; fi
 grep -q 'get_dalan.sh dalan-out' .github/workflows/pr-checks.yml || fail "pr-checks does not get dalan"
 
-mkdir "$tmp/bin" "$tmp/contract"
+mkdir -p "$tmp/bin" "$tmp/.github" "$tmp/tests/contract"
 cat > "$tmp/bin/curl" <<'C'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/curl.log"
@@ -51,29 +51,28 @@ esac
 G
 chmod +x "$tmp/bin/"*
 export FAKE="$tmp" PATH="$tmp/bin:$PATH"
-cp tests/contract/*.sh tests/contract/dalan* "$tmp/contract"
+cp .github/systems.json "$tmp/.github"; cp tests/contract/*.sh tests/contract/dalan* "$tmp/tests/contract"
 printf '#!/bin/sh\necho "x" >> "%s/ran"\necho "dalan $1"\n' "$tmp" > "$tmp/served"
-echo "$(sha256sum "$tmp/served" | cut -d' ' -f1)  $tag/dalan-linux-x64" > "$tmp/contract/dalan-files"
+echo "$(sha256sum "$tmp/served" | cut -d' ' -f1)  $tag/dalan-linux-x64" > "$tmp/tests/contract/dalan-files"
 
-bash "$tmp/contract/get_dalan.sh" "$tmp/got" linux-x64 > /dev/null || fail "the right file is refused"
+bash "$tmp/tests/contract/get_dalan.sh" "$tmp/got" linux-x64 > /dev/null || fail "the right file is refused"
 [ -x "$tmp/got/dalan" ] && [ -f "$tmp/ran" ] || fail "the right file is not there, or does not run"
 grep -q "https://github.com/bezzad/console/releases/download/$tag/dalan-linux-x64" "$tmp/curl.log" || fail "from another place: $(cat "$tmp/curl.log")"
 rm "$tmp/ran"; echo "# more" >> "$tmp/served"
-if bash "$tmp/contract/get_dalan.sh" "$tmp/other" linux-x64 > /dev/null 2>&1; then fail "a file with another SHA-256 is taken"; fi
+if bash "$tmp/tests/contract/get_dalan.sh" "$tmp/other" linux-x64 > /dev/null 2>&1; then fail "a file with another SHA-256 is taken"; fi
 [ ! -e "$tmp/ran" ] || fail "a file with another SHA-256 ran"
 [ -z "$(ls -A "$tmp/other")" ] || fail "a file with another SHA-256 stays"
-if bash "$tmp/contract/get_dalan.sh" "$tmp/none" osx-arm64 > /dev/null 2>&1; then fail "a system with no file"; fi
+if bash "$tmp/tests/contract/get_dalan.sh" "$tmp/none" osx-arm64 > /dev/null 2>&1; then fail "a system with no file"; fi
 
 # Renewing them: a pre-release that is never the latest, and only when every file is there.
 mkdir "$tmp/built" "$tmp/there"; echo v2.247.0 > "$tmp/latest"
 for name in ${want//$tag\//}; do rid=${name#dalan-}; mkdir "$tmp/built/$tag-${rid%.exe}"; echo "$name" > "$tmp/built/$tag-${rid%.exe}/$name"; done
-publish() { rm -f "$tmp/gh.log"; bash "$tmp/contract/publish_dalan.sh" someone/built 7 > "$tmp/out" 2>&1; }
-export SYSTEMS="$root/.github/systems.json"
+publish() { rm -f "$tmp/gh.log"; bash "$tmp/tests/contract/publish_dalan.sh" someone/built 7 > "$tmp/out" 2>&1; }
 publish || fail "$(cat "$tmp/out")"
 grep -q -- "gh run download 7 -R someone/built" "$tmp/gh.log" || fail "the run is not read"
 grep -qE -- "^gh release create $tag .*--prerelease --latest=false" "$tmp/gh.log" || fail "not a pre-release, or it can be the latest"
-[ "$(awk '{print $2}' "$tmp/contract/dalan-files" | sort)" = "$want" ] || fail "dalan-files is not written"
-before=$(cat "$tmp/contract/dalan-files")
+[ "$(awk '{print $2}' "$tmp/tests/contract/dalan-files" | sort)" = "$want" ] || fail "dalan-files is not written"
+before=$(cat "$tmp/tests/contract/dalan-files")
 echo "$tag" > "$tmp/latest"
 if publish; then fail "the programs became the latest release"; fi
 echo v2.247.0 > "$tmp/latest"
@@ -82,5 +81,5 @@ if publish; then fail "a program with a token in it"; fi
 if grep -q 'release create' "$tmp/gh.log"; then fail "a program with a token in it is out"; fi
 rm -r "$tmp/built/$tag-linux-x64"
 if publish; then fail "a program is missing"; fi
-[ "$(cat "$tmp/contract/dalan-files")" = "$before" ] || fail "a failed run changed dalan-files"
+[ "$(cat "$tmp/tests/contract/dalan-files")" = "$before" ] || fail "a failed run changed dalan-files"
 echo "PASS CI-03 CI-09 the ready-made dalan is the pinned one, and nothing reads the repository of Dalan"

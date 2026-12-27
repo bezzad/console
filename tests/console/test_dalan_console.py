@@ -44,7 +44,7 @@ def _say_now(add):
 
 unittest.TextTestResult.addFailure = _say_now(unittest.TextTestResult.addFailure)
 unittest.TextTestResult.addError = _say_now(unittest.TextTestResult.addError)
-# `dalan` is the other side of the contract, for the tests behind Dalan (tests/contract/build_dalan.sh): it runs TEST_CONSOLE.
+# `dalan` is the other side of the contract, for the tests behind Dalan (tests/contract/get_dalan.sh): it runs TEST_CONSOLE.
 BIN = str(Path(os.environ["DALAN_BIN"]).resolve())
 CMD = [str(Path(os.environ["CONSOLE_BIN"]).resolve())]
 TMP = Path(tempfile.mkdtemp())

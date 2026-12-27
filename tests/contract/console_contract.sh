@@ -5,7 +5,7 @@
 # test plays `dalan` for the console, then Dalan's server for `dalan` with this console. Linux, macOS and Windows (Git
 # Bash); needs python 3 and openssl. On macOS and Windows it trusts a certificate for the time of the test, so it runs
 # there only on GitHub.
-# Usage: tests/contract/console_contract.sh <dalan of build_dalan.sh> <console>
+# Usage: tests/contract/console_contract.sh <dalan of get_dalan.sh> <console>
 set -euo pipefail
 [ $# = 2 ] || { echo "Usage: $0 <dalan> <console>"; exit 1; }
 python=python3; command -v python3 > /dev/null || python=python
