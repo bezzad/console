@@ -2,7 +2,7 @@
 
 The console is a web page for AI chat and a terminal on your own computer: chat with Claude (and Codex or a
 local Ollama model) per project, see and resume your sessions, and a terminal. It is one file, `console`, with
-nothing to install beside it. Rules: `openspec/specs/console/spec.md`; the next stages: `openspec/changes/m100-dalan-console`.
+nothing to install beside it. Rules: `openspec/specs/console/spec.md`; planned work: `openspec/changes/`.
 Code: `src/Console/` (its `README.md` has the file and data details). Tests: `tests/console/run`. Rule IDs with
 AGT, SITE, CLI or DEL are Dalan's own, in its repository.
 
