@@ -298,7 +298,8 @@ class TheConsoleAlone(unittest.TestCase):
         for pid, command in {self.console.run.pid: processes()[self.console.run.pid][1], **below(self.console.run.pid)}.items():
             self.assertNotIn(proof, command.encode())
             self.assertNotIn(proof, environment(pid))
-        for file in (f for f in self.home.rglob("*") if f.is_file()):
+        # Windows lets nobody read a lock the console holds; an empty file holds no proof.
+        for file in (f for f in self.home.rglob("*") if f.is_file() and f.stat().st_size):
             self.assertNotIn(proof, file.read_bytes(), str(file))
 
     def test_5_the_messages_the_guide_quotes_are_in_the_file(self):
