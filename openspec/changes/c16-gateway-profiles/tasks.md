@@ -18,11 +18,11 @@ A is first. B, C and D can go at the same time (B: `Gateway*.cs`, `Profiles.cs`;
 - [x] A.3 A fake internal server, a fake proxy, a fake bus with a keyring service, and a child that detaches itself
 - [x] A.4 `pr-checks`: `bubblewrap`, `xdg-dbus-proxy` and the AppArmor profile on the Linux jobs, x64 and arm64
 
-## B. Backend: profiles and the door (CON-522, CON-523, CON-524, CON-525, CON-537)
+## B. Backend: profiles and the door (CON-522, CON-523, CON-524, CON-525)
 
 - [ ] B.1 `Profiles.cs`: the fields, their checks, the optional store section; a test with the version before
 - [ ] B.2 The field `profile`, the codes at the POST, the folder of sealed records; every test of c12 unchanged
-- [ ] B.3 `GET /profiles` and `GET /proof`; tests that try to get in and to learn a path
+- [ ] B.3 `GET /profiles`; tests that try to get in and to learn a path
 - [ ] B.4 Settings `gateway_profile_max` 20, `gateway_profile_rules_max` 100, `gateway_profile_timeout_max` 7200
 
 ## C. Backend: the gate (CON-526, CON-527, CON-528)

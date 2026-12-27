@@ -1003,11 +1003,10 @@ if sys.stdin.readline().strip() == "apply":
         port = free_port()
         self.assertEqual(self.post("/api/gateway", {"on": True, "port": port})[0], 200)
         self.addCleanup(lambda: self.post("/api/gateway", {"on": False}))
-        token = (CONSOLE / "gateway.token").read_text().strip()
 
         def call(path, body=None):
             r = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/ai/requests{path}", None if body is None else json.dumps(body).encode(),
-                                       {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                                       {"Content-Type": "application/json"})
             return json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=10))
         # a full name, never an alias: the console keeps the full name an engine reports for an alias, and other tests read those (CON-443)
         for engine, model in (("claude", "claude-fable-5-2"), ("codex", "gpt-6.2-sol")):

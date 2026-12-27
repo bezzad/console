@@ -6754,7 +6754,7 @@ not. When the console built the project's index since it started, the row SHALL 
 ### Requirement: CON-538 Owner control of project chats
 Settings › AI Gateway and `console gateway` SHALL let only the owner allow project chats (off on installation or upgrade), pick a chat mode (initially `acceptEdits`) and change the project running limit (initially one). The page SHALL confirm Full access. A request SHALL never set mode, tools, engine arguments or environment.
 
-#### Scenario: An existing token
+#### Scenario: Not allowed yet
 - **WHEN** a program names a project before the owner allows project chats
 - **THEN** the gateway returns 422 `projects_off` and starts nothing
 
