@@ -1,7 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: CON-522 A profile is made by the owner only
-A profile SHALL say what a request with tools may do: its name, on or off, one folder, more folders to read and to write, allowed and denied tool rules, MCP servers, what may load (CON-529), the keyring, engine, model and effort, the longest run time, and the names of the programs that may use it. After an install there SHALL be none. Only Settings and `console gateway profile` SHALL make, change or delete one; the gateway's API SHALL never. The console SHALL refuse a profile whose folder is not inside a project, that has a folder that is, holds or lies in the console's own folder, is `/` or the home folder, or that has a rule it does not know, a bare `Bash`, `Edit` or `Write`, or hooks. The version of the store SHALL stay.
+A profile SHALL say what a request with tools may do. After an install there SHALL be none. Only Settings and `console gateway profile` SHALL make, change or delete one; the gateway's API SHALL never. The console SHALL refuse to save a profile with a folder or a rule that is not safe or that it does not know. The version of the store SHALL stay.
+
+#### Scenario: What a profile has
+- **WHEN** the owner makes one
+- **THEN** it has its name, on or off, one folder, more folders to read and to write, allowed and denied tool rules, MCP servers, what may load (CON-529), the keyring, engine, model and effort, the longest run time, and the names of the programs that may use it
 
 #### Scenario: After an install
 - **WHEN** a new console starts and the gateway is turned on
@@ -15,6 +19,7 @@ A profile SHALL say what a request with tools may do: its name, on or off, one f
 #### Scenario: A bad profile
 - **WHEN** the owner saves one with a folder outside the projects, the home folder, a link to the console's folder, the rule `Bash`, the rule `Bash(git push` or the tool `WebFetch`
 - **THEN** each is refused with its reason, and nothing is saved
+- **AND** so is a folder that is, holds or lies in the console's own folder, the folder `/`, a bare `Edit` or `Write`, a rule the console does not know, and hooks
 
 #### Scenario: The version before
 - **GIVEN** a console with profiles and requests of profiles, one of them queued
@@ -22,7 +27,11 @@ A profile SHALL say what a request with tools may do: its name, on or off, one f
 - **THEN** it starts, has its settings and sessions, and runs none of these requests
 
 ### Requirement: CON-523 A request names a profile
-`POST /api/v1/ai/requests` SHALL take the optional field `profile`, a name and nothing else. A request SHALL never send a folder, tool, rule, permission mode, engine option or variable. Its engine, model, effort and time SHALL be the profile's when it does not name them. The `request_id`, statuses, reading, cancel, `Idempotency-Key` and the rules after a restart SHALL be those of every request, and `result` SHALL be the text of the last message of the main chat, unchanged. A request without `profile` SHALL behave as before this rule.
+`POST /api/v1/ai/requests` SHALL take the optional field `profile`, a name and nothing else. A request SHALL never send a folder, tool, rule, permission mode, engine option or variable. The `request_id`, statuses, reading, cancel, `Idempotency-Key` and the rules after a restart SHALL be those of every request, and `result` SHALL be the text of the last message of the main chat, unchanged. A request without `profile` SHALL behave as before this rule.
+
+#### Scenario: The profile's defaults
+- **WHEN** a request with a profile does not name an engine, model, effort or time
+- **THEN** it runs with those of the profile
 
 #### Scenario: A run with tools
 - **GIVEN** a profile that allows `Bash(git log:*)`
@@ -43,7 +52,7 @@ A profile SHALL say what a request with tools may do: its name, on or off, one f
 - **THEN** it gets the same `request_id` with `failed` and `interrupted_by_restart`, and the engine was started once
 
 ### Requirement: CON-524 A clear refusal
-A request whose profile cannot run SHALL be refused with 422 and one code: `unknown_profile`, `profile_off`, `source_not_allowed`, `folder_missing`, `rules_not_enforceable` or `mcp_server_missing`. The console SHALL look again just before the start, and end a request that waited as `failed` with the same code. Turning a profile off or deleting it SHALL stop its running requests: `cancelled` with `profile_off`. A `source` SHALL be compared by its readable name and is a filter, never a proof of who asks.
+A request whose profile cannot run SHALL be refused with 422 and one code: `unknown_profile`, `profile_off`, `source_not_allowed`, `folder_missing`, `rules_not_enforceable` or `mcp_server_missing`. The console SHALL look again just before the start, and end a request that waited as `failed` with the same code. Turning a profile off or deleting it SHALL stop its running requests. A `source` SHALL be compared by its readable name and is a filter, never a proof of who asks.
 
 #### Scenario: Each code
 - **WHEN** a request names a profile that does not exist, is off, does not list this source, has a folder that is gone, an engine that cannot enforce it, or an MCP server that the user does not have
@@ -71,7 +80,7 @@ A request whose profile cannot run SHALL be refused with 422 and one code: `unkn
 - **THEN** it has no path, rule or server name, and a call without the token gets 401
 
 ### Requirement: CON-526 The console decides on every tool call
-In a run with a profile each tool call, also one of a sub-agent or to an MCP server, SHALL be decided by the console before it runs: allowed only when an allow rule matches and no deny rule does. Everything else SHALL be denied at once with a short reason, without asking the owner, and the run SHALL go on. The console SHALL never use `bypassPermissions` or a mode that lets a call pass without it. A call that ran without the console's decision SHALL stop the run and end the request with `rules_not_enforceable`, and that engine SHALL not run a profile again until it passes the check of CON-531.
+In a run with a profile each tool call, also one of a sub-agent or to an MCP server, SHALL be decided by the console before it runs: allowed only when an allow rule matches and no deny rule does. Everything else SHALL be denied at once with a short reason, without asking the owner, and the run SHALL go on. The console SHALL never use `bypassPermissions` or a mode that lets a call pass without it. A call that ran without the console's decision SHALL stop the run.
 
 #### Scenario: Denied, and it goes on
 - **GIVEN** a profile without `git push`
@@ -96,9 +105,16 @@ In a run with a profile each tool call, also one of a sub-agent or to an MCP ser
 - **GIVEN** an engine that runs a tool without asking
 - **WHEN** the console sees its result
 - **THEN** the processes are stopped and the request is `failed` with `rules_not_enforceable`
+- **AND** that engine runs no profile again until it passes the check of CON-531
 
 ### Requirement: CON-527 A rule for a command covers that command only
-The console SHALL read a shell command itself before it compares it. Each command joined by `&&`, `||`, `;`, `|` or a line break SHALL match an allow rule of its own. A command with a substitution, variable, redirection, group, background sign, unquoted pattern character or anything else the console does not fully understand, or longer than `gateway_profile_command_chars`, SHALL be denied; only `2>&1` and `2>/dev/null` MAY stay. A rule with `:*` for git SHALL work only for the commands and options the program knows as reading, with their full names, and `git fetch` SHALL take only the name of a remote that is set up. A call to run in the background or outside a sandbox SHALL be denied.
+The console SHALL read a shell command itself before it compares it. Each command in it SHALL match an allow rule of its own. A command that the console does not fully understand, or longer than `gateway_profile_command_chars`, SHALL be denied. A rule with `:*` for git SHALL work only for the commands and options the program knows as reading, with their full names, and `git fetch` SHALL take only the name of a remote that is set up.
+
+#### Scenario: What the console reads
+- **WHEN** commands are joined by `&&`, `||`, `;`, `|` or a line break
+- **THEN** each of them needs its own allow rule
+- **AND** a substitution, variable, redirection, group, background sign or unquoted pattern character is denied; only `2>&1` and `2>/dev/null` may stay
+- **AND** a call that asks to run in the background or outside a sandbox is denied
 
 #### Scenario: Two commands in one
 - **GIVEN** only `Bash(git diff:*)` is allowed
@@ -137,7 +153,15 @@ The console SHALL resolve every link of a path before it decides. A read or a se
 - **THEN** it is denied
 
 ### Requirement: CON-529 Nothing found in a file widens a profile
-A run SHALL load only what its profile says, and all of it SHALL be off when the owner does not turn it on: the user's settings, instructions and skills, and the text of the project's CLAUDE.md. The project's settings, hooks, skills, sub-agents and MCP servers SHALL never load, and no hook or mod SHALL run. Only the MCP servers of the profile SHALL start, with the definition in the user's own configuration. An allow rule in any file, a skill or a sub-agent SHALL not allow a call that the profile does not. A `/command` or `@file` in the prompt SHALL be plain text.
+A run SHALL load only what its profile says, and all of it SHALL be off when the owner does not turn it on. The project's settings, hooks, skills, sub-agents and MCP servers SHALL never load, and no hook or mod SHALL run. Only the MCP servers of the profile SHALL start, with the definition in the user's own configuration. An allow rule in any file, a skill or a sub-agent SHALL not allow a call that the profile does not.
+
+#### Scenario: What the owner can turn on
+- **WHEN** the owner makes a profile
+- **THEN** the user's settings, the user's instructions, the user's skills and the text of the project's CLAUDE.md can each be turned on, and nothing else can
+
+#### Scenario: Words of the prompt
+- **WHEN** the prompt has a `/command` or an `@file`
+- **THEN** the AI gets it as plain text
 
 #### Scenario: A project with traps
 - **GIVEN** a project whose files have an allow rule for `Bash`, an `env` with a program for git, a hook, a skill, a sub-agent and an MCP server, each marked
@@ -155,7 +179,12 @@ A run SHALL load only what its profile says, and all of it SHALL be off when the
 - **THEN** no marked text of the user's or the project's CLAUDE.md, skills or memory reaches the AI
 
 ### Requirement: CON-530 A run lives in a cage
-The engine of a run with a profile and every process it starts, also MCP servers and the children of commands, SHALL run in a cage of the operating system. In it the console's folder SHALL be empty but for the private files of this run, the disk SHALL be read-only but for what the run needs and the profile's edit rules and folders to write, and no process outside SHALL be seen or signalled. The settings and skills of the engine and the configuration and hooks of git SHALL be read-only. HOME, PATH and the user SHALL be the owner's. The session bus SHALL not be there; with `keyring` on, only the keyring's service SHALL answer on it.
+The engine of a run with a profile and every process it starts, also MCP servers and the children of commands, SHALL run in a cage of the operating system. In it the console's folder SHALL be empty but for the private files of this run, the disk SHALL be read-only but for what the run needs and what the profile lets it write, and no process outside SHALL be seen or signalled. The session bus SHALL not be there; with `keyring` on, only the keyring's service SHALL answer on it.
+
+#### Scenario: What a command has
+- **WHEN** an allowed command runs
+- **THEN** its HOME, PATH and user are the owner's
+- **AND** the settings and skills of the engine and the configuration and hooks of git are read-only for it
 
 #### Scenario: A child looks for the token
 - **GIVEN** an allowed program that reads the console's folder, `/proc` and the environment
@@ -172,7 +201,12 @@ The engine of a run with a profile and every process it starts, also MCP servers
 - **THEN** only the keyring answers in the first, and none in the second
 
 ### Requirement: CON-531 No profile where its rules cannot be enforced
-Before a profile runs, and again after a start of the console or a change of the engine or of a program of the cage, the console SHALL prove CON-526, CON-529, CON-530, CON-532 and CON-533 on this computer, with a made-up key, home and project and a model server of its own: no account, no usage. Without a pass in `gateway_profile_check_timeout` the profile SHALL not be ready, and a request SHALL be refused with `rules_not_enforceable`; Settings SHALL say why. macOS, Windows, Codex and local models SHALL be refused so until a rule says how they enforce a profile. Text requests SHALL not depend on this.
+Before a profile runs, the console SHALL prove CON-526, CON-529, CON-530, CON-532 and CON-533 on this computer, without an account or usage. Without a pass in `gateway_profile_check_timeout` the profile SHALL not be ready, a request SHALL be refused with `rules_not_enforceable`, and Settings SHALL say why. macOS, Windows, Codex and local models SHALL be refused so until a rule says how they enforce a profile. Text requests SHALL not depend on this.
+
+#### Scenario: The check
+- **WHEN** the console starts, or the engine or a program of the cage changes
+- **THEN** the check runs again before a profile is ready
+- **AND** it uses a made-up key, home and project and a model server of its own
 
 #### Scenario: Something is missing
 - **GIVEN** a computer without `bwrap`, or one that does not let it make a cage, or a profile with `keyring` and no `xdg-dbus-proxy`
@@ -248,7 +282,11 @@ The chat of a request with a profile SHALL show the program's name, the profile'
 - **THEN** it is denied, and no card or notice shows in the console
 
 ### Requirement: CON-536 Settings and command for profiles
-Settings › AI Gateway SHALL list the profiles with their state (ready, off, or why not) and let the owner add, change, turn on and off, check and delete one, in Persian and English. The form SHALL say in plain words what the allowed tools, the keyring and the user's settings give away. A change on the page SHALL need the console's lock, its CSRF check and a login newer than `gateway_profile_login`; delete SHALL ask first. `console gateway profile list | show NAME | add FILE | on NAME | off NAME | remove NAME | check NAME` SHALL do the same.
+Settings › AI Gateway SHALL list the profiles with their state and let the owner add, change, turn on and off, check and delete one, in Persian and English. The form SHALL say in plain words what the allowed tools, the keyring and the user's settings give away. A change on the page SHALL need the console's lock, its CSRF check and a login newer than `gateway_profile_login`; delete SHALL ask first. `console gateway profile` SHALL do the same.
+
+#### Scenario: The command
+- **WHEN** the owner runs `console gateway profile` with `list`, `show NAME`, `add FILE`, `on NAME`, `off NAME`, `remove NAME` or `check NAME`
+- **THEN** it does that step, and `list` shows each profile as ready, off, or why not
 
 #### Scenario: Make one
 - **WHEN** the owner fills in the form, or runs `console gateway profile add review.json`
@@ -311,7 +349,7 @@ A chat of the gateway without a profile (CON-523) SHALL give the AI no tool that
 - **THEN** it is denied, the process ends, and the request is `failed` with `tool_refused`
 
 ### Requirement: CON-511 Nothing of the owner in a request
-The AI of a request without a profile SHALL get only the system prompt, the prompt and what the engine itself adds. It SHALL get none of the console's memory and rules, CLAUDE.md or AGENTS.md, hooks, skills, plugins, MCP servers or the engine's own memory. Its folder SHALL be empty and of no project. With or without a profile, the AI SHALL get none of the console's memory and rules, the console's markers in an answer SHALL be plain text, and no prompt SHALL be on a command line. What else a profile loads is CON-529.
+The AI of a request without a profile SHALL get only the system prompt, the prompt and what the engine itself adds: no CLAUDE.md or AGENTS.md, hooks, skills, plugins, MCP servers or memory of the engine. Its folder SHALL be empty and of no project. With or without a profile, the AI SHALL get none of the console's memory and rules, the console's markers in an answer SHALL be plain text, and no prompt SHALL be on a command line. What else a profile loads is CON-529.
 
 #### Scenario: Marked texts
 - **GIVEN** a marked text in the console's memory, the user's CLAUDE.md and AGENTS.md, a skill, a hook and an MCP server
@@ -323,7 +361,7 @@ The AI of a request without a profile SHALL get only the system prompt, the prom
 - **THEN** `result` has it as it is; nothing is proposed, ended, started, attached or watched
 
 ### Requirement: CON-513 Two times
-`timeout_seconds` (`gateway_timeout` when not given, at most `gateway_timeout_max`) SHALL count from the start of the run; at its end the process SHALL be stopped and the request is `timeout` with `run_timeout`. The wait SHALL have its own limit, `gateway_queue_timeout`, from the POST and through a restart: `queue_timeout`. With a profile, the profile's longest run time SHALL be both the default and the most of `timeout_seconds`, itself at most `gateway_profile_timeout_max`, and the wait SHALL have `gateway_profile_queue_timeout`.
+`timeout_seconds` (`gateway_timeout` when not given, at most `gateway_timeout_max`) SHALL count from the start of the run; at its end the process SHALL be stopped and the request is `timeout` with `run_timeout`. The wait SHALL have its own limit, `gateway_queue_timeout`, from the POST and through a restart: `queue_timeout`. A request with a profile SHALL have the times of its profile and `gateway_profile_queue_timeout` instead.
 
 #### Scenario: A long wait
 - **GIVEN** a request with 10 seconds that waited 60 seconds for a place
@@ -338,6 +376,7 @@ The AI of a request without a profile SHALL get only the system prompt, the prom
 - **GIVEN** a profile with a longest run time of 3000 seconds
 - **WHEN** a request gives no `timeout_seconds`, and another asks for 3001
 - **THEN** the first may run for 3000 seconds, and the second gets 400 `invalid_field`
+- **AND** no profile can have more than `gateway_profile_timeout_max`
 
 ### Requirement: CON-515 A request's chat in the console
 The chat SHALL be on the Sessions page in the section of its program (CON-129), with the request's title and a badge that says it came through the API, and SHALL be followed live as any chat. It SHALL be text only for ever, also opened again, copied or carried on; only the request of a profile itself has tools (CON-535); the Terminal tab SHALL not open it. While the request is open the owner SHALL only be able to stop it; a later message SHALL not change the result.
@@ -357,7 +396,11 @@ The chat SHALL be on the Sessions page in the section of its program (CON-129), 
 - **THEN** the AI has no tools, and the request's result is as before
 
 ### Requirement: CON-517 No secret in a log
-No log, error or report of the console SHALL have the gateway's token, a prompt, a system prompt, a title or an answer of a request. The activity log SHALL have for each request its id, source, engine, model, account, status, error code and sizes, and each change of the switch, port and token without its value. With a profile it SHALL also have the profile's name and, for each tool call, the tool's name and whether it was allowed, never the call's input or output. A change of a profile SHALL be logged with its name and who made it, never its folders or rules.
+No log, error or report of the console SHALL have the gateway's token, a prompt, a system prompt, a title or an answer of a request, or the input or output of a tool call. The activity log SHALL have for each request its id, source, engine, model, account, status, error code and sizes, with a profile also its name and each tool call's name and decision, and each change of the switch, port, token and profiles without its value.
+
+#### Scenario: A profile changes
+- **WHEN** the owner changes a profile
+- **THEN** the activity log has its name and who changed it, never its folders or rules
 
 #### Scenario: Look for them
 - **GIVEN** a request with a marked prompt, title and answer, and a refused token
