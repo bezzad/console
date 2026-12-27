@@ -24,11 +24,23 @@ Every pull request to `main` SHALL start `pr-checks` by itself, with no step for
 - **THEN** GitHub refuses the merge
 
 ### Requirement: CI-03 The contract with one fixed dalan
-Every change of the program SHALL be tested against `dalan`, built from the one Dalan commit that `tests/contract/dalan-commit` names, on every system whose file runs on its CI machine.
+Every change of the program SHALL be tested against the real `dalan`, built from the one Dalan commit that `tests/contract/dalan-commit` names with `tests/contract/dalan.patch`, on every system whose file runs on its CI machine. The programs SHALL come ready-made from a pre-release of this repository, and SHALL run only when their SHA-256 is the one in `tests/contract/dalan-files`. That pre-release SHALL never be the latest one, nor count as a version of the console.
 
 #### Scenario: The contract
 - **WHEN** `dalan run` starts the built console
 - **THEN** a visitor with the proof, the host and the passkey's time is answered, any other gets 401, and no console is left when `dalan` is killed
+
+#### Scenario: Another file
+- **WHEN** the downloaded program has another SHA-256
+- **THEN** it is deleted, it never runs, and the check fails
+
+#### Scenario: A new commit without new programs
+- **WHEN** `dalan-commit` or `dalan.patch` changes and `dalan-files` does not
+- **THEN** the script tests fail
+
+#### Scenario: The next release
+- **WHEN** the pre-release of these programs is the newest one of the repository
+- **THEN** the updater and the next version of the console do not see it
 
 ### Requirement: CI-04 A signed release by itself
 A merge to `main` that changes the program SHALL make a release by itself: the six files, `manifest.json` (version, contract, SHA-256 of each file) and `manifest.sig`. It SHALL be a draft until GitHub has every file with the right hash. It SHALL be signed only with a key the program knows; the private key SHALL be read from the environment `production` by the job that signs, and by nothing else.
@@ -72,3 +84,10 @@ After each release CI SHALL start the file of the release before in an empty hom
 #### Scenario: A real update
 - **WHEN** v2.231.0 is out after v2.230.0
 - **THEN** the console of 2.230.0 downloads it from GitHub, its launcher switches to it, and the page of the new one answers
+
+### Requirement: CI-09 No source of another repository
+No workflow and no script here SHALL read the repository of Dalan, with or without a login: checks and releases SHALL work when it is private.
+
+#### Scenario: It is fetched again
+- **WHEN** a workflow or a script names that repository, or a workflow checks out another repository
+- **THEN** the script tests fail and name the file
