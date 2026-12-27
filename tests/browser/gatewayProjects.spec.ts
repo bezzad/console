@@ -44,3 +44,24 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
     await page.screenshot({ path: test.info().outputPath(`gateway-projects-${lang}-${theme}-320.png`), fullPage: true });
   });
 }
+
+test("CON-516 CON-538 project settings wait for the owner values on a slow connection", async ({ page }) => {
+  const ready = Promise.withResolvers<void>();
+  await page.route("**/api/gateway", async route => {
+    await ready.promise;
+    await route.fulfill({ json: {
+      on: true, port: 8793, state: "on", address: "http://127.0.0.1:8793", token_path: "/home/user/gateway.token",
+      projects: true, project_mode: "plan", project_parallel: 2, engines: [],
+    } });
+  });
+  await page.goto("/console/#settings/gateway");
+  const card = page.locator("#card-gateway");
+  try {
+    await expect(page.locator("#gateway-loading")).toBeVisible();
+    await expect(card).toBeHidden();
+  } finally { ready.resolve(); }
+  await expect(card).toBeVisible();
+  await expect(page.locator("#gateway-loading")).toBeHidden();
+  await expect(card.locator('[name="gateway_project_mode"]')).toHaveValue("plan");
+  await expect(card.locator('[name="gateway_project_parallel"]')).toHaveValue("2");
+});

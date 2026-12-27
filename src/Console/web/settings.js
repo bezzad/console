@@ -1531,6 +1531,7 @@ function drawSetPage() {
   $("#view-settings").scrollTop = 0;
   watchLog();
   if (p === "tokens") loadHistory();
+  showGatewayCard();
   if (p === "gateway") loadGateway();
   if (p === "changes" && !changes?.list && !changes?.busy) loadChanges();
   focusProjectPart(p);
@@ -1926,19 +1927,26 @@ function gatewayFields(data, change, replace, copy) {
       h("span", { class: "status-pill " + (e.check === "passed" ? "ok" : e.check === "failed" ? "bad" : "idle") },
         t("gatewayCheck_" + e.check)))));
 }
+// CON-516: show either a loading/error notice or the complete form, including after navigating away.
+function showGatewayCard() {
+  $("#gateway-loading").hidden = S.setPage !== "gateway" || !!gatewayRead;
+  $("#card-gateway").hidden = S.setPage !== "gateway" || !gatewayRead;
+}
 function renderGateway() {
   const data = gatewayRead;
-  setPage("gateway", "gatewayTitle", "", data ? gatewayFields(data,
+  if (!data) return;
+  setPage("gateway", "gatewayTitle", "", gatewayFields(data,
     body => updateGateway("/api/gateway", body),
     async () => { if (await ask(t("gatewayReplaceAsk"), t("gatewayNewToken"), true)) updateGateway("/api/gateway/token", {}, "gatewayNewTokenDone"); },
-    async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); })
-    : h("p", { class: "note" }, t("gatewayLoading")));
+    async path => { const copied = await copyText(path); toast(t(copied ? "copied" : "copyFailed"), copied ? "ok" : "error"); }));
+  showGatewayCard();
 }
 let gatewayLoading = false;
 async function loadGateway(quiet = false) {
   if (gatewayUpdating || gatewayLoading) return;
   gatewayLoading = true;
   const previous = gatewayRead;
+  if (!previous && !quiet) $("#gateway-loading").textContent = t("gatewayLoading");
   try {
     const data = await api("/api/gateway");
     if (gatewayUpdating || gatewayRead !== previous || JSON.stringify(data) === JSON.stringify(gatewayRead)) return;
@@ -1947,8 +1955,11 @@ async function loadGateway(quiet = false) {
     gatewayRead = data;
     renderGateway();
   } catch {
-    if (!quiet) setPage("gateway", "gatewayTitle", "", h("div", { class: "note" },
-      h("p", {}, t("gatewayLoadFailed")), button({ class: "small", onclick: () => loadGateway() }, t("tryAgain"))));
+    if (!quiet) {
+      gatewayRead = null;
+      $("#gateway-loading").replaceChildren(h("p", {}, t("gatewayLoadFailed")), button({ class: "small", onclick: () => loadGateway() }, t("tryAgain")));
+      showGatewayCard();
+    }
   } finally { gatewayLoading = false; }
 }
 async function updateGateway(path, body, done = "saved") {
@@ -1977,6 +1988,7 @@ function renderSettings() {
   if (!S.st) return;
   S.memory = null;  // read again: a chat may have saved a rule
   $("#settings").replaceChildren(h("div", { id: "set-home", class: "set-home" }),
+    h("div", { id: "gateway-loading", class: "set-card note", role: "status", hidden: true }, t("gatewayLoading")),
     ...Object.keys(SET_PAGES).map((k) => h("section", { class: "card set-card", id: "card-" + k, hidden: true })));
   renderModelsCard(); renderAccounts(); renderMemory(); renderFolders(); renderPlugins(); renderConsoleCard(); renderLog();
   renderGeneral(); renderDevices(); renderNetwork(); renderLook(); renderLanguage(); renderHistory(); renderChanges(); renderGateway();
