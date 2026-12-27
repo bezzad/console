@@ -10,7 +10,7 @@ the AI has no tools and sees nothing but this request.
 2. The token is in a file only your user can read. Settings and `console gateway` show its path, never its value:
    Linux `~/.config/dalan/console/gateway.token`, macOS `~/Library/Application Support/dalan/console/gateway.token`,
    Windows `%APPDATA%\dalan\console\gateway.token`. Use Copy path to copy its path. Read the file for each request, so a new token works at once.
-3. The address is `http://127.0.0.1:8793` (the port is a setting). Use no proxy for it.
+3. The base URL is `http://127.0.0.1:8793/api/v1/ai` (the port is a setting). Use no proxy for it.
 
 ## Every request
 
@@ -158,31 +158,171 @@ After that a read gives `404`. The chat stays in the console until the owner del
 In v1 a field or an error code may be added; none is removed or gets another meaning. Ignore a field you do not know, and treat an
 unknown `error.code` like `engine_error`. Anything else becomes `/api/v2`.
 
+## The token
+
+- **Read it** from the token file in your own program, only to build the `Authorization` header. Never print it, log it,
+  pass it on a command line, put it in an environment file of a repository or send it to a chat.
+- Run your program as the same user as the console. Other users cannot read the file.
+- **Replace it** with Settings › AI Gateway › New token, or `console gateway token`. The old token stops at once. A program
+  that reads the file for each call needs no restart and no change.
+- One token serves every program. `source` is a name, not a proof.
+
+## Choose engine, model, effort and account
+
+| You want | Send |
+|---|---|
+| Let the console choose | nothing, or `"engine": "auto", "model": "auto"` |
+| Claude or Codex | `"engine": "claude"` or `"codex"` |
+| One model | `"model": "<name>"`: a name that is on in Settings › Models |
+| Cheaper or deeper work | `"effort": "low"` … `"max"` |
+| One account | `"account": "<name>"` from `console accounts list` or `console codex-accounts list`, with `engine` when both have the name |
+
+A choice that is not possible is refused with `422` at once. The answer of a read says which `engine` and `model` really ran.
+
+## What to do on an error
+
+| Code | What to do |
+|---|---|
+| `bad_json`, `invalid_field`, `unknown_field`, `length_required`, `body_too_large`, `unsupported_media_type`, `method_not_allowed` | A fault of your program or a text that is too large. Fix it; do not repeat |
+| `unauthorized` | Read the token file again and try once. Repeated wrong tokens give `429` |
+| `host_refused`, `browser_refused`, `forwarded_refused` | Call `127.0.0.1` directly: no proxy, no browser, no tunnel |
+| `not_found` | A wrong address, or the request is no longer kept. Post it again with a new key if you still need it |
+| `idempotency_conflict` | Use one key for one body. Make a new key |
+| `unknown_account`, `account_ambiguous`, `account_suspended`, `model_unavailable`, `effort_unsupported`, `text_only_unavailable` | Choose something else, or `auto`; or the owner fixes it in the console |
+| `queue_full`, `rate_limited`, `stopping`, `storage_error`, `internal_error` | Wait `Retry-After` seconds (if given) and post again with the **same** key and body |
+| `token_unsafe` | The owner makes a new token |
+| Connection refused | The console or the gateway is off. Wait and try again with the same key, then tell the user |
+| `failed`: `usage_limit`, `not_signed_in`, `network_error`, `engine_not_found` | The owner looks at the account or at Network. Post again later with a **new** key |
+| `failed`: `interrupted_by_restart`, `engine_error`, `empty_answer`, `storage_error` | Post again with a **new** key, a limited number of times |
+| `failed`: `tool_refused`, `result_too_large` | The prompt asked for a tool, or for too much text. Change the prompt |
+| `timeout`: `queue_timeout`, `run_timeout` | Post again with a new key, later or with a larger `timeout_seconds` |
+| `cancelled` | Someone stopped it. Do not repeat by yourself |
+
+## A real request
+
+Run on Linux against release 2.245.0, with a Network connection on (`<word>` stands for a random word of the test):
+
+```text
+POST /api/v1/ai/requests
+Authorization: Bearer <token>
+Idempotency-Key: conn-test-<word>
+
+{"source": "ArcaneBot", "title": "Gateway connection test",
+ "prompt": "What is 2+3? Answer with the number, a space, then this word: <word>", "effort": "low"}
+```
+
+The `request_id` came after 5 ms and the first read said `queued`. About 2 seconds later:
+
+```json
+{"request_id": "req_642b1e9847b7b680731117625e94562b", "status": "completed", "result": "5 <word>",
+ "engine": "claude", "model": "claude-sonnet-5-6", "error": null, "created_at": "2026-12-27T06:28:09Z",
+ "started_at": "2026-12-27T06:28:09Z", "finished_at": "2026-12-27T06:28:11Z"}
+```
+
+The same key again gave the same request. The console made a new chat with no tool call. The AI process ran in an empty
+folder and talked only to the console's Network proxy. A call with no token or a wrong one gave `401`; a second request
+ended as `cancelled`, `cancelled_by_client`.
+
+## A restart of the console
+
+A saved request stays. A `queued` one still waits and runs later. A `running` one ends as `failed`, `interrupted_by_restart`;
+it never runs a second time. A final one gives the same answer until it is deleted. While the console is off, calls are
+refused by the computer: retry with the same key. This is tested in CI (`tests/console/gateway_test.py`).
+
 ## Python, standard library only
 
+The whole client: it sends with an idempotency key, asks with a growing pause, handles errors and a deadline, and cancels
+when it gives up.
+
 ```python
-import json, time, urllib.request, uuid
+import json, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8793/api/v1/ai/requests"
-TOKEN_FILE = Path.home() / ".config/dalan/console/gateway.token"
-http = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
+TOKEN_FILE = Path.home() / ".config/dalan/console/gateway.token"  # macOS, Windows: see above
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
 
-def call(url, body=None, headers=None):
-    head = {"Authorization": "Bearer " + TOKEN_FILE.read_text().strip(), **(headers or {})}
+
+class GatewayError(Exception):
+    def __init__(self, code, status=0, retry_after=0):
+        super().__init__(f"{code} ({status})" if status else code)
+        self.code, self.status, self.retry_after = code, status, retry_after
+
+
+def call(url, method="GET", body=None, key=None):
+    head = {"Authorization": "Bearer " + TOKEN_FILE.read_text().strip()}  # read each time: a new token works
     data = None
     if body is not None:
         data, head["Content-Type"] = json.dumps(body).encode(), "application/json"
-    with http.open(urllib.request.Request(url, data=data, headers=head), timeout=30) as r:
-        return json.load(r)
+    if key:
+        head["Idempotency-Key"] = key
+    try:
+        with HTTP.open(urllib.request.Request(url, data=data, headers=head, method=method), timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            code = json.load(e)["error"]["code"]
+        except (ValueError, KeyError, TypeError):
+            code = "http_error"
+        raise GatewayError(code, e.code, int(e.headers.get("Retry-After") or 0)) from None
+    except OSError:  # refused, reset or too slow: the console may be restarting
+        raise GatewayError("unreachable") from None
 
-def ask(prompt, title):
-    made = call(BASE, {"source": "ArcaneBot", "title": title, "prompt": prompt}, {"Idempotency-Key": str(uuid.uuid4())})
-    while True:
-        r = call(f"{BASE}/{made['request_id']}")
-        if r["status"] == "completed":
-            return r["result"]
-        if r["status"] not in ("queued", "running"):
-            raise RuntimeError(r["error"]["code"])
-        time.sleep(2)
+
+def retrying(url, tries=5, **kw):
+    """Safe for a POST only with a key: the same key and body never run twice."""
+    pause = 1
+    for attempt in range(tries):
+        try:
+            return call(url, **kw)
+        except GatewayError as e:
+            temporary = e.code in ("unreachable", "queue_full", "rate_limited", "stopping", "storage_error", "internal_error")
+            if not temporary or attempt == tries - 1:
+                raise
+            time.sleep(e.retry_after or pause)
+            pause = min(pause * 2, 30)
+
+
+def submit(prompt, title=None, key=None, **options):
+    """options: system_prompt, engine, model, effort, account, timeout_seconds."""
+    body = {"source": "ArcaneBot", "prompt": prompt, **options}
+    if title:
+        body["title"] = title
+    return retrying(BASE, method="POST", body=body, key=key or str(uuid.uuid4()))["request_id"]
+
+
+def cancel(request_id):
+    return retrying(f"{BASE}/{request_id}/cancel", method="POST")
+
+
+def wait(request_id, deadline=4500):
+    """The final answer. After `deadline` seconds (queue and run) the request is cancelled."""
+    end, pause = time.monotonic() + deadline, 2
+    try:
+        while time.monotonic() < end:
+            r = retrying(f"{BASE}/{request_id}")
+            if r["status"] == "completed":
+                return r
+            if r["status"] not in ("queued", "running"):
+                raise GatewayError(r["error"]["code"])
+            time.sleep(pause)
+            pause = min(pause * 1.5, 10)
+        raise GatewayError("client_timeout")
+    except (GatewayError, KeyboardInterrupt) as e:
+        if isinstance(e, KeyboardInterrupt) or e.code == "client_timeout":
+            cancel(request_id)
+        raise
+
+
+def ask(prompt, title=None, key=None, deadline=4500, **options):
+    return wait(submit(prompt, title, key, **options), deadline)["result"]
+
+
+if __name__ == "__main__":
+    try:
+        print(ask("Say hello in one short sentence.", "Hello test", effort="low"))
+    except GatewayError as e:
+        raise SystemExit(f"Gateway: {e}")
 ```
+
+Give your own key (for example `ticket-42-summary-1`) when your program may restart between the send and the answer.

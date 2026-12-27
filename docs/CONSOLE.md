@@ -545,7 +545,7 @@ Turning the gateway off cancels open requests.
 
 Sessions groups API chats by program. Open a running chat to follow it or choose Stop to cancel the request.
 After it ends, you can send text in the same chat. This leaves the program's result as it was.
-The request format and limits are in [AI Gateway](AI-GATEWAY.md).
+To connect a program (the contract, a Python example, errors and limits), see [AI Gateway](AI-GATEWAY.md).
 
 ## 2. Commands
 

@@ -3,7 +3,7 @@ Each part is one pull request and leaves the gateway off. For each rule the fail
 
 ## 1. The door (CON-500, CON-501, CON-502, CON-503, CON-517)
 
-- [ ] 1.1 Remove "Status: plan only" from the proposal in the last part; until then name the tested rules in each pull request
+- [x] 1.1 Remove "Status: plan only" from the proposal in the last part; until then name the tested rules in each pull request
 - [x] 1.2 Tests that try to get in: wrong, missing and old token, wrong `Host`, `Origin`, `Sec-Fetch-Site`, each forwarded header, `OPTIONS`, a console route on this port, `/api/v1/ai` on the console's port
 - [x] 1.3 `HttpServer` with a limit of connections and a deadline for a request; `Gateway` opens, moves and closes the port
 - [x] 1.4 The token file on Linux, macOS and Windows (tests on every system of `.github/systems.json`)
@@ -17,7 +17,7 @@ Each part is one pull request and leaves the gateway off. For each rule the fail
 
 - [x] 3.1 `TextOnly`: the arguments of both engines, the Codex folder and model list, the self-check
 - [x] 3.2 `Chat` with `Api` set: each point of design 4 has a test with a canary (memory, CLAUDE.md, AGENTS.md, hook, skill, MCP server, `@file`, `$skill`, `/compact`, each `[[console:…]]` marker)
-- [ ] 3.3 On a test machine with a real Codex ChatGPT login: a refresh of the sign-in through the linked `auth.json` keeps the owner's login, and the session is read back through the linked `sessions`
+- [ ] 3.3 On a test machine with a real Codex ChatGPT login: a refresh of the sign-in through the linked `auth.json` keeps the owner's login, and the session is read back through the linked `sessions`. Not done: no test machine with such a login. Codex stays out of `auto`
 
 ## 4. The queue (CON-508, CON-509, CON-513)
 
@@ -32,5 +32,6 @@ Each part is one pull request and leaves the gateway off. For each rule the fail
 
 ## 6. One real request
 
-- [ ] 6.1 After the release, on the owner's computer: Network connected, the gateway on, one request through `curl` ends `completed`; the chat shows in the console, and the network report shows that the route was used
-- [ ] 6.2 Archive the change
+- [x] 6.1 After the release, on the owner's computer: Network connected, the gateway on, one request through `curl` ends `completed`; the chat shows in the console, and the network report shows that the route was used.
+  Done on 2.245.0 with the Python example of the guide instead of `curl`; the route was checked on the sockets
+- [x] 6.2 Archive the change
