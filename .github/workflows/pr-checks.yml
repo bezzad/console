@@ -124,10 +124,27 @@ jobs:
         if: ${{ !matrix.cross }}
         shell: bash
         run: bash tests/contract/console_contract.sh dalan-out/dalan console-out/console
+      # c16: the cage of a run with tools. Ubuntu lets a program make one only with an AppArmor profile; its package brings the
+      # profile for `bwrap` but does not load it. The last line fails when no cage can be made.
+      - name: Cage tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bubblewrap xdg-dbus-proxy apparmor-profiles dbus-daemon dbus-bin
+          sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          bwrap --version && xdg-dbus-proxy --version
+          sudo grep '^bwrap ' /sys/kernel/security/apparmor/profiles
+          bwrap --ro-bind / / --unshare-pid --proc /proc --dev /dev true
       # CON-01: all black-box tests, on the program itself; also after a red contract test, so one run shows every failure.
       - name: Console tests
         if: ${{ !cancelled() && matrix.rid == 'linux-x64' }}
         run: DALAN_BIN="$PWD/dalan-out/dalan" CONSOLE_BIN="$PWD/console-out/console" tests/console/run
+      # c16: x64 runs these inside "Console tests".
+      - name: Tests of requests with tools
+        if: ${{ !cancelled() && matrix.rid == 'linux-arm64' }}
+        run: CONSOLE_BIN="$PWD/console-out/console" python3 tests/console/profile_test.py
 
   page:
     name: Page and browser tests (${{ matrix.part }}/3)
