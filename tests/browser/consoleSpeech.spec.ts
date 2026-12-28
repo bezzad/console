@@ -353,8 +353,9 @@ test("CON-548 no support, no microphone, no sound, no memory and a silent end ea
   await expect(mic(page)).not.toHaveAttribute("aria-busy", "true");
   await expect(box(page)).toHaveValue("سلام");
   await page.evaluate(() => { Object.defineProperty(window, "DecompressionStream", { value: undefined }); });
-  await mic(page).click();
-  await says("does not support");
+  await mic(page).click();  // nothing to prepare with: said at the microphone (CON-548)
+  await expect(note(page)).toContainText("does not support");
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
 });
 
 test("CON-549 CON-547 the worker compiles the recogniser under the console's policies, the page cannot @webkit", async ({ page }) => {
@@ -431,6 +432,7 @@ test("CON-556 the service worker brings the files at startup, the speech worker 
   await tag(page);
   await open(page, { worker: false, on: null });
   await firstWord(page, "سلام");
+  expect(await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration())?.active)).toBe(true);
   expect((await served(page)).asked.map((id: string) => id.replace(/^(plain|relaxed)$/, "engine")).sort()).toEqual(["engine", "model", "vad"]);
   expect(requests.filter(r => r.includes("/file"))).toEqual([]);
 });

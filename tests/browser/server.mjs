@@ -80,7 +80,8 @@ function consoleAnswer(request, response, path) {
     return true;
   }
   if (path.startsWith("/console/api/")) { response.writeHead(200, { "Content-Type": "application/json" }).end("{}"); return true; }
-  const name = path === "/console/" ? "index.html" : path.replace("/console/static/", "");
+  // CON-556: the console's service worker, at its real place, only for a test that names itself: the others run without one.
+  const name = path === "/console/" ? "index.html" : path === "/console/sw.js" && who ? "sw.js" : path.replace("/console/static/", "");
   const shared = ["tokens.css", "controls.css"].includes(name);
   const file = normalize(join(shared ? consoleUi : consoleWeb, name));
   if ((!shared && !file.startsWith(consoleWeb)) || !existsSync(file) || statSync(file).isDirectory()) { response.writeHead(404).end(); return true; }
@@ -90,7 +91,7 @@ function consoleAnswer(request, response, path) {
       .replaceAll("{{BUILD}}", "fixture").replaceAll("{{VERSION}}", "2.1.0")
       .replaceAll("{{TOUCH_ICON}}", "static/apple-touch-icon.png").replaceAll("{{MANIFEST}}", "static/manifest.webmanifest");
   } else if (extname(file) === ".js") body = body.toString("utf8").replaceAll("{{V}}", "test");
-  const csp = name === "speech-worker.js" ? policy("SpeechCsp") : request.url.endsWith("/?csp") ? policy("Csp") : "";
+  const csp = name === "speech-worker.js" ? policy("SpeechCsp") : name === "sw.js" || request.url.endsWith("/?csp") ? policy("Csp") : "";
   response.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream", ...(csp && { "Content-Security-Policy": csp }) }).end(body);
   return true;
 }
