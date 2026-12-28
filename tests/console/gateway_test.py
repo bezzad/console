@@ -59,11 +59,17 @@ def alive(pid):
 
 
 class Usage(http.server.BaseHTTPRequestHandler):
-    """The usage read of a Claude account: how full it is, by its token."""
-    full = {}
+    """The usage read of a Claude account: how full it is, or the error it answers, by its token."""
+    full, errors = {}, {}
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if status := next((v for k, v in self.errors.items() if k in (self.headers.get("Authorization") or "")), 0):
+            self.send_response(status)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
         used = next((v for k, v in self.full.items() if k in (self.headers.get("Authorization") or "")), 0)
         self.send_response(200)
         for window in ("5h", "7d"):

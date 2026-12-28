@@ -240,6 +240,13 @@ if "keep me" in prompt or "resume" in argv:  # CON-296: a real Codex thread id, 
     with open(path, "a") as f:
         f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 print(json.dumps({"type": "thread.started", "thread_id": thread}), flush=True)
+try:  # CON-558: <the log's folder>/codex-out: the names of the accounts whose sign-in OpenAI refuses
+    refused = open(os.path.join(os.path.dirname(os.environ["FAKE_CODEX_LOG"]), "codex-out")).read().split()
+except OSError:
+    refused = []
+if (os.path.basename(home) if "/codex/" in home + "/" and home else "pc") in refused:
+    print(json.dumps({"type": "turn.failed", "error": {"message": "unexpected status 401 Unauthorized: your sign-in has expired"}}), flush=True)
+    sys.exit(1)
 if (turn := play(prompt, thread)) is not None:  # CON-478..482
     if n := turn.get("create"):
         print(json.dumps({"type": "item.completed", "item": {"id": "i0", "type": "command_execution", "command": "/bin/bash -lc 'gh pr create --fill'",
