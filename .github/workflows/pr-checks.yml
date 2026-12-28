@@ -168,7 +168,14 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npx playwright install --with-deps --only-shell chromium
-          npx playwright test --shard ${{ matrix.part }}/3
+          npx playwright test --project chromium --shard ${{ matrix.part }}/3
+      # CON-549: the engine of an iPhone, only for the tests named @webkit.
+      - name: Browser tests in WebKit
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        working-directory: tests/browser
+        run: |
+          npx playwright install --with-deps webkit
+          npx playwright test --project webkit
       # CON-107: the session card in both languages and themes, phone to desktop, for the review.
       - uses: actions/upload-artifact@v7
         if: always()

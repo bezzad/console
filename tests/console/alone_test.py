@@ -404,6 +404,8 @@ class Uninstall(unittest.TestCase):
         self.assertEqual(user.cli("projects", "add", "app", str(user.home / "app"))[0], 0)
         (folder / "codex/work").mkdir(parents=True)
         (folder / "codex/work/sessions").symlink_to(user.home / ".codex")  # as every Codex account of the console has
+        (folder / "speech").mkdir()
+        (folder / "speech" / ("a1" * 32)).write_text("model")  # CON-546
         user.start()
         code, out = user.cli("uninstall", stdin="yes\n" * 9)
         self.assertEqual(code, 1, out)

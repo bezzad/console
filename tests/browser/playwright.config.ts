@@ -1,4 +1,4 @@
-// The page in Chromium. A spec sets a small window itself where it matters.
+// The page in Chromium; the few tests named @webkit also in WebKit, the engine of an iPhone (CON-549). A spec sets a small window itself where it matters.
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
@@ -13,5 +13,6 @@ export default defineConfig({
   projects: [
     // PW_CHROMIUM: a Chromium already on the machine, for a run without the download (CI downloads its own).
     { name: "chromium", use: { ...devices["Desktop Chrome"], launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {} } },
+    { name: "webkit", grep: /@webkit/, use: { ...devices["Desktop Safari"] } },
   ],
 });

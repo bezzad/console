@@ -1,9 +1,9 @@
 /* Voice dictation (CON-42, CON-43): the browser's own speech recognition types into the message box while the owner
-   speaks. The voice goes to the browser's speech service, never to this console. No support: no buttons. */
+   speaks. The voice goes to the browser's speech service, never to this console. No support: no buttons.
+   With the switch of CON-545 on, Persian is heard on the device itself (speech.js) behind the same button. */
 "use strict";
 (() => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Rec) return;
   const mic = $("#btn-mic"), menu = $("#mic-menu"), box = $("#input");
   const code = dictCode;  // CON-166: Settings > Language, or the page's language
   let rec = null;
@@ -26,15 +26,16 @@
   /** The browser said no to the microphone: say what to do on this device, step by step (CON-46). */
   function help(detail) {
     const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const steps = ios ? ["micHelpIos1", "micHelpIos2", "micHelpIos3"] : ["micHelpOther1", "micHelpOther2"];
+    const steps = ios ? (Speech.on() ? ["micHelpIos1", "micHelpIos3"] : ["micHelpIos1", "micHelpIos2", "micHelpIos3"]) : ["micHelpOther1", "micHelpOther2"];
     dialog([h("p", { dir: "auto" }, t("micDenied")), h("ol", { dir: "auto", class: "mic-help" }, ...steps.map((k) => h("li", {}, t(k)))),
       h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail], [{ value: "ok", label: t("ok"), cls: "primary" }]);
   }
   /* One recognition at a time (CON-60): a new one starts only after the old one ended, and an old one's late results
      never touch the box. ending: the stopped recognition that has not ended yet. */
   let ending = null, queued = false;
-  const listening = () => !!rec || queued;
+  const listening = () => !!rec || queued || Speech.busy();
   function stop() {
+    if (Speech.active()) return Speech.stop();
     if (queued) { queued = false; paint(false); return; }
     const r = rec; rec = null; paint(false); if (!r) return;
     ending = r; try { r.stop(); } catch {}
@@ -61,6 +62,10 @@
     return parts.map(part => part.text).join("");
   }
   function start() {
+    if (Speech.use()) return Speech.start(paint, (why) => help(h("small", { class: "note", dir: "ltr" }, why)));
+    Speech.drop();
+    if (Speech.on()) return toast(t("speechPersian"), "error");  // never fall back to a speech service
+    if (!Rec) return;
     if (ending) { queued = true; paint(true); return; }  // wait for the old one to end (the button is on meanwhile)
     const base = box.value, r = rec = new Rec(); let heard = false, failedAlready = false; const began = Date.now();
     r.lang = code(); r.continuous = true; r.interimResults = true;
@@ -99,10 +104,11 @@
   menu.onclick = (e) => e.stopPropagation();
   document.addEventListener("click", () => { if (!menu.hidden) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { closeMenu(); mic.focus(); } });
-  $("#mic-anchor").hidden = false;
-  $("#composer").addEventListener("submit", () => listening() && stop());
+  const shown = () => { $("#mic-anchor").hidden = !Rec && !Speech.on(); };
+  shown();
+  $("#composer").addEventListener("submit", () => Speech.active() ? Speech.drop() : listening() && stop());
   // CON-166: a chosen dictation language stays when the page's language changes; "follow" follows it
   new MutationObserver(() => paint(listening())).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-  document.addEventListener("dalan:dict", () => { if (listening()) { stop(); start(); } else paint(false); });
+  document.addEventListener("dalan:dict", () => { shown(); if (listening()) { stop(); start(); } else paint(false); });
   paint(false);
 })();

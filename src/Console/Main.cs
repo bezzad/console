@@ -249,7 +249,7 @@ static partial class Uninstall
     /// <summary>The console's folders that are empty now go too.</summary>
     static void Tidy(string folder, Func<string, bool> keep)
     {
-        string[] own = folder == Paths.Home ? ["runtime", "locks", "files", "network", "gateway/requests", "gateway/run", "gateway/codex", "gateway", "codex", "before-outside", ""]
+        string[] own = folder == Paths.Home ? ["runtime", "locks", "files", "network", "speech", "gateway/requests", "gateway/run", "gateway/codex", "gateway", "codex", "before-outside", ""]
             : ["handoff", ""];
         foreach (var sub in own)
             try

@@ -24,6 +24,7 @@ const cases: Example[] = [
   { name: "folder-picker", path: "/console/#projects", ready: "#btn-new-project", open: "#btn-new-project" },  // CON-491
   { name: "changes", path: "/console/#settings/changes", ready: "#card-changes .chg-row" },
   { name: "activity-log", path: "/console/#settings/log", ready: "#card-log .audit" },
+  { name: "language", path: "/console/#settings/language", ready: "#set-dict", scroll: "#card-language label.set-toggle" },  // CON-545
   { name: "settings", path: "/console/#settings", ready: "#set-home" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
   { name: "gallery-attach", path: "/console/#gallery", ready: "#gallery-files", scroll: "#gallery-attach" },
@@ -39,6 +40,7 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
+    if (entry.name === "language" && size === "mobile") await page.setViewportSize({ width: 320, height: 800 });
     if (entry.name === "gateway" || entry.name === "gateway-projects") {
       test.skip(before, "This page is new");  // CON-516
       if (size === "mobile") await page.setViewportSize({ width: 320, height: 800 });

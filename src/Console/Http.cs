@@ -217,6 +217,12 @@ sealed class Request
     public const string Csp = "default-src 'self'; manifest-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
         "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 
+    /// <summary>CON-549: only the answer of the speech worker's script: it may compile WebAssembly and reach the console, nothing else.</summary>
+    public const string SpeechCsp = "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'";
+
+    /// <summary>The policy of this answer.</summary>
+    public string Policy = Csp;
+
     public void Reply(int code, JsonNode body, params (string, string)[] headers) =>
         Reply(code, Encoding.UTF8.GetBytes(J.Dump(body)), "application/json; charset=utf-8", headers);
 
@@ -228,7 +234,7 @@ sealed class Request
         sb.Append($"HTTP/1.1 {code} {Reason(code)}\r\nContent-Type: {ctype}\r\nContent-Length: {body.Length}\r\n");
         if (!headers.Any(h => h.Key == "Cache-Control")) sb.Append("Cache-Control: no-store\r\n");
         sb.Append("X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
-        sb.Append($"Content-Security-Policy: {Csp}\r\nConnection: close\r\n");
+        sb.Append($"Content-Security-Policy: {Policy}\r\nConnection: close\r\n");
         foreach (var (k, v) in headers) sb.Append($"{k}: {v}\r\n");
         sb.Append("\r\n");
         Send(Encoding.UTF8.GetBytes(sb.ToString()), Method == "HEAD" ? [] : body);

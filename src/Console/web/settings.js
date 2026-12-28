@@ -1455,6 +1455,7 @@ function updateResult() {
 }
 /** CON-40: the page from scratch: the app's service worker and its caches are removed, then the page loads again from the console. */
 async function hardRefresh() {
+  Speech.forget();
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
     for (const k of await caches?.keys() ?? []) await caches.delete(k);
@@ -1601,6 +1602,7 @@ async function signOut() {
   if (!await ask(t("signOutAsk"), t("signOut"), true)) return;
   let next = "./";
   try { next = (await api("/api/logout", {})).next || next; } catch (e) { toast(e.message, "error"); return; }
+  Speech.forget();
   try { localStorage.clear(); sessionStorage.clear(); indexedDB.deleteDatabase("console-trip"); } catch {}
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
@@ -1840,11 +1842,15 @@ function renderLanguage() {
     h("span", { class: "lang-check", "aria-hidden": "true" }, icon("check", 14)));
   const dict = choice(DICT_LANGS.map(([v, name]) => [v, name || t("dictFollow")]), dictPick(),
     (v) => { store.set("dict", v); document.dispatchEvent(new Event("dalan:dict")); toast(t("saved")); }, { id: "set-dict", class: "field", "aria-label": t("dictRecog") });
+  const speech = h("input", { type: "checkbox", role: "switch", class: "switch", name: "speech", onchange: () => { Speech.turnTo(speech.checked); toast(t("saved")); } });
+  speech.checked = Speech.on();  // CON-545
   setPage("language", "uiLanguage", "",
     devSection(t("uiLangTitle"), h("div", { class: "lang-opts", role: "radiogroup", "aria-label": t("uiLangTitle") },
       ...[["en", "English", L.lang === "fa" ? "چپ به راست" : "Left to right"], ["fa", "فارسی", "راست به چپ"]].map(opt))),
     devSection(t("dictation"), h("div", { class: "set-row set-toggle" },
-      h("span", { class: "set-label" }, t("dictRecog"), h("small", { class: "note" }, t("dictLangNote"))), dict)),
+      h("span", { class: "set-label" }, t("dictRecog"), h("small", { class: "note" }, t("dictLangNote"))), dict),
+      h("label", { class: "set-row set-toggle" }, h("span", { class: "set-label" }, t("speechHere"), h("small", { class: "note" }, t("speechHereNote")),
+        h("small", { class: "note", id: "speech-state", "aria-live": "polite", hidden: !Speech.state() }, Speech.state())), speech)),
     devSection(t("mixedTitle"), h("div", { class: "lang-sample" },
       h("span", { class: "mem-eyebrow" }, t("chatPreview")),
       h("p", { dir: "rtl", lang: "fa" }, "تغییرات پروژهٔ ", h("bdi", { dir: "ltr" }, "Dalan"), " آماده است. پیام‌ها و کدها جهت خواندن مستقل دارند."),

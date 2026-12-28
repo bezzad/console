@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { speechFiles, speechState } from "./fakeSpeech.mjs";
 import { gateAnswer } from "./passkey-gate.mjs";
 
 const uiRoot = process.env.UI_SOURCE ?? join(fileURLToPath(new URL(".", import.meta.url)), "../..");
@@ -12,7 +13,11 @@ const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 // CON-30, CON-31: the console's own page (src/Console/web) under /console/, with the answers of its /api calls
 // for one project (ArcaneBot) and no session; its event stream opens and stays quiet. Like the agent, {{V}} is a build id.
 const consoleWeb = join(uiRoot, "src/Console/web"), consoleUi = join(uiRoot, "src/Console/ui");
+// CON-549: the policies the real console sends, read from its code: the speech worker's always, the page's for "/console/?csp".
+const httpCode = readFileSync(join(uiRoot, "src/Console/Http.cs"), "utf8");
+const policy = name => [...(new RegExp(`const string ${name} =([\\s\\S]*?");`).exec(httpCode)?.[1] ?? "").matchAll(/"([^"]*)"?/g)].map(m => m[1]).join("");
 const consoleAnswers = {
+  "/console/api/speech": speechState,
   "/console/api/state": { user: "test", csrf: "x", accounts: [{ name: "pc", label: "pc", added: "", note: "" }], workspaces: [], projects: [{ name: "ArcaneBot", folders: ["/work/arcane"] }],
     shell_enabled: false, default_account: "pc", chats_dir: "/home/test/.local/share/dalan/console-chats", version: { status: "ok", installed: "2.1.0", message: "" }, chats: [], terms: [],
     models: { claude: ["default", "opus", "sonnet"], codex: ["gpt-5"], strong: { claude: "opus", codex: "default" }, efforts: { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"] }, free: ["*instant*"], codex_installed: false },
@@ -62,6 +67,7 @@ function consoleAnswer(request, response, path) {
     request.on("end", () => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ done: JSON.parse(text).sids.length, failed: [] })));
     return true;
   }
+  if (path === "/console/api/speech/file") { response.writeHead(200, { "Content-Type": "application/octet-stream" }).end(speechFiles[new URL(request.url, "http://x").searchParams.get("id")]); return true; }
   if (path.startsWith("/console/api/")) { response.writeHead(200, { "Content-Type": "application/json" }).end("{}"); return true; }
   const name = path === "/console/" ? "index.html" : path.replace("/console/static/", "");
   const shared = ["tokens.css", "controls.css"].includes(name);
@@ -73,7 +79,8 @@ function consoleAnswer(request, response, path) {
       .replaceAll("{{BUILD}}", "fixture").replaceAll("{{VERSION}}", "2.1.0")
       .replaceAll("{{TOUCH_ICON}}", "static/apple-touch-icon.png").replaceAll("{{MANIFEST}}", "static/manifest.webmanifest");
   } else if (extname(file) === ".js") body = body.toString("utf8").replaceAll("{{V}}", "test");
-  response.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream" }).end(body);
+  const csp = name === "speech-worker.js" ? policy("SpeechCsp") : request.url.endsWith("/?csp") ? policy("Csp") : "";
+  response.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream", ...(csp && { "Content-Security-Policy": csp }) }).end(body);
   return true;
 }
 
