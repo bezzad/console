@@ -80,7 +80,10 @@ public sealed record QuotaAccount(string Engine, string Name, JsonObject Data, I
     public string Key => Engine + "/" + Name;
     public QuotaBand Quota { get; internal set; } = new("unknown", 0);
     public int Active { get; set; }
-    public bool Offers(Candidate c) => Engine == c.Engine && (Models.Count == 0 || Models.Contains(c.Model));
+    /// <summary>CON-555: the models other accounts of the engine have and this one has not.</summary>
+    public IReadOnlyList<string> Lacks { get; init; } = [];
+
+    public bool Offers(Candidate c) => Engine == c.Engine && !Lacks.Contains(c.Model) && (Models.Count == 0 || Models.Contains(c.Model));
 }
 
 /// <summary>CON-404: one pass of the scheduler over every account of every project. The numbers are read before
@@ -97,7 +100,7 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
         var list = new List<QuotaAccount>();
         if (models.Any(m => m.Engine == "claude" && !m.Free))
             foreach (var a in Usage.All(cfg, waitSec: 0).OfType<JsonObject>())
-                if (Dalan.WebConsole.Accounts.Blocked(cfg, "claude", a.Str("name")).Length == 0) list.Add(new("claude", a.Str("name"), a, []));  // CON-497
+                if (Dalan.WebConsole.Accounts.Blocked(cfg, "claude", a.Str("name")).Length == 0) list.Add(new("claude", a.Str("name"), a, []) { Lacks = ModelCatalog.Lacks(cfg, "claude", a.Str("name")) });  // CON-497
         if (models.Any(m => m.Engine == "codex" && !m.Free))
             foreach (var a in CodexUsage.All(cfg, waitSec: 0).OfType<JsonObject>())
                 if (a.Str("error") != "not_ready" && Dalan.WebConsole.Accounts.Blocked(cfg, "codex", a.Str("name")).Length == 0) list.Add(new("codex", a.Str("name"), a, CodexAccounts.Offered(null, a.Str("name"))));

@@ -160,6 +160,26 @@ if "app-server" in sys.argv[1:2]:  # CON-299: the quota read, one JSON object pe
                 out({"id": m["id"], "error": {"code": -32603, "message": "the details are not available"}})
             else:
                 out({"id": m["id"], "result": conf["result"]})
+        elif m.get("method") == "model/list":  # CON-551: as <home>/models.json says: pages of models; like the real one it notes in its cache file when the server confirmed them
+            try:
+                have = json.load(open(os.path.join(folder, "models.json")))
+            except (OSError, ValueError):
+                have = {"mode": "nomethod"}
+            how, at = have.get("mode", "ok"), int((m.get("params") or {}).get("cursor") or 0)
+            time.sleep(have.get("delay", 0))
+            if how == "hang":
+                time.sleep(600)
+            elif how == "nomethod":
+                out({"id": m["id"], "error": {"code": -32601, "message": "Method not found"}})
+            elif how == "error" or how == "cut" and at > 0:
+                out({"id": m["id"], "error": {"code": -32603, "message": "made-up secret trouble"}})
+            else:
+                pages = have["pages"]
+                if how != "old":  # "old": the server did not answer, so Codex gives what it had and says nothing
+                    listed = [{"slug": x["id"], "visibility": "hide" if x.get("hidden") else "list"} for page in pages for x in page]
+                    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.123456789Z", time.gmtime())
+                    json.dump({"fetched_at": stamp, "client_version": "9.9.9", "models": listed}, open(os.path.join(folder, "models_cache.json"), "w"))
+                out({"id": m["id"], "result": {"data": pages[at], "nextCursor": str(at + 1) if at + 1 < len(pages) else None}})
         elif m.get("method") == "account/rateLimitResetCredit/consume":  # CON-463: never a real one: it says what quota.json says
             said = conf.get("consume", "reset")
             time.sleep(conf.get("consume_delay", 0))

@@ -1096,7 +1096,7 @@ static partial class Threads
             if (m.Length > 80 || m.Any(char.IsWhiteSpace) || Accounts.EngineOf(cfg, m, "") == "") return $"the model \"{Cut(m, 80)}\" is not known: use a name the usage report lists";
             if (Accounts.IsOff(cfg, m)) return $"the model \"{m}\" is off in Settings › Models";
         }
-        var efforts = engine == "codex" ? Accounts.CodexEfforts : Accounts.ClaudeEfforts;
+        var efforts = engine == "codex" ? Accounts.CodexLevels : Accounts.ClaudeEfforts;
         if (p.Effort is { Length: > 0 } e && e != "default" && !efforts.Contains(e))
             return $"{name} has no effort \"{Cut(e, 20)}\" (use {string.Join(", ", efforts)} or default)";
         if (p.Account is { Length: > 0 } a && !(engine == "codex" ? CodexAccounts.Exists(a) : Accounts.Exists(a)))

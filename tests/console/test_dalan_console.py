@@ -334,7 +334,7 @@ class Console(unittest.TestCase):
     def setUp(self):
         if not Console.prepared:  # CON-420: a limited main session waits in the tests of the limit; its move has its own tests
             Console.prepared = True
-            self.assertEqual(self.post("/api/settings", {"main_limit_switch": 0})[0], 200)
+            self.assertEqual(self.post("/api/settings", {"main_limit_switch": 0, "models_refresh_hours": 0})[0], 200)  # CON-552: models_test.py has the tests of the daily read
 
     # -- helpers ---------------------------------------------------------------------------------------------------
     def req(self, method, path, headers=None, body=None):
