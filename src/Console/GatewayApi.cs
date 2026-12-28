@@ -96,7 +96,7 @@ static class GatewayApi
                 accounts.Add((JsonNode)new JsonObject
                 {
                     ["name"] = name, ["engine"] = engine,
-                    ["usable"] = installed && row.Bool("ready", true) && Accounts.Blocked(cfg, engine, name).Length == 0,
+                    ["usable"] = installed && row.Bool("ready", true) && AccountGate.Why(cfg, engine, name).Length == 0,
                 });
             }
         }
@@ -261,7 +261,7 @@ static class GatewayApi
             if (claude && codex) return No(422, "account_ambiguous", "Both engines have this account: name the engine.");
             if (!claude && !codex) return No(422, "unknown_account", "There is no such account.");
             engine = claude ? "claude" : "codex";
-            if (Accounts.Blocked(cfg, engine, account).Length > 0) return No(422, "account_suspended", "The account is suspended.");
+            if (AccountGate.Code(cfg, engine, account) is { Length: > 0 } off) return No(422, off, off == "not_signed_in" ? Gateway.Words(off) : "The account is suspended.");
         }
         if (model != "auto")
         {

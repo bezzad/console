@@ -8,7 +8,7 @@ namespace Dalan.WebConsole;
 static partial class Threads
 {
     static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next", "limit_told",
-        "waits", "waits_told", "waiting_since", "wait_told", "unseen", "background", "unclear", "look"];  // CON-479, CON-480
+        "waits", "waits_told", "waiting_since", "wait_told", "account_told", "unseen", "background", "unclear", "look"];  // CON-479, CON-480
 
     /// <summary>What the scheduler reads about a thread before it takes the lock (session lookups read files).</summary>
     sealed record Look((string Engine, string Account)? Target, string Engine, string Account);
@@ -109,15 +109,29 @@ static partial class Threads
             var model = models.First(m => m.Id == c.Model && m.Engine == c.Engine);
             var preferred = look.Target is { } target && target.Engine == c.Engine ? target.Account
                 : c.Engine == "codex" ? t.Str("codex_account", CodexAccounts.PC) : t.Str("account", Accounts.PC);
-            var a = pool.Eligible(c, pin.Account, preferred, finishing, confirmed, heavy, model.Free, avoid).FirstOrDefault()?.Name;
+            var lead = look.Target is { } main && main.Engine == c.Engine ? main.Account : "";
+            var a = pool.Eligible(c, pin.Account, preferred, finishing, confirmed, heavy, model.Free, avoid, lead).FirstOrDefault()?.Name;
             if (a == null && model.Free && !confirmed) a = pin.Account.Length > 0 ? pin.Account : preferred;  // a free model needs no room
-            if (a == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && Accounts.Blocked(cfg, c.Engine, a).Length > 0)) continue;  // CON-497
+            if (a == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && AccountGate.Why(cfg, c.Engine, a).Length > 0)) continue;  // CON-497
             result = (c, a, model, plan.Reason);
             return true;
         }
-        if (pin.Account.Length > 0 && (Accounts.Suspended("claude", pin.Account) || Accounts.Suspended("codex", pin.Account)))
-            why = $"the account \"{pin.Account}\" is suspended";  // CON-497: its card says so
+        if (plan.Refused.Length == 0 && Unusable(cfg, pin.Account, PinOf(t, k, look).Engine, list, pool, look) is { Length: > 0 } nobody) why = NoAccount + nobody;
         return false;
+    }
+
+    const string NoAccount = "account: ";  // CON-560, CON-562: before the reason of a task that waits for an account, not for room
+
+    /// <summary>CON-560, CON-562: why the pinned account, or every account of the fitting models, may not get work; "" when it is only full.</summary>
+    static string Unusable(Cfg cfg, string pin, string engine, IEnumerable<Candidate> list, QuotaPool pool, Look look)
+    {
+        if (pin.Length == 0)
+            return list.Any(c => pool.Accounts.Any(a => a.Engine == c.Engine && (a.Auto || (look.Target is { } main && main.Engine == a.Engine && main.Account == a.Name)))) ? ""
+                : AccountGate.Nobody(cfg, list.Select(c => c.Engine));
+        var why = (engine.Length > 0 ? [engine] : new[] { "claude", "codex" }).Select(e => (Engine: e, Why: AccountGate.Why(cfg, e, pin))).ToList();
+        if (why.Any(x => x.Why.Length == 0)) return "";
+        var said = why.OrderBy(x => x.Why == "removed").First();
+        return AccountGate.Words(said.Engine, pin, said.Why);
     }
 
     /// <summary>CON-404, CON-479: count the same reservations for a dispatch and a spontaneous wake under Gate.</summary>
@@ -143,7 +157,7 @@ static partial class Threads
             refused.Add((r.Id, code));
             return false;
         }
-        if (r.Account.Length > 0 && Accounts.Blocked(cfg, r.Engine, r.Account).Length > 0) return No("account_suspended");
+        if (r.Account.Length > 0 && AccountGate.Code(cfg, r.Engine, r.Account) is { Length: > 0 } off) return No(off);
         var pin = r.Model == "auto" ? "" : r.Model;
         var engines = new List<string>();
         var unknown = false;
@@ -166,10 +180,10 @@ static partial class Threads
         foreach (var c in plan.Candidates)
         {
             var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
-            var preferred = c.Engine == "codex" ? CodexAccounts.Default(cfg) : Accounts.Default(cfg);
+            var preferred = AccountGate.ForNew(cfg, c.Engine);
             var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free).FirstOrDefault()?.Name;
             if (account == null && model.Free) account = r.Account.Length > 0 ? r.Account : preferred;
-            if (account == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && Accounts.Blocked(cfg, c.Engine, account).Length > 0)) continue;
+            if (account == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && AccountGate.Why(cfg, c.Engine, account).Length > 0)) continue;
             if (!model.Free && paidCount >= pool.Limit) return false;
             if (!Gateway.Take(r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, account, model.Free)) return false;
             if (!model.Free)
@@ -179,6 +193,9 @@ static partial class Threads
             }
             return true;
         }
+        // CON-562: nobody is signed in: say it now, a wait would not help
+        if (r.Account.Length == 0 && AccountGate.NobodySignedIn(cfg, engines)
+            && plan.Candidates.All(c => !fitting.First(m => m.Id == c.Model && m.Engine == c.Engine).Free)) return No("not_signed_in");
         return false;
     }
 
@@ -254,7 +271,15 @@ static partial class Threads
                 if (Conflict(t, k, Ready(k) ? active : active.Concat(ready))) { if (Wait(id, k, "conflict")) changes.Add(id); continue; }
                 if (!CandidateFor(cfg, t, k, look, pool, models, out var match, out var why, k.Bool("confirm_room"), k.Str("avoid")))
                 {
-                    if (why == "capacity" ? Wait(id, k, "capacity", pool.NextReset(), pool.Describe()) : Wait(id, k, "refused", null, why)) changes.Add(id);
+                    if (why.StartsWith(NoAccount, StringComparison.Ordinal))
+                    {
+                        why = why[NoAccount.Length..];
+                        if (Wait(id, k, "account", null, why)) changes.Add(id);
+                        if (k.Str("account_told") == why) continue;  // CON-560, CON-562: told once per reason
+                        SaveTask(id, item.Key, x => x["account_told"] = why);
+                        reports.Add((t.Str("parent"), $"The task of \"{title}\" waits: {why}. It goes on by itself when that is done, or name another account with setup."));
+                    }
+                    else if (why == "capacity" ? Wait(id, k, "capacity", pool.NextReset(), pool.Describe()) : Wait(id, k, "refused", null, why)) changes.Add(id);
                     continue;
                 }
                 var (c, account, model, reason) = match;

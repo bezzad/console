@@ -1757,6 +1757,31 @@ for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
   });
 }
 
+// CON-562: an account whose sign-in was refused says so on its card and its row; the owner may still pick it
+for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
+  test(`CON-562 a refused sign-in shows on the account (${lang}, ${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.route("**/console/api/state", async route => {
+      const state = await (await route.fetch()).json();
+      state.accounts.push({ name: "friend", label: "Friend", added: "", note: "", signed_out: true }, { name: "work", label: "Work", added: "", note: "", signed_out: false });
+      state.default_account = "work";
+      await route.fulfill({ json: state });
+    });
+    await page.route("**/console/api/usage*", route => route.fulfill({ json: [{ name: "friend", error: "Claude answered 401" }, { name: "work", error: "…" }] }));
+    await openNewSession(page, lang, theme);
+    await page.goto("/console/#settings/accounts");
+    await expect(page.locator('#card-accounts .acct-card[data-account="friend"] .acct-signed-out')).toContainText(lang === "en" ? "sign in again" : "ورود دوباره");
+    await expect(page.locator('#card-accounts .acct-card[data-account="work"] .acct-signed-out')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.evaluate('S.account = "work"');
+    await page.goto("/console/#chat");
+    await page.locator("#btn-usage").click();
+    const row = page.locator('#acct-pop .account-option[data-choice="friend"]');
+    await expect(row).toContainText(lang === "en" ? "Needs a new sign-in" : "ورود دوباره لازم است");
+    await expect(row.locator("button.selection-row")).toBeEnabled();
+  });
+}
+
 // CON-72: each project has an icon in its colour before its name everywhere; ⚙︎ Settings picks it like Claude does.
 for (const [language, theme] of [["en", "light"], ["fa", "dark"]] as const) {
   test(`CON-72 a project's coloured icon comes before its name and is picked in Settings (${language}, ${theme})`, async ({ page }) => {

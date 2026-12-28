@@ -80,6 +80,8 @@ public sealed record QuotaAccount(string Engine, string Name, JsonObject Data, I
     public string Key => Engine + "/" + Name;
     public QuotaBand Quota { get; internal set; } = new("unknown", 0);
     public int Active { get; set; }
+    /// <summary>CON-557: the console may pick it by itself; else only a pin or the main session's own account does.</summary>
+    public bool Auto { get; init; } = true;
     /// <summary>CON-555: the models other accounts of the engine have and this one has not.</summary>
     public IReadOnlyList<string> Lacks { get; init; } = [];
 
@@ -93,6 +95,8 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
     static readonly Dictionary<string, string> Bands = [];  // CON-404: the last band of each account, for the hysteresis
     public int Limit { get; private set; }
     public IReadOnlyList<QuotaAccount> Accounts => accounts;
+    /// <summary>The accounts that give places: those the console picks by itself, else what there is.</summary>
+    IReadOnlyList<QuotaAccount> Giving => accounts.Any(a => a.Auto) ? accounts.Where(a => a.Auto).ToList() : accounts;
     public QuotaPolicy Policy => policy;
 
     internal static QuotaPool Snapshot(Cfg cfg, IReadOnlyList<ModelInfo> models)
@@ -100,10 +104,12 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
         var list = new List<QuotaAccount>();
         if (models.Any(m => m.Engine == "claude" && !m.Free))
             foreach (var a in Usage.All(cfg, waitSec: 0).OfType<JsonObject>())
-                if (Dalan.WebConsole.Accounts.Blocked(cfg, "claude", a.Str("name")).Length == 0) list.Add(new("claude", a.Str("name"), a, []) { Lacks = ModelCatalog.Lacks(cfg, "claude", a.Str("name")) });  // CON-497
+                if (AccountGate.Why(cfg, "claude", a.Str("name")).Length == 0)  // CON-497, CON-557
+                    list.Add(new("claude", a.Str("name"), a, []) { Lacks = ModelCatalog.Lacks(cfg, "claude", a.Str("name")), Auto = AccountGate.Auto(cfg, "claude", a.Str("name")) });
         if (models.Any(m => m.Engine == "codex" && !m.Free))
             foreach (var a in CodexUsage.All(cfg, waitSec: 0).OfType<JsonObject>())
-                if (a.Str("error") != "not_ready" && Dalan.WebConsole.Accounts.Blocked(cfg, "codex", a.Str("name")).Length == 0) list.Add(new("codex", a.Str("name"), a, CodexAccounts.Offered(null, a.Str("name"))));
+                if (a.Str("error") != "not_ready" && AccountGate.Why(cfg, "codex", a.Str("name")).Length == 0)
+                    list.Add(new("codex", a.Str("name"), a, CodexAccounts.Offered(null, a.Str("name"))) { Auto = AccountGate.Auto(cfg, "codex", a.Str("name")) });
         return new(QuotaPolicy.Of(cfg), list);
     }
 
@@ -121,15 +127,16 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
                 a.Active = counts.GetValueOrDefault(a.Key);
             }
         }
-        Limit = policy.Limit(accounts.Select(x => x.Quota.Band).ToArray(), ceiling);
+        Limit = policy.Limit(Giving.Select(x => x.Quota.Band).ToArray(), ceiling);
     }
 
     /// <summary>CON-404, CON-406: the accounts that can take `c` now, best first: the pinned one only; else the preferred one
     /// (the main chat's, CON-224), then the most room per task. `finishing`: the task goes on (only such work may use an
-    /// account in the low band); `confirmed`: only known room (a failover); `free`: a free or local model needs no room.</summary>
+    /// account in the low band); `confirmed`: only known room (a failover); `free`: a free or local model needs no room; `lead`:
+    /// the main session's own account, which may be the PC's sign-in (CON-557).</summary>
     public IEnumerable<QuotaAccount> Eligible(Candidate c, string pin, string preferred, bool finishing, bool confirmed, bool heavy, bool free,
-        string avoid = "") =>
-        accounts.Where(a => a.Offers(c) && (pin == "" || a.Name == pin) && a.Key != avoid
+        string avoid = "", string lead = "") =>
+        accounts.Where(a => a.Offers(c) && (pin == "" ? a.Auto || a.Name == lead : a.Name == pin) && a.Key != avoid
                 && (free || (a.Quota.Band != "full" && (finishing || a.Quota.Band != "low") && (!confirmed || a.Quota.Band != "unknown")
                     && a.Active < policy.PerAccount(a.Quota.Band, heavy))))
             .OrderByDescending(a => a.Name == preferred).ThenByDescending(a => a.Quota.Room / (1 + a.Active))
@@ -137,10 +144,10 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
 
     /// <summary>Why a task waits for room, in words for its card: each account's band and its running tasks (no numbers
     /// that are not shown elsewhere, never a token).</summary>
-    public string Describe() => string.Join(", ", accounts.Select(a => $"{a.Engine} {a.Name}: {a.Quota.Band}" + (a.Active > 0 ? $" ({a.Active} running)" : ""))
+    public string Describe() => string.Join(", ", Giving.Select(a => $"{a.Engine} {a.Name}: {a.Quota.Band}" + (a.Active > 0 ? $" ({a.Active} running)" : ""))
         .DefaultIfEmpty("no account")) + $"; {Limit} place{(Limit == 1 ? "" : "s")}";
 
     /// <summary>The earliest known reset of a full account of `engine` (any engine when ""), for the wait's reason.</summary>
     public DateTimeOffset? NextReset(string engine = "") =>
-        accounts.Where(a => a.Quota.Band == "full" && (engine == "" || a.Engine == engine)).Min(a => a.Quota.Reset);
+        Giving.Where(a => a.Quota.Band == "full" && (engine == "" || a.Engine == engine)).Min(a => a.Quota.Reset);
 }

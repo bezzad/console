@@ -101,6 +101,8 @@ has Stop in place of its message box. A chat opened after the request ends takes
 
 Suspended account (CON-497 to CON-499): the card has a small Suspend or Resume button beside Edit and Remove. A suspended card and its row in the account sheet show `.note.acct-suspended` (the `pause` icon and the word, `--warn`) in place of the usage, and it cannot be picked; a typed message asks in the page's own box and stays.
 
+Refused sign-in (CON-558, CON-562): the card and the row show the same line with the `gauge` icon, "Needs a new sign-in"; the account can still be picked by hand. A thread that waits for an account says so on its card, with each account's reason.
+
 Unread accounts (CON-494, CON-495): "Updated" is the last whole read. After a failed, late or half read the card says "Last read at …; could not read it now" and, when known, why. The Refresh toast names those accounts.
 
 Plan end (CON-447 to CON-449, `planLine()` in `settings.js`): under the note each card has one `.note.acct-plan` line: the `calendar` icon, then the date, the days left and "Entered by you" with " · " between them; no date is "No end date set" in the same quiet look. From the warning day on it gets `.warn` (`--warn`), the `gauge` icon and starts with "Ends soon"; an ended plan says "Plan ended". The edit form has the date (`.plan-date`: a `type=date` field and an ✕ icon button that clears it, on one centre line; in Persian the Solar Hijri date in a `.note` under it) and Repeat, off while there is no date. "Plan end warning" is a `setField` row in a `.set-box` under the forms. The usage refresh waits while the owner is in one of these fields.

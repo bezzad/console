@@ -386,6 +386,7 @@ static partial class Api
                     Usage.Forget(data.Str("name"));  // CON-319: a new token never shows an older read
                     Audit.Write("account_added", ("user", r.User), ("name", data.Str("name")));
                     if (first) Accounts.SetDefault(data.Str("name"), r.User);  // CON-459
+                    Threads.AccountsChanged();
                     r.Cfg = Cfg.Load();
                     r.Reply(200, State(r));
                     return;
@@ -403,14 +404,14 @@ static partial class Api
                     Accounts.Suspend(cfg, engine, data.Str("name"), on);
                     Audit.Write(on ? "account_suspended" : "account_resumed", ("user", r.User), ("engine", engine), ("name", data.Str("name")));
                     r.Cfg = Cfg.Load();  // the default may have moved
-                    var latest = r.Cfg;
-                    ThreadPool.QueueUserWorkItem(_ => Threads.Schedule(latest));  // waiting work may start, or has lost its account
+                    Threads.AccountsChanged();
                     r.Reply(200, State(r));
                     return;
                 }
                 case "/api/accounts/remove":
                     var ok = Accounts.Remove(data.Str("name"));
-                    Usage.Forget(data.Str("name"));
+                    r.Cfg = Cfg.Load();  // CON-559: the default may have moved
+                    Threads.AccountsChanged();
                     Audit.Write("account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", ok));
                     r.Reply(200, State(r));
                     return;
@@ -421,6 +422,7 @@ static partial class Api
                         CodexAccounts.AddKey(r.Cfg, data.Str("name"), data.Str("key"), data.Str("label"), data.Str("note"));
                         Audit.Write("codex_account_added", ("user", r.User), ("name", data.Str("name")), ("way", "key"));
                         if (first) CodexAccounts.SetDefault(data.Str("name"), r.User);  // CON-459
+                        Threads.AccountsChanged();
                         r.Cfg = Cfg.Load();
                         r.Reply(200, State(r));
                     }
@@ -439,6 +441,7 @@ static partial class Api
                 {
                     var done = CodexAccounts.Remove(data.Str("name"));
                     r.Cfg = Cfg.Load();  // CON-321: the remove may have moved the one default back to Claude
+                    Threads.AccountsChanged();
                     Audit.Write("codex_account_removed", ("user", r.User), ("name", data.Str("name")), ("ok", done));
                     r.Reply(200, State(r));
                     return;
@@ -1002,8 +1005,9 @@ static partial class Api
         return o;
     }
 
-    static string Account(Request r) => Accounts.Exists(r.Q1("account")) ? r.Q1("account") : Accounts.PC;
-    static string CodexAccount(Request r) => CodexAccounts.Exists(r.Q1("codex_account")) ? r.Q1("codex_account") : CodexAccounts.Default(r.Cfg);
+    // CON-557, CON-559: the account the page names, also one deleted since (its chat says so); with none named, one that may get work
+    static string Account(Request r) => Accounts.ValidName(r.Q1("account")) ? r.Q1("account") : AccountGate.ForNew(r.Cfg, "claude");
+    static string CodexAccount(Request r) => Accounts.ValidName(r.Q1("codex_account")) ? r.Q1("codex_account") : AccountGate.ForNew(r.Cfg, "codex");
 
     static void SseChat(Request r)
     {

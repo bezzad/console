@@ -82,7 +82,7 @@ static partial class Threads
             var lease = task.Str("lease");
             try
             {
-                if (!Current(id, lease) || Get(id) is not { } t) return;
+                if (!Current(id, lease) || Get(id) is not { } t || Back(id, lease, task)) return;
                 var engine = task.Str("engine");
                 ApplyModel(id, t, engine, new Pick("", task.Str("model"), task.Str("effort")));
                 if (Get(id) is { } now) MoveTo(id, now, engine, task.Str("account"), "thread_start");
@@ -112,6 +112,7 @@ static partial class Threads
                     if (!chat.Post(text)) Retry(cfg, id, lease, "the worker closed during launch");
                     return;
                 }
+                if (Back(id, lease, task)) return;
                 var live = Live(id, sid);
                 if (!(live != null ? live.Post(text) : sid.Length > 0 && Chat.Tell(cfg, sid, text, task.Str("model"))))
                     Retry(cfg, id, lease, "the thread's session could not be opened");
@@ -122,6 +123,49 @@ static partial class Threads
                 Retry(cfg, id, lease, "the worker could not start");
             }
         }) { IsBackground = true, Name = "thread" }.Start();
+    }
+
+    /// <summary>CON-561: the account or the model of a reserved task may not be used any more: it goes back to the queue as it was,
+    /// and this is no failed start. True when it went back.</summary>
+    static bool Back(string id, string lease, JsonObject sent)
+    {
+        var cfg = Cfg.Load();
+        var model = sent.Str("model");
+        if ((model.StartsWith(Accounts.Local, StringComparison.Ordinal) || AccountGate.Why(cfg, sent.Str("engine"), sent.Str("account")).Length == 0)
+            && !Accounts.IsOff(cfg, model)) return false;
+        lock (Gate)
+        {
+            if (!Current(id, lease)) return true;
+            Save(id, x =>
+            {
+                var task = TasksOf(x).First(a => a.Str("lease") == lease);
+                foreach (var name in new[] { "resume", "retry", "confirm_room", "avoid" })
+                    if (sent[name] is { } v) task[name] = v.DeepClone();
+                task["state"] = "queued";
+                x["state"] = "queued";
+            });
+        }
+        Audit.Write("thread_task_back", ("id", id), ("engine", sent.Str("engine")), ("account", sent.Str("account")), ("model", model));
+        Changed(id);
+        Schedule(cfg);
+        return true;
+    }
+
+    /// <summary>CON-561: the engine refused the sign-in of the account a task ran on: the task goes back to the queue, to go on in its
+    /// own session where it may, at most `route_start_tries` times on one account. Under the lock. True when it went back.</summary>
+    static bool SignInRefused(Cfg cfg, string id, JsonObject k, string account)
+    {
+        if (k.Strings("signed_out").Count(x => x == account) + 1 >= cfg.Raw.Long("route_start_tries")) return false;
+        Save(id, x =>
+        {
+            var task = TasksOf(x).First(a => a.Str("id") == k.Str("id"));
+            task["signed_out"] = J.Arr(k.Strings("signed_out").Append(account));
+            task["state"] = "queued"; task["resume"] = true;
+            task.Remove("ended");
+            x["state"] = "queued";
+            foreach (var name in ResumeKeys) x.Remove(name);
+        });
+        return true;
     }
 
     /// <summary>A start failed (no turn ran): the task waits `route_cooldown` seconds and is tried again, at most
@@ -251,7 +295,7 @@ static partial class Threads
     /// `message` is what the turn answered, when it was not its task (CON-446); `end` is what its last reply said about its end
     /// and `background` its session's live background tasks (CON-478, CON-479).</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string lease,
-        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "", TaskEnd.Ending end = default, IReadOnlyList<string>? background = null)
+        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "", TaskEnd.Ending end = default, IReadOnlyList<string>? background = null, bool signInRefused = false)
     {
         if (ShuttingDown) return;
         lock (Gate) Judging.Add(id);
@@ -259,13 +303,13 @@ static partial class Threads
         {
             // CON-478: its own pull requests as they are now, not as the watch saw them (off the lock: gh takes a while)
             if (!error && !asked && until == null && lease.Length > 0 && Current(id, lease) && RunningTask(id) is { } own) PrWatch.Refresh(cfg, own);
-            Judge(cfg, id, reply, asked, error, lease, until, reason, worker, tokens, marks, files, refused, message, end, background ?? []);
+            Judge(cfg, id, reply, asked, error, lease, until, reason, worker, tokens, marks, files, refused, message, end, background ?? [], signInRefused);
         }
         finally { lock (Gate) Judging.Remove(id); }
     }
 
     static void Judge(Cfg cfg, string id, string reply, bool asked, bool error, string lease, string? until, string? reason,
-        (string Engine, string Account)? worker, long tokens, string marks, string files, string refused, string message, TaskEnd.Ending end, IReadOnlyList<string> background)
+        (string Engine, string Account)? worker, long tokens, string marks, string files, string refused, string message, TaskEnd.Ending end, IReadOnlyList<string> background, bool signInRefused)
     {
         string parent, title, result = "", pause = "", state = "", ask = "", sid;
         bool first = false, retry = false, escalated = false, quiet = false;
@@ -301,7 +345,9 @@ static partial class Threads
                     }
                     task.Remove("wake_at");
                 });
-            if (until != null)
+            if (signInRefused && error && until == null && k != null && worker is { } at && SignInRefused(cfg, id, k, at.Engine + "/" + at.Account))
+                state = "signed_out";
+            else if (until != null)
             {
                 // A failed wake already has its notices saved for the retry.
                 var task = Paused(id, k, k?.ContainsKey("wake") == true ? "" : message, worker);
@@ -366,6 +412,14 @@ static partial class Threads
                         : error ? $"failed because {reason ?? "the engine ended the turn with an error"}."
                         : asked ? "has a question." : k == null ? "answered a message in its own chat." : "is done.";  // CON-482: done is said once
             }
+        }
+        if (state == "signed_out")  // CON-561: the queue finds its next account, or says why it waits
+        {
+            Changed(id);
+            Schedule(cfg);
+            if (RunningTask(id) != null && worker is { } was)
+                Report(cfg, parent, $"The thread \"{title}\" could not go on: {AccountGate.Words(was.Engine, was.Account, "signed_out")}. It goes on where it stopped on another account, and checks first what was already done.");
+            return;
         }
         if (ask.Length > 0)  // CON-480: once, in the same session
         {

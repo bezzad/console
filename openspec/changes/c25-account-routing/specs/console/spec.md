@@ -1,11 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: CON-557 One place says which account may get work
-The scheduler of threads, the main session's move, the AI Gateway, the usage report, a new chat and the check before a start
-SHALL take the accounts from one place, which says for each one that it may get work, or why not: deleted, suspended or signed
-out. By itself the console SHALL pick only such an account, with a model that is on. It SHALL pick the machine's own sign-in
-(`pc`) only when its engine has no other account, when it is the one default (CON-321), or when the main session itself runs on
-it, and never while it is known to be signed out.
+The scheduler, the main session's move, the AI Gateway, the usage report, a new chat and the check before a start SHALL ask one
+place whether an account may get work, or why not: deleted, suspended or signed out. By itself the console SHALL pick only such an
+account. It SHALL pick the machine's own sign-in (`pc`) only when its engine has no other account, or when it is the one default
+(CON-321) or the main session's account.
 
 #### Scenario: A main session on Codex hands work to Claude
 - **GIVEN** a main session on Codex, the Claude account `a1`, and `pc` signed out of Claude
@@ -15,8 +14,8 @@ it, and never while it is known to be signed out.
 ### Requirement: CON-558 A refused sign-in takes an account out until it works again
 When an engine refuses an account's sign-in, in a turn or in Claude's usage read (401), the console SHALL give it no work by
 itself, also after a restart, until its sign-in changes, a turn on it works or its usage is read. A usage limit, a busy server
-and a network failure SHALL NOT do this. The owner's own message SHALL still go to it. The console SHALL keep no part of the
-sign-in for this, only a short hash.
+and a network failure SHALL NOT do this. The owner's own message SHALL still go to it. The console SHALL keep only a short hash
+of the sign-in.
 
 #### Scenario: A refused sign-in and a new one
 - **GIVEN** the accounts `a1` and `b1`, and Claude refuses the sign-in of `a1`
@@ -28,10 +27,9 @@ sign-in for this, only a short hash.
 - **THEN** the account is not signed out
 
 ### Requirement: CON-559 A deleted account is gone at once
-Deleting an account SHALL take it out of every list, cache and choice at once and after a restart. If it was the default, the
-default SHALL move to another account of its engine that may get work, else to the machine's own sign-in unless it is signed out, else
-to the other engine's. No chat or task SHALL ever run on `pc` in the place of a deleted account: a chat on it SHALL refuse the
-message with the account's name and what to do.
+Deleting an account SHALL take it out of every list, cache and choice at once. If it was the default, the default SHALL move to
+another account of its engine that may get work, else to `pc` unless it is signed out, else to the other engine's. Nothing SHALL
+run on `pc` in the place of a deleted account: a chat on it SHALL refuse the message with its name and what to do.
 
 #### Scenario: The default is deleted
 - **GIVEN** the default `a1`, the account `b1` and an open chat on `a1`
@@ -49,10 +47,10 @@ It SHALL go on when the account may get work again or another account is named.
 - **THEN** the task does not start, and the main session is told once that `b1` is not there any more; after a setup with `a1` it runs on `a1`
 
 ### Requirement: CON-561 The account is checked again at the start of a task
-Just before a task is sent, the console SHALL check its account and model again; when they may not be used any more the task
-SHALL go back to the queue, and this SHALL NOT count as a failed start. A task whose sign-in was refused SHALL go back to the queue
-and go on in its own session, told to check what was already done, on another account that fits; the main session SHALL be told.
-It SHALL never run twice at once, and a second refusal of the same account SHALL end it as failed.
+Just before a task is sent, its account and model SHALL be checked again; when they may not be used the task SHALL go back to the
+queue, not counted as a failed start. A task whose sign-in was refused SHALL go back too and go on in its own session, told to
+check what was already done, on another account that fits; the main session SHALL be told. After `route_start_tries` refusals of
+one account it SHALL fail.
 
 #### Scenario: Refused in the middle
 - **GIVEN** a thread on `a1` that already used a tool, and the account `b1`

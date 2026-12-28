@@ -40,7 +40,7 @@ static partial class CodexAccounts
                 ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"),
                 ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),  // CON-447
                 ["has_plan"] = !ByKey(name),
-                ["suspended"] = v.Bool("suspended"),  // CON-499
+                ["suspended"] = v.Bool("suspended"), ["signed_out"] = AccountGate.Refused("codex", name),  // CON-499, CON-562
                 ["ready"] = File.Exists(Path.Combine(Home(name), "auth.json")),
             });
         return res;
@@ -108,8 +108,8 @@ static partial class CodexAccounts
 
     public static bool Exists(string? name) => name == PC || (name != null && Store.Doc.O("codex_accounts").ContainsKey(name));
 
-    /// <summary>The Codex account of new chats: the saved one when it still exists, else pc.</summary>
-    public static string Default(Cfg cfg) => cfg.Raw.Str("default_codex_account", PC) is var n && Exists(n) ? n : PC;
+    /// <summary>The Codex account of new chats: the saved one when it still exists, else another one that may get work, else pc.</summary>
+    public static string Default(Cfg cfg) => cfg.Raw.Str("default_codex_account", PC) is var n && Exists(n) ? n : AccountGate.Next(cfg, "codex") ?? PC;
 
     public static void SetDefault(string name, string by = "chat")
     {
@@ -210,9 +210,9 @@ static partial class CodexAccounts
     public static IEnumerable<string> Env(IDictionary<string, string?> env, string account)
     {
         Accounts.NoClaudeEnv(env);
-        if (account == PC || !Exists(account)) return [];
-        var home = Paths.Dir(Home(account));
-        Link(home);
+        if (account == PC) return [];
+        var home = Home(account);
+        if (Exists(account)) Link(Paths.Dir(home));  // CON-559: a deleted account's folder is not there, so Codex refuses to run: never the PC's sign-in
         env["CODEX_HOME"] = home;
         return ["-c", "cli_auth_credentials_store=\"file\""];
     }
@@ -347,6 +347,7 @@ static partial class CodexAccounts
                 var first = SignIn.DefaultIsOut(Cfg.Load());
                 Save(name, label, note);  // saved (or wiped) before the page hears the end
                 if (first) SetDefault(name, by);  // CON-459
+                Threads.AccountsChanged();
             }
             else Wipe(name);
             lock (l)
@@ -432,8 +433,14 @@ static partial class CodexAccounts
         Store.Update(d => ((JsonObject)d["codex_accounts"]!).Remove(name));
         ModelCatalog.Forget("codex", name);
         Wipe(name);
-        // CON-321: the one default was this account: Claude's default is the one default again
-        if (Cfg.Load().Raw.Str("default_codex_account") == name) Cfg.Set(c => { c["default_codex_account"] = PC; c["main_engine"] = "claude"; });
+        AccountGate.Forget("codex", name);
+        // CON-559: another Codex account takes its place; CON-321: with none, Claude's default is the one default again
+        var cfg = Cfg.Load();
+        if (cfg.Raw.Str("default_codex_account") == name)
+        {
+            var next = AccountGate.Next(cfg, "codex");
+            Cfg.Set(c => { c["default_codex_account"] = next ?? PC; if (next == null) c["main_engine"] = "claude"; });
+        }
         return true;
     }
 }

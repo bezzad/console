@@ -299,7 +299,8 @@ function busyRefresh(b) {
   if (S.usageRefreshing) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
 }
 /** CON-499: the account the owner suspended (CON-497). */
-const isSuspended = (provider, name) => !!(provider === "codex" ? S.st?.codex_accounts : S.st?.accounts)?.find((a) => a.name === name)?.suspended;
+const accountOf = (provider, name) => (provider === "codex" ? S.st?.codex_accounts : S.st?.accounts)?.find((a) => a.name === name);
+const isSuspended = (provider, name) => !!accountOf(provider, name)?.suspended;
 /** Codex states the owner must fix by hand: a refresh cannot change them, so they never count as "not read". */
 const SETTLED = new Set(["not_ready", "signed_out", "unsupported", "no_limits", "no Claude login on the PC", "suspended"]);
 /** A reason that means the network (or the proxy) did not answer. */
@@ -655,6 +656,7 @@ function routeDetail(th) {
   const detail = h("details", { class: "route-detail", open: S.routeOpen.has(th.id) },
     h("summary", {}, t("routing"), r.wait ? " · " + t("route_" + r.wait) : ""),
     h("div", { class: "route-lines note" },
+      r.wait === "account" && r.wait_why ? h("span", { dir: "auto" }, r.wait_why) : null,  // CON-560, CON-562
       h("bdi", {}, [r.engine, r.model && shortModel(r.model), r.effort, r.account].filter(Boolean).join(" · ")),
       r.category || r.tier ? h("span", {}, [r.category && t("cat_" + r.category), r.tier && t("route_" + r.tier)].filter(Boolean).join(" · ")) : null,
       r.needs?.length ? h("span", {}, r.needs.map(x => t("skill_" + x)).join(" · ")) : null,
@@ -1167,6 +1169,7 @@ const CODEX_WHY = { not_ready: "codexNoSignIn", signed_out: "codexWhySignedOut",
 function usageParts(name, small, provider = "claude") {
   const codex = provider === "codex", u = usageOf(provider, name), m = small ? miniMeter : meter;
   if (isSuspended(provider, name) || u?.error === "suspended") return [h("span", { class: "note acct-suspended" }, icon("pause", 14), t(small ? "suspendedWord" : "suspendedNote"))];
+  if (accountOf(provider, name)?.signed_out) return [h("span", { class: "note acct-suspended acct-signed-out" }, icon("gauge", 14), t(small ? "signedOutWord" : "signedOutNote"))];  // CON-562
   if (u && !u.error && (u.five_hour || u.seven_day)) {
     const parts = [m(t("fiveHour"), u.five_hour), m(t("weekly"), u.seven_day)];
     parts.push(...[readNote(u)].filter(Boolean));  // a read that failed keeps the last good numbers, with their time
