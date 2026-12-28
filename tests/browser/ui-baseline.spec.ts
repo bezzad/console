@@ -24,7 +24,7 @@ const cases: Example[] = [
   { name: "folder-picker", path: "/console/#projects", ready: "#btn-new-project", open: "#btn-new-project" },  // CON-491
   { name: "changes", path: "/console/#settings/changes", ready: "#card-changes .chg-row" },
   { name: "activity-log", path: "/console/#settings/log", ready: "#card-log .audit" },
-  { name: "language", path: "/console/#settings/language", ready: "#set-dict" },  // CON-545
+  { name: "language", path: "/console/#settings/language", ready: "#set-dict", scroll: "#card-language label.set-toggle" },  // CON-545
   { name: "settings", path: "/console/#settings", ready: "#set-home" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
   { name: "gallery-attach", path: "/console/#gallery", ready: "#gallery-files", scroll: "#gallery-attach" },

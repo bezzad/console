@@ -1455,6 +1455,7 @@ function updateResult() {
 }
 /** CON-40: the page from scratch: the app's service worker and its caches are removed, then the page loads again from the console. */
 async function hardRefresh() {
+  Speech.forget();
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
     for (const k of await caches?.keys() ?? []) await caches.delete(k);
@@ -1601,6 +1602,7 @@ async function signOut() {
   if (!await ask(t("signOutAsk"), t("signOut"), true)) return;
   let next = "./";
   try { next = (await api("/api/logout", {})).next || next; } catch (e) { toast(e.message, "error"); return; }
+  Speech.forget();
   try { localStorage.clear(); sessionStorage.clear(); indexedDB.deleteDatabase("console-trip"); } catch {}
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();

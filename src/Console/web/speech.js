@@ -9,6 +9,11 @@ const Speech = (() => {
   let paint = () => {}, denied = () => {}, state = "";
   let enabled = store.get("speech", false) === true;
   const on = () => enabled;
+  const keep = "console-speech:" + new URL("./", document.baseURI).href;
+  function forget() {
+    close();
+    try { indexedDB.deleteDatabase(keep); } catch {}
+  }
   /** The model of the console knows Persian only. */
   const use = () => on() && dictCode().startsWith("fa");
   class Fault extends Error { constructor(why, detail = "") { super(detail || why); this.why = why; this.detail = String(detail).slice(0, 80); } }
@@ -69,7 +74,7 @@ const Speech = (() => {
         else if (m.t === "error") fail(new Fault(m.why, m.detail));
         else if (m.t === "ready") done();
       };
-      own.postMessage({ t: "load", files, lang: s.lang, keep: "console-speech:" + new URL("./", document.baseURI).href });
+      own.postMessage({ t: "load", files, lang: s.lang, keep });
     });
     still();
     own.onerror = (e) => { e.preventDefault(); broke(new Fault("other", e.message)); };
@@ -203,5 +208,5 @@ const Speech = (() => {
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden) close(); });
   addEventListener("pagehide", close);
-  return { on, use, start, stop, drop, turnTo, state: () => state, busy: () => !!run && !run.stopped, active: () => !!run };
+  return { on, use, start, stop, drop, forget, turnTo, state: () => state, busy: () => !!run && !run.stopped, active: () => !!run };
 })();

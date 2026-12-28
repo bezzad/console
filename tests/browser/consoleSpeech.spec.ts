@@ -292,26 +292,43 @@ test("CON-548 the browser keeps the files, and gets them again when they are gon
   };
   await dictate();
   expect(files()).toBe(3);  // one build of the recogniser, never both
-  const stored = () => page.evaluate(async () => {
-    const name = (await caches.keys()).find(k => k.startsWith("console-speech:"));
-    return name ? (await (await caches.open(name)).keys()).length : 0;
-  });
+  // Check persistence independently of the worker. Simulate eviction and damage without changing the server.
+  const stored = (action: "count" | "evict" | "damage" = "count") => page.evaluate(action => new Promise<number>((resolve, reject) => {
+    const name = "console-speech:" + new URL("./", document.baseURI).href;
+    if (action === "evict") {
+      const remove = indexedDB.deleteDatabase(name);
+      remove.onsuccess = () => resolve(0);
+      remove.onerror = () => reject(remove.error);
+      return;
+    }
+    const open = indexedDB.open(name);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      if (!db.objectStoreNames.contains("files")) { db.close(); resolve(0); return; }
+      const tx = db.transaction("files", "readwrite"), files = tx.objectStore("files"), count = files.count();
+      if (action === "damage") {
+        const read = files.get("model");
+        read.onsuccess = () => {
+          const bytes = new Uint8Array(read.result);
+          bytes[0] ^= 1;
+          files.put(bytes.buffer, "model");
+        };
+      }
+      tx.oncomplete = () => { db.close(); resolve(count.result); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }), action);
   expect(await stored()).toBe(3);
   await page.reload();
   expect(await stored()).toBe(3);
   await dictate();
   expect(files()).toBe(3);
-  await page.evaluate(async () => { for (const k of await caches.keys()) await caches.delete(k); });
+  await stored("evict");
   await page.reload();
   await dictate();
   expect(files()).toBe(6);
-  await page.evaluate(async () => {
-    const cache = await caches.open((await caches.keys()).find(k => k.startsWith("console-speech:"))!);
-    const file = (await cache.keys()).find(r => r.url.includes("id=model"))!;
-    const bytes = new Uint8Array(await (await cache.match(file))!.arrayBuffer());
-    bytes[0] ^= 1;
-    await cache.put(file, new Response(bytes));
-  });
+  await stored("damage");
   await page.reload();
   await dictate();
   expect(files()).toBe(7);

@@ -34,8 +34,27 @@ async function right(file, bytes) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") === file.v;
 }
-async function take(file, box, moved) {
-  const kept = await box?.match(file.url).then(r => r?.arrayBuffer()).catch(() => null);
+/** CON-548: three ArrayBuffers in IndexedDB. A new pack overwrites the same three slots.
+    Close each transaction before loading the next file or signalling ready, including on WebKit. */
+function storage(name, slot, bytes) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("files");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction("files", bytes ? "readwrite" : "readonly"), files = tx.objectStore("files");
+        const request = bytes ? files.put(bytes, slot) : files.get(slot);
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(tx.error);
+      } catch (e) { reject(e); }
+      finally { db.close(); }  // existing transaction runs to completion
+    };
+  }).catch(() => null);  // storage disabled or full: this dictation still works
+}
+async function take(file, name, slot, moved) {
+  const kept = await storage(name, slot);
   if (await right(file, kept)) return kept;
   moved(0);
   const bytes = new Uint8Array(file.size);
@@ -50,7 +69,7 @@ async function take(file, box, moved) {
     }
     if (at !== file.size || !await right(file, bytes)) throw new Error("SHA-256");
   } catch (e) { throw new Fault("download", e.message); }
-  await box?.put(file.url, new Response(bytes)).catch(() => {});  // storage full: still usable this time
+  await storage(name, slot, bytes.buffer);
   return bytes.buffer;
 }
 /** Unpacks a .gz straight into the recogniser's memory: a gzip file ends with its unpacked size. */
@@ -68,21 +87,18 @@ async function unpack(bytes) {
   return [at, size];
 }
 async function load(m) {
-  const box = await self.caches?.open(m.keep).catch(() => null);
-  const want = [WebAssembly.validate(RELAXED) ? m.files.relaxed : m.files.plain, m.files.vad, m.files.model];
-  const total = want.reduce((n, f) => n + f.size, 0);
+  const want = { engine: WebAssembly.validate(RELAXED) ? m.files.relaxed : m.files.plain, vad: m.files.vad, model: m.files.model };
+  const total = Object.values(want).reduce((n, f) => n + f.size, 0);
   let got = 0;
   const files = [];
-  for (const file of want) {
+  for (const [slot, file] of Object.entries(want)) {
     let received = 0;
-    files.push(await take(file, box, (n) => {
+    files.push(await take(file, m.keep, slot, (n) => {
       received += n;
       postMessage({ t: "progress", percent: Math.floor((got + received) * 100 / total) });
     }));
     got += file.size;
   }
-  for (const old of await box?.keys().catch(() => []) ?? [])  // of a model before this one
-    if (!want.some((f) => f.url === old.url)) await box.delete(old);
   asr = (await WebAssembly.instantiate(files[0], { env: { now: () => performance.now() / 1000 } })).instance.exports;
   const vad = await unpack(files[1]), model = await unpack(files[2]);
   files.length = 0;
