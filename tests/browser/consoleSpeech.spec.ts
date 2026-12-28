@@ -431,7 +431,7 @@ test("CON-556 the service worker brings the files at startup, the speech worker 
   await tag(page);
   await open(page, { worker: false, on: null });
   await firstWord(page, "سلام");
-  expect((await served(page)).asked.sort()).toEqual([expect.stringMatching(/plain|relaxed/), "model", "vad"].sort());
+  expect((await served(page)).asked.map((id: string) => id.replace(/^(plain|relaxed)$/, "engine")).sort()).toEqual(["engine", "model", "vad"]);
   expect(requests.filter(r => r.includes("/file"))).toEqual([]);
 });
 
