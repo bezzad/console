@@ -125,6 +125,8 @@ static partial class Threads
         }) { IsBackground = true, Name = "thread" }.Start();
     }
 
+    static readonly string[] KeptBack = ["resume", "retry", "confirm_room", "avoid"];  // what Back() gives the task again
+
     /// <summary>CON-561: the account or the model of a reserved task may not be used any more: it goes back to the queue as it was,
     /// and this is no failed start. True when it went back.</summary>
     static bool Back(string id, string lease, JsonObject sent)
@@ -139,7 +141,7 @@ static partial class Threads
             Save(id, x =>
             {
                 var task = TasksOf(x).First(a => a.Str("lease") == lease);
-                foreach (var name in new[] { "resume", "retry", "confirm_room", "avoid" })
+                foreach (var name in KeptBack)
                     if (sent[name] is { } v) task[name] = v.DeepClone();
                 task["state"] = "queued";
                 x["state"] = "queued";

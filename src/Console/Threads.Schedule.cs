@@ -120,6 +120,7 @@ static partial class Threads
         return false;
     }
 
+    static readonly string[] BothEngines = ["claude", "codex"];
     const string NoAccount = "account: ";  // CON-560, CON-562: before the reason of a task that waits for an account, not for room
 
     /// <summary>CON-560, CON-562: why the pinned account, or every account of the fitting models, may not get work; "" when it is only full.</summary>
@@ -128,7 +129,7 @@ static partial class Threads
         if (pin.Length == 0)
             return list.Any(c => pool.Accounts.Any(a => a.Engine == c.Engine && (a.Auto || (look.Target is { } main && main.Engine == a.Engine && main.Account == a.Name)))) ? ""
                 : AccountGate.Nobody(cfg, list.Select(c => c.Engine));
-        var why = (engine.Length > 0 ? [engine] : new[] { "claude", "codex" }).Select(e => (Engine: e, Why: AccountGate.Why(cfg, e, pin))).ToList();
+        var why = (engine.Length > 0 ? [engine] : BothEngines).Select(e => (Engine: e, Why: AccountGate.Why(cfg, e, pin))).ToList();
         if (why.Any(x => x.Why.Length == 0)) return "";
         var said = why.OrderBy(x => x.Why == "removed").First();
         return AccountGate.Words(said.Engine, pin, said.Why);
