@@ -22,7 +22,7 @@ Settings → Language SHALL offer "Speech to text on this device (test)", on by 
 - **THEN** Settings shows only the language and the switch with its note, and no message about it
 
 ### Requirement: CON-548 Speech on this device never hangs
-A browser that cannot do it, too little memory, no microphone, a refused microphone or a failed download SHALL give one clear message in the page's language that also says where to turn it off, and the button SHALL not listen. A failed preparation SHALL show its message at the microphone only, and a press SHALL try again. A refused microphone SHALL be explained as in CON-46. While files come, the button SHALL be unavailable and its name SHALL say the percent when known. The files SHALL stay in the browser's storage and come again by themselves when they are gone from it.
+An unsupported browser, too little memory, a missing or refused microphone or a failed download SHALL give one clear message in the page's language that says where to turn it off, without listening. A failed preparation SHALL show it at the microphone only, and a press SHALL try again. While files come, the button SHALL be unavailable and its name SHALL say any known percent. The files SHALL stay in browser storage and come again when gone. A refused microphone follows CON-46.
 
 #### Scenario: Failed download
 - **WHEN** the console cannot get the files
@@ -46,7 +46,7 @@ A browser that cannot do it, too little memory, no microphone, a refused microph
 - **THEN** no file comes from the console; after the browser deleted them, they come again
 
 ### Requirement: CON-550 Prepare Persian speech after startup
-After the main UI is ready, the page and installed PWA SHALL prepare local Persian speech asynchronously when enabled and supported. They SHALL share pending preparation, reuse verified files and never request microphone access or listen until a deliberate press when ready. The composer SHALL show a circular ring around its microphone with accessible, localized byte progress for the current transfer and an indeterminate state when unknown. Only a usable recogniser SHALL enable local listening. A long press SHALL open the language menu also while preparing.
+When enabled and supported, the page and installed PWA SHALL prepare local Persian speech after the main UI is ready, sharing pending work and verified files. They SHALL NOT ask for the microphone or listen before a deliberate press on a usable recogniser. A ring around the composer microphone SHALL show accessible, localized byte progress, indeterminate when unknown. A long press SHALL open the language menu also while preparing.
 
 #### Scenario: First visit
 - **WHEN** a supported Persian page opens without a saved choice

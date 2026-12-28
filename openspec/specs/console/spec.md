@@ -6813,7 +6813,7 @@ Any program on this computer SHALL be able to use the gateway while it is on, wi
 - **AND** a missing file is no error
 
 ### Requirement: CON-545 A switch for speech to text on this device
-Settings → Language SHALL offer "Speech to text on this device (test)", on by default for supported Persian dictation. This browser SHALL remember choices across reloads and language changes. The note SHALL state download size and local audio privacy. Switching on SHALL prepare files and announce readiness. On, use only local Persian recognition and request Persian for other languages (CON-43). Off, use browser dictation.
+Settings → Language SHALL offer "Speech to text on this device (test)", on by default for supported Persian dictation. This browser SHALL remember choices across reloads and language changes. The note SHALL state local audio privacy. Settings SHALL show nothing about downloading: no button, size, progress or status. Switching on SHALL prepare the files. On, use only local Persian recognition and request Persian for other languages (CON-43). Off, use browser dictation.
 
 #### Scenario: Off
 - **GIVEN** a browser where the owner switched local recognition off
@@ -6828,6 +6828,10 @@ Settings → Language SHALL offer "Speech to text on this device (test)", on by 
 - **GIVEN** the switch is on and the dictation language is English
 - **WHEN** the owner presses the microphone
 - **THEN** the page asks for Persian and starts neither a microphone nor the browser's own recognition
+
+#### Scenario: Settings
+- **WHEN** the files are coming or ready
+- **THEN** Settings shows only the language and the switch with its note, and no message about it
 
 ### Requirement: CON-546 The console brings the speech files
 The recogniser and its Persian model SHALL come to the page only from the console, behind its lock (CON-26). The console SHALL download them only on an authenticated preparation request, from addresses fixed to one commit, and SHALL use a file only when its size and SHA-256 are the ones written in the program. No request SHALL be able to choose an address, a path or a hash. The files SHALL be neither in the repository nor in the program; the docs SHALL name their source and license.
@@ -6870,11 +6874,11 @@ With CON-545 on, the heard words SHALL appear in the message box while the owner
 - **THEN** every track of the microphone is stopped
 
 ### Requirement: CON-548 Speech on this device never hangs
-A browser that cannot do it, too little memory, no microphone, a refused microphone or a failed download SHALL give one clear message in the page's language that also says where to turn it off, and the button SHALL be off. A refused microphone SHALL be explained as in CON-46. While files come, the button SHALL be unavailable and its name SHALL say the percent when known. The files SHALL stay in the browser's storage and come again by themselves when they are gone from it.
+An unsupported browser, too little memory, a missing or refused microphone or a failed download SHALL give one clear message in the page's language that says where to turn it off, without listening. A failed preparation SHALL show it at the microphone only, and a press SHALL try again. While files come, the button SHALL be unavailable and its name SHALL say any known percent. The files SHALL stay in browser storage and come again when gone. A refused microphone follows CON-46.
 
 #### Scenario: Failed download
 - **WHEN** the console cannot get the files
-- **THEN** a message says so, and the next press tries again
+- **THEN** a note at the microphone says so, and the next press tries again
 
 #### Scenario: A worker that does not answer
 - **WHEN** the worker stops answering while loading
@@ -6901,7 +6905,7 @@ The Content-Security-Policy of the page and of every other answer SHALL stay wit
 - **THEN** it compiles the recogniser, and the page itself cannot compile WebAssembly
 
 ### Requirement: CON-550 Prepare Persian speech after startup
-After the main UI is ready, the page and installed PWA SHALL prepare local Persian speech asynchronously when enabled and supported. They SHALL share pending preparation, reuse verified files and never request microphone access or listen until a deliberate press when ready. The composer SHALL show a circular ring around its microphone with accessible, localized byte progress for the current transfer and an indeterminate state when unknown. Only a usable recogniser SHALL enable local listening.
+When enabled and supported, the page and installed PWA SHALL prepare local Persian speech after the main UI is ready, sharing pending work and verified files. They SHALL NOT ask for the microphone or listen before a deliberate press on a usable recogniser. A ring around the composer microphone SHALL show accessible, localized byte progress, indeterminate when unknown. A long press SHALL open the language menu also while preparing.
 
 #### Scenario: First visit
 - **WHEN** a supported Persian page opens without a saved choice
@@ -6918,6 +6922,10 @@ After the main UI is ready, the page and installed PWA SHALL prepare local Persi
 #### Scenario: Unsupported browser
 - **WHEN** local recognition cannot run and no choice was saved
 - **THEN** the page skips automatic download and leaves the existing browser controls available where supported
+
+#### Scenario: Language while preparing
+- **WHEN** the owner holds the microphone during preparation
+- **THEN** the language menu opens and nothing listens
 
 ### Requirement: CON-551 The models of each account come from its own program
 The console SHALL read the models of every signed-in, not suspended account from the account's own program: Codex's `model/list` with
@@ -6998,3 +7006,21 @@ on every account of its engine. Before the first good read the console SHALL use
 - **GIVEN** Claude Code lists only low and high for `claude-nova-7`
 - **WHEN** a chat is on that model
 - **THEN** the gauge has two steps, and the router never gives a task another level on it
+
+### Requirement: CON-556 The service worker brings the speech files
+After startup the service worker SHALL fetch the speech files in the background, check their size and SHA-256, and keep them where
+the recogniser reads them. A file kept and right SHALL not be fetched again, and pages SHALL share one transfer. Its progress SHALL
+reach the microphone. Where no service worker answers, the speech worker SHALL bring the files itself. Switching off or leaving
+Persian SHALL stop the transfer when no page wants it.
+
+#### Scenario: Startup
+- **WHEN** a supported Persian page opens with no kept files
+- **THEN** the service worker fetches them once and the speech worker fetches none
+
+#### Scenario: Progress and off
+- **WHEN** the files are coming and the owner switches local recognition off
+- **THEN** the transfer stops
+
+#### Scenario: No service worker
+- **WHEN** the browser runs no service worker
+- **THEN** the speech worker fetches the files and dictation works
