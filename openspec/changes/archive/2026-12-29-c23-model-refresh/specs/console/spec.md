@@ -83,11 +83,10 @@ on every account of its engine. Before the first good read the console SHALL use
 ## MODIFIED Requirements
 
 ### Requirement: CON-290 The GPT models of the Codex accounts
-Codex's models SHALL be "default", then the models of each signed-in Codex account, then the custom ones. An account's models
-SHALL be the ones last read from it (CON-551) with those its own `models_cache.json` got later, and before the first read those of that
-file (visibility `list`, in Codex's order, each once, only safe names). The custom models a new console starts with SHALL count only
-until the first good read, unless the owner saved them. The chat's model menu SHALL have a group for every engine that is on (Claude,
-then Codex), then the local models.
+Codex's models SHALL be "default", then each signed-in Codex account's, then the custom ones. An account's models SHALL be those last
+read from it (CON-551) and those its own `models_cache.json` got later or before a first read (visibility `list`, in Codex's order, each
+once, only safe names). A new console's own custom models SHALL count only until a good read, unless the owner saved them. The
+chat's model menu SHALL group every engine that is on (Claude, then Codex), then the local models.
 
 #### Scenario: Two Codex accounts
 - **GIVEN** this PC's Codex lists gpt-6.2-sol and hides gpt-reserve, and the account gm lists gpt-6.2-sol and gpt-6-luna
