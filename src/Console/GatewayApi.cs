@@ -6,11 +6,12 @@ using System.Text.Json.Nodes;
 namespace Dalan.WebConsole;
 
 /// <summary>The only handler of the AI Gateway's port (docs/AI-GATEWAY.md): only gateway calls and nothing of the console. The gate runs before
-/// anything of the body is read, and what it does not know it refuses (CON-501, CON-502). No prompt, answer or token is logged.</summary>
+/// anything of the body is read, and what it does not know it refuses (CON-502). Any program of this computer may call, with no token: an
+/// Authorization header is not looked at (CON-544). No prompt or answer is logged.</summary>
 static class GatewayApi
 {
     const string Root = "/api/v1/ai/requests";
-    static readonly string[] Single = ["Host", "Authorization", "Content-Length", "Content-Type", "Idempotency-Key"];
+    static readonly string[] Single = ["Host", "Content-Length", "Content-Type", "Idempotency-Key"];
     static readonly string[] Fields = ["source", "title", "prompt", "system_prompt", "engine", "model", "effort", "timeout_seconds", "account", "project", "files"];
 
     public static void Handle(Request r)
@@ -47,11 +48,9 @@ static class GatewayApi
         if (Single.FirstOrDefault(r.Twice.Contains) is { } twice)
         {
             if (twice == "Content-Length") Refuse(r, 411, "length_required", "One Content-Length is needed.");
-            else if (twice == "Authorization") Unauthorized(r, cfg);
             else Refuse(r, 400, "invalid_field", "A header came twice.");
             return;
         }
-        if (!Signed(r, cfg)) return;
 
         var parts = r.Path.StartsWith(Root, StringComparison.Ordinal) && (r.Path.Length == Root.Length || r.Path[Root.Length] == '/')
             ? r.Path[Root.Length..].Split('/') : null;  // "" | "", id | "", id, "cancel"
@@ -85,7 +84,7 @@ static class GatewayApi
     static JsonObject Options(Cfg cfg)
     {
         static bool Safe(string name) => !name.Any(c => char.IsControl(c) || c is '/' or '\\' or '@' or ':')
-            && !name.StartsWith("cgw_", StringComparison.Ordinal) && !name.StartsWith("sk-", StringComparison.Ordinal);
+            && !name.StartsWith("sk-", StringComparison.Ordinal);
         var accounts = new JsonArray();
         void Add(string engine, JsonArray list, string program)
         {
@@ -116,9 +115,9 @@ static class GatewayApi
         r.Reply(status, new JsonObject { ["error"] = new JsonObject { ["code"] = code, ["message"] = message } }, headers);
     }
 
-    // ---- the token and the limits (CON-501, CON-503) -------------------------------------------------------------------------
+    // ---- the limits (CON-503) ------------------------------------------------------------------------------------------------
     static readonly object Gate = new();
-    static readonly Queue<long> Made = new(), Reads = new(), Wrong = new();
+    static readonly Queue<long> Made = new(), Reads = new();
 
     /// <summary>0 and the call is counted, or the seconds until one of this minute's calls is old.</summary>
     static int Slow(Queue<long> calls, int most)
@@ -131,41 +130,6 @@ static class GatewayApi
             calls.Enqueue(now);
             return 0;
         }
-    }
-
-    static bool Signed(Request r, Cfg cfg)
-    {
-        var header = r.H("Authorization");
-        var why = header.StartsWith("Bearer ", StringComparison.Ordinal) ? GatewayToken.Check(header[7..]) : "wrong";
-        if (why == "") return true;
-        if (why == "wrong") Unauthorized(r, cfg);
-        else Refuse(r, 503, "token_unsafe", "The token file is not safe to use: make a new token in the console.", 60);
-        return false;
-    }
-
-    static int untold;
-    static long told = long.MinValue / 2;
-
-    /// <summary>Wrong tokens are counted and after `gateway_fail_max` of them a minute get 429. The right one is never stopped.</summary>
-    static void Unauthorized(Request r, Cfg cfg)
-    {
-        var wait = Slow(Wrong, cfg.Gateway("gateway_fail_max"));
-        lock (Gate) untold++;
-        Told(false);
-        if (wait > 0) Refuse(r, 429, "rate_limited", "Too many wrong tokens.", wait);
-        else Refuse(r, 401, "unauthorized", "The token is missing or wrong.", 0, ("WWW-Authenticate", "Bearer"));
-    }
-
-    /// <summary>The audit of refused tokens: one line at once, then at most one a minute with the count, so guessing cannot fill it.</summary>
-    public static void Told(bool now)
-    {
-        int count;
-        lock (Gate)
-        {
-            if (untold == 0 || (!now && Environment.TickCount64 - told < 60_000)) return;
-            (count, untold, told) = (untold, 0, Environment.TickCount64);
-        }
-        Audit.Write("gateway_refused", ("why", "token"), ("count", count));
     }
 
     // ---- a new request (CON-504, CON-505) ------------------------------------------------------------------------------------

@@ -1,25 +1,20 @@
 import { expect, test } from "@playwright/test";
 import { IDS, sessions } from "./session-fixture";
 
-const tokenPath = "/home/fixture/.config/dalan/console/gateway.token";
 const gateway = {
-  on: false, port: 8793, state: "off", address: "http://127.0.0.1:8793", token_path: tokenPath, queued: 0, running: 0,
+  on: false, port: 8793, state: "off", address: "http://127.0.0.1:8793", queued: 0, running: 0,
   engines: [{ name: "claude", check: "passed", why: null }, { name: "codex", check: "failed", why: "text_only_unavailable" }],
 };
 
 for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
-  test(`CON-500 CON-501 CON-516 CON-519 gateway settings at 320px (${lang}, ${theme})`, async ({ page }) => {
+  test(`CON-500 CON-544 CON-516 CON-519 gateway settings at 320px (${lang}, ${theme})`, async ({ page }) => {
     const fa = lang === "fa";
     const state = { ...gateway };
     const changes: object[] = [];
-    let replacements = 0;
     await page.setViewportSize({ width: 320, height: 740 });
     await page.addInitScript(([language, color]) => {
       localStorage.setItem("dalan.lang", language);
       localStorage.setItem("dalan.theme", color);
-      Object.defineProperty(navigator, "clipboard", { value: { writeText: (text: string) => {
-        document.documentElement.dataset.copied = text;
-      } } });
     }, [lang, theme]);
     await page.route("**/api/gateway", async route => {
       if (route.request().method() === "POST") {
@@ -30,10 +25,6 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
         state.address = "http://127.0.0.1:" + state.port;
       }
       await route.fulfill({ json: state });
-    });
-    await page.route("**/api/gateway/token", route => {
-      replacements++;
-      return route.fulfill({ json: state });
     });
     await page.goto("/console/#settings");
     const row = page.getByRole("button", { name: fa ? "درگاه هوش مصنوعی" : "AI Gateway", exact: true });
@@ -48,11 +39,10 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
     await expect(toggle).not.toBeChecked();
     await expect(status).toHaveText(fa ? "خاموش" : "Off");
     await expect(card).toContainText(state.address);
-    await expect(card.locator("bdi").filter({ hasText: tokenPath })).toBeVisible();
+    await expect(card).toContainText(fa ? "تا وقتی روشن است، هر برنامه‌ای در این رایانه می‌تواند از آن استفاده کند." : "While it is on, any app on this computer can use it.");
+    await expect(card).not.toContainText(/token|توکن/i);
     await expect(card).toContainText("Claude");
     await expect(card).toContainText("Codex");
-    await card.getByRole("button", { name: fa ? "کپی مسیر" : "Copy path" }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-copied", tokenPath);
     await toggle.click();
     await expect(toggle).toBeChecked();
     await expect(status).toHaveText(fa ? "درگاه در حال استفاده است" : "Port is in use");
@@ -64,16 +54,6 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
     await card.getByRole("button", { name: fa ? "ذخیرهٔ درگاه" : "Save port" }).click();
     await expect(card).toContainText("http://127.0.0.1:8794");
     expect(changes).toEqual([{ on: true }, { port: 8792 }, { port: 8794 }]);
-    const replace = card.getByRole("button", { name: fa ? "توکن جدید" : "New token" });
-    await replace.click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText(fa ? "توکن قبلی" : "old token");
-    expect(replacements).toBe(0);
-    await dialog.getByRole("button", { name: fa ? "انصراف" : "Cancel", exact: true }).click();
-    expect(replacements).toBe(0);
-    await replace.click();
-    await dialog.getByRole("button", { name: fa ? "توکن جدید" : "New token", exact: true }).click();
-    await expect.poll(() => replacements).toBe(1);
     expect(await card.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`gateway-${lang}-${theme}-320.png`) });
   });

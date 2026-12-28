@@ -1,9 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
-using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -161,11 +158,7 @@ static partial class Gateway
             else if (server == null)
             {
                 var s = new HttpServer(IPAddress.Loopback, port, GatewayApi.Handle, () => Cfg.Load().Gateway("gateway_connections"), () => Cfg.Load().Gateway("gateway_read_timeout"));
-                try
-                {
-                    GatewayToken.Ensure();
-                    s.Start();
-                }
+                try { s.Start(); }
                 catch (SocketException) { state = "port_in_use"; return; }
                 server = s;
                 state = "on";
@@ -180,14 +173,14 @@ static partial class Gateway
 
     static readonly string[] Engines = ["claude", "codex"];
 
-    /// <summary>GET /api/gateway: what Settings shows. Never the token.</summary>
+    /// <summary>GET /api/gateway: what Settings shows.</summary>
     public static JsonObject Json(Cfg cfg)
     {
         int queued, running;
         lock (Gate) (queued, running) = (Items.Values.Count(i => i.Status == "queued"), Items.Values.Count(i => i.Status == "running"));
         return new JsonObject
         {
-            ["on"] = cfg.GatewayOn(), ["port"] = cfg.GatewayPort(), ["state"] = state, ["address"] = $"http://127.0.0.1:{cfg.GatewayPort()}", ["token_path"] = Paths.GatewayToken,
+            ["on"] = cfg.GatewayOn(), ["port"] = cfg.GatewayPort(), ["state"] = state, ["address"] = $"http://127.0.0.1:{cfg.GatewayPort()}",
             ["projects"] = cfg.GatewayProjects(), ["project_mode"] = cfg.ProjectMode(), ["project_parallel"] = cfg.Gateway("gateway_project_parallel"),
             ["queued"] = queued, ["running"] = running,
             ["engines"] = new JsonArray(Engines.Select(e =>
@@ -212,7 +205,6 @@ static partial class Gateway
                 Apply(cfg);
                 Times(cfg);
                 Keep(cfg);
-                GatewayApi.Told(false);
                 if (n % cfg.ResumeTick == 0 && Waiting) Move();
             }
             catch (Exception e) { Health.Error($"gateway: {e.GetType().Name}"); }
@@ -233,6 +225,8 @@ static partial class Gateway
     public static void Recover()
     {
         TextOnly.Run.Clean();
+        try { File.Delete(Path.Combine(Paths.Home, "gateway.token")); }  // CON-544: of an older version; no error when it is missing
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Health.Error($"gateway: the old token file stays: {e.GetType().Name}"); }
         if (!Directory.Exists(Folder)) return;
         lock (Gate)
         {
@@ -598,79 +592,5 @@ static partial class Threads
         }
         foreach (var (id, code) in refused) Gateway.Fail(id, code);
         foreach (var id in launch) Gateway.Start(cfg, id);
-    }
-}
-
-/// <summary>CON-501: the gateway's token, only in its own file, read for each call so a new one ends the old one at once.</summary>
-static partial class GatewayToken
-{
-    [GeneratedRegex(@"\Acgw_[A-Za-z0-9_-]{43}\z")]
-    private static partial Regex Form();
-
-    /// <summary>The gateway is turned on: there is a token.</summary>
-    public static void Ensure()
-    {
-        var f = new FileInfo(Paths.GatewayToken);
-        if (!f.Exists && f.LinkTarget == null) New();
-    }
-
-    public static void New()
-    {
-        var value = Encoding.ASCII.GetBytes("cgw_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_'));
-        if (OperatingSystem.IsWindows()) WriteOnWindows(value);
-        else Paths.WriteAtomic(Paths.GatewayToken, value);
-    }
-
-    /// <summary>"" when `given` is the token, "wrong", or why nobody gets in now.</summary>
-    public static string Check(string given)
-    {
-        byte[] mine;
-        try
-        {
-            var info = new FileInfo(Paths.GatewayToken);
-            if (info.LinkTarget != null) return "the token file is a link: make a new token in the console";
-            using var f = new FileStream(Paths.GatewayToken, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (OperatingSystem.IsWindows() ? !OnlyMine(info) : (File.GetUnixFileMode(f.SafeFileHandle) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) != 0)
-                return "other users can read the token file: make a new token in the console";
-            mine = new byte[256];
-            mine = mine[..f.ReadAtLeast(mine, mine.Length, false)];
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "there is no token file that the console can read: make a new token in the console"; }
-        var text = Encoding.Latin1.GetString(mine).Trim();
-        if (!Form().IsMatch(text)) return "the token file holds no token: make a new token in the console";
-        return CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)), SHA256.HashData(Encoding.UTF8.GetBytes(text))) ? "" : "wrong";
-    }
-
-    // Windows has no 0600: an access list with only this user and the system, which the folder above does not add to.
-    [SupportedOSPlatform("windows")]
-    static void WriteOnWindows(byte[] value)
-    {
-        Paths.Dir(Paths.Home);
-        var tmp = new FileInfo($"{Paths.GatewayToken}.{Environment.ProcessId}.tmp");
-        tmp.Delete();
-        var rules = new FileSecurity();
-        rules.SetAccessRuleProtection(true, false);
-        foreach (var who in Mine()) rules.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl, AccessControlType.Allow));
-        try
-        {
-            using (var f = tmp.Create(FileMode.CreateNew, FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Synchronize, FileShare.None, 4096, FileOptions.None, rules))
-            {
-                f.Write(value);
-                f.Flush(true);
-            }
-            File.Move(tmp.FullName, Paths.GatewayToken, true);
-        }
-        finally { File.Delete(tmp.FullName); }
-    }
-
-    [SupportedOSPlatform("windows")]
-    static SecurityIdentifier[] Mine() => [WindowsIdentity.GetCurrent().User!, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)];
-
-    [SupportedOSPlatform("windows")]
-    static bool OnlyMine(FileInfo f)
-    {
-        var mine = Mine();
-        return f.GetAccessControl(AccessControlSections.Access).GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
-            .All(r => r.AccessControlType == AccessControlType.Deny || mine.Contains((SecurityIdentifier)r.IdentityReference));
     }
 }

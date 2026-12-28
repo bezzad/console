@@ -539,9 +539,8 @@ whole history.
 ### Local AI Gateway (CON-500, CON-515, CON-516)
 
 Open Settings › AI Gateway and turn on the switch. The default local address is `http://127.0.0.1:8793`.
-If the port is in use, enter a free port and choose Save port. Use Copy path to give the local program the
-path of `gateway.token`. The program reads that file on each call. New token immediately replaces the old token.
-Turning the gateway off cancels open requests.
+If the port is in use, enter a free port and choose Save port. A program needs no token: every
+program and every user on this computer can use the accounts through the gateway while it is on (CON-544). Turning the gateway off cancels open requests.
 
 Sessions groups API chats by program. Open a running chat to follow it or choose Stop to cancel the request.
 After it ends, you can send text in the same chat. This leaves the program's result as it was.
@@ -574,7 +573,7 @@ To connect a program (the contract, a Python example, errors and limits), see [A
 | `name [TEXT]` | The installed app's name (default "Console") |
 | `port N` | The loopback port (default 8792) |
 | `gateway [on\|off]` | The AI Gateway for programs on this computer: show it or switch it ([AI-GATEWAY.md](AI-GATEWAY.md)). Off after an install |
-| `gateway port N` / `token` | Set the port (default 8793) or replace the token immediately. The command shows the file path |
+| `gateway port N` | Set its port (default 8793) |
 | `gateway KEY VALUE` | One of its limits (`gateway_*`) |
 | `audit [N]` | The last N audit lines (default 50) |
 | `sessions SID... [--json]` | How the Sessions page shows these sessions |
@@ -737,8 +736,9 @@ gateway of your own.
 
 ## 5. Security
 
-- **AI Gateway**: off by default. It has a port of its own on 127.0.0.1 with a Bearer token, takes text only and has no
-  route of the console. A web page and a tunnel are refused. Prompts, answers and the token are never logged ([AI-GATEWAY.md](AI-GATEWAY.md)).
+- **AI Gateway**: off by default. It has a port of its own on 127.0.0.1 and no route of the console. It is the only door without a
+  lock (CON-544): while it is on, every program and every user on this computer can use the accounts, and the projects when you
+  allow project chats. A web page and a tunnel are refused. Prompts and answers are never logged ([AI-GATEWAY.md](AI-GATEWAY.md)).
 - **Data**: one folder, `~/.config/dalan/console/` (macOS `~/Library/Application Support/dalan/console`, Windows
   `%APPDATA%\dalan\console`), mode 0700, files 0600. Settings, accounts and their tokens are in one sealed file
   (AES-GCM, key in a separate 0600 `key` file of this computer; on Windows that key is sealed with DPAPI for this

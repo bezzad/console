@@ -16,7 +16,6 @@ const cases: Example[] = [
   { name: "sessions", path: "/console/#sessions", ready: "#sessions .sess", open: "#btn-archived" },
   { name: "gateway", path: "/console/#settings/gateway", ready: "#card-gateway .gateway-fields" },
   { name: "gateway-projects", path: "/console/#settings/gateway", ready: "[name=gateway_projects]", scroll: "[name=gateway_project_mode]" },  // CON-538
-  { name: "gateway-token", path: "/console/#settings/gateway", ready: "#gateway-token-actions", scroll: "#card-gateway .gateway-fields > :last-child" },
   { name: "network", path: "/console/#settings/network", ready: "#network-list .net-row" },
   // CON-361, CON-362: the New connection form with its sample, help, Scan and Choose QR photo
   { name: "network-new", path: "/console/#settings/network", ready: "#network-new", open: "#network-new",
@@ -40,11 +39,11 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
-    if (entry.name === "gateway" || entry.name === "gateway-token" || entry.name === "gateway-projects") {
+    if (entry.name === "gateway" || entry.name === "gateway-projects") {
       test.skip(before, "This page is new");  // CON-516
       if (size === "mobile") await page.setViewportSize({ width: 320, height: 800 });
       await page.route("**/console/api/gateway", route => route.fulfill({ json: {
-        on: true, port: 8793, state: "port_in_use", address: "http://127.0.0.1:8793", token_path: "/home/example/.config/dalan/console/gateway.token",
+        on: true, port: 8793, state: "port_in_use", address: "http://127.0.0.1:8793",
         ...(entry.name === "gateway-projects" ? { projects: true, project_mode: "acceptEdits", project_parallel: 1 } : {}),
         engines: [{ name: "claude", check: "passed", why: null }, { name: "codex", check: "unchecked", why: null }],
       } }));

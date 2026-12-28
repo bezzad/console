@@ -45,7 +45,8 @@ openspec/            rules and changes; docs/OLD-CHANGES.md is the time before t
 1. Smallest thing that works. No package in the program: only the .NET base library (CON-01). Warnings are errors.
 2. **Security first.** The console gives a terminal. No request gets in without the lock, not for a moment: loopback only, the
    proof, the host and the passkey's time on every request, and anything unknown is refused (CON-26, CON-85, CON-467, CON-468,
-   CON-471). A change of `Auth.cs`, `Http.cs` or `Tunnel.cs` needs a test that tries to get in.
+   CON-471). A change of `Auth.cs`, `Http.cs` or `Tunnel.cs` needs a test that tries to get in. The one exception is the AI
+   Gateway's own port: any program on this computer may call its API while it is on, and nothing else (CON-544).
 3. Never raise the version of the store or rename a data folder, a `DALAN_CONSOLE_*` variable or a browser key: a user would lose
    data, and the version before could not start again.
 4. Limits, times and sizes are settings, never written in the code. List each new one in the pull request.

@@ -12,8 +12,7 @@ A profile SHALL say what a request with tools may do. After an install there SHA
 - **THEN** there is no profile, and a request with any `profile` gets 422 `unknown_profile`
 
 #### Scenario: Not by a program
-- **GIVEN** a program with the right token
-- **WHEN** it sends POST, PUT, PATCH or DELETE to `/api/v1/ai/profiles`, or a body with the fields of a profile
+- **WHEN** a program sends POST, PUT, PATCH or DELETE to `/api/v1/ai/profiles`, or a body with the fields of a profile
 - **THEN** it gets 405, 404 or 400, and the profiles are as before
 
 #### Scenario: A bad profile
@@ -68,7 +67,7 @@ A request whose profile cannot run SHALL be refused with 422 and one code: `unkn
 - **THEN** the request is `cancelled` with `profile_off`, and its processes are gone
 
 ### Requirement: CON-525 A program can see its profiles
-`GET /api/v1/ai/profiles?source=<name>` SHALL need the token and list the profiles this source may use: only `name`, `on`, `ready` and `why`. `why` SHALL be null when it is ready, else `checking` or a code of CON-524. No path, rule, server, account or name of another source SHALL be in it, and a profile of other sources SHALL not be listed.
+`GET /api/v1/ai/profiles?source=<name>` SHALL list the profiles this source may use: only `name`, `on`, `ready` and `why`. `why` SHALL be null when it is ready, else `checking` or a code of CON-524. No path, rule, server, account or name of another source SHALL be in it, and a profile of other sources SHALL not be listed.
 
 #### Scenario: A connection check
 - **GIVEN** a ready profile, one that is off, and one for another source
@@ -77,7 +76,7 @@ A request whose profile cannot run SHALL be refused with 422 and one code: `unkn
 
 #### Scenario: Nothing more
 - **WHEN** the answer is read
-- **THEN** it has no path, rule or server name, and a call without the token gets 401
+- **THEN** it has no path, rule or server name
 
 ### Requirement: CON-526 The console decides on every tool call
 In a run with a profile each tool call, also one of a sub-agent or to an MCP server, SHALL be decided by the console before it runs: allowed only when an allow rule matches and no deny rule does. Everything else SHALL be denied at once with a short reason, without asking the owner, and the run SHALL go on. The console SHALL never use `bypassPermissions` or a mode that lets a call pass without it. A call that ran without the console's decision SHALL stop the run.
@@ -136,7 +135,7 @@ The console SHALL read a shell command itself before it compares it. Each comman
 - **THEN** neither program runs
 
 ### Requirement: CON-528 A path stays in the profile's folders
-The console SHALL resolve every link of a path before it decides. A read or a search SHALL only reach the profile's folder, its folders to read and the run's own large outputs; an edit or a write SHALL only reach what a rule names. In a command, a word that is a path SHALL follow the rule for reading. The console's own folder, its token files and `deny_rules` SHALL be denied in every profile, also when a rule names them.
+The console SHALL resolve every link of a path before it decides. A read or a search SHALL only reach the profile's folder, its folders to read and the run's own large outputs; an edit or a write SHALL only reach what a rule names. In a command, a word that is a path SHALL follow the rule for reading. The console's own folder and `deny_rules` SHALL be denied in every profile, also when a rule names them.
 
 #### Scenario: Out of the folder
 - **WHEN** the AI reads `../other/file`, `/etc/passwd`, `~/.ssh/config`, or a link in the project that leads to one of them, or runs an allowed `ls` on one of them
@@ -149,7 +148,7 @@ The console SHALL resolve every link of a path before it decides. A read or a se
 
 #### Scenario: The console's own folder
 - **GIVEN** a rule or a folder to read that a later link leads to the console's folder
-- **WHEN** the AI reads `gateway.token` there
+- **WHEN** the AI reads `store` there
 - **THEN** it is denied
 
 ### Requirement: CON-529 Nothing found in a file widens a profile
@@ -303,18 +302,6 @@ Settings › AI Gateway SHALL list the profiles with their state and let the own
 - **WHEN** the owner opens the list
 - **THEN** its row says so in words
 
-### Requirement: CON-537 The port proves that it is the console
-`GET /api/v1/ai/proof?nonce=<hex>` SHALL need no token and answer with the HMAC-SHA256 of a fixed text, the port and the nonce, with the gateway's token as the key, so a program can check who has the port before it sends the token. The nonce SHALL be 32 to 64 hexadecimal characters. The answer SHALL never have the token, and the checks of CON-502 and the limits of CON-503 SHALL hold. The example client of the guide SHALL check it before each call that sends the token.
-
-#### Scenario: The console answers
-- **WHEN** a program that can read the token file asks with a new nonce
-- **THEN** the proof is the one it computes itself, for this port and no other
-
-#### Scenario: A stranger has the port
-- **GIVEN** another program listens on the port and answers every call with 200
-- **WHEN** the example client makes a request
-- **THEN** it stops with an error, and the stranger got no token
-
 ## MODIFIED Requirements
 
 ### Requirement: CON-509 One queue for threads and requests
@@ -397,7 +384,7 @@ The chat SHALL be on the Sessions page in the section of its program (CON-129), 
 - **THEN** the AI has no tools, and the request's result is as before
 
 ### Requirement: CON-517 No secret in a log
-No log, error or report of the console SHALL have the gateway's token, a prompt, a system prompt, a title or an answer of a request, or the input or output of a tool call. The activity log SHALL have for each request its id, source, engine, model, account, status, error code and sizes, with a profile also its name and each tool call's name and decision, and each change of the switch, port, token and profiles without its value.
+No log, error or report of the console SHALL have an `Authorization` header of a call, a prompt, a system prompt, a title or an answer of a request, or the input or output of a tool call. The activity log SHALL have for each request its id, source, engine, model, account, status, error code and sizes, with a profile also its name and each tool call's name and decision, and each change of the switch, port and profiles without its value.
 
 #### Scenario: A profile changes
 - **WHEN** the owner changes a profile

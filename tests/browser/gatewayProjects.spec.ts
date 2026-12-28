@@ -4,7 +4,7 @@ for (const lang of ["en", "fa"]) for (const theme of ["light", "dark"]) {
   test(`CON-538 project access and full access confirmation at 320px (${lang}, ${theme})`, async ({ page }) => {
     const fa = lang === "fa";
     const state = {
-      on: true, port: 8793, state: "on", address: "http://127.0.0.1:8793", token_path: "/home/user/gateway.token",
+      on: true, port: 8793, state: "on", address: "http://127.0.0.1:8793",
       projects: false, project_mode: "acceptEdits", project_parallel: 1, engines: [],
     };
     await page.setViewportSize({ width: 320, height: 740 });
@@ -50,7 +50,7 @@ test("CON-516 CON-538 project settings wait for the owner values on a slow conne
   await page.route("**/api/gateway", async route => {
     await ready.promise;
     await route.fulfill({ json: {
-      on: true, port: 8793, state: "on", address: "http://127.0.0.1:8793", token_path: "/home/user/gateway.token",
+      on: true, port: 8793, state: "on", address: "http://127.0.0.1:8793",
       projects: true, project_mode: "plan", project_parallel: 2, engines: [],
     } });
   });

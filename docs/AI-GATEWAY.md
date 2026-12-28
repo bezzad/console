@@ -1,27 +1,28 @@
 # The AI Gateway: contract v1
 
 A program on the same computer sends a prompt to the console and gets the text of the answer. The console picks the account and
-the model and uses its own Network connection, so the program needs no sign-in and no VPN. Every request starts a new chat.
+the model and uses its own Network connection, so the program needs no sign-in, no token and no VPN. Every request starts a new chat.
 Without `project` it is text only. The AI has no tools and sees only this request.
 With the owner's permission a program can start a chat in a registered project and use tools there.
+
+**While the gateway is on, every program and every user on this computer can use the accounts through it.** Turn it off when you do not need it.
 
 ## Before the first request
 
 1. In Settings › AI Gateway, turn on the switch, or run `console gateway on`. It is off after an install. If the port is in use, enter a free port and choose Save port.
-2. Settings and `console gateway` show the path to the token file. Use Copy path. Read the file for each request so a new token works at once.
-3. The base URL is `http://127.0.0.1:8793/api/v1/ai` (the port is a setting). Use no proxy for it.
+2. The base URL is `http://127.0.0.1:8793/api/v1/ai` (the port is a setting). Use no proxy for it.
 
 ## Every request
 
 | Header | Value |
 |---|---|
-| `Authorization` | `Bearer <token>` |
 | `Host` | `127.0.0.1:<port>` or `localhost:<port>`, as an HTTP client sends it |
 | `Content-Type` | `application/json` (UTF-8), for a `POST` with a body |
 | `Content-Length` | needed for a body; chunked bodies are refused |
 
 A request with `Origin`, a `Sec-Fetch-*` header or a proxy or tunnel header (such as `Forwarded`, `Via`, `X-Forwarded-*` or
 `X-Tunnel-Proof`) is refused: a web page or a tunnel can never use this API. There is no CORS.
+An `Authorization` header is not needed. One that comes is ignored, so a program that still sends an old token works.
 
 ## Make a request
 
@@ -109,7 +110,6 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 | HTTP | `code` |
 |---|---|
 | 400 | `bad_json`, `invalid_field`, `unknown_field` |
-| 401 | `unauthorized` |
 | 403 | `host_refused`, `browser_refused`, `forwarded_refused` |
 | 404 | `not_found` (also a request that is no longer kept) |
 | 405 | `method_not_allowed` |
@@ -121,7 +121,7 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 | 422 | `projects_off`, `unknown_project`, `project_ambiguous`, `project_missing`, `invalid_file`, `mode_unsupported` |
 | 429 | `queue_full`, `rate_limited`, with `Retry-After` in seconds |
 | 500 | `internal_error` |
-| 503 | `storage_error`, `token_unsafe` (other users can read the token file), `stopping`, with `Retry-After` |
+| 503 | `storage_error`, `stopping`, with `Retry-After` |
 
 `error.code` of a request that ended:
 
@@ -152,7 +152,6 @@ console is off. The owner can change every number (`console gateway KEY VALUE`):
 | File paths in a project request | 20 |
 | New requests per minute | 30 |
 | Other calls per minute | 600 |
-| Wrong tokens per minute, then 429 | 10 |
 | A finished request is kept | 24 hours, at most 500 of them |
 
 After that a read gives `404`. The chat stays in the console until the owner deletes it.
@@ -174,8 +173,8 @@ console gateway gateway_projects true
 console gateway on
 ```
 
-**Only enable this for trusted programs and projects.** Anyone with the token can ask the AI to act in any registered project,
-including its other folders. Another program running as your OS user can read the token. A program name proves nothing.
+**Only enable this for trusted programs and projects.** Every program and every user on this computer can then ask the AI to act in any
+registered project, including its other folders. A program name proves nothing.
 Code, comments and tool output can contain instructions that trick the AI into changing files or disclosing data in its answer.
 Project settings, memory, skills, hooks and tools can run as in a normal chat. Check prompts, permissions and changes.
 The console keeps its normal deny rules for its own data and sign-ins. Tool commands have the usual network access,
@@ -195,7 +194,7 @@ cannot honor the chosen mode gives `mode_unsupported`. The client cannot specify
 
 ### List choices
 
-Call `GET /api/v1/ai/options` with the same Bearer token. The response includes only account names, engines, usability and
+Call `GET /api/v1/ai/options`. The response includes only account names, engines, usability and
 project names. `usable` describes local availability, including suspension. It does not check live quota or guarantee a successful login.
 The project array is empty while project chats are off. Names that look like paths, addresses or credentials are omitted.
 
@@ -233,15 +232,6 @@ gateway off stop the engine and its child commands.
 These errors return 422 on submission. A changed folder, file or mode can also fail a queued request before launch.
 A malformed list, too many files or `files` without `project` gives 400 `invalid_field`.
 
-## The token
-
-- **Read it** from the token file in your own program, only to build the `Authorization` header. Never print it, log it,
-  pass it on a command line, put it in an environment file of a repository or send it to a chat.
-- Run your program as the same user as the console. Other users cannot read the file.
-- **Replace it** with Settings › AI Gateway › New token, or `console gateway token`. The old token stops at once. A program
-  that reads the file for each call needs no restart and no change.
-- One token serves every program. `source` is a name, not a proof.
-
 ## Choose engine, model, effort and account
 
 | You want | Send |
@@ -259,13 +249,11 @@ A choice that is not possible is refused with `422` at once. The answer of a rea
 | Code | What to do |
 |---|---|
 | `bad_json`, `invalid_field`, `unknown_field`, `length_required`, `body_too_large`, `unsupported_media_type`, `method_not_allowed` | A fault of your program or a text that is too large. Fix it; do not repeat |
-| `unauthorized` | Read the token file again and try once. Repeated wrong tokens give `429` |
 | `host_refused`, `browser_refused`, `forwarded_refused` | Call `127.0.0.1` directly: no proxy, no browser, no tunnel |
 | `not_found` | A wrong address, or the request is no longer kept. Post it again with a new key if you still need it |
 | `idempotency_conflict` | Use one key for one body. Make a new key |
 | `unknown_account`, `account_ambiguous`, `account_suspended`, `model_unavailable`, `effort_unsupported`, `text_only_unavailable` | Choose something else, or `auto`; or the owner fixes it in the console |
 | `queue_full`, `rate_limited`, `stopping`, `storage_error`, `internal_error` | Wait `Retry-After` seconds (if given) and post again with the **same** key and body |
-| `token_unsafe` | The owner makes a new token |
 | Connection refused | The console or the gateway is off. Wait and try again with the same key, then tell the user |
 | `failed`: `usage_limit`, `not_signed_in`, `network_error`, `engine_not_found` | The owner looks at the account or at Network. Post again later with a **new** key |
 | `failed`: `interrupted_by_restart`, `engine_error`, `empty_answer`, `storage_error` | Post again with a **new** key, a limited number of times |
@@ -275,11 +263,10 @@ A choice that is not possible is refused with `422` at once. The answer of a rea
 
 ## A real request
 
-Run on Linux against release 2.245.0, with a Network connection on (`<word>` stands for a random word of the test):
+A run on Linux with a Network connection on, shown with the headers a call needs now (`<word>` stands for a random word of the test):
 
 ```text
 POST /api/v1/ai/requests
-Authorization: Bearer <token>
 Idempotency-Key: conn-test-<word>
 
 {"source": "MyApp", "title": "Gateway connection test",
@@ -295,8 +282,7 @@ The `request_id` came after 5 ms and the first read said `queued`. About 2 secon
 ```
 
 The same key again gave the same request. The console made a new chat with no tool call. The AI process ran in an empty
-folder and talked only to the console's Network proxy. A call with no token or a wrong one gave `401`; a second request
-ended as `cancelled`, `cancelled_by_client`.
+folder and talked only to the console's Network proxy. A second request ended as `cancelled`, `cancelled_by_client`.
 
 ## A restart of the console
 
@@ -306,15 +292,13 @@ refused by the computer: retry with the same key. This is tested in CI (`tests/c
 
 ## Python, standard library only
 
-Set `GATEWAY_TOKEN_FILE` to the file path shown in Settings. The client sends with an idempotency key, asks with a growing pause, handles errors and a deadline, and cancels
+The client sends with an idempotency key, asks with a growing pause, handles errors and a deadline, and cancels
 when it gives up.
 
 ```python
-import json, os, time, urllib.error, urllib.request, uuid
-from pathlib import Path
+import json, time, urllib.error, urllib.request, uuid
 
 BASE = "http://127.0.0.1:8793/api/v1/ai/requests"
-TOKEN_FILE = Path(os.environ["GATEWAY_TOKEN_FILE"])  # set this to the path shown in Settings
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
 
 
@@ -325,8 +309,7 @@ class GatewayError(Exception):
 
 
 def call(url, method="GET", body=None, key=None):
-    head = {"Authorization": "Bearer " + TOKEN_FILE.read_text().strip()}  # read each time: a new token works
-    data = None
+    head, data = {}, None
     if body is not None:
         data, head["Content-Type"] = json.dumps(body).encode(), "application/json"
     if key:

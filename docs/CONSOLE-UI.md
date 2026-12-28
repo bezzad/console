@@ -84,8 +84,8 @@ Terminal (CON-233 to CON-235, the approved prototype): `.term-head` holds a squa
 
 AI accounts (CON-239 to CON-242, the approved prototype): one `.acct-grid` of `.acct-card` for Claude and Codex (`data-provider`), never the machine's own sign-in (CON-302), in the owner's order of each engine (CON-303); each card is a label with the provider icon (`.acct-mark`), the name, `Provider · id`, a round check (the radio inside is hidden, a tap anywhere picks it), the note, the limit bars with "Resets in …" (the percent used on both engines, CON-332; or why there are none), a `.badge` "Default" on the one default of both engines (CON-321: the grid is one radio group; a tap on any card, Claude or Codex, moves the default to it) and Edit and Remove. The head is a grey outline `.tag-grey` and one Add AI account button; Add and Edit are `.acct-form` cards under the grid (`.form-grid`, two columns, `.span-2` across; the Provider choice switches the steps, below); a `.set-foot-note` on the quotas ends the page. The Codex page is gone (`#settings/codex` opens AI accounts).
 
-AI Gateway (CON-500, CON-501, CON-516, CON-519) has a switch, port field, live status and the local address. Copy path copies the file
-path of `gateway.token`. New token asks in the page's dialog before replacing it. The two engine rows show the result of the text-only check.
+AI Gateway (CON-500, CON-516, CON-519, CON-544) has a switch, whose note says that any app on this computer can use it while it is on, a
+port field, live status and the local address. The two engine rows show the result of the text-only check.
 
 API chats (CON-507, CON-515, CON-128) appear in their program's foldable Sessions section. The session card and chat header use the API
 badge with the program's name, isolated in a `bdi`. Both show the request state while the result is kept. While the request runs, the chat

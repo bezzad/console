@@ -332,11 +332,6 @@ static partial class Api
                 case "/api/network": ConsoleNetwork.Handle(r, data); return;
                 case "/api/settings": Settings(r, data); return;
                 case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516, CON-538: {on?, port?, projects?, project_mode?, project_parallel?}
-                case "/api/gateway/token":
-                    GatewayToken.New();
-                    Audit.Write("gateway_token_new", ("user", r.User));
-                    r.Reply(200, Gateway.Json(r.Cfg));
-                    return;
                 case "/api/threads/control":  // CON-145: the owner stops, continues, cancels, closes or reprioritises a thread
                 {
                     var s = Sessions.Find(cfg, data.Str("sid"));
@@ -1093,7 +1088,7 @@ static partial class Api
         new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
         new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
         new Thread(Sources.Loop) { IsBackground = true, Name = "sources" }.Start();  // CON-128
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); GatewayApi.Told(true); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); };
         Threads.Recover(cfg);  // CON-146, CON-333: reconcile the old queue before any new turn or resume
         new Thread(Resume.Loop) { IsBackground = true, Name = "resume" }.Start();  // CON-228
         Gateway.Recover();  // CON-514: before its port opens

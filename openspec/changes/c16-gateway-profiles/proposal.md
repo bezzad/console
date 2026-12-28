@@ -4,6 +4,9 @@ Status: plan only
 
 Paused. c19-gateway-projects comes first.
 
+c20-gateway-no-token removed the gateway's token, so CON-537 (a proof made with that token) is dropped here. The parts of
+`design.md` about the token no longer hold: look at the threats of its section 9 again before this work goes on.
+
 ## Why
 
 A program can ask the console for text (c12), but not for work that needs tools, such as a code review in a project folder.

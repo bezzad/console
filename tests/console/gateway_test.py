@@ -87,7 +87,7 @@ class World:
     def __init__(self, name, programs=None, **env):
         self.home, self.port, self.gate = TMP / name, free_port(), free_port()
         self.bin, self.work, self.console = self.home / "bin", self.home / "work", self.home / ".config/dalan/console"
-        self.token_file, self.log, self.text_log = self.console / "gateway.token", self.home / "server.log", self.home / "text.log"
+        self.old_token, self.log, self.text_log = self.console / "gateway.token", self.home / "server.log", self.home / "text.log"
         for d in (self.bin, self.work, self.home / ".codex/sessions", self.home / "projects"):
             d.mkdir(parents=True)
         if programs is None:
@@ -159,13 +159,9 @@ class World:
         for k, v in kv.items():
             self.cli("gateway", k, str(v))
 
-    @property
-    def token(self):
-        return self.token_file.read_text().strip()
-
     def call(self, path=API, body=None, method=None, **headers):
         """(status, headers, JSON) of a call of a program; a header's name with _ for -."""
-        head = {} if "Authorization" in headers else {"Authorization": "Bearer " + self.token}  # a test with its own needs no file
+        head = {}
         if body is not None:
             body, head["Content-Type"] = body if isinstance(body, (str, bytes)) else json.dumps(body), "application/json"
         head |= {k.replace("_", "-"): v for k, v in headers.items()}
@@ -263,7 +259,7 @@ class Door(GatewayTest):
     @classmethod
     def setUpClass(cls):
         cls.w = w = cls.world("door")
-        w.settings(gateway_rate=600, gateway_fail_max=1000)  # these tests knock far more often than a program does
+        w.settings(gateway_rate=600)  # these tests knock far more often than a program does
         w.start()
 
     def nothing(self):
@@ -278,13 +274,18 @@ class Door(GatewayTest):
             for method, body in (("GET", None), ("POST", {})):
                 with self.subTest(path, method=method):
                     self.refused(w.call(path, body, method, Cookie=w.cookie, X_CSRF=w.csrf), 404, "not_found")
-        for path in (API, f"{API}/req_{'0' * 32}"):  # and the console's own port has no such route, with its login or with the gateway's token
+        for path in (API, f"{API}/req_{'0' * 32}"):  # and the console's own port has no such route, with its login or with none
             self.assertEqual(w.page(path)[0], 404)
             self.assertEqual(w.page(path, {"source": "x", "prompt": "y"})[0], 404)
-            self.assertEqual(w.ask(path, headers={"Authorization": "Bearer " + w.token}, port=w.port)[0], 401)
+            self.assertEqual(w.ask(path, port=w.port)[0], 401)
         out = subprocess.run(["ss", "-ltnH", f"sport = :{w.gate}"], capture_output=True, text=True).stdout
         self.assertRegex(out, rf"127\.0\.0\.1:{w.gate}\b")
         self.assertNotRegex(out, rf"(0\.0\.0\.0|\*|\[::\]):{w.gate}\b")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:  # this computer's own address in its network; nothing is sent
+            s.connect(("192.0.2.1", 9))
+            self.assertFalse(s.getsockname()[0].startswith("127."))
+            with self.assertRaises(OSError):
+                socket.create_connection((s.getsockname()[0], w.gate), timeout=3).close()
         self.nothing()
 
     # Rule: CON-500
@@ -300,50 +301,61 @@ class Door(GatewayTest):
         self.assertTrue(until(10, lambda: w.page("/api/gateway")[1]["state"] == "on"))
         self.assertEqual(w.call(f"{API}/req_{'0' * 32}")[0], 404)
 
-    # Rule: CON-501
-    def test_the_token(self):
+    # Rule: CON-544 (in place of CON-501)
+    # Rule: CON-517
+    def test_no_token_is_needed(self):
+        w = self.world("open").start()
+        w.settings(gateway_read_rate=6000)
+        one = f"{API}/req_{'0' * 32}"
+        self.assertEqual(w.call(one)[0], 404)  # through the door: there is only no such request
+        self.assertEqual(w.done("fake-say no header")["status"], "completed")
+        for old in ("", "Bearer", "Bearer ", "Bearer cgw_marked-old", "Basic marked-old", "marked-old"):  # never looked at
+            with self.subTest(old):
+                self.assertEqual(w.call(one, Authorization=old)[0], 404)
+                self.assertEqual(w.call("/api/v1/ai/options", Authorization=old)[0], 200)
+                status, _, made = w.call(body={"source": "MyApp", "prompt": "fake-say old header", "engine": "claude"}, Authorization=old)
+                self.assertEqual(status, 202, made)
+                self.assertEqual(w.wait(made["request_id"])["status"], "completed")
+        with socket.create_connection(("127.0.0.1", w.gate), timeout=10) as s:  # also when it comes twice
+            s.sendall(f"GET {one} HTTP/1.1\r\nHost: 127.0.0.1:{w.gate}\r\nAuthorization: Bearer marked-old\r\nAuthorization: x\r\n\r\n".encode())
+            self.assertIn("not_found", s.makefile().read())
+        self.assertEqual({w.call(one, Authorization=f"Bearer marked-old-{i}")[0] for i in range(40)}, {404})  # and it has no limit of its own
+        audit = w.cli("audit", "5000")
+        self.assertNotIn("marked-old", audit + w.log.read_text())
+        self.assertNotIn("gateway_refused", audit)
+
+    # Rule: CON-544
+    def test_the_old_token_file_goes(self):
+        w = self.world("old-file")
+        real = w.home / "elsewhere"
+        w.old_token.write_text("cgw_old")
+        near = w.console / "gateway.token.txt"
+        near.write_text("mine")
+        w.start()
+        self.assertFalse(w.old_token.exists())
+        self.assertEqual(near.read_text(), "mine")  # only that file
+        w.end()
+        w.start()  # none is there: no error, and none is made
+        self.assertFalse(w.old_token.exists())
+        w.end()
+        real.write_text("mine")
+        w.old_token.symlink_to(real)
+        w.start()
+        self.assertFalse(w.old_token.is_symlink())
+        self.assertEqual(real.read_text(), "mine")
+        w.end()
+        w.old_token.mkdir()  # not a file: it stays and the console works
+        w.start()
+        self.assertEqual(w.call(f"{API}/req_{'0' * 32}")[0], 404)
+
+    # Rule: CON-544
+    # Rule: CON-516
+    def test_nothing_makes_or_shows_a_token(self):
         w = self.w
-        path = f"{API}/req_{'0' * 32}"
-        first = w.token
-        self.assertRegex(first, r"^cgw_[A-Za-z0-9_-]{43}$")
-        self.assertEqual(oct(w.token_file.stat().st_mode & 0o777), "0o600")
-        for bad in (None, "", "Bearer", "Bearer ", "Bearer x", first, "Basic " + first, "Bearer " + first[:-1], "Bearer " + first + "x", "Bearer " + first[:-1] + ("A" if first[-1] != "A" else "B")):
-            with self.subTest(bad and bad.replace(first[4:-1], "…")):
-                self.refused(w.call(path, Authorization=bad), 401, "unauthorized")
-                self.refused(w.call(body={"source": "x", "prompt": "y"}, Authorization=bad), 401, "unauthorized")
-        for query in ("token", "access_token", "authorization"):
-            self.refused(w.call(f"{path}?{query}={first}", Authorization=None), 401, "unauthorized")
-        self.refused(w.call(path, Authorization=None, Cookie=f"token={first}; {w.cookie}"), 401, "unauthorized")
-        self.assertEqual(w.call(path)[0], 404)
-        for new in (lambda: w.page("/api/gateway/token", {}), lambda: w.cli("gateway", "token")):  # replaced: at once, with no restart
-            old = w.token
-            said = json.dumps(new())
-            self.assertNotEqual(w.token, old)
-            self.assertNotIn(w.token, said)
-            self.assertEqual(oct(w.token_file.stat().st_mode & 0o777), "0o600")
-            self.refused(w.call(path, Authorization="Bearer " + old), 401, "unauthorized")
-            self.assertEqual(w.call(path)[0], 404)
-        self.assertNotIn(w.token, json.dumps(w.page("/api/gateway")) + w.cli("gateway") + json.dumps(w.page("/api/state")))
-        token = w.token
-        try:
-            for mode in (0o644, 0o640, 0o604, 0o620):
-                w.token_file.chmod(mode)
-                self.refused(w.call(path), 503, "token_unsafe")
-                self.refused(w.call(body={"source": "x", "prompt": "y"}), 503, "token_unsafe")
-            w.token_file.chmod(0o600)
-            self.assertEqual(w.call(path)[0], 404)
-            real = w.home / "elsewhere"
-            w.token_file.rename(real)
-            w.token_file.symlink_to(real)  # a link says nothing about who can read or change it
-            self.refused(w.call(path, Authorization="Bearer " + token), 503, "token_unsafe")
-            w.token_file.unlink()
-            self.assertIn(w.call(path, Authorization="Bearer " + token)[0], (401, 503))  # no file: nobody gets in
-            self.assertIn(w.call(path, Authorization="Bearer ")[0], (401, 503))
-        finally:
-            w.token_file.unlink(missing_ok=True)
-            w.cli("gateway", "token")
-        self.assertEqual(w.call(path)[0], 404)
-        self.nothing()
+        self.assertEqual(w.page("/api/gateway/token", {})[0], 404)
+        self.assertNotEqual(w.cli("gateway", "token", ok=False)[0], 0)
+        self.assertNotIn("token", json.dumps(w.page("/api/gateway")[1]) + w.cli("gateway"))
+        self.assertFalse(w.old_token.exists())
 
     # Rule: CON-502
     def test_no_web_page_and_no_tunnel(self):
@@ -362,14 +374,14 @@ class Door(GatewayTest):
                 with self.subTest(host, path=path):
                     self.refused(w.call(path, body, method, Host=host), 403, "host_refused")
         with socket.create_connection(("127.0.0.1", w.gate), timeout=10) as s:
-            s.sendall(f"GET {one} HTTP/1.1\r\nAuthorization: Bearer {w.token}\r\n\r\n".encode())
+            s.sendall(f"GET {one} HTTP/1.1\r\nAccept: */*\r\n\r\n".encode())
             self.assertIn("host_refused", s.makefile().read())
         for name in FORWARDED:
             for value in ("127.0.0.1", ""):
                 for path, body, method in ways:
                     with self.subTest(name, value=value, path=path):
                         self.refused(w.call(path, body, method, **{name: value}), 403, "forwarded_refused")
-        self.refused(w.call(one, Authorization="Bearer x", Origin="null"), 403, "browser_refused")  # before the token: it says nothing about it
+        self.refused(w.call(one, Authorization="Bearer x", Origin="null"), 403, "browser_refused")  # an old header opens nothing
         with socket.create_connection(("127.0.0.1", w.gate), timeout=10) as s:  # and before the body: none is sent
             s.sendall(f"POST {API} HTTP/1.1\r\nHost: 127.0.0.1:{w.gate}\r\nOrigin: null\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n".encode())
             self.assertIn("browser_refused", s.makefile().read())
@@ -385,7 +397,7 @@ class Door(GatewayTest):
 
         def raw(head, body=b"", wait=15):
             with socket.create_connection(("127.0.0.1", w.gate), timeout=wait) as s:
-                s.sendall(f"POST {API} HTTP/1.1\r\nHost: 127.0.0.1:{w.gate}\r\nAuthorization: Bearer {w.token}\r\nContent-Type: application/json\r\n{head}\r\n".encode() + body)
+                s.sendall(f"POST {API} HTTP/1.1\r\nHost: 127.0.0.1:{w.gate}\r\nContent-Type: application/json\r\n{head}\r\n".encode() + body)
                 try:
                     return s.makefile(errors="replace").read()
                 except ConnectionResetError:
@@ -398,6 +410,7 @@ class Door(GatewayTest):
                 self.assertRegex(raw(head, b"0\r\n\r\n"), "length_required|bad_json")
         self.refused(w.call(body='{"source":"x","prompt":"y"}', Content_Type="text/plain"), 415, "unsupported_media_type")
         self.refused(w.call(body='{"source":"x","prompt":"y"}', Content_Type=None), 415, "unsupported_media_type")
+        self.refused(w.call(body="source=x&prompt=y", Content_Type="application/x-www-form-urlencoded"), 415, "unsupported_media_type")
         try:
             w.settings(gateway_read_timeout=1, gateway_connections=4)
             began = time.monotonic()
@@ -434,36 +447,20 @@ class Door(GatewayTest):
         self.refused(got, 429, "rate_limited")
         self.assertGreaterEqual(int(got[1]["retry-after"]), 1)
 
-    # Rule: CON-503
-    # Rule: CON-517
-    def test_someone_guesses(self):
-        w = self.world("guess").start()
-        one = f"{API}/req_{'0' * 32}"
-        codes = [w.call(one, Authorization=f"Bearer cgw_marked-guess-{i}")[0] for i in range(40)]
-        self.assertEqual(codes[0], 401)
-        self.assertEqual(codes[-10:], [429] * 10)
-        self.assertEqual(w.call(one)[0], 404)  # the right one still works
-        self.assertEqual(w.call(one, Authorization="Bearer cgw_marked-guess")[0], 429)
-        audit = w.cli("audit", "500")
-        self.assertLessEqual(audit.count("gateway_refused"), 2)
-        self.assertRegex(audit, r'"gateway_refused"')
-        self.assertNotIn("marked-guess", audit + w.log.read_text())
-
     # Rule: CON-516
     def test_the_settings_are_behind_the_lock(self):
         w = self.w
-        for path, body in (("/api/gateway", None), ("/api/gateway", "{}"), ("/api/gateway/token", "{}")):
-            for head in ({}, {"Authorization": "Bearer " + w.token}, {"Cookie": "gateway=" + w.token}):
+        for path, body in (("/api/gateway", None), ("/api/gateway", "{}")):
+            for head in ({}, {"Authorization": "Bearer x"}, {"Cookie": "gateway=x"}):
                 status, _, text = w.ask(path, "GET" if body is None else "POST", body, {"Content-Type": "application/json", **head}, w.port)
                 self.assertEqual(status, 401, text)
-        token = w.token
-        self.assertEqual(w.ask("/api/gateway/token", "POST", "{}", {"Cookie": w.cookie, "Content-Type": "application/json"}, w.port)[0], 403)  # no CSRF value
-        self.assertEqual(w.token, token)
+        self.assertEqual(w.ask("/api/gateway", "POST", '{"on": false}', {"Cookie": w.cookie, "Content-Type": "application/json"}, w.port)[0], 403)  # no CSRF value
+        self.assertTrue(w.page("/api/gateway")[1]["on"])
         for port in (80, w.port, 0, 70000, "x", None):
             with self.subTest(port):
                 self.assertEqual(w.page("/api/gateway", {"port": port})[0], 400)
         self.assertEqual(w.page("/api/gateway")[1]["port"], w.gate)
-        for args in (("port", "80"), ("port", str(w.port)), ("gateway_parallel", "0"), ("gateway_parallel", "x"), ("gateway_body_kb", "1"), ("gateway_nothing", "1"), ("gateway_on", "1"), ("port",), ("what",)):
+        for args in (("port", "80"), ("port", str(w.port)), ("gateway_parallel", "0"), ("gateway_parallel", "x"), ("gateway_body_kb", "1"), ("gateway_nothing", "1"), ("gateway_on", "1"), ("gateway_fail_max", "10"), ("port",), ("what",)):
             with self.subTest(args):
                 self.assertNotEqual(w.cli("gateway", *args, ok=False)[0], 0)
         self.assertNotEqual(w.cli("port", str(w.gate), ok=False)[0], 0)  # nor the other way round
@@ -828,7 +825,6 @@ class Requests(GatewayTest):
         for name, text in logs.items():
             self.assertNotIn("marked-secret", text, name)
             self.assertNotIn("marked-engine-words", text, name)
-            self.assertNotIn(w.token, text, name)
             self.assertNotIn(w.token1, text, name)
         for i in ids:
             self.assertIn(i, audit)
@@ -847,14 +843,11 @@ class State(GatewayTest):
         w = self.world("fresh").start(on=False)
         status, got = w.page("/api/gateway")
         self.assertEqual((status, got["on"], got["state"], got["port"], got["queued"], got["running"]), (200, False, "off", w.gate, 0, 0))
-        self.assertEqual(got["token_path"], str(w.token_file))
         time.sleep(1.5)
         self.assertFalse(listens(w.gate))
-        self.assertFalse(w.token_file.exists())
         summary = w.cli("gateway")
         self.assertRegex(summary, r"(?i)\boff\b")
         self.assertIn(f"http://127.0.0.1:{w.gate}", summary)
-        self.assertIn(str(w.token_file), summary)
         w.cli("gateway", "on")  # the command does the same, and the running console follows
         self.assertTrue(until(10, lambda: listens(w.gate)))
         self.assertEqual(w.page("/api/gateway")[1]["state"], "on")
