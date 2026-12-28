@@ -187,6 +187,7 @@ static partial class Api
             var rel = path.StartsWith("/static/") ? path["/static/".Length..] : path[1..];
             // only the embedded files by exact name: no path is ever opened, so nothing can escape web/
             if (rel == "index.html" || !Web.TryGetValue(rel, out var body)) { r.Error(404, "not found"); return; }
+            if (rel == "speech-worker.js") r.Policy = Request.SpeechCsp;  // CON-549
             r.Reply(200, body, Mime(rel), ("Cache-Control", "no-cache"));
             return;
         }
@@ -265,6 +266,8 @@ static partial class Api
             }
             case "/api/image": Images.Serve(r); return;  // CON-54
             case "/api/file": Files.Serve(r); return;  // CON-385
+            case "/api/speech": r.Reply(200, Speech.Json()); return;  // CON-546
+            case "/api/speech/file": Speech.Serve(r); return;
             case "/api/files": Files.ServeList(r); return;  // CON-387
             case "/api/health": r.Reply(200, Health.Check(cfg, r.Q1("live") == "1")); return;
             case "/api/audit/page":
@@ -331,6 +334,10 @@ static partial class Api
                 }
                 case "/api/network": ConsoleNetwork.Handle(r, data); return;
                 case "/api/settings": Settings(r, data); return;
+                case "/api/speech":  // CON-546: get the speech files; the body says nothing
+                    Speech.Start(cfg, r.User);
+                    r.Reply(200, Speech.Json());
+                    return;
                 case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516, CON-538: {on?, port?, projects?, project_mode?, project_parallel?}
                 case "/api/threads/control":  // CON-145: the owner stops, continues, cancels, closes or reprioritises a thread
                 {

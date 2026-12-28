@@ -1722,6 +1722,7 @@ new MutationObserver(emptyChat).observe($("#messages"), { childList: true });
 /** Leave the session for the Claude tab's home, or (ended/archived) for the Sessions tab. */
 function goHome(view) {
   if (PANE) { leavePane(); return; }  // CON-153: a thread's pane closes, it never shows a home
+  Speech.drop();  // CON-547
   closePane(); leaveHeld();
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
@@ -1738,7 +1739,7 @@ const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project
 /** place: where the reader was (CON-441), when the same chat is drawn again. */
 async function openSession(s, place) {
   closeSessionPanels(); leaveHeld();
-  if (s.id !== S.sid) closePane();  // CON-153: another chat; the same one again (CON-77) keeps its pane
+  if (s.id !== S.sid) { closePane(); Speech.drop(); }  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
   if (S.pending && (!s.id || S.pending.key !== unsentKey(s))) parkPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack; CON-317: another chat keeps it for the way back

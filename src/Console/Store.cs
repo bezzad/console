@@ -89,13 +89,13 @@ static partial class Paths
     }
 
     /// <summary>The folders of <see cref="Home"/> with entries of <see cref="MadeRe"/>.</summary>
-    static readonly string[] MadeIn = ["", "runtime", "locks", "files", "network", "gateway/requests", "gateway/run", "before-outside"];
+    static readonly string[] MadeIn = ["", "runtime", "locks", "files", "network", "speech", "gateway/requests", "gateway/run", "before-outside"];
 
     /// <summary>CON-05, CON-06: what the console itself puts in <see cref="Home"/>, by its path there, and the temporary file of each
     /// (<see cref="WriteAtomic"/>). Not here: the Codex accounts, whose names the store has. `before-outside` is the copy that `dalan`
     /// made of the store and its key (docs/CONSOLE-CONTRACT.md).</summary>
     [GeneratedRegex(@"\A(?:(?:store|key|audit\.sealed|gateway\.token|runtime/(?:settings-[0-9a-f]{12}\.json|dalan-ssh-[0-9a-f]{32}(?:\.pem)?)"
-        + @"|files/[0-9a-f]{16}\.json|network/(?:[0-9a-f]{32}-)?(?:sing-box|xray)(?:\.exe)?|gateway/requests/req_[0-9a-f]{32})(?:\.(?<writer>[1-9][0-9]*)\.tmp)?"
+        + @"|files/[0-9a-f]{16}\.json|network/(?:[0-9a-f]{32}-)?(?:sing-box|xray)(?:\.exe)?|speech/[0-9a-f]{64}|gateway/requests/req_[0-9a-f]{32})(?:\.(?<writer>[1-9][0-9]*)\.tmp)?"
         + @"|before-outside/(?:store|key|audit\.sealed)|network\.log(?:\.[0-9]+)?|locks/(?:[0-9a-f-]{36}|audit|console)\.lock"
         + @"|(?<folder>(?:files|gateway/run)/[0-9a-f]{16}))\z")]
     private static partial Regex MadeRe();

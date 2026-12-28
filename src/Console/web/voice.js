@@ -1,9 +1,9 @@
 /* Voice dictation (CON-42, CON-43): the browser's own speech recognition types into the message box while the owner
-   speaks. The voice goes to the browser's speech service, never to this console. No support: no buttons. */
+   speaks. The voice goes to the browser's speech service, never to this console. No support: no buttons.
+   With the switch of CON-545 on, Persian is heard on the device itself (speech.js) behind the same button. */
 "use strict";
 (() => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Rec) return;
   const mic = $("#btn-mic"), menu = $("#mic-menu"), box = $("#input");
   const code = dictCode;  // CON-166: Settings > Language, or the page's language
   let rec = null;
@@ -33,8 +33,9 @@
   /* One recognition at a time (CON-60): a new one starts only after the old one ended, and an old one's late results
      never touch the box. ending: the stopped recognition that has not ended yet. */
   let ending = null, queued = false;
-  const listening = () => !!rec || queued;
+  const listening = () => !!rec || queued || Speech.busy();
   function stop() {
+    if (Speech.active()) return Speech.stop();
     if (queued) { queued = false; paint(false); return; }
     const r = rec; rec = null; paint(false); if (!r) return;
     ending = r; try { r.stop(); } catch {}
@@ -61,6 +62,9 @@
     return parts.map(part => part.text).join("");
   }
   function start() {
+    if (Speech.use()) return Speech.start(paint, (why) => help(h("small", { class: "note", dir: "ltr" }, why)));
+    Speech.drop();
+    if (!Rec) return failed("language-not-supported", code());  // CON-545: on, but not for this language
     if (ending) { queued = true; paint(true); return; }  // wait for the old one to end (the button is on meanwhile)
     const base = box.value, r = rec = new Rec(); let heard = false, failedAlready = false; const began = Date.now();
     r.lang = code(); r.continuous = true; r.interimResults = true;
@@ -99,10 +103,11 @@
   menu.onclick = (e) => e.stopPropagation();
   document.addEventListener("click", () => { if (!menu.hidden) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { closeMenu(); mic.focus(); } });
-  $("#mic-anchor").hidden = false;
-  $("#composer").addEventListener("submit", () => listening() && stop());
+  const shown = () => { $("#mic-anchor").hidden = !Rec && !Speech.on(); };
+  shown();
+  $("#composer").addEventListener("submit", () => Speech.active() ? Speech.drop() : listening() && stop());
   // CON-166: a chosen dictation language stays when the page's language changes; "follow" follows it
   new MutationObserver(() => paint(listening())).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-  document.addEventListener("dalan:dict", () => { if (listening()) { stop(); start(); } else paint(false); });
+  document.addEventListener("dalan:dict", () => { shown(); if (listening()) { stop(); start(); } else paint(false); });
   paint(false);
 })();
