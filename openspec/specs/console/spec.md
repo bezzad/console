@@ -6811,7 +6811,7 @@ Any program on this computer SHALL be able to use the gateway while it is on, wi
 - **AND** a missing file is no error
 
 ### Requirement: CON-545 A switch for speech to text on this device
-Settings → Language SHALL have one switch, "Speech to text on this device (test)", on by default for supported Persian dictation, with explicit choices kept in this browser across language changes and reloads. Its note SHALL give the download size and say the audio stays on the device. Off, dictation SHALL work as before. Turning it on SHALL prepare the files and announce readiness. While on, the microphone SHALL recognise Persian locally, ask for Persian if another language is selected (CON-43) and never use the browser's speech service.
+Settings → Language SHALL offer "Speech to text on this device (test)", on by default for supported Persian dictation. This browser SHALL remember choices across reloads and language changes. The note SHALL state download size and local audio privacy. Switching on SHALL prepare files and announce readiness. On, use only local Persian recognition and request Persian for other languages (CON-43). Off, use browser dictation.
 
 #### Scenario: Off
 - **GIVEN** a browser where the owner switched local recognition off
