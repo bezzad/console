@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: CON-545 A switch for speech to text on this device
-⚙︎ Settings → Language SHALL have one switch, "Speech to text on this device (test)", kept in this browser only and off at first, with one short note: the size of the one download and that the audio stays on the device. While it is off, dictation SHALL be as without it, and the page SHALL ask for none of its files. While it is on, the microphone SHALL use it for Persian (CON-43); another dictation language SHALL still use the browser's own recognition. Turning it on SHALL get the files ready at once and say so.
+⚙︎ Settings → Language SHALL have one switch, "Speech to text on this device (test)", kept in this browser only and off at first, with one short note: the size of the one download and that the audio stays on the device. While it is off, dictation SHALL be as without it. While it is on, the microphone SHALL use it for Persian (CON-43), and the browser's own recognition for any other language. Turning it on SHALL get the files ready at once and say so.
 
 #### Scenario: Off
 - **GIVEN** a browser where the switch was never touched
@@ -18,7 +18,7 @@
 - **THEN** the browser's own recognition starts with `en-US`
 
 ### Requirement: CON-546 The console brings the speech files
-The recogniser and its Persian model SHALL come to the page only from the console, behind its lock (CON-26). The console SHALL download them on a press only, with its own network route, from addresses fixed to one commit, and SHALL use a file only when its size and SHA-256 are the ones written in the program. A wrong file SHALL be deleted and never served. No request SHALL be able to choose an address, a path or a hash. The files SHALL be neither in the repository nor in the program; the docs SHALL name their source and license.
+The recogniser and its Persian model SHALL come to the page only from the console, behind its lock (CON-26). The console SHALL download them only on a press, from addresses fixed to one commit, and SHALL use a file only when its size and SHA-256 are the ones written in the program. No request SHALL be able to choose an address, a path or a hash. The files SHALL be neither in the repository nor in the program; the docs SHALL name their source and license.
 
 #### Scenario: Without the lock
 - **WHEN** a request for the state, the download or a file has no login, or a POST has no CSRF token

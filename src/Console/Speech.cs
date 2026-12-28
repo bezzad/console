@@ -12,7 +12,7 @@ public sealed class SpeechPack(string folder, Uri address, IReadOnlyList<SpeechF
 
     public byte[]? Read(string id) => id == address.ToString() ? [] : null;
 
-    public void Download(HttpClient web, TimeSpan stall, CancellationToken stop, Action<int> percent)
+    public void Download(HttpClient web, TimeSpan stall, Action<int> percent, CancellationToken stop)
     {
         ArgumentNullException.ThrowIfNull(web);
         if (stall > TimeSpan.Zero && !stop.IsCancellationRequested) percent(files.Count);

@@ -134,7 +134,7 @@ public sealed class SpeechPackTests : IDisposable
     private void Download(SpeechPack pack, Action<int>? percent = null)
     {
         using var web = new HttpClient(_gitHub, disposeHandler: false);
-        pack.Download(web, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken, percent ?? (_ => { }));
+        pack.Download(web, TimeSpan.FromSeconds(5), percent ?? (_ => { }), TestContext.Current.CancellationToken);
     }
 
     private sealed class FakeGitHub : HttpMessageHandler
