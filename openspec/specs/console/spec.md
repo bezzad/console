@@ -5928,7 +5928,7 @@ While files are in the message box, the page SHALL NOT reload by itself for a ne
 - **THEN** the page reads the new token and sends the piece again
 
 ### Requirement: CON-467 Every request needs the passkey's time
-With `auth dalan` the console SHALL answer a request only when it carries `X-Dalan-Auth-Time` (SITE-37) with a whole number above 0; otherwise 401. This SHALL hold for the page, its files, the API, streams and uploads, also with a good cookie and while the last answer of the public address (CON-26) still counts.
+With `auth dalan` the console SHALL answer a request only when it carries `X-Dalan-Auth-Time` (SITE-37) with a whole number above 0; otherwise 401. This SHALL hold for the page, its files, the API, streams and uploads, also with a good cookie and while the last answer of the public address (CON-26) still counts. The only exception is the AI Gateway's own port, for the calls of its API and nothing else (CON-544).
 
 #### Scenario: The passkey is turned off
 - **GIVEN** an open console with a good cookie
@@ -6456,7 +6456,7 @@ The console SHALL offer the API of `docs/AI-GATEWAY.md` on 127.0.0.1 only, on `g
 
 #### Scenario: Two doors
 - **GIVEN** the gateway is on
-- **WHEN** a request with a right token asks the gateway for `/api/state`, `/` or `/sse/term`, and one with a right cookie asks the console's port for `/api/v1/ai/requests`
+- **WHEN** a request asks the gateway for `/api/state`, `/` or `/sse/term`, and one with a right cookie asks the console's port for `/api/v1/ai/requests`
 - **THEN** each gets 404
 
 #### Scenario: Port in use
@@ -6469,39 +6469,23 @@ The console SHALL offer the API of `docs/AI-GATEWAY.md` on 127.0.0.1 only, on `g
 - **WHEN** the owner turns the gateway off
 - **THEN** both are `cancelled` with `gateway_off` and the port is closed
 
-### Requirement: CON-501 The gateway's token
-Every call SHALL need `Authorization: Bearer` with the gateway's token: 32 random bytes or more, compared in constant time. The token SHALL be only in one file that only the user can read (0600; on Windows an access list with the same effect), made when the gateway is first turned on. The console SHALL show the file's path and never the value. A new token SHALL end the old one at once. A file that others can read SHALL refuse every call.
-
-#### Scenario: Wrong token
-- **WHEN** a call has no token, a wrong one, or the right one in the query
-- **THEN** it gets 401 `unauthorized`
-
-#### Scenario: Replaced
-- **WHEN** the owner makes a new token, in Settings or with `console gateway token`
-- **THEN** the next call with the old token gets 401 and one with the new token works, without a restart
-
-#### Scenario: Readable by others
-- **GIVEN** the token file has the mode 0644
-- **WHEN** a call has the right token
-- **THEN** it gets 503 `token_unsafe`
-
 ### Requirement: CON-502 No web page and no tunnel
-The gateway SHALL refuse with 403, before it looks at the token or reads the body: a `Host` that is not `127.0.0.1` or `localhost` with its port, any `Origin` or `Sec-Fetch-*` header, and any `Forwarded`, `Via`, `X-Forwarded-*`, `X-Dalan-*` or `X-Tunnel-Proof` header. It SHALL never send a CORS header or read or set a cookie.
+The gateway SHALL refuse with 403, before it reads the body: a `Host` that is not `127.0.0.1` or `localhost` with its port, any `Origin` or `Sec-Fetch-*` header, and any `Forwarded`, `Via`, `X-Forwarded-*`, `X-Dalan-*` or `X-Tunnel-Proof` header. It SHALL never send a CORS header or read or set a cookie.
 
 #### Scenario: A web page
-- **WHEN** a call has a right token and an `Origin` header, also `null` or the gateway's own address
+- **WHEN** a call has an `Origin` header, also `null` or the gateway's own address
 - **THEN** it gets 403 `browser_refused` with no `Access-Control-*` header
 
 #### Scenario: DNS rebinding
-- **WHEN** a call has a right token and the `Host` `evil.example:8793`, `127.0.0.1` with another port, or none
+- **WHEN** a call has the `Host` `evil.example:8793`, `127.0.0.1` with another port, or none
 - **THEN** it gets 403 `host_refused`
 
 #### Scenario: Through a tunnel
-- **WHEN** a call has a right token and one of the headers of a proxy, even empty
+- **WHEN** a call has one of the headers of a proxy, even empty
 - **THEN** it gets 403 `forwarded_refused`
 
 ### Requirement: CON-503 Limits before work
-The gateway SHALL limit connections at once, the time to send a call, the body, new requests and other calls per minute, wrong tokens per minute and waiting requests, each by a setting. Over a limit it SHALL answer 413 or 429 with its code, start nothing and keep nothing. Wrong tokens SHALL never stop a call with the right one.
+The gateway SHALL limit connections at once, the time to send a call, the body, new requests and other calls per minute, and waiting requests, each by a setting. Over a limit it SHALL answer 413 or 429 with its code, start nothing and keep nothing. A body that is not `application/json` SHALL get 415.
 
 #### Scenario: Too big
 - **WHEN** a POST says a `Content-Length` over `gateway_body_kb`
@@ -6513,8 +6497,8 @@ The gateway SHALL limit connections at once, the time to send a call, the body, 
 - **THEN** it gets 429 `queue_full` with `Retry-After`, and no chat is made
 
 #### Scenario: Someone guesses
-- **GIVEN** more than `gateway_fail_max` wrong tokens in a minute
-- **THEN** the next wrong one gets 429, the right one still works, and the log has one line with a count, not one for each
+- **WHEN** a program sends many calls with a wrong `Authorization` header
+- **THEN** each works as one with none, only the limits of every call count, and the log has no line about it
 
 #### Scenario: A slow caller
 - **WHEN** a call is not whole after `gateway_read_timeout` seconds
@@ -6671,14 +6655,14 @@ Without a project the chat SHALL be on the Sessions page in the section of its p
 - **THEN** the AI has no tools, and the request's result is as before
 
 ### Requirement: CON-516 Settings of the gateway
-Settings › AI Gateway SHALL have a switch, the port, the state (on, off, port in use), the path of the token file with Copy, New token, which asks first, and which engines passed the check (CON-519). `console gateway` SHALL show whether it is on, its address and the token file's path, never the token, and SHALL switch it, set the port, make a token and set each `gateway_*` limit. The page's routes SHALL be behind the console's lock and CSRF check, and SHALL never give the token.
+Settings › AI Gateway SHALL have a switch, the port, the state (on, off, port in use), one sentence that any app on this computer can use the gateway while it is on, and which engines passed the check (CON-519). `console gateway` SHALL show whether it is on and its address, and SHALL switch it, set the port and set each `gateway_*` limit. The page's routes SHALL be behind the console's lock and CSRF check.
 
 #### Scenario: Turn on
 - **WHEN** the owner turns the switch on
-- **THEN** the token file exists, the port answers, and the page shows the address and the path
+- **THEN** the port answers, and the page shows the address and who can use it
 
 #### Scenario: Without the lock
-- **WHEN** a call to `/api/gateway` has the gateway's token but no login of the console
+- **WHEN** a call to `/api/gateway` has no login of the console
 - **THEN** it gets 401
 
 #### Scenario: A wrong port
@@ -6686,12 +6670,12 @@ Settings › AI Gateway SHALL have a switch, the port, the state (on, off, port 
 - **THEN** it is refused and the old one stays
 
 ### Requirement: CON-517 No secret in a log
-No log, error or report of the console SHALL have the gateway's token, a prompt, a system prompt, a title or an answer of a request. The activity log SHALL have for each request its id, source, engine, model, account, status, error code and sizes, and each change of the switch, port and token without its value.
+No log, error or report of the console SHALL have an `Authorization` header of a call, a prompt, a system prompt, a title or an answer of a request. The activity log SHALL have for each request its id, source, engine, model, account, status, error code and sizes, and each change of the switch and port.
 
 #### Scenario: Look for them
-- **GIVEN** a request with a marked prompt, title and answer, and a refused token
+- **GIVEN** a request with a marked prompt, title and answer, and a call with a marked `Authorization` header
 - **WHEN** the activity log, the errors of the health check and stderr are read
-- **THEN** none of the marked texts and no token is there, and the request's id is
+- **THEN** none of the marked texts is there, and the request's id is
 
 ### Requirement: CON-518 How long a request is kept
 Requests SHALL be sealed files of their own in the console's folder; the version of the store SHALL stay. The prompts SHALL leave the file when the request is final. A final request SHALL be deleted after `gateway_keep_hours`, or earlier as the oldest over `gateway_keep_max`; its chat SHALL stay.
@@ -6792,10 +6776,10 @@ A project request SHALL open a new chat with its project, program name, chosen a
 - **THEN** the chat runs in the project on that account with its normal protected paths
 
 ### Requirement: CON-542 Account and project choices
-Authenticated `GET /api/v1/ai/options` SHALL list accounts with name, engine and usability and, only while enabled, project names. It SHALL expose no path, email or token. The usual Host, browser, proxy, authentication and rate checks SHALL apply.
+`GET /api/v1/ai/options` SHALL list accounts with name, engine and usability and, only while enabled, project names. It SHALL expose no path, email or token. The usual Host, browser, proxy and rate checks SHALL apply.
 
 #### Scenario: Untrusted call
-- **WHEN** a browser, a proxy or a caller with no token asks for choices
+- **WHEN** a browser, a proxy or a call with a wrong `Host` asks for choices
 - **THEN** no choices are returned
 
 ### Requirement: CON-543 Project runs and stops
@@ -6808,3 +6792,20 @@ Project requests SHALL have their own running limit. They SHALL keep the request
 #### Scenario: Restart during a request
 - **WHEN** the console restarts while a project request runs
 - **THEN** the request fails once and using the same key returns that request
+
+### Requirement: CON-544 The gateway needs no token
+Any program on this computer SHALL be able to use the gateway while it is on, with no token or login. An `Authorization` header SHALL be ignored and never logged. The console SHALL make no token for the gateway, and SHALL delete the `gateway.token` of an older version at its start. Only the calls of the gateway's API get in without the console's lock; CON-502 and CON-503 SHALL hold for each.
+
+#### Scenario: No header
+- **WHEN** a program on this computer posts a request and reads it with no `Authorization` header
+- **THEN** it gets 202 and then the answer
+
+#### Scenario: An old header
+- **WHEN** a call has the token of an older version, a wrong one or two `Authorization` headers
+- **THEN** it works in the same way, and no log has the header
+
+#### Scenario: The old file
+- **GIVEN** a `gateway.token` of the version before
+- **WHEN** the console starts
+- **THEN** the file is gone, and the other files, also one that a link leads to, are as before
+- **AND** a missing file is no error
