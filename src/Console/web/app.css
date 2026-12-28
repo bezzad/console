@@ -499,6 +499,8 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 @media (prefers-reduced-motion: no-preference) {
   #speech-progress:not([aria-valuenow]) { animation: task-turn 1s linear infinite; }
 }
+.mic[aria-disabled="true"] { cursor: default; color: var(--muted); }
+.mic.speech-failed { color: var(--danger); }
 .mic[aria-pressed="true"] { background: var(--danger); color: var(--on-danger); }
 @media (prefers-reduced-motion: no-preference) { .mic[aria-pressed="true"] { animation: mic-pulse 1.2s ease-in-out infinite; } }
 @keyframes mic-pulse { 50% { box-shadow: 0 0 0 var(--field-gap) color-mix(in srgb, var(--danger) 25%, transparent); } }
@@ -926,6 +928,7 @@ body.icon-tabs .tabs .icon { width: var(--console-size-24); height: var(--consol
 .mic-help { margin: 0; padding-inline-start: var(--console-size-22); display: flex; flex-direction: column; gap: var(--space-s); }
 .mic { position: relative; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 .mic-menu { inset-block-start: auto; inset-block-end: calc(100% + var(--space-s)); inset-inline-start: 0; width: auto; min-width: var(--console-size-140); padding: var(--space-s); gap: var(--console-space-xs); }
+.mic-menu.mic-note { margin: 0; width: max-content; max-width: min(var(--console-size-320), 80vw); font-size: var(--console-text-13); }  /* CON-548 */
 .mic-menu button { justify-content: flex-start; }
 .mic-menu button[aria-checked="true"] { border-color: var(--brand); color: var(--brand); }
 

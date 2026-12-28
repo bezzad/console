@@ -9,7 +9,7 @@
   let rec = null;
   const paint = (on) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false");
-    if (mic.disabled) return;
+    if (mic.getAttribute("aria-disabled") === "true" || mic.classList.contains("speech-failed")) return;
     const language = code().slice(0, 2).toUpperCase();
     mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
     mic.setAttribute("aria-label", mic.title);
@@ -91,6 +91,7 @@
   /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-43) */
   const choose = (v) => { store.set("dict", v === "en" ? "en-US" : "fa-IR"); closeMenu(); document.dispatchEvent(new Event("dalan:dict")); };
   function openMenu() {
+    Speech.calm();  // the menu takes the note's place
     menu.replaceChildren(...[["fa", "فارسی · FA"], ["en", "English · EN"]].map(([v, text]) =>
       button({ type: "button", role: "menuitemradio", "aria-checked": String(code().slice(0, 2) === v), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
     menu.setAttribute("aria-label", t("dictLang")); menu.hidden = false; $("button", menu).focus();
@@ -101,7 +102,7 @@
   for (const e of ["pointerup", "pointerleave", "pointercancel"]) mic.addEventListener(e, () => clearTimeout(timer));
   mic.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!long) openMenu(); });  // iOS and Android raise it on a long press too
   mic.addEventListener("keydown", (e) => { if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { e.preventDefault(); openMenu(); } });
-  mic.onclick = (e) => { e.stopPropagation(); if (long) { long = false; return; } closeMenu(); listening() ? stop() : start(); };
+  mic.onclick = (e) => { e.stopPropagation(); if (long) { long = false; return; } closeMenu(); if (mic.getAttribute("aria-disabled") === "true") return; listening() ? stop() : start(); };
   menu.onclick = (e) => e.stopPropagation();
   document.addEventListener("click", () => { if (!menu.hidden) closeMenu(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { closeMenu(); mic.focus(); } });

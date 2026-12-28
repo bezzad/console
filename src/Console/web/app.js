@@ -222,7 +222,7 @@ codeCopy($("#messages"));
   if (PANE) Object.assign($("#btn-main").dataset, { icon: "x", tTitle: "closeThread" });  // CON-153: the pane's Back closes it
   tabLabels(); applyMotion(); L.paint(); drawIcons();
   if (PANE) { await paneStart(); if (S.st) Speech.boot(); return; }
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+  if ("serviceWorker" in navigator) S.sw = navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }

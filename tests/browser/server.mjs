@@ -38,7 +38,7 @@ const consoleAnswers = {
     { id: "a2", text: "Run the tests before each pull request.", project: "ArcaneBot", added: "2026-12-09" },
   ] },
 };
-const chatStreams = new Set(), termStreams = new Set();
+const chatStreams = new Set(), termStreams = new Set(), speechTests = new Map();
 function consoleAnswer(request, response, path) {
   if (!path.startsWith("/console/")) return false;
   if (path === "/console/sse/chat" || path === "/console/sse/term") {
@@ -67,9 +67,21 @@ function consoleAnswer(request, response, path) {
     request.on("end", () => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ done: JSON.parse(text).sids.length, failed: [] })));
     return true;
   }
-  if (path === "/console/api/speech/file") { response.writeHead(200, { "Content-Type": "application/octet-stream" }).end(speechFiles[new URL(request.url, "http://x").searchParams.get("id")]); return true; }
+  // CON-556: a test names itself in a cookie, which the service worker's requests carry too; "hold" keeps the model half sent.
+  const who = /(?:^|; )speech-test=([^;]+)/.exec(request.headers.cookie ?? "")?.[1];
+  if (path === "/console/speech-test") { response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(speechTests.get(who) ?? { asked: [], cut: 0 })); return true; }
+  if (path === "/console/api/speech/file") {
+    const id = new URL(request.url, "http://x").searchParams.get("id"), file = speechFiles[id];
+    const seen = who && (speechTests.get(who) ?? speechTests.set(who, { asked: [], cut: 0 }).get(who));
+    seen?.asked.push(id);
+    response.writeHead(200, { "Content-Type": "application/octet-stream" });
+    if (who?.startsWith("hold") && id === "model") { response.write(file.subarray(0, file.length >> 1)); response.on("close", () => { seen.cut++; }); }
+    else response.end(file);
+    return true;
+  }
   if (path.startsWith("/console/api/")) { response.writeHead(200, { "Content-Type": "application/json" }).end("{}"); return true; }
-  const name = path === "/console/" ? "index.html" : path.replace("/console/static/", "");
+  // CON-556: the console's service worker, at its real place, only for a test that names itself: the others run without one.
+  const name = path === "/console/" ? "index.html" : path === "/console/sw.js" && who ? "sw.js" : path.replace("/console/static/", "");
   const shared = ["tokens.css", "controls.css"].includes(name);
   const file = normalize(join(shared ? consoleUi : consoleWeb, name));
   if ((!shared && !file.startsWith(consoleWeb)) || !existsSync(file) || statSync(file).isDirectory()) { response.writeHead(404).end(); return true; }
@@ -79,7 +91,7 @@ function consoleAnswer(request, response, path) {
       .replaceAll("{{BUILD}}", "fixture").replaceAll("{{VERSION}}", "2.1.0")
       .replaceAll("{{TOUCH_ICON}}", "static/apple-touch-icon.png").replaceAll("{{MANIFEST}}", "static/manifest.webmanifest");
   } else if (extname(file) === ".js") body = body.toString("utf8").replaceAll("{{V}}", "test");
-  const csp = name === "speech-worker.js" ? policy("SpeechCsp") : request.url.endsWith("/?csp") ? policy("Csp") : "";
+  const csp = name === "speech-worker.js" ? policy("SpeechCsp") : name === "sw.js" || request.url.endsWith("/?csp") ? policy("Csp") : "";
   response.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream", ...(csp && { "Content-Security-Policy": csp }) }).end(body);
   return true;
 }

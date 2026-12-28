@@ -1,8 +1,8 @@
-// Rules: CON-42, CON-44, CON-545, CON-546, CON-547, CON-548, CON-549, CON-550
+// Rules: CON-42, CON-44, CON-545, CON-546, CON-547, CON-548, CON-549, CON-550, CON-556
 // Speech to text on this device. Most tests hold both ends: a fake microphone, and a fake worker whose words the test says.
 // The @webkit tests run the real worker with a made-up recogniser (fakeSpeech.mjs) under the console's real policies, also in WebKit.
 import { expect, test, type Page } from "@playwright/test";
-import { wasm } from "./fakeSpeech.mjs";
+import { speechState, wasm } from "./fakeSpeech.mjs";
 
 type Word = { text: string; start: number; end: number; join?: boolean };
 const word = (text: string, start: number, join?: boolean): Word => ({ text, start, end: start + 0.3, ...(join && { join }) });
@@ -80,17 +80,20 @@ for (const lang of ["en", "fa"] as const) {
     await page.evaluate(() => { location.hash = "settings/language"; });
     const row = page.locator("#card-language label.set-toggle", { hasText: T[lang].label });
     await expect(row.getByRole("switch")).not.toBeChecked();
-    await expect(row).toContainText(lang === "fa" ? "۴۰" : "40 MB");
+    await expect(row).not.toContainText(/40 MB|۴۰|download|دانلود/i);
+    await expect(page.locator("#speech-state")).toHaveCount(0);
     expect([await count(page, "workers"), await count(page, "tracks"), requests]).toEqual([0, 0, []]);
   });
 
-  test(`CON-545 turned on, it gets ready at once, says so, and stays on after a reload (${lang})`, async ({ page }) => {
+  test(`CON-545 turned on, it gets ready at once with no word in Settings, and stays on after a reload (${lang})`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     await open(page, { lang, on: false, path: "/console/#settings/language" });
     const own = page.locator("#card-language").getByRole("switch", { name: T[lang].label });
     await own.check();
-    await expect(page.locator(".toast", { hasText: T[lang].ready })).toBeVisible();
-    await expect(page.locator("#speech-state")).toBeVisible();
+    await expect.poll(() => sent(page, "load")).toBe(1);
+    await expect(mic(page)).not.toHaveAttribute("aria-busy", "true");
+    await expect(page.locator(".toast", { hasText: T[lang].ready })).toHaveCount(0);
+    await expect(page.locator("#speech-state")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.reload();
     await expect(own).toBeChecked();
@@ -120,11 +123,11 @@ for (const lang of ["en", "fa"] as const) {
     let tries = 0;
     await page.route("**/console/api/speech", route => { if (route.request().method() === "POST") tries++; return route.fulfill({ json: { state: tries ? "failed" : "none", error: tries ? "HTTP 404" : "", percent: 0, files: {} } }); });
     await open(page, { lang });
-    const toast = page.locator(".toast.error");
-    await expect(toast).toHaveCount(1);
-    await expect(toast).toContainText(T[lang].failed);
-    await expect(toast).toContainText(T[lang].off);
-    await expect(toast).toContainText("HTTP 404");
+    await expect(note(page)).toContainText(T[lang].failed);
+    await expect(note(page)).toContainText(T[lang].off);
+    await expect(note(page)).toContainText("HTTP 404");
+    await expect(mic(page)).toHaveAccessibleName(/HTTP 404/);
+    await expect(page.locator(".toast")).toHaveCount(0);
     await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
     expect(await permissions(page)).toBe(0);
     await mic(page).click();
@@ -203,6 +206,13 @@ for (const [how, leave] of [
 
 const permissions = (page: Page) => page.evaluate(() => (window as any).permissions);
 const ring = (page: Page) => page.locator("#mic-anchor [role=progressbar]");
+const note = (page: Page) => page.locator("#mic-note");
+/** CON-556: names this test to the server and reads which files it was asked for, also by the service worker. */
+async function tag(page: Page, kind = "run") {
+  const value = `${kind}-${test.info().testId}-${test.info().project.name}-${Date.now()}`;
+  await page.context().addCookies([{ name: "speech-test", value, url: "http://localhost:4173/console/" }]);
+}
+const served = async (page: Page) => await (await page.request.get("/console/speech-test")).json() as { asked: string[]; cut: number };
 
 for (const lang of ["en", "fa"] as const) {
   test(`CON-550 Persian default prepares once without microphone permission on mobile (${lang})`, async ({ page }) => {
@@ -236,7 +246,7 @@ for (const lang of ["en", "fa"] as const) {
 }
 
 test("CON-550 CON-548 report the console transfer percent before worker preparation", async ({ page }) => {
-  let state = { state: "downloading", percent: 40, error: "", files: {} };
+  let state = { ...speechState, state: "downloading", percent: 40 };
   await page.route("**/console/api/speech", route => route.fulfill({ json: state }));
   await open(page, { lang: "en" });
   await expect(mic(page)).toHaveAccessibleName(/40%/);
@@ -284,11 +294,12 @@ test("CON-550 recover from an interrupted transfer on reconnect without listenin
   let interrupted = true;
   await page.route("**/console/api/speech", route => interrupted ? route.abort("internetdisconnected") : route.continue());
   await open(page, { on: null });
-  await expect(page.locator(".toast.error")).toContainText(T.fa.failed);
+  await expect(note(page)).toContainText(T.fa.failed);
   interrupted = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect.poll(() => sent(page, "load")).toBe(1);
   await expect(mic(page)).toBeEnabled();
+  await expect(note(page)).toBeHidden();
   expect(await permissions(page)).toBe(0);
 });
 
@@ -298,7 +309,7 @@ test("CON-548 a worker timeout never opens the microphone", async ({ page }) => 
   await open(page, { lang: "en" });
   await expect.poll(() => count(page, "workers")).toBe(1);
   await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator(".toast.error")).toContainText(T.en.failed);
+  await expect(note(page)).toContainText(T.en.failed);
   expect(await permissions(page)).toBe(0);
   expect(await page.evaluate(() => (window as any).workers[0].gone)).toBe(true);
 });
@@ -342,8 +353,9 @@ test("CON-548 no support, no microphone, no sound, no memory and a silent end ea
   await expect(mic(page)).not.toHaveAttribute("aria-busy", "true");
   await expect(box(page)).toHaveValue("سلام");
   await page.evaluate(() => { Object.defineProperty(window, "DecompressionStream", { value: undefined }); });
-  await mic(page).click();
-  await says("does not support");
+  await mic(page).click();  // nothing to prepare with: said at the microphone (CON-548)
+  await expect(note(page)).toContainText("does not support");
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
 });
 
 test("CON-549 CON-547 the worker compiles the recogniser under the console's policies, the page cannot @webkit", async ({ page }) => {
@@ -362,7 +374,8 @@ test("CON-549 CON-547 the worker compiles the recogniser under the console's pol
 });
 
 test("CON-548 the browser keeps the files, and gets them again when they are gone @webkit", async ({ page }) => {
-  const requests = asked(page), files = () => requests.filter(r => r.includes("/file")).length;
+  const files = async () => (await served(page)).asked.length;
+  await tag(page);
   await open(page, { worker: false });
   const dictate = async () => {
     await box(page).fill("");
@@ -371,7 +384,7 @@ test("CON-548 the browser keeps the files, and gets them again when they are gon
     await expect(box(page)).toHaveValue("سلام دنیا.");
   };
   await dictate();
-  expect(files()).toBe(3);  // one build of the recogniser, never both
+  expect(await files()).toBe(3);  // one build of the recogniser, never both
   // Check persistence independently of the worker. Simulate eviction and damage without changing the server.
   const stored = (action: "count" | "evict" | "damage" = "count") => page.evaluate(action => new Promise<number>((resolve, reject) => {
     const name = "console-speech:" + new URL("./", document.baseURI).href;
@@ -403,15 +416,60 @@ test("CON-548 the browser keeps the files, and gets them again when they are gon
   await page.reload();
   expect(await stored()).toBe(3);
   await dictate();
-  expect(files()).toBe(3);
+  expect(await files()).toBe(3);
   await stored("evict");
   await page.reload();
   await dictate();
-  expect(files()).toBe(6);
+  expect(await files()).toBe(6);
   await stored("damage");
   await page.reload();
   await dictate();
-  expect(files()).toBe(7);
+  expect(await files()).toBe(7);
+});
+
+test("CON-556 the service worker brings the files at startup, the speech worker reads them @webkit", async ({ page }) => {
+  const requests = asked(page);
+  await tag(page);
+  await open(page, { worker: false, on: null });
+  await firstWord(page, "سلام");
+  expect(await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration())?.active)).toBe(true);
+  expect((await served(page)).asked.map((id: string) => id.replace(/^(plain|relaxed)$/, "engine")).sort()).toEqual(["engine", "model", "vad"]);
+  expect(requests.filter(r => r.includes("/file"))).toEqual([]);
+});
+
+test("CON-556 CON-550 the service worker's bytes show on the ring, and switching off stops them", async ({ page }) => {
+  await tag(page, "hold");
+  await open(page, { lang: "en", on: null });
+  await expect(ring(page)).toHaveAttribute("aria-valuenow", /^[1-9]\d?$/);
+  await expect(mic(page)).toHaveAttribute("aria-disabled", "true");
+  expect(await count(page, "workers")).toBe(0);
+  await page.evaluate(() => { location.hash = "settings/language"; });
+  await page.locator("#card-language input[name=speech]").uncheck();
+  await expect.poll(async () => (await served(page)).cut).toBe(1);
+  await expect(ring(page)).toBeHidden();
+  expect([await count(page, "workers"), await permissions(page)]).toEqual([0, 0]);
+});
+
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
+  test("CON-556 with no service worker the speech worker brings the files", async ({ page }) => {
+    const requests = asked(page);
+    await open(page, { worker: false });
+    await firstWord(page, "سلام");
+    expect(requests.filter(r => r.includes("/file"))).toHaveLength(3);
+  });
+});
+
+test("CON-550 a long press chooses the language while preparing, and a tap never listens", async ({ page }) => {
+  await page.addInitScript(() => { (window as any).slow = true; });
+  await open(page, { lang: "en", on: null });
+  await expect.poll(() => sent(page, "load")).toBe(1);
+  await expect(mic(page)).toHaveAttribute("aria-disabled", "true");
+  await mic(page).click({ force: true });
+  expect([await permissions(page), await count(page, "browserStarts")]).toEqual([0, 0]);
+  await mic(page).click({ button: "right", force: true });
+  await page.locator("#mic-menu").getByRole("menuitemradio", { name: /English/ }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).workers[0].gone)).toBe(true);
 });
 
 test("CON-547 the microphone's sound reaches the recogniser as 16 kHz pieces", async ({ page }) => {
