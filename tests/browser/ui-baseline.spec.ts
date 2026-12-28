@@ -80,7 +80,7 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
         state.accounts.push({ name: "work", label: lang === "fa" ? "کار" : "Work", added: "", note: "" });
         state.models = { ...state.models, claude, codex, all: { claude, codex }, custom: { claude: [], codex: [] }, off: { claude: [], codex: [] }, codex_installed: true,
           names: { opus: "claude-opus-5-6", fable: "claude-fable-5-2", sonnet: "claude-sonnet-5-6", haiku: "claude-haiku-5-5" }, labels: { "gpt-6.3-astra": "GPT-6.3-Astra", "gpt-6.2-sol": "GPT-6.2-Sol" },
-          refresh: { running: failed, done: failed ? 1 : 0, total: failed ? 3 : 0, at: { claude: at, codex: at },
+          refresh: { running: false, done: 0, total: 0, at: { claude: at, codex: at },
             failed: failed ? [{ engine: "claude", account: "work", why: "signed_out" }, { engine: "codex", account: "pc", why: "stale" }] : [] } };
       }
       if (entry.active) {

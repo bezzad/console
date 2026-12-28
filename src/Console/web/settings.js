@@ -180,7 +180,7 @@ function drawModelsStatus() {
   const r = S.st.models.refresh || {}, engines = ["claude", "codex"].filter((e) => r.at?.[e]);
   b.disabled = !!r.running; b.classList.toggle("busy", !!r.running); b.setAttribute("aria-busy", String(!!r.running));
   status.textContent = r.running ? t(r.total ? "modelsReading" : "modelsAsking", { n: L.num(r.done || 0), m: L.num(r.total || 0) })
-    : engines.length ? t("modelsAt", { list: engines.map((e) => `\u2068${ENGINE_NAME[e]}\u2069 ${whenText(r.at[e])}`).join(" · ") }) : t("modelsNever");
+    : engines.length ? t("modelsAt", { list: engines.map((e) => `\u2068${ENGINE_NAME[e]}\u2069 ${whenText(r.at[e])}`.replaceAll(" ", "\u00a0")).join(" · ") }) : t("modelsNever");
   list.hidden = r.running || !r.failed?.length;
   list.replaceChildren(...(r.failed || []).map((f) => {
     const name = (f.engine === "codex" ? codexLabel : acctLabel)(f.account), engine = ENGINE_NAME[f.engine];

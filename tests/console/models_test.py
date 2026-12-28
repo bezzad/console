@@ -111,7 +111,7 @@ class Models(GatewayTest):
 
     # CON-552
     def test_off_reads_nothing_and_a_failed_read_is_tried_again(self):
-        self.start(daily=0, models_refresh_retry=2)
+        self.start(daily=0, models_refresh_retry=2, models_refresh_check=1)
         time.sleep(3)
         self.assertEqual(self.read(), ([], []))
         self.claude(mode="error")
@@ -129,9 +129,9 @@ class Models(GatewayTest):
         self.codex([gpt("gpt-a"), gpt("gpt-new")], delay=2)
         first = w.page("/api/models/refresh", {})
         self.assertEqual(first[0], 200)
-        self.assertEqual((first[1]["refresh"]["running"], first[1]["refresh"]["total"]), (True, 2))
+        self.assertEqual((first[1]["refresh"]["running"], first[1]["refresh"]["total"]), (True, 3))  # the PC's own Claude, a1 and the PC's Codex
         self.assertEqual(w.page("/api/models/refresh", {})[0], 200)  # a second press starts no second run
-        self.assertTrue(until(10, lambda: self.refresh()["done"] == 1))  # Claude is done, Codex still works
+        self.assertTrue(until(10, lambda: self.refresh()["done"] == 2))  # Claude is done, Codex still works
         self.assertTrue(until(20, lambda: not self.refresh()["running"]))
         self.assertIn("gpt-new", w.page("/api/models")[1]["codex"])
         self.assertEqual([len(x) for x in self.read()], [2, 2])
