@@ -15,4 +15,4 @@
 
 ## 4. After the merge
 
-- [ ] 4.1 The release is green; archive the change
+- [x] 4.1 The release is green; archive the change
