@@ -48,7 +48,7 @@ static partial class CodexAccounts
 
     /// <summary>CON-450: whether an account is signed in with an API key (no plan), as Codex tells it from its own auth.json:
     /// the mode, or in an older file a key that is there. Only this yes or no leaves the file.</summary>
-    static bool ByKey(string name)
+    public static bool ByKey(string name)
     {
         try
         {
@@ -58,18 +58,34 @@ static partial class CodexAccounts
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>CON-290: the GPT models the signed-in Codex accounts offer: each one's own models_cache.json (what Codex last
-    /// read from OpenAI for that sign-in), the listed ones only, in Codex's order, each once.</summary>
+    /// <summary>What Codex last read from OpenAI for this sign-in (its models_cache.json).</summary>
+    static JsonObject Cached(string name) => J.Obj(Net.ReadOr(Path.Combine(name == PC ? PcHome : Home(name), "models_cache.json"))) ?? new JsonObject();
+
+    /// <summary>When OpenAI last confirmed that list, in seconds; 0 when the file does not say it.</summary>
+    static long Confirmed(JsonObject cached) => cached.Str("fetched_at") is { Length: >= 19 } s && DateTimeOffset.TryParseExact(s[..19], "yyyy-MM-dd'T'HH:mm:ss",
+        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at.ToUnixTimeSeconds() : 0;
+
+    public static long ListedAt(string name) => Confirmed(Cached(name));
+
+    /// <summary>CON-290: the GPT models the signed-in Codex accounts offer, each once: the list last read from each (CON-551), then
+    /// what Codex itself got later, or before the first read; the listed ones only, in Codex's order.</summary>
     public static List<string> Offered(JsonObject? efforts = null, string? account = null)
     {
         var res = new List<string>();
         foreach (var a in List().Where(a => a.Bool("ready") && (account == null || a.Str("name") == account)))
         {
-            var home = a.Str("name") == PC ? PcHome : Home(a.Str("name"));
-            string text;
-            try { text = File.ReadAllText(Path.Combine(home, "models_cache.json")); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-            foreach (var m in J.Obj(text).A("models"))
+            var rows = ModelCatalog.Rows("codex", a.Str("name"));
+            foreach (var m in rows.Where(m => !res.Contains(m.Str("id"))))
+            {
+                res.Add(m.Str("id"));
+                if (efforts == null) continue;
+                var known = new JsonObject();
+                foreach (var k in new[] { "default", "levels" }) if (m[k] is { } v) known[k] = v.DeepClone();
+                if (known.Count > 0) efforts[m.Str("id")] = known;
+            }
+            var cached = Cached(a.Str("name"));
+            if (rows.Count > 0 && Confirmed(cached) <= ModelCatalog.ReadAt("codex", a.Str("name"))) continue;
+            foreach (var m in cached.A("models"))
             {
                 var s = m.Str("slug");
                 if (m.Str("visibility") != "list" || !ModelName().IsMatch(s) || res.Contains(s)) continue;
@@ -78,9 +94,9 @@ static partial class CodexAccounts
                 // CON-352: expose only the level names, in gauge order, never the rest of the cache.
                 var info = new JsonObject();
                 var def = m.Str("default_reasoning_level");
-                if (Accounts.CodexEfforts.Contains(def)) info["default"] = def;
+                if (Accounts.CodexLevels.Contains(def)) info["default"] = def;
                 if (m is JsonObject obj && obj["supported_reasoning_levels"] is JsonArray levels)
-                    info["levels"] = J.Arr(Accounts.CodexEfforts.Intersect(levels.Select(x => x.Str("effort"))));
+                    info["levels"] = J.Arr(Accounts.CodexLevels.Intersect(levels.Select(x => x.Str("effort"))));
                 if (info.Count > 0) efforts[s] = info;
             }
         }
@@ -414,6 +430,7 @@ static partial class CodexAccounts
         CancelLogin(name);
         if (!Exists(name)) return false;
         Store.Update(d => ((JsonObject)d["codex_accounts"]!).Remove(name));
+        ModelCatalog.Forget("codex", name);
         Wipe(name);
         // CON-321: the one default was this account: Claude's default is the one default again
         if (Cfg.Load().Raw.Str("default_codex_account") == name) Cfg.Set(c => { c["default_codex_account"] = PC; c["main_engine"] = "claude"; });

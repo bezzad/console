@@ -28,6 +28,7 @@ console serve             # http://127.0.0.1:8792
 | `locks/` | one lock file per open session |
 | (in `store`) `session_sources` | CON-128: {sid: "app:Name"} of a headless session the console saw running under another program |
 | (in `store`) `sends` | CON-113: the ids of the last `sends_kept` messages the console took (`Sends.cs`) |
+| (in `store`) `model_catalog` | CON-551: {engine: {account: {at, tried, error, models}}}, the models each account's own program lists (`ModelCatalog.cs`) |
 | (in `store`) `pr_watch` | CON-92: {sid: [pull request]} the agent watches with `gh pr view` (`PrWatch.cs`) |
 | `codex/NAME/` | a Codex account's `CODEX_HOME` (CON-62): its own `auth.json` (written by Codex), links to every other entry of `~/.codex` |
 

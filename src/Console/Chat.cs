@@ -1471,7 +1471,7 @@ sealed partial class Chat : Hub
         }
         engine = Accounts.EngineOf(cfg, model, engine);  // CON-291: the picked model decides the engine
         var effort = Accounts.EffortFor(engine, model, msg.Str("effort", ChosenEffort));
-        if (ThreadId == null) (model, effort) = Routing.MainSetup(Cfg.Load(), engine, model, effort, CodexAccount);  // CON-419: never "default"
+        if (ThreadId == null) (model, effort) = Routing.MainSetup(Cfg.Load(), engine, model, effort, engine == "codex" ? CodexAccount : Account);  // CON-419: never "default"
         var mode = Modes.Contains(msg.Str("mode")) ? msg.Str("mode") : Mode;
         if (Busy)
         {
@@ -1768,7 +1768,7 @@ sealed partial class Chat : Hub
         if (summarize) argv.Add("--ephemeral");
         else foreach (var r in cfg.ProjectRoots(Cwd, Project).Where(r => !Policy.Inside(Cwd, [r])).Append(Files.Root)) argv.AddRange(["--add-dir", r]);  // CON-384
         if (Model is { Length: > 0 } and not "default") argv.AddRange(["-m", Model]);
-        if (Accounts.CodexEfforts.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
+        if (Accounts.CodexLevels.Contains(Effort)) argv.AddRange(["-c", $"model_reasoning_effort={Effort}"]);
         if (!summarize && CodexThread() is { } th) argv.AddRange(["resume", th]);
         argv.AddRange(files.Select(f => "--image=" + f));
         argv.Add("-");
@@ -2131,7 +2131,7 @@ sealed partial class Chat : Hub
         effort0 = Accounts.EffortFor(engine0, model0, effort0);
         if (tid == null && request == null)
         {
-            (model0, effort0) = Routing.MainSetup(cfg, engine0, model0, effort0, codexAccount);  // CON-419: a main session has no "default"
+            (model0, effort0) = Routing.MainSetup(cfg, engine0, model0, effort0, engine0 == "codex" ? codexAccount : account);  // CON-419: a main session has no "default"
             Sessions.SetModel(sid, model0, effort0);  // and an old kept one is replaced
         }
         var c = new Chat(cfg, cwd!, account, codexAccount, sid, who, engine0, model0, effort0,

@@ -189,7 +189,7 @@ model: with no such place your message waits for the reset, as before. One line 
 engine, model and account, and stays in the history. It does not move back by itself; your own pick always wins.
 
 **Reasoning effort (CON-352 to CON-354).** Tap the gauge beside the model to drag the slider or pick a named level.
-Claude goes from Low to Max. Codex goes up to Extra high. Instant and other fixed models have no slider.
+A model has the levels it lists itself (CON-555), up to Max. With no list, Claude goes to Max and Codex to Extra high. Instant and other fixed models have no slider. Codex's own `ultra` and `persistent` levels are not offered: they change how Codex works.
 A new session starts on Medium (CON-419). The level goes to Claude as `--effort` or to Codex as
 `model_reasoning_effort` on the next turn. It stays with this chat, even after a restart.
 
@@ -465,6 +465,23 @@ device sees the same; an open session keeps its model. The Chat card (engine, mo
 message; a pick made while it answers is kept and used then (CON-104), and it is the session's model at once: a
 close or restart before that message, or a message sent mid-answer, never loses it (CON-141).
 
+**The lists come from your accounts (CON-551 to CON-555).** Once a day (`models_refresh_hours`), and soon after a start that
+missed a day, the console asks each signed-in account's own program which models it has: every page of `model/list` of
+`codex app-server`, and the `initialize` answer of `claude`. No message goes to a model, and no token is read or kept. A new model, its name
+and its effort levels come by themselves. **Refresh from server** does it now, shows how many accounts are done, the last good read of each
+engine, and which account failed and why. The model menu and the router use only the models of the account that runs the work.
+
+A model goes from the lists only when a complete, fresh answer no longer has it (Claude: `models_missing_reads` answers in a row). A
+sign-out, an error, an empty, old or cut list changes nothing. Your own models, the local ones, switches, ratings and sessions stay.
+
+Limits of the programs:
+
+- A model shows only when the program lists it for your account. An announced model, or one for selected companies, is not there before.
+- Codex gives its old list with no error when its server does not answer. The console trusts it only when Codex's `models_cache.json` says that
+  the server confirmed it in the last `models_refresh_fresh` seconds. With an API key Codex may never ask the server: add a model by hand.
+- Claude Code's answer has no time and may hold only the short names (`opus`, `sonnet`) with no error. When the full names it had are all
+  gone, the console keeps the last list. Claude Code gives new models mostly with its own update.
+
 ### Token history (CON-73)
 
 ⚙︎ Settings → **Token history** (or the button in the header's account menu) shows how many tokens each engine and model used:
@@ -641,7 +658,14 @@ Defaults:
 | `image_mb` | 5 | A photo (PNG, JPEG, GIF, WebP) up to this is never saved: it stays in memory for an hour and goes to Claude inside the message (CON-54) |
 | `deny_rules` | `~/.ssh`, `~/.gnupg`, Claude's credentials and settings | Added to every Claude, with the console folder |
 | `free_models` | `*instant*` | Models that never wait for a usage limit: exact names, or patterns where `*` matches any text (CON-351) |
-| `claude_models`, `codex_models` | none; Codex: gpt-5.6-sol, -astra, -luna | Custom models, added in ⚙︎ Models (CON-74) |
+| `claude_models`, `codex_models` | none; Codex: gpt-5.6-sol, -astra, -luna until its first good read | Custom models, added in ⚙︎ Models (CON-74) |
+| `models_refresh_hours` | 24 | An account's model list is read again after this, 0 to 720; 0 = only by the button (CON-552) |
+| `models_refresh_retry` | 3600 s | A list that could not be read is tried again after this, 1 to 86400 (CON-552) |
+| `models_refresh_check` | 60 s | Between two looks at which lists are due, 1 to 3600 (CON-552) |
+| `models_refresh_timeout` | 30 s | The time one account's program has to give its list, 3 to 300 (CON-554) |
+| `models_refresh_fresh` | 600 s | Codex's list counts when its server confirmed it in this time, 300 to 86400 (CON-554) |
+| `models_refresh_pages` | 20 | The most pages of Codex's list, 1 to 200 (CON-554) |
+| `models_missing_reads` | 2 | Good answers in a row without a Claude model before it goes, 1 to 30 (CON-554) |
 | `models_off` | none | Models the pickers hide, per engine (CON-74) |
 | `engines_off` | none | Engines the pickers hide: `claude`, `codex`, `ollama` (CON-74) |
 | `claude` | claude | Claude Code's file. Not on PATH (a systemd or desktop start has a short PATH): the console looks in `~/.local/bin`, `~/.claude/local` and the folders below, and puts that folder first on Claude's PATH (CON-198) |
@@ -812,6 +836,8 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/api/usage` | Account limits and usage; `at` is when they were read, `stale` with `why` when only the last good read is known (CON-319); `at` moves only after a whole read (CON-495) |
 | POST `/api/usage/refresh` | Every Claude and Codex account read again now, at once, each within its timeout (CON-320): `{claude, codex}` in the shapes of the two reads |
 | GET `/api/codex-usage` | Each Codex account's 5-hour and weekly quota from `codex app-server` (CON-299, CON-300): `{name, five_hour, seven_day}` as `{used, resets_at}`, or a short `error` code; `stale` with `at` when only the last good read is known; `fresh=1` reads again; `resets` `{count, expires_at?, redeem}` with free resets (CON-460) |
+| GET `/api/models` | The model lists of the pickers with `labels`, `claude_efforts`, `codex_efforts`, `lacks` (the models an account has not) and `refresh`: `{running, done, total, at, failed: [{engine, account, why}]}` (CON-553, CON-555) |
+| POST `/api/models/refresh` | Every account's model list read again now, in the background (CON-553); the same shape, and a second call starts no second run |
 | GET `/api/codex-resets` | The free resets that expire soon and whose notice is not closed (CON-462): `notices` of `{name, count, expires_at, keys}`. POST `/api/codex-resets/seen` `{keys}` closes them |
 | POST `/api/codex-accounts/reset` | Uses one free reset (CON-463): `{name, press, confirm: true}`, `press` a UUID, the same for a retry; `outcome` is `reset`, `alreadyRedeemed`, `nothingToReset`, `noCredit`, `busy`, `refused` or `unknown`. Only from the page |
 | GET `/api/usage/history` | Token history (CON-73): `days` 1, 7, 30 or 90, `engine` all, claude or codex, `source` all or one app (CON-131); totals by kind, per engine, per model, per app, per day, and the chart's series |

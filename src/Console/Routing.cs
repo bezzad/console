@@ -205,21 +205,22 @@ public static class Routing
     public static string Strong(IEnumerable<string> models, IReadOnlyList<(string Pattern, string Tier)> tiers) =>
         models.FirstOrDefault(m => m != "default" && !m.StartsWith(Accounts.Local, StringComparison.Ordinal) && !Accounts.IsFree(m) && TierOf(m, tiers) == 3) ?? "default";
 
-    /// <summary>CON-419: the strong model of an engine that is on (Codex: one its account offers).</summary>
-    internal static string Strong(Cfg cfg, string engine, string codexAccount = "")
+    /// <summary>CON-419: the strong model of an engine that is on, one the account has.</summary>
+    internal static string Strong(Cfg cfg, string engine, string account = "")
     {
         var models = Accounts.Models(cfg, localModels: false).Strings(engine);
-        var offered = engine == "codex" && codexAccount.Length > 0 ? CodexAccounts.Offered(null, codexAccount) : [];
-        return Strong(models.Where(m => offered.Count == 0 || offered.Contains(m)), TiersOf(cfg));
+        var offered = engine == "codex" && account.Length > 0 ? CodexAccounts.Offered(null, account) : [];
+        var lacks = engine == "claude" && account.Length > 0 ? ModelCatalog.Lacks(cfg, engine, account) : [];  // CON-555
+        return Strong(models.Where(m => (offered.Count == 0 || offered.Contains(m)) && !lacks.Contains(m)), TiersOf(cfg));
     }
 
     internal static List<(string Pattern, string Tier)> TiersOf(Cfg cfg) => cfg.Raw.O("model_tiers").Select(kv => (kv.Key, kv.Value.Text())).ToList();
 
     /// <summary>CON-419: the model and effort of a main session, never "default": the engine's strong model, on medium effort
     /// where the model has it.</summary>
-    internal static (string Model, string Effort) MainSetup(Cfg cfg, string engine, string model, string effort, string codexAccount)
+    internal static (string Model, string Effort) MainSetup(Cfg cfg, string engine, string model, string effort, string account)
     {
-        if (model is "" or "default") model = Strong(cfg, engine, codexAccount);
+        if (model is "" or "default") model = Strong(cfg, engine, account);
         effort = Accounts.EffortFor(engine, model, effort);
         return (model, effort == "default" ? Accounts.EffortFor(engine, model, "medium") : effort);
     }
@@ -347,6 +348,7 @@ public static class Routing
         var tiers = TiersOf(cfg);
         var caps = cfg.Raw.O("model_caps").Select(kv => (kv.Key, (IReadOnlyList<string>)((kv.Value as JsonArray) ?? []).Select(x => x.Text()).ToList())).ToList();
         var enginesOff = models.Strings("engines_off");
+        var read = ModelCatalog.Claude();
         var res = new List<ModelInfo>();
         void Add(string engine, List<string> list)
         {
@@ -357,12 +359,12 @@ public static class Routing
                 if (id == "default") continue;
                 var local = id.StartsWith(Accounts.Local, StringComparison.Ordinal);
                 var free = local || Accounts.IsFree(id);
-                var info = models.O("codex_efforts").O(id);
+                var info = models.O(engine + "_efforts").O(id);
                 var lv = info.Strings("levels");
-                IReadOnlyList<string> efforts = free ? [] : engine == "claude" ? Accounts.ClaudeEfforts
-                    : !info.ContainsKey("levels") ? Accounts.CodexEfforts : lv.Count > 1 ? lv : [];
+                IReadOnlyList<string> efforts = free ? []
+                    : !info.ContainsKey("levels") ? engine == "claude" ? Accounts.ClaudeEfforts : Accounts.CodexEfforts : lv.Count > 1 ? lv : [];
                 var tier = TierOf(id, tiers);
-                var known = !local && (Accounts.ClaudeModels.Contains(id) || tier > 0 || engine == "codex" && id.StartsWith("gpt-", StringComparison.Ordinal));
+                var known = !local && (Accounts.ClaudeModels.Contains(id) || read.Contains(id) || tier > 0 || engine == "codex" && id.StartsWith("gpt-", StringComparison.Ordinal));
                 var skills = caps.FirstOrDefault(x => x.Key == id).Item2 ?? (known ? CapsOf(id, caps) : []);
                 res.Add(new ModelInfo(id, engine, tier, skills, efforts, res.Count, free));
             }

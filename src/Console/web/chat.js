@@ -16,7 +16,7 @@ const chatQuery = (extra) => ({ sid: S.sid || "", new: S.sid ? "" : S.newChat ||
 
 function modelLabel(m) {
   if (m.startsWith("ollama:")) return "💻 " + m.slice(7) + " (local)";
-  return m.replace(/^claude-/, "");
+  return S.st?.models?.labels?.[m] || m.replace(/^claude-/, "");  // CON-555: the program's own name for it
 }
 function acctLabel(name) {  // the account's label (often the email), else the id; "pc" (the machine's own sign-in) is the engine (CON-302)
   if (name === "pc") return "Claude";
@@ -40,7 +40,7 @@ function shortModel(m) {
   if (m.startsWith("ollama:")) return m.slice(7);
   const x = m.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?(\[1m\])?$/);
   if (x) return `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? "." + x[3] : ""}${x[4] ? " 1M" : ""}`;
-  return /^gpt-/.test(m) ? "GPT-" + m.slice(4) : modelLabel(m);  // CON-290: gpt-6.2-sol is "GPT-6.2-sol"
+  return !S.st?.models?.labels?.[m] && /^gpt-/.test(m) ? "GPT-" + m.slice(4) : modelLabel(m);  // CON-290: gpt-6.2-sol is "GPT-6.2-sol"
 }
 /** CON-442: a thread's model; with none known: not chosen yet, or, once the thread ended, not recorded. */
 const threadModel = (th) => th.model || !["done", "failed", "stopped", "cancelled"].includes(th.state) ? shortModel(th.model) : t("modelLost");
@@ -445,14 +445,16 @@ function limitPill(b, lim, at) {
   b.setAttribute("aria-label", b.title.replaceAll("\n", " — "));
 }
 /* ---- CON-120: the chat's model in the second bar; a pick changes only this chat (or the new one), from its next message ---- */
+/** CON-555: a model that only other accounts of the engine have, not the one this chat runs on. */
+const lacksModel = (e, m) => !!S.st?.models?.lacks?.[e]?.[(e === "codex" ? S.codexAccount : S.account) || S.st?.[e === "codex" ? "default_codex_account" : "default_account"] || "pc"]?.includes(m);
 /** The models an engine offers (the local ones are in the account menu, CON-75). */
-const engineModels = (e) => (S.st?.models?.[e] || []).filter((m) => m !== "default" && !isLocal(m));  // CON-419
+const engineModels = (e) => (S.st?.models?.[e] || []).filter((m) => m !== "default" && !isLocal(m) && !lacksModel(e, m));  // CON-419
 /** CON-419: the engine's strong model, as the console rates it ("default" only when it knows none). */
-const strongModel = (e) => S.st?.models?.strong?.[e] || "default";
+const strongModel = (e) => { const m = S.st?.models?.strong?.[e]; return m && !lacksModel(e, m) ? m : "default"; };
 /** CON-419: what a new chat of this engine starts on: the local default (CON-75), else the strong model. */
 function firstModel(e) {
   const kept = prefs.get("model." + e, "default");
-  return kept !== "default" && (S.st?.models?.[e] || []).includes(kept) ? kept : strongModel(e);
+  return kept !== "default" && (S.st?.models?.[e] || []).includes(kept) && !lacksModel(e, kept) ? kept : strongModel(e);
 }
 /** CON-290: the engines whose models the menu lists: every engine that is on, and always the chat's own. */
 const menuEngines = () => ["claude", "codex"].filter((e) => e === S.engine || (S.st?.models && enginesOn(S.st.models).includes(e)));

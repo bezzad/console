@@ -8,7 +8,7 @@ const freeModel = (model) => (S.st?.models?.free || []).some((p) =>
 function effortLevels(engine, model) {
   if (isLocal(model) || freeModel(model)) return [];
   const models = S.st?.models;
-  const listed = engine === "codex" && models?.codex_efforts?.[model]?.levels;
+  const listed = models?.[engine + "_efforts"]?.[model]?.levels;  // CON-352: what the model itself lists
   return listed || models?.efforts?.[engine] || [];
 }
 function effortScale() {

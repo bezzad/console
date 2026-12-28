@@ -221,6 +221,7 @@ static partial class Api
             case "/api/programs": r.Reply(200, Installers.Json(cfg)); return;  // CON-281
             case "/api/codex-accounts/login": r.Reply(200, CodexAccounts.LoginJson(r.Q1("name"))); return;  // CON-63: the sign-in's state
             case "/api/usage": r.Reply(200, Usage.All(cfg, r.Q1("fresh") == "1")); return;
+            case "/api/models": r.Reply(200, Accounts.Models(cfg)); return;  // CON-553
             case "/api/codex-usage": r.Reply(200, CodexUsage.All(cfg, r.Q1("fresh") == "1")); return;  // CON-299
             case "/api/codex-resets": r.Reply(200, new JsonObject { ["notices"] = CodexResets.Notices(cfg) }); return;  // CON-462
             case "/api/projects/usage":  // CON-168: a project's sessions and threads with their tokens
@@ -374,6 +375,10 @@ static partial class Api
                     r.Reply(200, new JsonObject { ["claude"] = claude.GetAwaiter().GetResult(), ["codex"] = codex.GetAwaiter().GetResult() });
                     return;
                 }
+                case "/api/models/refresh":  // CON-553
+                    ModelCatalog.Start(cfg, true, r.User);
+                    r.Reply(200, Accounts.Models(cfg));
+                    return;
                 case "/api/accounts/add":
                 {
                     var first = SignIn.DefaultIsOut(r.Cfg);
@@ -737,7 +742,7 @@ static partial class Api
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
         foreach (var k in new[] { "compact_auto", "compact_before_switch", "reindex" })  // CON-100, CON-115
             if (data[k] is JsonValue bv && bv.TryGetValue(out bool b)) changed[k] = b;
-        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_wait_max", 1L, 604800L), ("thread_wait_check", 0L, 604800L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("codex_reset_notice", 0L, 720L), ("codex_reset_check", 60L, 86400L), ("sign_in_ttl", 1L, 3600L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("upload_backoff_max", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
+        foreach (var (k, lo, hi) in new[] { ("compact_min_tokens", 1000L, 2000000L), ("compact_idle", 1L, 86400L), ("compact_cache", 1L, 86400L), ("carry_max_chars", 1000L, 2000000L), ("reindex_delay", 0L, 86400L), ("thread_max", 1L, 20L), ("thread_idle", 0L, 86400L), ("thread_wait_max", 1L, 604800L), ("thread_wait_check", 0L, 604800L), ("thread_limit_warn", 0L, 100L), ("plan_warn_days", 0L, 60L), ("codex_reset_notice", 0L, 720L), ("codex_reset_check", 60L, 86400L), ("models_refresh_hours", 0L, 720L), ("models_refresh_retry", 1L, 86400L), ("models_refresh_timeout", 3L, 300L), ("models_missing_reads", 1L, 30L), ("sign_in_ttl", 1L, 3600L), ("resume_tick", 1L, 3600L), ("resume_delay", 0L, 3600L), ("resume_backoff", 1L, 3600L), ("resume_tries", 1L, 100L), ("codex_usage_timeout", 3L, 120L), ("usage_timeout", 3L, 120L), ("codex_usage_ttl", 10L, 3600L), ("upload_read_timeout", 1L, 3600L), ("upload_backoff_max", 1L, 3600L), ("attach_mb", 1L, 1024L), ("attach_max", 1L, 50L), ("attach_retries", 0L, 10L), ("upload_max_files", 1L, 50L), ("files_keep_days", 0L, 3650L), ("files_total_mb", 100L, 1000000L) })
         {
             if (!data.ContainsKey(k)) continue;
             if (data[k] is not JsonValue nv || !nv.TryGetValue(out long v) || v < lo || v > hi) { r.Error(400, $"{k}: a whole number from {lo} to {hi}"); return; }
@@ -779,6 +784,7 @@ static partial class Api
             changed["switch_carry"] = data.Str("switch_carry");
         }
         Cfg.Set(c => { foreach (var (k, v) in changed) c[k] = v?.DeepClone(); });
+        if (changed.Any(kv => kv.Key.StartsWith("models_refresh_", StringComparison.Ordinal))) ModelCatalog.Wake();  // CON-552
         Resume.Poke();  // CON-228: look again with the new numbers
         r.Cfg = Cfg.Load();
         Audit.Write("settings_changed", [("user", r.User), .. changed.Select(kv => (kv.Key, kv.Value))]);
@@ -1094,6 +1100,7 @@ static partial class Api
         Updates.Serving = true;
         new Thread(Updates.Timer) { IsBackground = true, Name = "auto-update" }.Start();  // CON-67
         new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
+        new Thread(ModelCatalog.Loop) { IsBackground = true, Name = "models-loop" }.Start();  // CON-552
         new Thread(Sources.Loop) { IsBackground = true, Name = "sources" }.Start();  // CON-128
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); };
         Threads.Recover(cfg);  // CON-146, CON-333: reconcile the old queue before any new turn or resume

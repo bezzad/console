@@ -83,6 +83,13 @@ sealed class Cfg(JsonObject raw)
                                 "Read(~/.claude/.credentials.json)", "Edit(~/.claude/settings.json)"]),  // + the console folder (DenyRules)
         ["claude_models"] = new JsonArray(),
         ["codex_models"] = J.Arr(["gpt-5.6-sol", "gpt-5.6-astra", "gpt-5.6-luna"]),
+        ["models_refresh_hours"] = 24,     // CON-552: an account's model list is read again after this; 0 = only by the button
+        ["models_refresh_retry"] = 3600,   // CON-552: seconds before a list that could not be read is tried again
+        ["models_refresh_check"] = 60,     // CON-552: seconds between two looks at which lists are due
+        ["models_refresh_timeout"] = 30,   // CON-554: seconds one account's program has to give its list
+        ["models_refresh_fresh"] = 600,    // CON-554: Codex's list counts when its server confirmed it in the last seconds
+        ["models_refresh_pages"] = 20,     // CON-554: the most pages of Codex's list
+        ["models_missing_reads"] = 2,      // CON-554: good answers in a row without a Claude model before it goes
         ["models_off"] = new JsonObject { ["claude"] = new JsonArray(), ["codex"] = new JsonArray() },  // CON-74: hidden from the pickers
         ["engines_off"] = new JsonArray(), // CON-74: claude, codex, ollama
         ["free_models"] = J.Arr(["*instant*"]),  // CON-351: never wait for a usage limit (* matches any text): the GPT Instant family
@@ -293,6 +300,14 @@ sealed class Cfg(JsonObject raw)
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
     /// <summary>CON-378: percent of a window at which a working thread's account is told to its main session (0 = off).</summary>
     public int ThreadLimitWarn => (int)Math.Clamp(Raw.Long("thread_limit_warn", 90), 0, 100);
+    // CON-552, CON-554: how the model lists are read
+    public int ModelsRefreshHours => (int)Math.Clamp(Raw.Long("models_refresh_hours", 24), 0, 720);
+    public int ModelsRefreshRetry => (int)Math.Clamp(Raw.Long("models_refresh_retry", 3600), 1, 86400);
+    public int ModelsRefreshCheck => (int)Math.Clamp(Raw.Long("models_refresh_check", 60), 1, 3600);
+    public int ModelsRefreshTimeout => (int)Math.Clamp(Raw.Long("models_refresh_timeout", 30), 3, 300);
+    public int ModelsRefreshFresh => (int)Math.Clamp(Raw.Long("models_refresh_fresh", 600), 300, 86400);
+    public int ModelsRefreshPages => (int)Math.Clamp(Raw.Long("models_refresh_pages", 20), 1, 200);
+    public int ModelsMissingReads => (int)Math.Clamp(Raw.Long("models_missing_reads", 2), 1, 30);
     /// <summary>CON-452: seconds an answer about this PC's own sign-in is kept.</summary>
     public int SignInTtl => (int)Math.Clamp(Raw.Long("sign_in_ttl", 60), 1, 3600);
     /// <summary>CON-449: days before a plan's end from which its account card warns (0 = off).</summary>

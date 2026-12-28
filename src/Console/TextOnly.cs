@@ -111,7 +111,7 @@ static partial class TextOnly
             "-c", "project_doc_max_bytes=0", "-c", "cli_auth_credentials_store=\"file\"" };
         foreach (var f in off) a.AddRange(["--disable", f]);
         a.AddRange(["-c", "model_catalog_json=" + Toml(run.ModelsFile), "-c", "model_instructions_file=" + Toml(run.SystemFile), "-m", model]);
-        if (Accounts.CodexEfforts.Contains(effort)) a.AddRange(["-c", $"model_reasoning_effort=\"{effort}\""]);
+        if (Accounts.CodexLevels.Contains(effort)) a.AddRange(["-c", $"model_reasoning_effort=\"{effort}\""]);
         return a;
     }
 

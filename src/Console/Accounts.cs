@@ -107,6 +107,7 @@ static partial class Accounts
             if (old.Bool("suspended")) made["suspended"] = true;  // CON-497: a new token does not resume it
             ((JsonObject)d["accounts"]!)[name] = made;
         });
+        ModelCatalog.Forget("claude", name, gone: false);
     }
 
     static string CleanLabel(string? label) => Cut(string.Join(' ', (label ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 80);
@@ -147,6 +148,7 @@ static partial class Accounts
     {
         if (!ValidName(name) || name == PC || !Exists(name)) return false;
         Store.Update(d => ((JsonObject)d["accounts"]!).Remove(name));
+        ModelCatalog.Forget("claude", name);
         return true;
     }
 
@@ -174,24 +176,25 @@ static partial class Accounts
 
     // ---- what a spawned Claude gets -----------------------------------------------------------------------------
     public const string Local = "ollama:";  // a model id starting with this runs on the local Ollama (no account)
+    /// <summary>Claude's models until its first good list (CON-551).</summary>
     public static readonly string[] ClaudeModels = ["default", "claude-fable-5-2", "opus", "sonnet", "haiku"];
     public static readonly string[] ClaudeEfforts = ["low", "medium", "high", "xhigh", "max"];
-    public static readonly string[] CodexEfforts = ["low", "medium", "high", "xhigh"];
+    public static readonly string[] CodexEfforts = ["low", "medium", "high", "xhigh"];  // of a model with no list of its own
+    public static readonly string[] CodexLevels = [.. CodexEfforts, "max"];             // CON-352: what a model may list
 
     /// <summary>CON-353: validate the override after the model has decided the engine. Never force a fixed model.</summary>
     public static string EffortFor(string engine, string model, string effort)
     {
         // CON-351: a free model (Instant) has one mode: never an override
         if (effort == "default" || model.StartsWith(Local, StringComparison.Ordinal) || IsFree(model)) return "default";
-        if (engine != "codex") return ClaudeEfforts.Contains(effort) ? effort : "default";
-        if (effort == "max") effort = "xhigh";  // a Claude main chat handing work to Codex
-        if (!CodexEfforts.Contains(effort)) return "default";
-        if (model == "default") return effort;
+        if (engine != "codex") return ClaudeEfforts.Contains(effort) && ModelCatalog.ClaudeLevels(model)?.Contains(effort) != false ? effort : "default";
+        if (!CodexLevels.Contains(effort)) return "default";
         var catalog = new JsonObject();
         CodexAccounts.Offered(catalog);
         var info = catalog.O(model);
-        if (!info.ContainsKey("levels")) return effort;
         var levels = info.Strings("levels");
+        if (effort == "max" && !levels.Contains("max")) effort = "xhigh";  // a Claude main chat handing work to Codex
+        if (!info.ContainsKey("levels")) return effort;
         return levels.Count > 1 && levels.Contains(effort) ? effort : "default";
     }
 
@@ -299,9 +302,13 @@ static partial class Accounts
     public static JsonObject Models(Cfg cfg, bool localModels = true, int cacheSec = 0)
     {
         List<string> local = !localModels ? [] : cacheSec > 0 ? CachedLocal(cfg, cacheSec) : LocalModels(cfg);
-        var claude = ClaudeModels.Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(local).ToList();
+        var read = ModelCatalog.Claude();  // CON-551
+        var claude = (read.Count > 0 ? read.Prepend("default") : ClaudeModels).Concat(cfg.Raw.Strings("claude_models")).Distinct().Concat(local).ToList();
         var efforts = new JsonObject();
-        var codex = DefaultCodex.Concat(CodexAccounts.Offered(efforts)).Concat(cfg.Raw.Strings("codex_models")).Distinct().ToList();  // CON-290
+        // the names a new console starts with, until Codex itself gave its list
+        List<string> customCodex = Store.Doc.O("config").ContainsKey("codex_models") || !ModelCatalog.Known("codex") ? cfg.Raw.Strings("codex_models") : [];
+        var (claudeEfforts, labels) = ModelCatalog.Details();
+        var codex = DefaultCodex.Concat(CodexAccounts.Offered(efforts)).Concat(customCodex).Distinct().ToList();  // CON-290
         var enginesOff = cfg.Raw.Strings("engines_off").Where(Engines.Contains).ToList();
         var off = cfg.Raw.O("models_off");
         List<string> Off(string engine) => off.Strings(engine).Where(m => m != "default").Distinct().ToList();
@@ -314,11 +321,12 @@ static partial class Accounts
             ["strong"] = new JsonObject { ["claude"] = Routing.Strong(claudeOn, tiers), ["codex"] = Routing.Strong(codexOn, tiers) },  // CON-419: a main session's first model
             ["names"] = Store.Doc.O("model_names").DeepClone(),  // CON-443: the full names Claude reported for its aliases
             ["all"] = new JsonObject { ["claude"] = J.Arr(claude), ["codex"] = J.Arr(codex) },
-            ["custom"] = new JsonObject { ["claude"] = J.Arr(cfg.Raw.Strings("claude_models")), ["codex"] = J.Arr(cfg.Raw.Strings("codex_models")) },
+            ["custom"] = new JsonObject { ["claude"] = J.Arr(cfg.Raw.Strings("claude_models")), ["codex"] = J.Arr(customCodex) },
             ["off"] = new JsonObject { ["claude"] = J.Arr(Off("claude")), ["codex"] = J.Arr(Off("codex")) },
             ["engines_off"] = J.Arr(enginesOff),
             ["free"] = J.Arr(cfg.Raw.Strings("free_models")),  // CON-351
-            ["codex_efforts"] = efforts,
+            ["codex_efforts"] = efforts, ["claude_efforts"] = claudeEfforts, ["labels"] = labels,  // CON-555
+            ["lacks"] = ModelCatalog.LacksJson(cfg), ["refresh"] = ModelCatalog.Status(),  // CON-555, CON-553
             ["efforts"] = new JsonObject { ["claude"] = J.Arr(ClaudeEfforts), ["codex"] = J.Arr(CodexEfforts) },
             ["codex_installed"] = Proc.Which(cfg.Codex) != null,
         };
@@ -330,7 +338,7 @@ static partial class Accounts
     {
         if (model is "" or "default") return engine;
         if (model.StartsWith(Local, StringComparison.Ordinal) || model.StartsWith("claude", StringComparison.Ordinal)
-            || ClaudeModels.Contains(model) || cfg.Raw.Strings("claude_models").Contains(model)) return "claude";
+            || ClaudeModels.Contains(model) || ModelCatalog.Claude().Contains(model) || cfg.Raw.Strings("claude_models").Contains(model)) return "claude";
         if (model.StartsWith("gpt-", StringComparison.Ordinal) || model.StartsWith("codex-", StringComparison.Ordinal)
             || cfg.Raw.Strings("codex_models").Contains(model) || CodexAccounts.Offered().Contains(model)) return "codex";
         return engine;

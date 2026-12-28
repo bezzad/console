@@ -147,6 +147,55 @@ function routePolicy(models) {
       ...Object.entries(p.ranges).map(([key, range]) => numeric(key, range)))))];
 }
 
+/* ---- CON-553: the model lists come from each account's own program: when they were read, how a read goes, what failed ---- */
+let modelsPoll = 0;
+const MODELS_WHY = ["signed_out", "failed", "timeout", "no_codex", "stale", "partial", "empty", "unsupported", "api_key"];
+/** The lists again from the console, each second while a read runs; at the end a toast says what is new. */
+async function followModels(before) {
+  clearTimeout(modelsPoll); modelsPoll = 0;
+  try { S.st.models = await api("/api/models"); }
+  catch (e) { toast(e.message, "error"); if (S.st.models.refresh) S.st.models.refresh.running = false; drawModelsStatus(); return; }
+  if (!S.st.models.refresh?.running) {
+    const { failed = [], at = {} } = S.st.models.refresh || {}, fresh = listedModels().filter((m) => !before.includes(m)).length;
+    renderPicks();
+    if (!failed.length && !Object.keys(at).length) toast(t("modelsNobody"), "info");
+    else toast(fresh ? t("modelsNew", { n: L.num(fresh) }) : t(failed.length ? "modelsSome" : "modelsFresh"), failed.length ? "info" : "ok");
+    return;
+  }
+  drawModelsStatus();
+  modelsPoll = setTimeout(() => followModels(before), 1000);
+}
+const listedModels = () => { const all = S.st.models.all || S.st.models; return [...all.claude, ...all.codex]; };
+async function refreshModels() {
+  const before = listedModels();
+  S.st.models.refresh = { at: {}, failed: [], ...S.st.models.refresh, running: true, done: 0, total: 0 };
+  drawModelsStatus();
+  try { S.st.models = await api("/api/models/refresh", {}); }
+  catch (e) { S.st.models.refresh.running = false; drawModelsStatus(); toast(e.message, "error"); return; }
+  followModels(before);
+}
+/** Draws the button and the words beside it in place: the switches of the page keep the focus while a read runs. */
+function drawModelsStatus() {
+  const b = $("#models-refresh"), status = $("#models-status"), list = $("#card-models .models-failed"); if (!b) return;
+  const r = S.st.models.refresh || {}, engines = ["claude", "codex"].filter((e) => r.at?.[e]);
+  b.disabled = !!r.running; b.classList.toggle("busy", !!r.running); b.setAttribute("aria-busy", String(!!r.running));
+  status.textContent = r.running ? t(r.total ? "modelsReading" : "modelsAsking", { n: L.num(r.done || 0), m: L.num(r.total || 0) })
+    : engines.length ? t("modelsAt", { list: engines.map((e) => `\u2068${ENGINE_NAME[e]}\u2069 ${whenText(r.at[e])}`).join(" · ") }) : t("modelsNever");
+  list.hidden = r.running || !r.failed?.length;
+  list.replaceChildren(...(r.failed || []).map((f) => {
+    const name = (f.engine === "codex" ? codexLabel : acctLabel)(f.account), engine = ENGINE_NAME[f.engine];
+    return h("p", { class: "note bad" }, h("bdi", {}, name === engine ? name : `${name} (${engine})`), ": ", t(MODELS_WHY.includes(f.why) ? "modelsWhy_" + f.why : "modelsWhy_failed"));
+  }));
+}
+function modelsRefresh() {
+  // the daily read runs, or another page's: follow it too
+  if (S.st.models.refresh?.running && !modelsPoll) modelsPoll = setTimeout(() => followModels(listedModels()), 1000);
+  return [h("div", { class: "models-refresh" },
+    h("p", { id: "models-status", class: "note", role: "status" }),
+    button({ type: "button", id: "models-refresh", class: "small update-btn", "data-icon": "refresh", onclick: refreshModels }, t("modelsRefresh"))),
+  h("div", { class: "models-failed" })];
+}
+
 function renderModelsCard() {
   const el = $("#card-models"); if (!el) return;
   const m = S.st.models, all = m.all || { claude: m.claude, codex: m.codex }, custom = m.custom || { claude: [], codex: [] };
@@ -201,7 +250,8 @@ function renderModelsCard() {
     $$("#card-models .model-row").forEach((r) => (r.hidden = !matches(r.dataset.model)));
   } });
   el.replaceChildren(pageHead(t("models")), parentPart(), threadPart(m), ...routePolicy(m),
-    h("section", { class: "model-section" }, h("h3", { class: "set-group-title" }, t("availableModels")), h("p", { class: "note" }, t("modelsNote")), filter, ...parts.map(part)));
+    h("section", { class: "model-section" }, h("h3", { class: "set-group-title" }, t("availableModels")), h("p", { class: "note" }, t("modelsNote")), ...modelsRefresh(), filter, ...parts.map(part)));
+  drawModelsStatus();
   drawIcons(el);
 }
 

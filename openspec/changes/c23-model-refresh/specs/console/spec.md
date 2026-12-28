@@ -46,10 +46,10 @@ each engine and, for each account that failed, its name, the reason and what to 
 - **THEN** its line says that it is signed out and to sign in again, and the other accounts are up to date
 
 ### Requirement: CON-554 Only a complete, fresh answer removes a model
-A model that came from a program SHALL leave the lists only after a complete and fresh answer of a signed-in account without it: at once
-for Codex, whose own file says when OpenAI confirmed the list, and after `models_missing_reads` such answers in a row for Claude, whose
-answer has no time. An answer that is signed out, failed, empty, too slow, old, without its last page, or (Claude) without all the full names
-it had SHALL change nothing. Models added by hand, local models, switches, ratings and sessions SHALL stay.
+A model from a program SHALL leave the lists only after a complete, fresh answer of a signed-in account without it: at once for Codex,
+after `models_missing_reads` such answers in a row for Claude, whose answer has no time. Any other answer (signed out, failed, empty, slow,
+old, cut, or a Claude answer with none of the full names it had) SHALL change nothing. Models added by hand, local models, switches,
+ratings and sessions SHALL stay.
 
 #### Scenario: Retired
 - **GIVEN** the kept lists have gpt-old and claude-old-1
