@@ -24,7 +24,7 @@ public sealed class SpeechPack(string folder, Uri address, IReadOnlyList<SpeechF
     public byte[]? Read(string id)
     {
         if (files.FirstOrDefault(f => f.Id == id) is not { } file || !File.Exists(Local(file))) return null;
-        var bytes = File.ReadAllBytes(Local(file));
+        var bytes = Here(file) ? File.ReadAllBytes(Local(file)) : Array.Empty<byte>();
         if (Right(file, bytes)) return bytes;
         File.Delete(Local(file));
         return null;
@@ -50,7 +50,7 @@ public sealed class SpeechPack(string folder, Uri address, IReadOnlyList<SpeechF
             percent((int)(before * 100 / total));
         }
         foreach (var old in Directory.GetFiles(folder))
-            if (Path.GetFileName(old) is { Length: 64 } name && files.All(f => f.Sha256 != name)) File.Delete(old);
+            if (Path.GetFileName(old) is { Length: 64 } name && name.All(char.IsAsciiHexDigitLower) && files.All(f => f.Sha256 != name)) File.Delete(old);
     }
 
     byte[] Get(HttpClient web, SpeechFile file, TimeSpan stall, Action<long> got, CancellationToken stop)
@@ -70,7 +70,7 @@ public sealed class SpeechPack(string folder, Uri address, IReadOnlyList<SpeechF
 /// to the page behind the lock; it never hears the voice.</summary>
 static class Speech
 {
-    /// <summary>TinyASR (github.com/dkaraush/tinyasr, GPL-3.0; its voice detection is Silero VAD, MIT). The files are not part of this
+    /// <summary>TinyASR (github.com/dkaraush/tinyasr, GPL-3.0-or-later; its voice detection is Silero VAD, MIT). The files are not part of this
     /// program. Another model: change the commit, the files with their sizes and hashes, and the language here, and nothing else.</summary>
     public static readonly SpeechPack Pack = new(Path.Combine(Paths.Home, "speech"),
         new Uri("https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/"),
@@ -116,7 +116,7 @@ static class Speech
         var why = "";
         try
         {
-            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(cfg.Raw.Long("install_timeout", 600), 10, 7200)));
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(cfg.InstallTimeout));
             var stall = TimeSpan.FromSeconds(Math.Clamp(cfg.Raw.Long("network_stall_timeout", 30), 5, 300));
             using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
             if (ConsoleNetwork.Address is { } route) handler.Proxy = new WebProxy(route);
