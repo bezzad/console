@@ -45,7 +45,14 @@ class Accounts(GatewayTest):
         return c
 
     def say(self, *lines):
-        self.c.send(t="send", id="m" + str(time.monotonic_ns()), text="say " + "\\n".join(lines))
+        """The main session answers these lines. Codex takes no message while it answers: then it is sent again."""
+        for _ in range(100):
+            mid = "m" + str(time.monotonic_ns())
+            self.c.send(t="send", id=mid, text="say " + "\\n".join(lines))
+            if self.c.until(lambda e: e.get("t") == "ack" and e.get("id") == mid)["ok"]:
+                return
+            time.sleep(0.1)
+        self.fail("the main session took no message")
 
     def hand(self, title, task, **more):
         self.say("[[console:thread]] " + json.dumps({"title": title, "task": task, **more}))
@@ -182,6 +189,8 @@ class Accounts(GatewayTest):
         for n in ("cx", "cy"):
             self.post("/api/codex-accounts/add", name=n, way="key", key="made-up-key-" + n)
             w.quota(n, 0)
+        w.quota("pc", 100)  # no room beside the main session, which stays there
+        self.post("/api/settings", main_limit_switch=0)
         w.page("/api/codex-usage?fresh=1")
         (w.home / "codex-out").write_text("cx")
         self.main()
@@ -226,7 +235,7 @@ class Accounts(GatewayTest):
     def test_an_account_deleted_while_tasks_wait(self):
         self.start("b1", default="b1", thread_max=1)
         self.main()
-        self.hand("First", "worker first wait 5", engine="claude", account="a1")
+        self.hand("First", "worker first wait 8", engine="claude", account="a1")
         self.wait("First", "working")
         self.hand("Pinned", "worker pinned", engine="claude", account="b1")
         self.hand("Free", "worker free", engine="claude")
