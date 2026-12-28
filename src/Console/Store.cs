@@ -47,8 +47,7 @@ static partial class Paths
     public static string ApiChats => Environment.GetEnvironmentVariable("DALAN_CONSOLE_API") is { Length: > 0 } env ? Path.GetFullPath(env)
         : Path.Combine(Path.GetDirectoryName(Chats)!, "console-api");
 
-    /// <summary>CON-501, CON-518: the AI Gateway's token, and its folder (requests, the engines' own files).</summary>
-    public static string GatewayToken => Path.Combine(Home, "gateway.token");
+    /// <summary>CON-518: the AI Gateway's folder (requests, the engines' own files).</summary>
     public static string Gateway => Path.Combine(Home, "gateway");
 
     /// <summary>The PC's own Claude Code folder (the "pc" account), and its transcripts (shared by every account).</summary>

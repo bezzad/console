@@ -21,7 +21,7 @@ console serve             # http://127.0.0.1:8792
 | `store` | settings, gateway secret, cookie key, accounts and their tokens, archive, titles, session projects and accounts, Codex threads, Codex accounts (name, label, note) and each session's Codex account, the memory (CON-33). One JSON document (`"v": 1`), AES-GCM sealed (`DLC1` + nonce + tag + ciphertext), written to a temp file, flushed, renamed |
 | `key` | the 32-byte key of this PC (Windows: sealed with DPAPI for this user, CON-84). Never in the binary; a copied `store` opens nowhere else |
 | `audit.sealed` | the audit log: one sealed line per event, appended; `console audit` reads it |
-| `gateway/`, `gateway.token` | the AI Gateway: one sealed file per request (`requests/`), the files of its runs, the Codex folders, and its Bearer token (0600) |
+| `gateway/` | the AI Gateway: one sealed file per request (`requests/`), the files of its runs and the Codex folders |
 | (in `store`) `session_api` | CON-515: {sid: program} of a chat a program asked for through the gateway |
 | `runtime/` | the 0600 `--settings` file of each running Claude (it holds the account's token), deleted when that Claude ends and at every start |
 | `locks/` | one lock file per open session |

@@ -14,7 +14,6 @@ static class GatewaySettings
         ["gateway_body_kb"] = (512, 16, 8192),         // CON-503: the biggest body
         ["gateway_rate"] = (30, 1, 600),               // CON-503: new requests in a minute
         ["gateway_read_rate"] = (600, 10, 6000),       // CON-503: other calls in a minute
-        ["gateway_fail_max"] = (10, 1, 1000),          // CON-503: wrong tokens in a minute, then 429
         ["gateway_queue_max"] = (20, 1, 500),          // CON-503: requests that may wait
         ["gateway_parallel"] = (1, 1, 20),             // CON-509: text requests
         ["gateway_project_parallel"] = (1, 1, 20),     // CON-543: project chats
