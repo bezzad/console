@@ -31,7 +31,7 @@ async function open(page: Page, { lang = "fa" as "en" | "fa", on = true, worker 
     };
     Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
     w.AudioContext = class { audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect(node: any) { node.run(); } }; } async resume() {} async close() { this.closed = true; } closed = false; };
-    w.AudioWorkletNode = class { port: any = {}; constructor(public ctx: any) {}
+    w.AudioWorkletNode = class { port: any = {}; constructor(public ctx: any) {} connect() {}
       run() { const give = () => { if (this.ctx.closed) return; if (!w.silent) this.port.onmessage?.({ data: new Float32Array(640) }); setTimeout(give, 20); }; setTimeout(give); } };
     if (!worker) return;
     w.Worker = class { sent: any[] = []; gone = false; onmessage: any;
@@ -48,8 +48,11 @@ const sent = (page: Page, t: string) => page.evaluate(t => (window as any).worke
 const free = (page: Page) => page.evaluate(() => (window as any).tracks.length > 0 && (window as any).tracks.every((t: any) => t.stopped));
 const box = (page: Page) => page.locator("#input"), mic = (page: Page) => page.locator("#btn-mic");
 async function listening(page: Page) {
+  // Wait for this press, even when the previous recogniser was terminated with PCM still in its history.
+  const pieces = () => page.evaluate(() => (window as any).workers.flatMap((w: any) => w.sent).filter((m: any) => m.t === "pcm").length);
+  const before = await pieces();
   await mic(page).click();
-  await expect.poll(() => sent(page, "pcm")).toBeGreaterThan(0);
+  await expect.poll(pieces).toBeGreaterThan(before);
   await expect(mic(page)).toHaveAttribute("aria-pressed", "true");
 }
 /** With the real worker: speaks until the first word is there. The first press may only bring the files. */
@@ -289,7 +292,13 @@ test("CON-548 the browser keeps the files, and gets them again when they are gon
   };
   await dictate();
   expect(files()).toBe(3);  // one build of the recogniser, never both
+  const stored = () => page.evaluate(async () => {
+    const name = (await caches.keys()).find(k => k.startsWith("console-speech:"));
+    return name ? (await (await caches.open(name)).keys()).length : 0;
+  });
+  expect(await stored()).toBe(3);
   await page.reload();
+  expect(await stored()).toBe(3);
   await dictate();
   expect(files()).toBe(3);
   await page.evaluate(async () => { for (const k of await caches.keys()) await caches.delete(k); });

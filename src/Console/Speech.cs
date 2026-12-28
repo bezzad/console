@@ -95,7 +95,7 @@ static class Speech
             {
                 ["state"] = busy ? "downloading" : Pack.Ready ? "ready" : error.Length > 0 ? "failed" : "none",
                 ["percent"] = percent, ["error"] = error, ["lang"] = Language,
-                ["files"] = new JsonObject(Pack.Files.Select(f => KeyValuePair.Create(f.Id, (JsonNode?)new JsonObject { ["v"] = f.Sha256[..16], ["size"] = f.Size }))),
+                ["files"] = new JsonObject(Pack.Files.Select(f => KeyValuePair.Create(f.Id, (JsonNode?)new JsonObject { ["v"] = f.Sha256, ["size"] = f.Size }))),
             };
     }
 

@@ -26,7 +26,7 @@
   /** The browser said no to the microphone: say what to do on this device, step by step (CON-46). */
   function help(detail) {
     const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const steps = ios ? ["micHelpIos1", "micHelpIos2", "micHelpIos3"] : ["micHelpOther1", "micHelpOther2"];
+    const steps = ios ? (Speech.on() ? ["micHelpIos1", "micHelpIos3"] : ["micHelpIos1", "micHelpIos2", "micHelpIos3"]) : ["micHelpOther1", "micHelpOther2"];
     dialog([h("p", { dir: "auto" }, t("micDenied")), h("ol", { dir: "auto", class: "mic-help" }, ...steps.map((k) => h("li", {}, t(k)))),
       h("p", { class: "note", dir: "auto" }, t("micHelpKeyboard")), detail], [{ value: "ok", label: t("ok"), cls: "primary" }]);
   }
@@ -64,7 +64,8 @@
   function start() {
     if (Speech.use()) return Speech.start(paint, (why) => help(h("small", { class: "note", dir: "ltr" }, why)));
     Speech.drop();
-    if (!Rec) return failed("language-not-supported", code());  // CON-545: on, but not for this language
+    if (Speech.on()) return toast(t("speechPersian"), "error");  // never fall back to a speech service
+    if (!Rec) return;
     if (ending) { queued = true; paint(true); return; }  // wait for the old one to end (the button is on meanwhile)
     const base = box.value, r = rec = new Rec(); let heard = false, failedAlready = false; const began = Date.now();
     r.lang = code(); r.continuous = true; r.interimResults = true;
