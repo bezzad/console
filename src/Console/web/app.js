@@ -221,7 +221,7 @@ codeCopy($("#messages"));
 (async function start() {
   if (PANE) Object.assign($("#btn-main").dataset, { icon: "x", tTitle: "closeThread" });  // CON-153: the pane's Back closes it
   tabLabels(); applyMotion(); L.paint(); drawIcons();
-  if (PANE) { await paneStart(); return; }
+  if (PANE) { await paneStart(); if (S.st) Speech.boot(); return; }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
@@ -241,5 +241,6 @@ codeCopy($("#messages"));
   if (trip) unpackTrip(trip);  // its chat opens behind the view
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);
+  Speech.boot();
   loadPrograms();  // CON-281: the home page offers Claude Code when it is not on this PC
 })();

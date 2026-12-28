@@ -216,6 +216,7 @@ for (const lang of ["en", "fa"] as const) {
 async function openWithSpeech(page: Page, language: "en" | "fa", supported = true) {
   await page.addInitScript(([lang, ok]) => {
     localStorage.setItem("dalan.lang", lang);
+    localStorage.setItem("ac.speech", "false");  // test the explicitly selected browser service
     if (!ok) { for (const k of ["SpeechRecognition", "webkitSpeechRecognition"]) Object.defineProperty(window, k, { value: undefined, configurable: true }); return; }
     class Fake { lang = ""; continuous = false; interimResults = false; onresult: any; onend: any; onerror: any;
       start() { (window as any).rec = this; (window as any).recLang = this.lang; (window as any).starts = ((window as any).starts || 0) + 1; }

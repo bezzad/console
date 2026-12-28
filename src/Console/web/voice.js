@@ -9,6 +9,7 @@
   let rec = null;
   const paint = (on) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false");
+    if (mic.disabled) return;
     const language = code().slice(0, 2).toUpperCase();
     mic.title = `${t(on ? "dictateStop" : "dictate")} · ${language}`;
     mic.setAttribute("aria-label", mic.title);
@@ -62,7 +63,7 @@
     return parts.map(part => part.text).join("");
   }
   function start() {
-    if (Speech.use()) return Speech.start(paint, (why) => help(h("small", { class: "note", dir: "ltr" }, why)));
+    if (Speech.use()) return Speech.start((why) => help(h("small", { class: "note", dir: "ltr" }, why)));
     Speech.drop();
     if (Speech.on()) return toast(t("speechPersian"), "error");  // never fall back to a speech service
     if (!Rec) return;
@@ -88,7 +89,7 @@
     try { r.start(); paint(true); } catch (e) { rec = null; paint(false); toast(t("micError", { e: e.message }), "error"); }
   }
   /* a tap starts and stops; a long press (or a right click, or the menu key) opens the language menu: no extra button (CON-43) */
-  const choose = (v) => { store.set("dict", v === "en" ? "en-US" : "fa-IR"); closeMenu(); if (listening()) { stop(); start(); } else paint(false); };
+  const choose = (v) => { store.set("dict", v === "en" ? "en-US" : "fa-IR"); closeMenu(); document.dispatchEvent(new Event("dalan:dict")); };
   function openMenu() {
     menu.replaceChildren(...[["fa", "فارسی · FA"], ["en", "English · EN"]].map(([v, text]) =>
       button({ type: "button", role: "menuitemradio", "aria-checked": String(code().slice(0, 2) === v), onclick: (e) => { e.stopPropagation(); choose(v); } }, text)));
@@ -108,7 +109,14 @@
   shown();
   $("#composer").addEventListener("submit", () => Speech.active() ? Speech.drop() : listening() && stop());
   // CON-166: a chosen dictation language stays when the page's language changes; "follow" follows it
-  new MutationObserver(() => paint(listening())).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-  document.addEventListener("dalan:dict", () => { shown(); if (listening()) { stop(); start(); } else paint(false); });
+  Speech.bind(paint);
+  function changed() {
+    shown();
+    if (listening()) stop();
+    Speech.sync();
+    paint(false);
+  }
+  new MutationObserver(changed).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  document.addEventListener("dalan:dict", changed);
   paint(false);
 })();

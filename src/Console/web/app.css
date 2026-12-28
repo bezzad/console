@@ -490,6 +490,15 @@ dialog.ask-sheet .actions { display: flex; flex-wrap: wrap; justify-content: fle
 .composer:has(textarea:placeholder-shown):has(.attach[hidden]) .send-btn.send:not(.waiting) { opacity: .55; }  /* nothing to send yet */
 .send-btn.stop { border: var(--console-border) solid color-mix(in srgb, var(--danger) 35%, transparent); background: var(--bad-soft); color: var(--danger); }
 .send-btn .icon { width: var(--console-size-18); height: var(--console-size-18); }
+/* CON-550: same footprint as the microphone, including in RTL. */
+#speech-progress {
+  position: absolute; inset: 0; z-index: 1; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(var(--brand) var(--progress, 25%), var(--line) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - var(--console-size-3)), currentColor 0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #speech-progress:not([aria-valuenow]) { animation: task-turn 1s linear infinite; }
+}
 .mic[aria-pressed="true"] { background: var(--danger); color: var(--on-danger); }
 @media (prefers-reduced-motion: no-preference) { .mic[aria-pressed="true"] { animation: mic-pulse 1.2s ease-in-out infinite; } }
 @keyframes mic-pulse { 50% { box-shadow: 0 0 0 var(--field-gap) color-mix(in srgb, var(--danger) 25%, transparent); } }
