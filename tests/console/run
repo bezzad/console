@@ -8,4 +8,5 @@ python3 tests/console/alone_test.py
 python3 tests/console/gateway_test.py
 python3 tests/console/gateway_projects.py
 python3 tests/console/profile_test.py
+python3 tests/console/models_test.py
 exec python3 -m unittest discover -s tests/console -v "$@"

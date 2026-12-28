@@ -84,6 +84,8 @@ threading.Thread(target=usage.serve_forever, daemon=True).start()
 class World:
     """A user with a console by hand (`serve`), fake engines, a Claude account `a1` and the PC's own Codex."""
 
+    daily = 0
+
     def __init__(self, name, programs=None, **env):
         self.home, self.port, self.gate = TMP / name, free_port(), free_port()
         self.bin, self.work, self.console = self.home / "bin", self.home / "work", self.home / ".config/dalan/console"
@@ -127,6 +129,7 @@ class World:
         link = LINK.search(self.cli("open", "--no-open")).group(1)
         self.cookie = self.ask(link, port=self.port)[1]["set-cookie"].split(";")[0]
         self.csrf = self.page("/api/state")[1]["csrf"]
+        assert self.page("/api/settings", {"models_refresh_hours": self.daily})[0] == 200  # CON-552: off, but in its own tests
         if on:
             assert self.page("/api/gateway", {"on": True})[0] == 200
             assert until(10, lambda: listens(self.gate)), self.page("/api/gateway")

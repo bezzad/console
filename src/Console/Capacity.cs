@@ -80,6 +80,9 @@ public sealed record QuotaAccount(string Engine, string Name, JsonObject Data, I
     public string Key => Engine + "/" + Name;
     public QuotaBand Quota { get; internal set; } = new("unknown", 0);
     public int Active { get; set; }
+    /// <summary>CON-555: the models other accounts of the engine have and this one has not.</summary>
+    public IReadOnlyList<string> Lacks { get; init; } = [];
+
     public bool Offers(Candidate c) => Engine == c.Engine && (Models.Count == 0 || Models.Contains(c.Model));
 }
 
