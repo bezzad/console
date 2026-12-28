@@ -228,7 +228,7 @@ The AI accounts card SHALL list every account of the console's store (`/api/stat
 - **THEN** the card lists `work`, and the chat bar offers the switch
 
 ### Requirement: CON-42 Voice dictation in the message box
-The message box SHALL have a microphone button when the browser has speech recognition (`SpeechRecognition` or `webkitSpeechRecognition`) or CON-545 is on, and SHALL NOT show it otherwise. Pressing it SHALL start listening; the words SHALL appear in the box while the owner speaks (interim results), after any text already there, and pressing it again SHALL stop. The same box serves the new-session start and the chat.
+The message box SHALL have a microphone button when the browser has speech recognition (`SpeechRecognition` or `webkitSpeechRecognition`) or CON-545 is on, and SHALL NOT show it otherwise. Pressing it when ready SHALL start listening; the words SHALL appear in the box while the owner speaks (interim results), after any text already there, and pressing it again SHALL stop. The same box serves the new-session start and the chat.
 
 #### Scenario: Speaking
 - **GIVEN** the browser has speech recognition and the box holds "hello"
@@ -6811,10 +6811,10 @@ Any program on this computer SHALL be able to use the gateway while it is on, wi
 - **AND** a missing file is no error
 
 ### Requirement: CON-545 A switch for speech to text on this device
-Settings → Language SHALL have one switch, "Speech to text on this device (test)", off by default and kept in this browser. Its note SHALL give the download size and say the audio stays on the device. Off, dictation SHALL work as before. Turning it on SHALL prepare the files and announce readiness. While on, the microphone SHALL recognise Persian locally, ask for Persian if another language is selected (CON-43) and never use the browser's speech service.
+Settings → Language SHALL offer "Speech to text on this device (test)", on by default for supported Persian dictation. This browser SHALL remember choices across reloads and language changes. The note SHALL state download size and local audio privacy. Switching on SHALL prepare files and announce readiness. On, use only local Persian recognition and request Persian for other languages (CON-43). Off, use browser dictation.
 
 #### Scenario: Off
-- **GIVEN** a browser where the switch was never touched
+- **GIVEN** a browser where the owner switched local recognition off
 - **WHEN** the owner dictates
 - **THEN** the browser's own recognition is used, and no speech file, worker or microphone stream of the page is opened
 
@@ -6828,7 +6828,7 @@ Settings → Language SHALL have one switch, "Speech to text on this device (tes
 - **THEN** the page asks for Persian and starts neither a microphone nor the browser's own recognition
 
 ### Requirement: CON-546 The console brings the speech files
-The recogniser and its Persian model SHALL come to the page only from the console, behind its lock (CON-26). The console SHALL download them only on a press, from addresses fixed to one commit, and SHALL use a file only when its size and SHA-256 are the ones written in the program. No request SHALL be able to choose an address, a path or a hash. The files SHALL be neither in the repository nor in the program; the docs SHALL name their source and license.
+The recogniser and its Persian model SHALL come to the page only from the console, behind its lock (CON-26). The console SHALL download them only on an authenticated preparation request, from addresses fixed to one commit, and SHALL use a file only when its size and SHA-256 are the ones written in the program. No request SHALL be able to choose an address, a path or a hash. The files SHALL be neither in the repository nor in the program; the docs SHALL name their source and license.
 
 #### Scenario: Without the lock
 - **WHEN** a request for the state, the download or a file has no login, or a POST has no CSRF token
@@ -6868,7 +6868,7 @@ With CON-545 on, the heard words SHALL appear in the message box while the owner
 - **THEN** every track of the microphone is stopped
 
 ### Requirement: CON-548 Speech on this device never hangs
-A browser that cannot do it, too little memory, no microphone, a refused microphone or a failed download SHALL give one clear message in the page's language that also says where to turn it off, and the button SHALL be off. A refused microphone SHALL be explained as in CON-46. While files come, the button SHALL look busy and its name SHALL say the percent. The files SHALL stay in the browser's storage and come again by themselves when they are gone from it.
+A browser that cannot do it, too little memory, no microphone, a refused microphone or a failed download SHALL give one clear message in the page's language that also says where to turn it off, and the button SHALL be off. A refused microphone SHALL be explained as in CON-46. While files come, the button SHALL be unavailable and its name SHALL say the percent when known. The files SHALL stay in the browser's storage and come again by themselves when they are gone from it.
 
 #### Scenario: Failed download
 - **WHEN** the console cannot get the files
@@ -6897,3 +6897,22 @@ The Content-Security-Policy of the page and of every other answer SHALL stay wit
 #### Scenario: The worker
 - **WHEN** a browser with these policies starts the worker
 - **THEN** it compiles the recogniser, and the page itself cannot compile WebAssembly
+
+### Requirement: CON-550 Prepare Persian speech after startup
+After the main UI is ready, the page and installed PWA SHALL prepare local Persian speech asynchronously when enabled and supported. They SHALL share pending preparation, reuse verified files and never request microphone access or listen until a deliberate press when ready. The composer SHALL show a circular ring around its microphone with accessible, localized byte progress for the current transfer and an indeterminate state when unknown. Only a usable recogniser SHALL enable local listening.
+
+#### Scenario: First visit
+- **WHEN** a supported Persian page opens without a saved choice
+- **THEN** chat remains usable during preparation and the microphone becomes available automatically after verification and worker startup
+
+#### Scenario: Connection lost
+- **WHEN** a download fails or the device goes offline
+- **THEN** the page allows a retry and can resume preparation on reconnection without opening a microphone
+
+#### Scenario: Cancel
+- **WHEN** the owner turns the switch off or leaves Persian during preparation
+- **THEN** the ring clears and a late worker result cannot start listening or replace the new state
+
+#### Scenario: Unsupported browser
+- **WHEN** local recognition cannot run and no choice was saved
+- **THEN** the page skips automatic download and leaves the existing browser controls available where supported
