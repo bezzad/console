@@ -129,10 +129,11 @@ for (const lang of ["en", "fa"] as const) {
   });
 }
 
-test("CON-545 another dictation language still uses the browser's own recognition", async ({ page }) => {
-  await open(page, { dict: "en-US" });
+test("CON-545 another language never sends the voice to a browser service while on", async ({ page }) => {
+  await open(page, { dict: "en-US", lang: "en" });
   await mic(page).click();
-  expect(await page.evaluate(() => (window as any).browserStarts)).toEqual(["en-US"]);
+  expect(await count(page, "browserStarts")).toBe(0);
+  await expect(page.locator(".toast.error")).toContainText("Persian");
   expect([await count(page, "workers"), await count(page, "tracks")]).toEqual([0, 0]);
 });
 
@@ -211,6 +212,18 @@ test("CON-548 while the files come the button is busy with its percent and the m
   await listening(page);
 });
 
+test("CON-548 a worker that never answers during loading releases the microphone", async ({ page }) => {
+  await page.route("**/console/api/state", async route => { const st = await (await route.fetch()).json(); await route.fulfill({ json: { ...st, upload: { wait: 1 } } }); });
+  await open(page, { lang: "en" });
+  await page.evaluate(() => { (window as any).slow = true; });
+  await mic(page).click();
+  await expect.poll(() => count(page, "workers")).toBe(1);
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".toast.error")).toContainText(T.en.failed);
+  expect(await free(page)).toBe(true);
+  expect(await page.evaluate(() => (window as any).workers[0].gone)).toBe(true);
+});
+
 test("CON-548 a refused microphone gets the steps of CON-46", async ({ page }) => {
   await open(page);
   await page.evaluate(() => { (window as any).refuse = "NotAllowedError"; });
@@ -283,6 +296,16 @@ test("CON-548 the browser keeps the files, and gets them again when they are gon
   await page.reload();
   await dictate();
   expect(files()).toBe(6);
+  await page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys()).find(k => k.startsWith("console-speech:"))!);
+    const file = (await cache.keys()).find(r => r.url.includes("id=model"))!;
+    const bytes = new Uint8Array(await (await cache.match(file))!.arrayBuffer());
+    bytes[0] ^= 1;
+    await cache.put(file, new Response(bytes));
+  });
+  await page.reload();
+  await dictate();
+  expect(files()).toBe(7);
 });
 
 test("CON-547 the microphone's sound reaches the recogniser as 16 kHz pieces", async ({ page }) => {

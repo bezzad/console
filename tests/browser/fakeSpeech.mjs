@@ -1,6 +1,7 @@
 // CON-546, CON-547: a made-up recogniser with the exports of TinyASR's C API that the page uses, and tiny made-up model files.
 // No real file is ever loaded in a test. Its first piece of sound gives the open word "سلام"; its end gives "سلام دنیا.".
 // It loads only a model that starts with "T" and a voice detection that starts with "V" (so both were unpacked), and only "fa".
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 const uint = n => { const out = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; out.push(b); } while (n); return out; };
@@ -40,4 +41,4 @@ export const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0,
 ]);
 export const speechFiles = { plain: wasm, relaxed: wasm, vad: gzipSync("V".repeat(2000)), model: gzipSync("T".repeat(300_000)) };
 export const speechState = { state: "ready", percent: 100, error: "", lang: "fa",
-  files: Object.fromEntries(Object.entries(speechFiles).map(([id, file]) => [id, { v: "1", size: file.length }])) };
+  files: Object.fromEntries(Object.entries(speechFiles).map(([id, file]) => [id, { v: createHash("sha256").update(file).digest("hex"), size: file.length }])) };

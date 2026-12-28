@@ -9,7 +9,7 @@
 
 - **The page asks, the console chooses.** The page can say "get the files" and name one of four fixed words. No address, path or
   hash comes from a request.
-- **Checked twice.** After the download, before the file gets its name; and before the first use after a start or a change on the disk.
+- **SHA-256 checks.** Check the download before naming it, each file served, and the browser copy before use.
 - **One thread.** The threaded build needs cross-origin isolation of the whole page. The relaxed build only where the browser has it.
 - **CSP of the worker only.** A worker loaded from an address has the policy of its own answer. So only `speech-worker.js` gets
   `default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'`: it can compile, and it can reach nothing but the console.
@@ -17,7 +17,7 @@
 - **Live and final text.** The recogniser gives words with their times: final ones and open ones. The page writes final + open words
   between what was before and what the person typed after. A change inside the heard words makes them the person's own.
 - **Memory.** The model is unpacked straight into the memory of the WebAssembly. The worker ends when the page is hidden.
-- **Persian only.** Another dictation language still uses the browser's own recognition.
+- **Persian only.** With another dictation language, ask for Persian. Only turning the switch off allows the browser's service.
 
 ## Risks
 

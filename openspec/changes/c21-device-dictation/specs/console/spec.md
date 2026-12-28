@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: CON-545 A switch for speech to text on this device
-⚙︎ Settings → Language SHALL have one switch, "Speech to text on this device (test)", kept in this browser only and off at first, with one short note: the size of the one download and that the audio stays on the device. While it is off, dictation SHALL be as without it. While it is on, the microphone SHALL use it for Persian (CON-43), and the browser's own recognition for any other language. Turning it on SHALL get the files ready at once and say so.
+⚙︎ Settings → Language SHALL have one switch, "Speech to text on this device (test)", kept in this browser only and off at first, with one short note: the size of the one download and that the audio stays on the device. While it is off, dictation SHALL be as without it. While it is on, the microphone SHALL use it for Persian (CON-43), and SHALL ask the owner to pick Persian for any other language. It SHALL NOT start the browser's speech service while on. Turning it on SHALL get the files ready at once and say so.
 
 #### Scenario: Off
 - **GIVEN** a browser where the switch was never touched
@@ -15,7 +15,7 @@
 #### Scenario: English
 - **GIVEN** the switch is on and the dictation language is English
 - **WHEN** the owner presses the microphone
-- **THEN** the browser's own recognition starts with `en-US`
+- **THEN** the page asks for Persian and starts neither a microphone nor the browser's own recognition
 
 ### Requirement: CON-546 The console brings the speech files
 The recogniser and its Persian model SHALL come to the page only from the console, behind its lock (CON-26). The console SHALL download them only on a press, from addresses fixed to one commit, and SHALL use a file only when its size and SHA-256 are the ones written in the program. No request SHALL be able to choose an address, a path or a hash. The files SHALL be neither in the repository nor in the program; the docs SHALL name their source and license.
@@ -63,6 +63,14 @@ A browser that cannot do it, too little memory, no microphone, a refused microph
 #### Scenario: Failed download
 - **WHEN** the console cannot get the files
 - **THEN** a message says so, and the next press tries again
+
+#### Scenario: A worker that does not answer
+- **WHEN** the worker stops answering while loading
+- **THEN** the page releases the microphone, ends the worker and says the download failed
+
+#### Scenario: Damaged browser copy
+- **WHEN** a kept file has the right size but the wrong SHA-256
+- **THEN** the worker gets a new copy from the console before using it
 
 #### Scenario: Refused microphone
 - **WHEN** the browser refuses the microphone
