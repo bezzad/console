@@ -1391,6 +1391,46 @@ serve(d["inbounds"][0]["port"])
             i += 12 + n
         self.assertEqual("#" + zlib.decompress(idat)[1:4].hex(), m["background_color"])  # first pixel = ground
 
+    # Rule: CON-549
+    def test_only_the_speech_worker_may_run_webassembly(self):
+        h, _ = self.login()
+        for path in ("/", "/static/speech.js", "/static/speech-mic.js", "/static/app.js", "/sw.js", "/api/state", "/api/speech", "/static/nope.js"):
+            policy = self.req("GET", path, h)[1].getheader("Content-Security-Policy")
+            self.assertIn("script-src 'self';", policy, path)
+            self.assertNotIn("unsafe-eval", policy, path)
+        status, r, _ = self.req("GET", "/static/speech-worker.js", h)
+        self.assertEqual(status, 200)
+        self.assertEqual(r.headers.get_all("Content-Security-Policy"),
+                         ["default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'"])
+        self.assertEqual(self.req("GET", "/static/speech-worker.js")[0], 401)
+
+    # Rule: CON-546 CON-26
+    def test_the_speech_files_need_the_lock_and_no_request_chooses_a_file(self):
+        self.assertEqual(self.req("GET", "/")[0], 401)
+        for path in ("/api/speech", "/api/speech/file?id=model"):
+            for bad in (None, {"X-Console-Auth": "wrong"}, self.gw()):  # the last one has no cookie
+                self.assertEqual(self.req("GET", path, bad)[0], 401, path)
+        h, csrf = self.login()
+        self.assertEqual(self.req("GET", "/api/speech/file?id=model", {**h, "Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.req("POST", "/api/speech", None, {})[0], 401)
+        self.assertEqual(self.req("POST", "/api/speech", h, {})[0], 403)  # no csrf: nothing is downloaded
+        status, _, body = self.req("GET", "/api/speech", h)
+        self.assertEqual(status, 200, body[:300])
+        state = json.loads(body)
+        self.assertEqual((state["state"], state["lang"], sorted(state["files"])), ("none", "fa", ["model", "plain", "relaxed", "vad"]))
+        self.assertNotIn("http", body.decode())  # no address, and none can be given
+        folder = CONSOLE / "speech"
+        self.assertFalse(folder.exists())
+        folder.mkdir()
+        name = "aaec798b1752cac92070a21f76ade1eb5773d118990345006f92891978a81514"  # the model's: a file with this name but other bytes
+        try:
+            (folder / name).write_bytes(b"not the model")
+            for word in ("model", "plain", "", name, "../key", "..%2Fkey", "%2Fetc%2Fpasswd", str(CONSOLE / "key"), "https://evil.example/x"):
+                self.assertEqual(self.req("GET", "/api/speech/file?id=" + word, h)[0], 404, word)
+            self.assertFalse((folder / name).exists())  # the wrong file is gone
+        finally:
+            shutil.rmtree(folder)
+
     # Rule: CON-487
     def test_the_list_of_changes_is_in_the_program(self):
         code, _, body = self.req("GET", "/static/changelog.json", self.gw())
@@ -8320,7 +8360,7 @@ class DalanPasskey(unittest.TestCase):
     def every_kind(self, h):
         """One request of every kind the page makes: (method, path, body, whole, headers)."""
         return [("GET", "/", None, True, {}), ("GET", "/static/app.css", None, True, {}), ("GET", "/manifest.webmanifest", None, True, {}),
-                ("GET", "/api/state", None, True, h), ("GET", "/api/folders", None, True, h), ("GET", "/sse/chat?sid=" + SID_OUT, None, False, h),
+                ("GET", "/api/state", None, True, h), ("GET", "/api/folders", None, True, h), ("GET", "/api/speech", None, True, h), ("GET", "/sse/chat?sid=" + SID_OUT, None, False, h),
                 ("POST", "/api/settings", b"{}", True, h),
                 ("POST", "/api/upload?name=p.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 64, True, h)]
 

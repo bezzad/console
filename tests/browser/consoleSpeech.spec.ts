@@ -1,0 +1,305 @@
+// Rules: CON-42, CON-44, CON-545, CON-546, CON-547, CON-548, CON-549
+// Speech to text on this device. Most tests hold both ends: a fake microphone, and a fake worker whose words the test says.
+// The @webkit tests run the real worker with a made-up recogniser (fakeSpeech.mjs) under the console's real policies, also in WebKit.
+import { expect, test, type Page } from "@playwright/test";
+import { wasm } from "./fakeSpeech.mjs";
+
+type Word = { text: string; start: number; end: number; join?: boolean };
+const word = (text: string, start: number, join?: boolean): Word => ({ text, start, end: start + 0.3, ...(join && { join }) });
+const T = {
+  en: { label: "Speech to text on this device (test)", ready: "is ready", failed: "did not work", off: "Settings, Language", nothing: "Nothing was heard", mic: "no sound", denied: "Microphone permission was refused" },
+  fa: { label: "تبدیل گفتار به متن روی همین دستگاه (آزمایشی)", ready: "آماده است", failed: "کار نکرد", off: "خاموش", nothing: "چیزی شنیده نشد", mic: "صدایی نیامد", denied: "اجازهٔ میکروفون داده نشد" },
+};
+
+/** The console with a fake microphone. worker: the page's worker is a fake one too. */
+async function open(page: Page, { lang = "fa" as "en" | "fa", on = true, worker = true, path = "/console/", dict = "fa-IR", browser = true } = {}) {
+  await page.addInitScript(({ lang, on, worker, dict, browser }) => {
+    const w = window as any;
+    if (!sessionStorage.getItem("seeded")) {
+      sessionStorage.setItem("seeded", "1");
+      localStorage.setItem("dalan.lang", lang); localStorage.setItem("ac.dict", JSON.stringify(dict));
+      if (on) localStorage.setItem("ac.speech", "true");
+    }
+    w.workers = []; w.tracks = []; w.browserStarts = [];
+    class Browser { lang = ""; start() { w.browserStarts.push(this.lang); } stop() { setTimeout(() => (this as any).onend?.()); } abort() {} }
+    for (const k of ["SpeechRecognition", "webkitSpeechRecognition"]) Object.defineProperty(window, k, { value: browser ? Browser : undefined, configurable: true });
+    const getUserMedia = async () => {
+      if (w.refuse) throw new DOMException("no", w.refuse);
+      const track = { stopped: false, stop() { this.stopped = true; }, onended: null };
+      w.tracks.push(track);
+      return { getTracks: () => [track] };
+    };
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+    w.AudioContext = class { audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect(node: any) { node.run(); } }; } async resume() {} async close() { this.closed = true; } closed = false; };
+    w.AudioWorkletNode = class { port: any = {}; constructor(public ctx: any) {}
+      run() { const give = () => { if (this.ctx.closed) return; if (!w.silent) this.port.onmessage?.({ data: new Float32Array(640) }); setTimeout(give, 20); }; setTimeout(give); } };
+    if (!worker) return;
+    w.Worker = class { sent: any[] = []; gone = false; onmessage: any;
+      constructor(public url: string) { w.workers.push(this); }
+      postMessage(m: any) { this.sent.push(m); if (m.t === "load" && !w.slow) setTimeout(() => this.onmessage({ data: { t: "ready" } })); }
+      terminate() { this.gone = true; } };
+    w.say = (m: any) => { const own = w.workers.at(-1); own.onmessage({ data: { n: own.sent.filter((x: any) => x.t === "start").at(-1)?.n, ...m } }); };
+  }, { lang, on, worker, dict, browser });
+  await page.goto(path);
+}
+const say = (page: Page, done: Word[], open: Word[] = [], t = "words") => page.evaluate(m => (window as any).say(m), { t, done, open });
+const count = (page: Page, what: "workers" | "tracks" | "browserStarts") => page.evaluate(k => (window as any)[k].length, what);
+const sent = (page: Page, t: string) => page.evaluate(t => (window as any).workers.at(-1)?.sent.filter((m: any) => m.t === t).length ?? 0, t);
+const free = (page: Page) => page.evaluate(() => (window as any).tracks.length > 0 && (window as any).tracks.every((t: any) => t.stopped));
+const box = (page: Page) => page.locator("#input"), mic = (page: Page) => page.locator("#btn-mic");
+async function listening(page: Page) {
+  await mic(page).click();
+  await expect.poll(() => sent(page, "pcm")).toBeGreaterThan(0);
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "true");
+}
+/** With the real worker: speaks until the first word is there. The first press may only bring the files. */
+async function firstWord(page: Page, value: string) {
+  await expect(async () => {
+    if (await mic(page).getAttribute("aria-pressed") === "false" && await mic(page).getAttribute("aria-busy") === null) await mic(page).click();
+    await expect(box(page)).toHaveValue(value, { timeout: 1000 });
+  }).toPass();
+}
+/** The requests for the speech files and their state. */
+function asked(page: Page) {
+  const list: string[] = [];
+  page.on("request", r => { const m = /\/api\/speech(.*)$/.exec(r.url()); if (m) list.push(r.method() + " " + m[1]); });
+  return list;
+}
+
+for (const lang of ["en", "fa"] as const) {
+  test(`CON-545 the switch is off at first; dictation is the browser's own and nothing of speech here is loaded (${lang})`, async ({ page }) => {
+    const requests = asked(page);
+    await open(page, { lang, on: false });
+    await mic(page).click();
+    expect(await page.evaluate(() => (window as any).browserStarts)).toEqual(["fa-IR"]);
+    await mic(page).click();
+    await page.evaluate(() => { location.hash = "settings/language"; });
+    const row = page.locator("#card-language label.set-toggle", { hasText: T[lang].label });
+    await expect(row.getByRole("switch")).not.toBeChecked();
+    await expect(row).toContainText(lang === "fa" ? "۴۰" : "40 MB");
+    expect([await count(page, "workers"), await count(page, "tracks"), requests]).toEqual([0, 0, []]);
+  });
+
+  test(`CON-545 turned on, it gets ready at once, says so, and stays on after a reload (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await open(page, { lang, on: false, path: "/console/#settings/language" });
+    const own = page.locator("#card-language").getByRole("switch", { name: T[lang].label });
+    await own.check();
+    await expect(page.locator(".toast", { hasText: T[lang].ready })).toBeVisible();
+    await expect(page.locator("#speech-state")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.reload();
+    await expect(own).toBeChecked();
+    await own.uncheck();
+    expect(await page.evaluate(() => localStorage.getItem("ac.speech"))).toBe("false");
+  });
+
+  test(`CON-547 the words appear live after the text and the final ones take their place (${lang})`, async ({ page }) => {
+    await open(page, { lang });
+    await box(page).fill("hello");
+    await listening(page);
+    expect(await count(page, "browserStarts")).toBe(0);
+    await say(page, [], [word("سلم", 0.1)]);
+    await expect(box(page)).toHaveValue("hello سلم");
+    await say(page, [], [word("سلام", 0.1), word("دنیا", 0.5)]);
+    await expect(box(page)).toHaveValue("hello سلام دنیا");
+    await mic(page).click();
+    expect(await free(page)).toBe(true);  // at once, before the last words
+    await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => sent(page, "stop")).toBe(1);
+    await say(page, [word("سلام", 0.1), word("دنیا", 0.5), word("!", 0.8, true)], [], "end");
+    await expect(box(page)).toHaveValue("hello سلام دنیا!");
+    await expect(mic(page)).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  test(`CON-548 a failed download is one clear message, and the next press tries again (${lang})`, async ({ page }) => {
+    let tries = 0;
+    await page.route("**/console/api/speech", route => { if (route.request().method() === "POST") tries++; return route.fulfill({ json: { state: tries ? "failed" : "none", error: tries ? "HTTP 404" : "", percent: 0, files: {} } }); });
+    await open(page, { lang });
+    await mic(page).click();
+    const toast = page.locator(".toast.error");
+    await expect(toast).toHaveCount(1);
+    await expect(toast).toContainText(T[lang].failed);
+    await expect(toast).toContainText(T[lang].off);
+    await expect(toast).toContainText("HTTP 404");
+    await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => free(page)).toBe(true);
+    await mic(page).click();
+    await expect.poll(() => tries).toBe(2);
+  });
+}
+
+test("CON-545 another dictation language still uses the browser's own recognition", async ({ page }) => {
+  await open(page, { dict: "en-US" });
+  await mic(page).click();
+  expect(await page.evaluate(() => (window as any).browserStarts)).toEqual(["en-US"]);
+  expect([await count(page, "workers"), await count(page, "tracks")]).toEqual([0, 0]);
+});
+
+test("CON-42 CON-545 a browser with no recognition of its own has the button only while the switch is on", async ({ page }) => {
+  await open(page, { browser: false });
+  await expect(mic(page)).toBeVisible();
+  await listening(page);
+  await page.evaluate(() => { location.hash = "settings/language"; });
+  await page.locator("#card-language").getByRole("switch", { name: T.fa.label }).uncheck();
+  await expect(page.locator("#mic-anchor")).toHaveJSProperty("hidden", true);
+});
+
+test("CON-547 what the person types before, after or inside the heard words stays", async ({ page }) => {
+  await open(page);
+  await listening(page);
+  await say(page, [], [word("یک", 0.1)]);
+  await box(page).press("End"); await box(page).pressSequentially(" پایان");
+  await say(page, [], [word("یک", 0.1), word("دو", 0.5)]);
+  await expect(box(page)).toHaveValue("یک دو پایان");
+  await box(page).press("Control+Home"); await box(page).pressSequentially("شروع: ");
+  await say(page, [word("یک", 0.1), word("دو", 0.5)], [word("سه", 1)]);
+  await expect(box(page)).toHaveValue("شروع: یک دو سه پایان");
+  await box(page).fill("شروع: یک ۲ سه پایان");  // a heard word corrected by hand
+  await say(page, [word("یک", 0.1), word("دو", 0.5), word("سه.", 1)], [word("چهار", 1.6)]);
+  await expect(box(page)).toHaveValue("شروع: یک ۲ سه پایان چهار");
+});
+
+test("CON-547 typing before the first word keeps the order", async ({ page }) => {
+  await open(page);
+  await listening(page);
+  await box(page).pressSequentially("سلام");
+  await say(page, [], [word("دنیا", 0.1)]);
+  await expect(box(page)).toHaveValue("سلام دنیا");
+});
+
+test("CON-547 CON-44 sending frees the microphone and no later word comes into the box", async ({ page }) => {
+  await open(page);
+  await listening(page);
+  await say(page, [], [word("سلام", 0.1)]);
+  const n = await page.evaluate(() => (window as any).workers.at(-1).sent.find((m: any) => m.t === "start").n);
+  await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
+  expect(await free(page)).toBe(true);
+  await page.evaluate(n => (window as any).say({ t: "end", n, done: [{ text: "دیر", start: 0.1, end: 0.4 }], open: [] }), n);
+  await expect(box(page)).not.toHaveValue(/دیر/);
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+for (const [how, leave] of [
+  ["hiding the page", (page: Page) => page.evaluate(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); })],
+  ["leaving the chat", (page: Page) => page.evaluate(() => (window as any).show("settings"))],
+  ["another chat", (page: Page) => page.evaluate(() => (window as any).goHome())],
+] as const) {
+  test(`CON-547 ${how} frees the microphone and keeps the words`, async ({ page }) => {
+    await open(page);
+    await listening(page);
+    await say(page, [], [word("سلام", 0.1)]);
+    await leave(page);
+    expect(await free(page)).toBe(true);
+    await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(box(page)).toHaveValue("سلام");
+  });
+}
+
+test("CON-548 while the files come the button is busy with its percent and the microphone is free; then it says it is ready", async ({ page }) => {
+  let state = { state: "downloading", percent: 40, error: "", files: {} };
+  await page.route("**/console/api/speech", route => route.fulfill({ json: state }));
+  await open(page, { lang: "en" });
+  await mic(page).click();
+  await expect(mic(page)).toHaveAttribute("aria-busy", "true");
+  await expect(mic(page)).toHaveAccessibleName(/20%/);
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => (window as any).tracks.every((t: any) => t.stopped))).toBe(true);
+  state = { ...state, state: "ready", percent: 100 };
+  await expect(page.locator(".toast", { hasText: T.en.ready })).toBeVisible();
+  await expect(mic(page)).not.toHaveAttribute("aria-busy", "true");
+  await listening(page);
+});
+
+test("CON-548 a refused microphone gets the steps of CON-46", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { (window as any).refuse = "NotAllowedError"; });
+  await mic(page).click();
+  await expect(page.locator("dialog.modal")).toContainText(T.fa.denied);
+  await expect(page.locator("dialog.modal")).toContainText("NotAllowedError");
+  await expect(mic(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("CON-548 no support, no microphone, no sound, no memory and a silent end each say so and end", async ({ page }) => {
+  await page.route("**/console/api/state", async route => { const st = await (await route.fetch()).json(); await route.fulfill({ json: { ...st, send_wait: 1 } }); });
+  await open(page, { lang: "en" });
+  const says = async (words: string) => { await expect(page.locator(".toast", { hasText: words })).toHaveCount(1); await page.evaluate(() => document.querySelector("#toasts")!.replaceChildren()); await expect(mic(page)).toHaveAttribute("aria-pressed", "false"); await expect(mic(page)).not.toHaveAttribute("aria-busy", "true"); };
+  await listening(page);
+  await mic(page).click();
+  await say(page, [], [], "end");
+  await says(T.en.nothing);
+  await page.evaluate(() => { (window as any).refuse = "NotFoundError"; });
+  await mic(page).click();
+  await says("NotFoundError");
+  await page.evaluate(() => { (window as any).refuse = ""; (window as any).silent = true; });
+  await mic(page).click();
+  await says(T.en.mic);
+  await page.evaluate(() => { (window as any).silent = false; });
+  await listening(page);
+  await page.evaluate(() => (window as any).say({ t: "error", why: "memory", detail: "grow" }));
+  await says("too little memory");
+  expect(await page.evaluate(() => (window as any).workers.at(-1).gone)).toBe(true);
+  await listening(page);  // a new recogniser
+  await say(page, [], [word("سلام", 0.1)]);
+  await mic(page).click();  // and this one never ends: the live words stay
+  await expect(mic(page)).toHaveAttribute("aria-busy", "true");
+  await expect(mic(page)).not.toHaveAttribute("aria-busy", "true");
+  await expect(box(page)).toHaveValue("سلام");
+  await page.evaluate(() => { Object.defineProperty(window, "DecompressionStream", { value: undefined }); });
+  await mic(page).click();
+  await says("does not support");
+});
+
+test("CON-549 CON-547 the worker compiles the recogniser under the console's policies, the page cannot @webkit", async ({ page }) => {
+  const answers: Record<string, string> = {};
+  page.on("response", r => { answers[new URL(r.url()).pathname] = r.headers()["content-security-policy"] ?? ""; });
+  await open(page, { worker: false, path: "/console/?csp" });
+  expect(answers["/console/"]).toContain("script-src 'self';");
+  expect(answers["/console/"]).not.toContain("unsafe-eval");
+  expect(await page.evaluate(bytes => WebAssembly.compile(new Uint8Array(bytes)).then(() => "compiled", () => "refused"), [...wasm])).toBe("refused");
+  await box(page).fill("hello");
+  await firstWord(page, "hello سلام");
+  await mic(page).click();
+  await expect(box(page)).toHaveValue("hello سلام دنیا.");
+  expect(answers["/console/static/speech-worker.js"]).toBe("default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'");
+  await expect(page.locator(".toast.error")).toHaveCount(0);
+});
+
+test("CON-548 the browser keeps the files, and gets them again when they are gone @webkit", async ({ page }) => {
+  const requests = asked(page), files = () => requests.filter(r => r.includes("/file")).length;
+  await open(page, { worker: false });
+  const dictate = async () => {
+    await box(page).fill("");
+    await firstWord(page, "سلام");
+    await mic(page).click();
+    await expect(box(page)).toHaveValue("سلام دنیا.");
+  };
+  await dictate();
+  expect(files()).toBe(3);  // one build of the recogniser, never both
+  await page.reload();
+  await dictate();
+  expect(files()).toBe(3);
+  await page.evaluate(async () => { for (const k of await caches.keys()) await caches.delete(k); });
+  await page.reload();
+  await dictate();
+  expect(files()).toBe(6);
+});
+
+test("CON-547 the microphone's sound reaches the recogniser as 16 kHz pieces", async ({ page }) => {
+  await page.goto("/console/");
+  const got = await page.evaluate(async () => {
+    const ctx = new OfflineAudioContext(1, 48000, 48000);
+    await ctx.audioWorklet.addModule("static/speech-mic.js");
+    const tone = new OscillatorNode(ctx, { frequency: 400 }), node = new AudioWorkletNode(ctx, "speech-mic"), pieces: Float32Array[] = [];
+    node.port.onmessage = ({ data }) => pieces.push(data);
+    tone.connect(node).connect(ctx.destination); tone.start();
+    await ctx.startRendering();
+    await new Promise(next => setTimeout(next, 300));
+    const all = pieces.flatMap(p => [...p]);
+    return { sizes: [...new Set(pieces.map(p => p.length))], samples: all.length, turns: all.filter((v, i) => i && v >= 0 && all[i - 1] < 0).length, top: Math.max(...all) };
+  });
+  expect(got.sizes).toEqual([640]);
+  expect(got.samples).toBe(16000);       // one second
+  expect(Math.abs(got.turns - 400)).toBeLessThanOrEqual(1);  // the same 400 Hz
+  expect(got.top).toBeGreaterThan(0.9);
+});
