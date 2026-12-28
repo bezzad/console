@@ -6,5 +6,5 @@
 
 ## 2. Delivery
 
-- [ ] 2.1 Check green CI, mobile pictures and the full diff.
-- [ ] 2.2 Verify the release and archive the change.
+- [x] 2.1 Check green CI, mobile pictures and the full diff.
+- [x] 2.2 Verify the release and archive the change.
