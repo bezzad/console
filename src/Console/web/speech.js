@@ -1,20 +1,20 @@
 /* Speech to text on this device, a test (CON-545 to CON-549): the page's side. speech-mic.js hears the microphone,
    speech-worker.js recognises, and this file writes the words into the message box. The audio never leaves the page; the files
-   come from the console (Speech.cs). voice.js has the button and calls this while the switch is on and Persian is spoken. */
+   come from the console (Speech.cs), through the service worker where there is one (CON-556). voice.js has the button and calls this while the switch is on and Persian is spoken. */
 "use strict";
 const Speech = (() => {
   const box = $("#input"), mic = $("#btn-mic");
   let ready = null, worker = null, cancel = null, turn = 0;  // the recogniser: its promise, and which try it is
   let run = null, count = 0;                                  // the dictation now
-  let paint = () => {}, denied = () => {}, state = "";
+  let paint = () => {}, denied = () => {}, line = null;      // line: the port to the service worker's transfer
   let enabled = store.get("speech", null), started = false, usable = false;
-  const ring = $("#speech-progress");
+  const ring = $("#speech-progress"), note = $("#mic-note");
   const supported = () => !!(window.crypto?.subtle && window.AudioContext && window.WebAssembly && window.Worker &&
     window.AudioWorkletNode && window.DecompressionStream && navigator.mediaDevices?.getUserMedia);
   const on = () => enabled ?? (dictCode().startsWith("fa") && supported());
   const keep = "console-speech:" + new URL("./", document.baseURI).href;
   function forget() {
-    started = false; close();
+    started = false; close(true);
     try { indexedDB.deleteDatabase(keep); } catch {}
   }
   /** The model of the console knows Persian only. */
@@ -22,7 +22,8 @@ const Speech = (() => {
   class Fault extends Error { constructor(why, detail = "") { super(detail || why); this.why = why; this.detail = String(detail).slice(0, 80); } }
 
   /* ---- the files and the recogniser ---- */
-  function tell(text) { state = text; const el = $("#speech-state"); if (el) { el.textContent = text; el.hidden = !text; } }
+  /* A module of one relaxed instruction (i8x16.relaxed_swizzle): a browser that takes it can run the faster build. */
+  const RELAXED = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1, 13, 0, 65, 1, 253, 15, 65, 2, 253, 15, 253, 128, 2, 11]);
   // CON-550: the console transfer and the browser transfer each have their own measured total.
   function coming(percent) {
     const known = Number.isFinite(percent);
@@ -33,27 +34,38 @@ const Speech = (() => {
       ring.removeAttribute("aria-valuenow");
       ring.style.removeProperty("--progress");
     }
-    tell(known ? t("speechPreparing", { n: L.num(percent) }) : t("speechChecking"));
+    calm();
+    const text = known ? t("speechPreparing", { n: L.num(percent) }) : t("speechChecking");
     ring.setAttribute("aria-label", t("speechHere"));
     ring.hidden = false;
-    mic.disabled = true;
+    mic.setAttribute("aria-disabled", "true");  // not `disabled`: a long press still opens the language menu (CON-550)
     mic.setAttribute("aria-busy", "true");
-    mic.title = state; mic.setAttribute("aria-label", state);
+    mic.title = text; mic.setAttribute("aria-label", text);
   }
+  function calm() { note.hidden = true; mic.classList.remove("speech-failed"); }
   function finish() {
     ring.hidden = true;
-    mic.disabled = false;
+    calm();
+    mic.removeAttribute("aria-disabled");
     mic.removeAttribute("aria-busy");
     paint(false);
+  }
+  /** CON-548: the files or the recogniser are not there: said at the microphone only; a press tries again. */
+  function failed(e) {
+    if (e.why === "") return;
+    note.textContent = mic.title = why(e);
+    note.hidden = false;
+    mic.classList.add("speech-failed");
+    mic.setAttribute("aria-label", mic.title);
   }
   function sync() {
     const toggle = $("#card-language input[name=speech]");
     if (toggle) toggle.checked = on();
-    if (!use() || document.hidden) { if (ready || !ring.hidden) close(); return; }
+    if (!use() || document.hidden) { if (ready || !ring.hidden || mic.classList.contains("speech-failed")) close(); return; }
     if (!started || ready) return;
-    if (!supported()) { explain(new Fault("support")); return; }
+    if (!supported()) { failed(new Fault("support")); return; }
     coming();
-    prepare().catch(explain);
+    prepare().catch(failed);
   }
   function boot() {
     if (use() && supported() && !document.hidden) coming();
@@ -65,22 +77,23 @@ const Speech = (() => {
   function prepare() {
     if (ready) return ready;
     const mine = ++turn, wait = (S.st?.upload?.wait || 90) * 1000;
-    let timer, reset;
+    let timer, reset, rest;
     // The page can stop a worker even if it is stuck in WebAssembly or browser storage.
     const limit = new Promise((_, fail) => {
       cancel = () => fail(new Fault(""));
+      rest = () => clearTimeout(timer);
       reset = () => {
         clearTimeout(timer);
         timer = setTimeout(() => fail(new Fault("download", "timeout")), wait);
       };
       reset();
     });
-    return ready = Promise.race([bring(mine, reset), limit]).finally(() => {
+    return ready = Promise.race([bring(mine, reset, rest), limit]).finally(() => {
       clearTimeout(timer);
       if (mine === turn) cancel = null;
     }).catch((e) => { if (mine !== turn) throw new Fault(""); close(); throw e; });
   }
-  async function bring(mine, reset) {
+  async function bring(mine, reset, rest) {
     const still = () => { if (mine !== turn) throw new Fault(""); };  // turned off meanwhile: no message
     able();
     let s;
@@ -95,9 +108,11 @@ const Speech = (() => {
     } catch (e) { throw e instanceof Fault ? e : new Fault("download", e.message); }
     still();
     if (s.state !== "ready") throw new Fault("download", s.error);
-    reset(); coming();
+    const file = (id) => ({ v: s.files[id].v, size: s.files[id].size, url: new URL(`api/speech/file?id=${id}&v=${s.files[id].v}`, document.baseURI).href });
+    const files = { engine: file(WebAssembly.validate(RELAXED) ? "relaxed" : "plain"), vad: file("vad"), model: file("model") };
+    await brought(files, still, reset, rest);
+    still(); reset(); coming();
     const own = worker = new Worker("static/speech-worker.js");
-    const files = Object.fromEntries(Object.entries(s.files).map(([id, f]) => [id, { v: f.v, size: f.size, url: new URL(`api/speech/file?id=${id}&v=${f.v}`, document.baseURI).href }]));
     await new Promise((done, fail) => {
       own.onerror = (e) => { e.preventDefault(); fail(new Fault("other", e.message)); };
       own.onmessage = ({ data: m }) => {
@@ -111,10 +126,35 @@ const Speech = (() => {
     still();
     own.onerror = (e) => { e.preventDefault(); broke(new Fault("other", e.message)); };
     own.onmessage = ({ data: m }) => m.t === "error" ? broke(new Fault(m.why, m.detail)) : heard(m);
-    usable = true; finish(); tell(t("speechReadyShort"));
+    usable = true; finish();
   }
+  /** CON-556: the service worker brings the files, so they also come on while the page is away. With none that answers in
+      time, this returns at once and the speech worker brings them itself. */
+  async function brought(files, still, reset, rest) {
+    const wait = (S.st?.send_wait || 10) * 1000;
+    rest();  // the handshake has its own limit
+    const reg = await (S.sw ?? navigator.serviceWorker?.getRegistration().catch(() => {}));
+    const sw = reg && (await Promise.race([navigator.serviceWorker.ready, new Promise((next) => setTimeout(next, wait))]))?.active;
+    still(); reset();
+    if (!sw) return;
+    const { port1, port2 } = new MessageChannel();
+    line = port1;
+    await new Promise((done, fail) => {
+      const late = setTimeout(() => { leave(); done(); }, wait);  // an older service worker says nothing
+      port1.onmessage = ({ data: m }) => {
+        if (line !== port1) return;
+        clearTimeout(late); reset();
+        if (m.t === "progress") coming(m.percent);
+        else if (m.t === "done") { leave(); done(); }
+        else if (m.t === "error") { leave(); fail(new Fault("download", m.detail)); }
+      };
+      sw.postMessage({ t: "speech", files, keep }, [port2]);
+    });
+  }
+  /** This page no longer waits for the transfer; "stop" also ends it when no other page does. */
+  function leave(stop) { line?.postMessage(stop ? "stop" : "leave"); line = null; }
   /** The recogniser goes, and its memory with it. */
-  function close() { turn++; cancel?.(); drop(); worker?.terminate(); cancel = worker = ready = null; usable = false; finish(); tell(""); }
+  function close(forgot) { turn++; cancel?.(); leave(forgot === true || !use()); drop(); worker?.terminate(); cancel = worker = ready = null; usable = false; finish(); }
   function broke(e) { const mine = run; close(); if (mine) explain(e); }
 
   /* ---- one dictation ---- */
@@ -135,9 +175,10 @@ const Speech = (() => {
     if (me.open) worker?.postMessage({ t: "drop", n: me.n });
     paint(false); look(false);
   }
+  const why = (e) => t("speechFailed", { why: t("speechWhy_" + (e.why || "other")) }) + (e.detail || !e.why ? ` (${e.detail || e.message})` : "");
   function explain(e) {
     if (e.why === "denied") denied(e.detail);
-    else if (e.why !== "") toast(t("speechFailed", { why: t("speechWhy_" + (e.why || "other")) }) + (e.detail || !e.why ? ` (${e.detail || e.message})` : ""), "error");
+    else if (e.why !== "") toast(why(e), "error");
   }
   /** No sign of life in time: a microphone with no sound says so; a recogniser that never ends leaves the live words. */
   function alive(me) {
@@ -229,7 +270,6 @@ const Speech = (() => {
   function turnTo(v) {
     enabled = v; store.set("speech", v);
     document.dispatchEvent(new Event("dalan:dict"));
-    if (v && ready) ready.then(() => toast(t("speechReady"), "ok"), () => {});
   }
   addEventListener("storage", (e) => {
     if (e.key !== "ac.speech" && e.key !== null) return;
@@ -237,9 +277,10 @@ const Speech = (() => {
     document.dispatchEvent(new Event("dalan:dict"));
   });
   document.addEventListener("visibilitychange", sync);
-  addEventListener("pagehide", close);
+  addEventListener("pagehide", () => close());
   addEventListener("pageshow", sync);
   addEventListener("online", sync);
-  return { on, use, boot, sync, start, stop, drop, forget, turnTo, state: () => state,
+  document.addEventListener("click", () => { note.hidden = true; });
+  return { on, use, boot, sync, start, stop, drop, forget, turnTo, calm: () => { note.hidden = true; },
     bind: (painter) => { paint = painter; }, busy: () => !!run && !run.stopped, active: () => !!run };
 })();

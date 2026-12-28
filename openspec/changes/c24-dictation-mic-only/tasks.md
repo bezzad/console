@@ -1,8 +1,8 @@
 ## 1. Browser
 
-- [ ] 1.1 See CI assertions fail for the service worker, the settings and the microphone.
-- [ ] 1.2 Bring the files through the service worker, with the speech worker as the fallback.
-- [ ] 1.3 Move preparation errors to the microphone and clean Settings; update both languages and docs.
+- [x] 1.1 See CI assertions fail for the service worker, the settings and the microphone.
+- [x] 1.2 Bring the files through the service worker, with the speech worker as the fallback.
+- [x] 1.3 Move preparation errors to the microphone and clean Settings; update both languages and docs.
 
 ## 2. Delivery
 
