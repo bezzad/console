@@ -99,6 +99,7 @@ async function load(m) {
     }));
     got += file.size;
   }
+  postMessage({ t: "progress" });  // verification and compilation have no byte total
   asr = (await WebAssembly.instantiate(files[0], { env: { now: () => performance.now() / 1000 } })).instance.exports;
   const vad = await unpack(files[1]), model = await unpack(files[2]);
   files.length = 0;
@@ -127,7 +128,8 @@ function hear(pcm) {
   return events;
 }
 async function handle(m) {
-  if (m.t === "load") return load(m);
+  // A second tab or installed app checks storage again after the first has populated it.
+  if (m.t === "load") return navigator.locks ? navigator.locks.request(m.keep, () => load(m)) : load(m);
   if (m.n !== current) return;  // a dictation that was dropped
   if (m.t === "start") {
     end(); done = []; open = [];

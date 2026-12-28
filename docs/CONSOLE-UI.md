@@ -26,8 +26,9 @@ The message box (CON-163, `.composer-zone` > `form.composer`, sizes `--composer-
 
 Speech to text on this device (CON-545 to CON-549, a test): Settings › Language › Dictation has one `label.set-row.set-toggle` with
 no icon, its note, and `#speech-state` (a second `.note`: "Getting ready… 40%", "Ready"). The button is the same `#btn-mic`:
-red while it hears (`aria-pressed`), the moving skeleton (`.mic.waiting`, `aria-busy`) while files come or the last words are
-worked out, its percent in its name. `speech.js` is the page's side, `speech-mic.js` the AudioWorklet, `speech-worker.js` the
+disabled during automatic preparation for Persian (CON-550), with a circular `#speech-progress` and the current transfer percent in its name.
+The ring has no value while checking files. Once ready, the button listens only on a press. It turns red while listening
+(`aria-pressed`) and shows the skeleton (`.mic.waiting`, `aria-busy`) while finishing the last words. `speech.js` is the page's side, `speech-mic.js` the AudioWorklet, `speech-worker.js` the
 recogniser; `voice.js` keeps the browser's own recognition.
 
 The reasoning gauge (CON-352) sits just before `#chat-model`, after Summarize and clear (`#btn-clear`), so it never

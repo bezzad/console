@@ -58,6 +58,8 @@ Everything lines up; nobody has to ask for it. `tests/browser/alignment.spec.ts`
 
 ## Parts of the page
 
+- **Dictation** (CON-550) keeps the composer microphone in place. A brand ring inside its existing bounds shows the current transfer, with a rotating arc for unknown progress and a static arc under reduced motion.
+
 - **Reasoning effort** (CON-352) uses the round `.ctx-btn` beside the model, the local `effort` icon and a composer popover. Use `effortPicker()` for the native range with named Button stops; it has no default (CON-419). See [Console UI](CONSOLE-UI.md) and the console gallery.
 - **Terminal tabs** (CON-71): a bar on top of the Terminal tab, like a Linux terminal: each shell is a rounded tab (name, then a small ×), the shown one in `--brand-soft` with a brand border; a square brand **+** at the end, the same as the Sessions list's +. Only in the Terminal tab; the key bar under the terminal is for phones only.
 - **Project icons** (CON-72): a project's name always comes after its icon (`projectLabel` in `ui.js`: a 14–16px line icon in the project's colour, `--project-*` in `console-tokens.css`, then the name). In ⚙︎ Settings → Projects the icon is a plain icon button that opens a `dialog.modal` picker: a grid of 40px icon tiles in the picked colour, then round colour swatches; the picked tile has a coloured border on `--brand-soft`. No emoji folder (📁) before a project name, except inside a `<select>` option.

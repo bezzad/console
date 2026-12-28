@@ -331,6 +331,10 @@ test("CON-548 no support, no microphone, no sound, no memory and a silent end ea
   await page.evaluate(() => (window as any).say({ t: "error", why: "memory", detail: "grow" }));
   await says("too little memory");
   expect(await page.evaluate(() => (window as any).workers.at(-1).gone)).toBe(true);
+  const before = await permissions(page);
+  await mic(page).click();  // retry preparation only
+  await expect.poll(() => count(page, "workers")).toBe(2);
+  expect(await permissions(page)).toBe(before);
   await listening(page);  // a new recogniser
   await say(page, [], [word("سلام", 0.1)]);
   await mic(page).click();  // and this one never ends: the live words stay

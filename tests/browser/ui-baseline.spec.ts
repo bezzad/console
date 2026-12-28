@@ -9,6 +9,7 @@ const before = !!process.env.UI_SOURCE;  // the page of the revision before the 
 type Example = { name: string; path: string; ready: string; active?: boolean; attach?: boolean; open?: string; fill?: [string, string]; scroll?: string };
 
 const cases: Example[] = [
+  { name: "speech", path: "/console/", ready: "#home h1" },  // CON-550
   { name: "chat", path: "/console/", ready: "#home h1" },
   { name: "account", path: "/console/", ready: "#home h1", active: true, open: "#btn-usage" },
   { name: "active", path: "/console/", ready: "#home h1", active: true },
@@ -101,7 +102,13 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
           : entries.slice(-Number(url.searchParams.get("n"))) });
       });
     }
+    if (entry.name === "speech") {
+      if (size === "mobile") await page.setViewportSize({ width: 320, height: 700 });
+      await page.addInitScript(() => localStorage.setItem("ac.dict", JSON.stringify("fa-IR")));
+      await page.route("**/console/api/speech", route => route.fulfill({ json: { state: "downloading", percent: 37 } }));
+    }
     await page.goto(entry.path);
+    if (!before && entry.name === "speech") await expect(page.locator("#speech-progress")).toHaveAttribute("aria-valuenow", "37");
     if (entry.name === "activity-log") await expect(page.locator(entry.ready)).toContainText("shell_stop");
     await expect(page.locator(entry.ready).first()).toBeVisible();
     if (entry.active) {
