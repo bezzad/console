@@ -272,7 +272,9 @@ static partial class ModelCatalog
             var part = (JsonObject)((JsonObject)d["model_catalog"]!)[engine]!;
             if (gone) { part.Remove(account); return; }
             var e = (JsonObject)part[account]!;
-            foreach (var k in new[] { "at", "tried", "error" }) e.Remove(k);
+            e.Remove("at");
+            e.Remove("tried");
+            e.Remove("error");
             foreach (var row in e.A("models").OfType<JsonObject>()) row["missed"] = 1000;
         });
     }
