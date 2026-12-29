@@ -680,7 +680,7 @@ class Requests(GatewayTest):
                 got = w.done("fake-think fake-say " + said, engine=engine)
                 self.assertEqual((got["status"], got["result"]), ("completed", said))
                 self.ended(w.done("fake-empty", engine=engine), "failed", "empty_answer")
-                self.ended(w.done("fake-limit", engine=engine), "failed", "usage_limit")
+                self.ended(w.done("fake-limit", engine=engine, account="a1" if engine == "claude" else "pc"), "failed", "usage_limit")
                 self.ended(w.done("fake-login", engine=engine), "failed", "not_signed_in")
                 before = len(w.runs())
                 self.ended(w.done("fake-say no", engine=engine), "failed", "not_signed_in")  # CON-558: until a new sign-in
@@ -692,7 +692,7 @@ class Requests(GatewayTest):
                 self.assertNotIn("marked-engine-words", json.dumps(got))
                 self.assertEqual(len(w.done("fake-big=600", engine=engine)["result"]), 600 * 1024)
                 self.ended(w.done("fake-big=1100", engine=engine), "failed", "result_too_large")
-        self.ended(w.done("fake-hit"), "failed", "usage_limit")
+        self.ended(w.done("fake-hit=7", account="a1"), "failed", "usage_limit")
         rid = w.post("fake-say after-the-hit")  # CON-557: the only shown account is full, and the PC's own sign-in never takes its place
         time.sleep(3)
         self.assertEqual((w.read(rid)["status"], w.runs("after-the-hit")), ("queued", []))
@@ -842,7 +842,7 @@ class Requests(GatewayTest):
         w = self.w
         fields = dict(title="marked-secret title", system_prompt="marked-secret system")
         ids = [w.post("fake-say marked-secret answer", engine=e, **fields) for e in ("claude", "codex")]
-        ids += [w.post(f"{word} marked-secret", engine=e, **fields) for e in ("claude", "codex") for word in ("fake-broken", "fake-tool", "fake-limit", "fake-empty")]
+        ids += [w.post(f"{word} marked-secret", engine=e, account="a1" if e == "claude" else "pc", **fields) for e in ("claude", "codex") for word in ("fake-broken", "fake-tool", "fake-limit", "fake-empty")]
         ids += [w.post("fake-ask marked-secret", **fields)]
         for i in ids:
             w.wait(i, seconds=90)

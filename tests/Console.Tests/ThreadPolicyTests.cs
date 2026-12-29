@@ -402,6 +402,14 @@ public class ThreadPolicyTests
         Assert.Single(pool.Eligible(Std, "", "", finishing: true, false, false, false));
     }
 
+    [Fact, Trait("Rule", "CON-571")]
+    public void Gateway_prefers_known_room_even_when_the_default_has_an_unknown_slot()
+    {
+        var pool = Pool(("old", Usage(100, 0, at: Now.AddHours(-1))), ("ready", Usage(25, 0)));
+        Assert.Equal("ready", pool.Eligible(Std, "", "old", false, false, false, false, gatewayMin: 2).First().Name);
+        Assert.Equal("old", pool.Eligible(Std, "", "old", false, false, false, false).First().Name);
+    }
+
     [Fact, Trait("Rule", "CON-570")]
     public void Gateway_uses_the_smaller_remaining_window_and_keeps_shared_places()
     {

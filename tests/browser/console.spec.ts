@@ -3520,6 +3520,19 @@ for (const lang of ["en", "fa"] as const) {
 
 // CON-98: a full account turns the chat's dot red, and the title and the session card say until when.
 for (const lang of ["en", "fa"] as const) {
+  test(`CON-573 a limit keeps its time and turns quiet after reset (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await openNewSession(page, lang, lang === "fa" ? "dark" : "light");
+    await page.evaluate(`onEvent({ t: "notice", kind: "limit", text: "5-hour limit", at: Date.now()/1000, reset: Date.now()/1000 + 2 })`);
+    const line = page.locator("#messages .note").last();
+    await expect(line).toHaveClass(/bad/);
+    await expect(line).toContainText("5-hour limit");
+    await expect(line).toContainText(lang === "fa" ? /[۰-۹]{2}:[۰-۹]{2}/ : /\d{2}:\d{2}/);
+    await expect(line).toContainText(lang === "fa" ? "زمان بازنشانی گذشته" : "Reset time passed");
+    await expect(line).not.toHaveClass(/bad/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+
   test(`CON-98 a limited chat shows a red dot and its reset time (${lang})`, async ({ page }) => {
     const until = new Date(Date.now() + 2 * 3600e3).toISOString();
     await openNewSession(page, lang, "light");

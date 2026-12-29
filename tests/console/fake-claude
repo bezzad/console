@@ -207,6 +207,20 @@ for line in sys.stdin:
         mode = args[args.index("--permission-mode") + 1] if "--permission-mode" in args else "default"
         out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": named,
              "permissionMode": mode, "tools": ["Read", "Bash", "Agent"], "skills": ["review"]})
+        if "fake-project-limit" in text and not env["CLAUDE_CODE_OAUTH_TOKEN"].endswith("b" * 40):
+            if "partial" in text:
+                out({"type": "assistant", "message": {"content": [{"type": "text", "text": "started"}]}})
+            if "streamed" in text:
+                out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}}})
+            if "acted" in text:
+                out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "id": "t1", "input": {}}]}})
+            if "unclear" in text:
+                out({"type": "unknown"})
+            if "before-work" in text:
+                out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": int(time.time()) + 3600}})
+            out({"type": "assistant", "error": "rate_limit", "message": {"model": "<synthetic>", "content": [{"type": "text", "text": LIMIT}]}})
+            out({"type": "result", "subtype": "success", "is_error": True, "result": LIMIT})
+            continue
         if "fake-project-hold" in text:
             child = subprocess.Popen(["sleep", "60"])
             Path("child").write_text(str(child.pid))

@@ -33,6 +33,60 @@ class Projects(GatewayTest):
         self.addCleanup(live.close)
         return live
 
+    def two_accounts(self):
+        w = self.start()
+        w.cli("accounts", "add", "a2", stdin="sk-ant-oat01-" + "b" * 40)
+        self.assertEqual(w.page("/api/settings", {"default_account": "a1"})[0], 200)
+        self.assertEqual(w.page("/api/usage/refresh", {})[0], 200)
+        return w
+
+    # Rule: CON-571
+    # Rule: CON-572
+    def test_project_moves_only_before_work(self):
+        w = self.two_accounts()
+        for prior in ("partial", "acted", "streamed", "unclear"):
+            self.ended(w.done("fake-project-limit " + prior, project="work"), "failed", "usage_limit")
+        self.ended(w.done("fake-project-limit pinned", project="work", account="a1"), "failed", "usage_limit")
+        body = dict(source="bot", project="work", prompt="fake-project-limit before-work", model="sonnet")
+        rid = w.call(body=body, Idempotency_Key="move")[2]["request_id"]
+        got = w.wait(rid)
+        self.assertEqual((got["status"], got["result"], got["engine"]), ("completed", ANSWER, "claude"))
+        self.assertEqual(w.call(body=body, Idempotency_Key="move")[2]["request_id"], rid)
+        self.assertEqual((w.home / "fake.log").read_text().count("fake-project-limit"), 7)
+        # A late usage read cannot undo a known refusal, even for a different request.
+        self.assertEqual(w.page("/api/usage/refresh", {})[0], 200)
+        self.assertEqual(w.done("after-refusal")["status"], "completed")
+        self.assertTrue(w.runs("after-refusal")[0]["token"].endswith("b" * 40))
+
+    # Rule: CON-572
+    def test_text_moves_in_a_new_empty_folder(self):
+        w = self.two_accounts()
+        got = w.done("fake-refuse fake-say done", model="sonnet")
+        self.assertEqual((got["status"], got["result"], got["model"]), ("completed", "done", "claude-sonnet-9-1"))
+        first, second = w.runs("fake-refuse")
+        self.assertNotEqual(first["cwd"], second["cwd"])
+        self.assertEqual(second["files"], [])
+        self.assertTrue(first["token"] == w.token1 and second["token"].endswith("b" * 40))
+
+    # Rule: CON-572
+    def test_all_refuse_once_then_restart_and_cancel(self):
+        w = self.two_accounts()
+        rid = w.post("fake-limit all-refuse")
+        self.assertTrue(until(12, lambda: len(w.runs("all-refuse")) == 2 and w.read(rid)["status"] == "queued"))
+        w.end(kill=True)
+        w.start()
+        self.assertFalse(until(3, lambda: w.read(rid)["status"] != "queued"))
+        self.assertEqual(len(w.runs("all-refuse")), 2)
+        self.ended(w.call(f"{API}/{rid}/cancel", method="POST")[2], "cancelled", "cancelled_by_client")
+
+    # Rule: CON-572
+    def test_codex_refusal_and_queue_deadline(self):
+        w = self.start()
+        w.settings(gateway_queue_timeout=10)
+        self.ended(w.done("fake-limit fake-partial", engine="codex"), "failed", "usage_limit")
+        self.ended(w.done("fake-limit untouched", engine="codex"), "timeout", "queue_timeout")
+        self.assertEqual(len(w.runs("untouched")), 1)
+
     # Rule: CON-570
     def test_gateway_minimum_saved_and_checked(self):
         w = self.start(False)
