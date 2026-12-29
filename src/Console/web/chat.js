@@ -164,7 +164,7 @@ function chatBar() {
   $("#chat-thread-state").hidden = !badge;
   $("#chat-thread-state").className = "thread-badge" + (badge ? " " + me.state : "");
   $("#chat-thread-state").title = badge && me.waits ? me.waits : "";  // CON-479: what it waits for
-  $("#chat-thread-state").replaceChildren(...(badge ? [icon(THREAD_ICON[me.state] || "pulse", 14), h("span", {}, threadWord(me))] : []));
+  $("#chat-thread-state").replaceChildren(...(badge ? [icon(threadIcon(me), 14), h("span", {}, threadWord(me))] : []));
   const lim2 = onPill ? null : lim;  // CON-330: on the pill, the state's words never repeat the limit
   const state = lim2 ? lim2 : S.busy ? (S.thinking ? t("thinking") : t("working")) : S.ws ? t("ready") : t("offline");
   st.className = "chat-state " + (lim2 ? "limited" : S.busy ? (S.thinking ? "think" : "busy") : S.ws ? "ok" : "");
@@ -541,7 +541,7 @@ async function loadThreads() {
   try {
     const r = await api("/api/threads?sid=" + encodeURIComponent(sid));
     if (S.sid !== sid) return;
-    Object.assign(S, { mainSid: r.main !== sid ? r.main : null, mainTitle: r.main_title || "", threads: r.threads || [] });
+    Object.assign(S, { mainSid: r.main !== sid ? r.main : null, mainTitle: r.main_title || "", threads: r.threads || [], capacity: r.capacity || null });
   } catch { return; }
   drawThreads();
 }
@@ -601,7 +601,7 @@ function drawThreadsCol() {
   $("#task-strip .task-chip")?.setAttribute("aria-expanded", String(on || !$("#threads-pop").hidden));
   if (!on) { col.replaceChildren(); return; }
   const list = shownThreads(), keep = col.querySelector(".threads-body")?.scrollTop || 0;
-  const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, ...filteredThreads(list));
+  const body = h("div", { class: "threads-body scroll", tabindex: "-1" }, threadPlaces(), ...filteredThreads(list));
   col.replaceChildren(wsHandle("threads"),
     h("div", { class: "panel-head" }, h("h2", { id: "threads-col-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       iconButton("panel-right", t("hideThreads"), () => { store.set("ws.threadsOff", true); drawThreads(); }, "threads-off")),
@@ -615,6 +615,7 @@ function drawThreadsCol() {
 const GROUPS = [["running", ["working"]], ["waiting", ["waiting", "question", "limited", "inactive", "outside", "look"]], ["queued", ["starting", "ready", "queued"]],
   ["blocked", ["blocked"]], ["stopped", ["stopped", "failed"]], ["resolved", ["done"]], ["cancelled", ["cancelled"]]];
 const GROUP_ICON = { running: "play", waiting: "chat-wait", queued: "clock", blocked: "lock", stopped: "stop", resolved: "check", cancelled: "x" };
+const CARD_ICON = { failed: "x" };  // CON-567: told apart from its group's other state
 const groupOf = (th) => (GROUPS.find(([, states]) => states.includes(th.state)) || GROUPS[0])[0];
 /** A thread's steps: how many are done, of all, and the percent. */
 function stepCount(th) {
@@ -648,23 +649,96 @@ function stepList(th, where, limit) {
       e.stopPropagation(); if (open) S.stepsOpen.delete(key); else S.stepsOpen.add(key); drawThreads(); } },
     open ? t("showLess") : t("showMore", { n: L.num(steps.length - limit) })) : null);
 }
+/* ---- CON-564 to CON-569: the places and why a thread waits. The scheduler decides (GET /api/threads and the stream); the page
+   only says its codes and names in words, with the button that can change it ---- */
+/** A name inside a sentence, for the page and for a screen reader: isolated, whatever its direction. */
+const iso = (s) => "\u2068" + s + "\u2069";
+const isolated = (text) => text.split(/(\u2068[^\u2069]*\u2069)/).filter(Boolean).map((x) => x[0] === "\u2068" ? h("bdi", {}, x.slice(1, -1)) : x);
+const oneOrMore = (key, n) => t(n === 1 ? key + "One" : key, { n: L.num(n) });
+const WAIT_NAMES = 3;  // names in one line; the rest is a count
+function waitList(all, more) {
+  const names = all.slice(0, WAIT_NAMES).concat(all.length > WAIT_NAMES ? [t(more, { n: L.num(all.length - WAIT_NAMES) })] : []);
+  return new Intl.ListFormat(L.lang === "fa" ? "fa" : "en-GB").format(names);
+}
+const waitThreads = (by) => waitList((by || []).map((x) => iso(x.title + (x.project ? ` (${x.project})` : ""))), "waitMore");
+const nextReset = (at) => limitTime(at) ? " " + t("placesReset", { t: limitTime(at) }) : "";
+/** One account and why it takes no more: "Claude · work (limit reached, resets 14:30)". */
+function waitAccount(a) {
+  const codex = a.engine === "codex", by = waitThreads(a.by), at = limitTime(a.reset);
+  const why = a.why === "busy" && by ? t("acctBusyWith", { names: by }) : t("acctBar_" + a.why);
+  return `${iso(`${ENGINE_NAME[a.engine] || a.engine} · ${codex ? codexLabel(a.name) : acctLabel(a.name)}`)} (${why}${at ? t("acctResets", { t: at }) : ""})`;
+}
+const openMaximum = () => { popThreads(false); S.setPage = "models"; S.focusMaximum = true; setFromList = false; show("settings"); };
+const waitButton = (label, go) => button({ class: "small wait-act", onclick: (e) => { e.stopPropagation(); popThreads(false); go(); } }, label);
+/** Why this thread does not work now, as { text, icon, act }; null when its state says it all. */
+function waitReason(th) {
+  const r = th.route || {}, by = waitThreads(r.by), at = limitTime(r.reset), cap = S.capacity;
+  if (th.state === "outside" && th.waits_kind === "ci") return { icon: "pr-run", text: t("thread_ci") + (th.waits ? ": " + iso(th.waits) : "") };
+  if (th.state === "outside" && th.waits_kind === "background") return { icon: "terminal", text: t("waitBackground") };
+  if (!["queued", "ready", "blocked"].includes(th.state)) return null;
+  const toAccounts = () => waitButton(t("accounts"), openAccounts);
+  switch (r.wait) {
+    case "slots": return { icon: "threads", text: by ? t("waitSlots", { names: by }) : t("waitSlotsAll"),
+      act: cap && cap.room > cap.limit ? waitButton(t("changeMaximum"), openMaximum) : null };  // CON-405: only when a higher maximum gives more places
+    case "room": return { icon: "gauge", text: (cap?.room ? oneOrMore("waitRoom", cap.room) : t("waitRoomFull")) + (by ? ": " + by : "") + "." + nextReset(r.reset), act: toAccounts() };
+    case "capacity": case "account": {
+      const all = r.accounts || [], list = waitList(all.map(waitAccount), "waitMoreAccounts");
+      const text = !all.length ? t("route_" + r.wait) : t(r.pinned ? "waitPinned" : r.wait === "account" ? "waitNoAccount" : "waitNoRoom", { list });
+      return { icon: r.wait === "account" ? "user" : "gauge", text: text + (all.length > WAIT_NAMES && at ? "." + nextReset(r.reset) : ""), act: toAccounts() };
+    }
+    case "refused": {
+      const { code, name } = r.refused || {};
+      const what = code === "skill" ? t("skill_" + name) : code === "tier" ? t("route_" + name) : code === "engine" ? ENGINE_NAME[name] || name : code === "model" ? iso(shortModel(name)) : name;
+      return { icon: "bot", text: code ? t("lack_" + code, { name: what }) : t("route_refused"), act: waitButton(t("manageModels"), () => openSetPage("models")) };
+    }
+    case "conflict": return { icon: "file", text: by ? t("waitFiles", { names: by }) : t("route_conflict") };
+    case "dependency": return by ? { icon: "threads", text: r.broken ? t("waitBroken", { names: by }) : t("blockedBy") + " " + by } : null;
+    case "retry": return { icon: "refresh", text: at ? t("waitRetry", { t: at }) : t("waitRetrySoon") };
+    case "chat": return { icon: "chat", text: t("waitChat") };
+    default: return null;
+  }
+}
+/** The line of a card that says why, always with an icon. */
+function waitNote(th, r) {
+  const g = groupOf(th), why = waitReason(th), line = (ic, ...words) => h("span", { class: "dependency-note" }, icon(ic, 14), h("span", {}, ...words));
+  if (why) return line(why.icon, ...isolated(why.text));
+  if (g === "blocked" && r?.k.waits_for) return line("threads", t("blockedBy"), " ", h("bdi", {}, r.k.waits_for));
+  if (th.state === "failed") return line("x", t("thread_failed"));
+  if (g !== "waiting" && th.state !== "starting" && th.state !== "ready") return null;
+  return line(THREAD_ICON[th.state], th.state === "question" ? t("answerResumes") : threadWord(th),
+    th.state === "outside" && th.waits ? [": ", h("bdi", {}, th.waits)] : null);  // CON-479: what it waits for
+}
+/** The places on top of the main chat's threads list: at work, places now, the maximum, and why there are fewer. */
+function threadPlaces(c = S.mainSid ? null : S.capacity) {
+  if (!c) return null;
+  const cell = (label, n) => h("div", {}, h("dt", {}, t(label)), h("dd", {}, L.num(n)));
+  const why = { serial: "placesSerial", room: "placesRoom", unknown: "placesUnknown", full: "waitRoomFull" }[c.why];
+  const lines = [why ? t(why) + "." : "",
+    c.requests ? oneOrMore("placesRequests", c.requests) : "", c.resting ? oneOrMore("placesResting", c.resting) : "", nextReset(c.reset).trim()];
+  return h("section", { class: "thread-places", "aria-label": t("places") },
+    h("div", { class: "places-head" }, h("strong", {}, t("places")),
+      iconButton("cog", t("changeMaximum"), (e) => { e.stopPropagation(); openMaximum(); }, "small")),
+    h("dl", {}, cell("placesRunning", c.running), cell("placesNow", c.limit), cell("placesMaximum", c.max)),
+    ...lines.filter(Boolean).map((x) => h("p", { class: "note" }, x)));
+}
 /** One thread's card in the column (or the popover). */
 function routeDetail(th) {
   const r = th.route;
   if (!r) return null;
   S.routeOpen ||= new Set();
-  const detail = h("details", { class: "route-detail", open: S.routeOpen.has(th.id) },
-    h("summary", {}, t("routing"), r.wait ? " · " + t("route_" + r.wait) : ""),
-    h("div", { class: "route-lines note" },
-      r.wait === "account" && r.wait_why ? h("span", { dir: "auto" }, r.wait_why) : null,  // CON-560, CON-562
-      h("bdi", {}, [r.engine, r.model && shortModel(r.model), r.effort, r.account].filter(Boolean).join(" · ")),
+  const setup = [r.engine, r.model && shortModel(r.model), r.effort, r.account].filter(Boolean).join(" · ");
+  const lines = [
+      setup ? h("bdi", {}, setup) : null,
       r.category || r.tier ? h("span", {}, [r.category && t("cat_" + r.category), r.tier && t("route_" + r.tier)].filter(Boolean).join(" · ")) : null,
       r.needs?.length ? h("span", {}, r.needs.map(x => t("skill_" + x)).join(" · ")) : null,
       r.after?.length ? h("span", {}, t("routeAfter"), " ", h("bdi", {}, r.after.join(" · "))) : null,
       r.phase ? h("span", {}, t("route_" + r.phase)) : null,
       r.escalations ? h("span", {}, t("routeUp"), " ", L.num(r.escalations)) : null,
       r.transfer ? h("span", {}, t("routeMove"), " ", h("bdi", { dir: "ltr" }, r.transfer)) : null,
-      r.reset || th.resume_next ? h("span", {}, t("routeCheck"), " ", h("bdi", {}, new Date(r.reset || th.resume_next).toLocaleString(L.lang))) : null));
+      th.resume_next ? h("span", {}, t("routeCheck"), " ", h("bdi", {}, new Date(th.resume_next).toLocaleString(L.lang))) : null].filter(Boolean);
+  if (!lines.length) return null;  // CON-565: why it waits is on the card itself
+  const detail = h("details", { class: "route-detail", open: S.routeOpen.has(th.id) },
+    h("summary", {}, t("routing")), h("div", { class: "route-lines note" }, ...lines));
   detail.addEventListener("toggle", () => { if (detail.open) S.routeOpen.add(th.id); else S.routeOpen.delete(th.id); });
   return detail;
 }
@@ -672,19 +746,17 @@ function routeDetail(th) {
 function threadCard(th) {
   const g = groupOf(th), { total, pct } = stepCount(th), r = currentTask(th);
   const on = !!th.sid && (th.sid === S.sid || th.sid === S.paneSid);
-  const note = g === "waiting" || th.state === "starting" || th.state === "ready" ? h("span", { class: "dependency-note" }, th.state === "question" ? t("answerResumes") : threadWord(th),
-    th.state === "outside" && th.waits ? [": ", h("bdi", {}, th.waits)] : null)  // CON-479: what it waits for
-    : g === "blocked" && r?.k.waits_for ? h("span", { class: "dependency-note" }, icon("threads", 12), h("span", {}, t("blockedBy"), " ", h("bdi", {}, r.k.waits_for)))
-    : null;
+  const why = waitReason(th), note = waitNote(th, r);
   const acts = r ? taskControls(r) : [];
   const el = h("article", { class: "thread-card" + (on ? " selected" : "") + (acts.length ? " has-acts" : ""), "data-thread": th.id, "data-group": g, "data-state": th.state },
-    button({ class: "thread-card-open", "aria-label": `${th.title}, ${threadWord(th)}`, "aria-current": on ? "true" : null, onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
-      h("span", { class: "thread-card-title" }, h("span", { class: "status-" + g }, icon(GROUP_ICON[g], 17)), h("span", { class: "thread-card-name", dir: "auto" }, th.title)),
+    button({ class: "thread-card-open", "aria-label": [th.title, why?.text.startsWith(threadWord(th)) ? "" : threadWord(th), why?.text].filter(Boolean).join(", "), "aria-current": on ? "true" : null, onclick: (e) => { e.stopPropagation(); openThread(th.id); } },
+      h("span", { class: "thread-card-title" }, h("span", { class: "status-" + g }, icon(CARD_ICON[th.state] || (th.waits_kind === "ci" ? "pr-run" : GROUP_ICON[g]), 17)), h("span", { class: "thread-card-name", dir: "auto" }, th.title)),
       h("span", { class: "thread-card-meta" }, h("bdi", {}, threadModel(th)),
         h("span", { class: "thread-card-when" }, ...[total ? t("pct", { n: L.num(pct) }) : "", th.updated ? L.ago(th.updated) : ""].filter(Boolean)
           .flatMap((x, i) => i ? [" · ", h("bdi", {}, x)] : [h("bdi", {}, x)]))),
       total && g !== "resolved" && g !== "cancelled" ? stepMeter(pct) : null, note),
     acts.length ? h("span", { class: "thread-card-acts" }, ...acts) : null,
+    why?.act || null,
     th.prs?.length ? h("span", { class: "thread-prs" }, ...th.prs.map((p) => prPill(p, "link"))) : null,  // CON-222: its own pull requests
     routeDetail(th), total ? stepList(th, "card", 4) : null);
   if (acts.length) el.style.setProperty("--acts", String(acts.length));  // the title keeps clear of them (no style attribute: CSP)
@@ -743,7 +815,8 @@ function todoEvent(ev) {
   threadSteps();
 }
 /** A thread's state in words, with its icon. */
-const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(THREAD_ICON[th.state] || "pulse", 14),
+const threadIcon = (th) => th.waits_kind === "ci" ? "pr-run" : THREAD_ICON[th.state] || "pulse";
+const threadState = (th) => h("span", { class: "thread-state " + th.state }, icon(threadIcon(th), 14),
   h("span", {}, threadWord(th)));  // CON-139: when it can go on
 /* CON-148: a thread's reference under the message that named it: the owner-approved curved arrow, then one card per
    thread. The arrow's paths are frozen artwork (viewBox 64×40): never redraw them. */
@@ -811,7 +884,7 @@ function fillRef(el, th) {
     el.dataset.thread = th.id; el.dataset.state = th.state;
     el.dir = textDir(th.title) || "auto";
     el.setAttribute("aria-label", `${t("openThread")}: ${th.title}`);
-    el.replaceChildren(h("span", { class: "thread-ref-icon" }, icon(THREAD_ICON[th.state] || "pulse", 15)),
+    el.replaceChildren(h("span", { class: "thread-ref-icon" }, icon(threadIcon(th), 15)),
       h("span", { class: "thread-ref-copy" }, h("strong", { dir: "auto" }, th.title), h("small", { dir: "auto" }, threadWord(th))),
       h("span", { class: "thread-ref-chevron" }, icon("next", 16)));
   return el;
@@ -819,7 +892,7 @@ function fillRef(el, th) {
 /** The gallery's example: one group of cards for given threads. */
 const refGroup = (kind, threads, dir) => h("section", { class: "thread-ref-group " + kind, dir, "data-kind": kind, "aria-label": t("threadRefs") },
   threadArrow(kind), h("div", { class: "thread-ref-list" }, ...threads.map((th) => fillRef(button({ class: "thread-ref" }), th))));
-const threadWord = (th) => th.state === "limited" ? limitNote(th.limited_until || null) || t("thread_stopped") : t("thread_" + th.state);
+const threadWord = (th) => th.state === "limited" ? limitNote(th.limited_until || null) || t("thread_stopped") : t("thread_" + (th.waits_kind === "ci" ? "ci" : th.state));  // CON-567
 /** CON-205: a card opens the thread it shows (its id), else the thread of its title. */
 function openThreadRef(el) {
   const list = S.threads || [], th = list.find((x) => x.id === el.dataset.thread) || list.findLast((x) => x.title === el.dataset.title);
@@ -909,7 +982,7 @@ function popThreads(open) {
       page ? iconButton("back", t("back"), (e) => { e.stopPropagation(); popThreads(false); chip()?.focus({ preventScroll: true }); }, "threads-back") : null,
       h("h2", { id: "threads-title", class: "card-title" }, t("threads"), h("span", { class: "panel-count" }, L.num(list.length))),
       S.mainSid ? button({ type: "button", class: "small", onclick: backToMain }, t("mainSession")) : null),
-    threadFilter(list), h("div", { class: "threads-body" }, ...filteredThreads(list)),
+    threadFilter(list), h("div", { class: "threads-body" }, threadPlaces(), ...filteredThreads(list)),
     ...(page ? [h("footer", { class: "thread-panel-footer" }, icon("threads", 13), h("span", {}, t("resultsReturn")))] : []));
   fillMeters(pop);
   if (page && !was) pop.querySelector(".threads-back")?.focus({ preventScroll: true });
@@ -939,7 +1012,7 @@ function taskControls(r) {
     e.stopPropagation();
     try {
       const res = await api("/api/threads/control", { sid: S.mainSid || S.sid, title: r.th.title, action, ...extra });
-      if (res.threads) { S.threads = res.threads; drawThreads(); }
+      if (res.threads) { S.threads = res.threads; if (res.capacity) S.capacity = res.capacity; drawThreads(); }
       toast(t("taskDone_" + action, { name: r.th.title }), "ok");
     } catch (err) { toast(err.message, "error"); }
   };
@@ -1644,6 +1717,7 @@ function onEvent(ev) {
     case "question_done": questionDone(ev); break;
     case "remember": addRemember(ev); break;
     case "thread": threadEvent(ev); break;  // CON-123
+    case "capacity": S.capacity = ev.capacity || null; drawThreads(); break;  // CON-566
     case "remember_done": rememberDone(ev); break;
     case "policy_denied": add(`🚫 ${esc(t("policyDenied", { tool: ev.tool }))}: <span dir="ltr">${esc(ev.why)}</span>`, "note bad"); break;
     case "done": chatScroll.turnEnd(); S.busy = false; S.thinking = false; S.stream = null; chatBar();

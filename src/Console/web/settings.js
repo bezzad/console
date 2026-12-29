@@ -53,10 +53,14 @@ function threadPart(m) {
   };
   const warn = h("input", { type: "number", name: "thread_limit_warn", min: 0, max: 100, step: 1, dir: "ltr", "aria-label": t("threadLimitWarn"), value: String(d.limit_warn ?? 90) });
   warn.onchange = () => { const v = Math.round(Number(warn.value)); if (v >= 0 && v <= 100) save({ thread_limit_warn: v }); else { toast(t("badNumber", { min: L.num(0), max: L.num(100) }), "error"); renderModelsCard(); } };
+  const [low, high] = d.max_range || [1, 20];  // CON-563: the console's own bounds
+  const most = h("input", { type: "number", name: "thread_max", min: low, max: high, step: 1, dir: "ltr", inputmode: "numeric", "aria-label": t("threadMax"), value: String(d.max ?? 3) });
+  most.onchange = () => { const v = Number(most.value); if (Number.isInteger(v) && v >= low && v <= high) save({ thread_max: v }); else { toast(t("badNumber", { min: L.num(low), max: L.num(high) }), "error"); renderModelsCard(); } };
   return h("section", { class: "model-section", "data-part": "thread" },
     h("h3", { class: "set-group-title" }, t("childThreads")), h("p", { class: "note" }, t("threadSetupNote")),
     h("div", { class: "set-box" },
       setSwitch("threads", "threads", "threadsOn", "threadsOnNote", d.parallel !== false, (box) => save({ threads: box.checked })),
+      setField("chart", t("threadMax"), t("threadMaxNote"), h("span", { class: "set-unit" }, most)),
       setField("bot", t("engine"), t("threadEngineNote"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
         (v) => save({ thread_engine: v }), { id: "thread-engine", "aria-label": t("engine") })),
       setField("lock", t("permissions"), t("threadPermsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {
@@ -143,7 +147,7 @@ function routePolicy(models) {
     section("routeRules", field(t("routeScope"), choice([["", t("routeGlobal")], ...options(projects)], S.routeProject,
       v => { S.routeProject = v; renderRules(); })), ruleList),
     section("routeRatings", field(t("routeModel"), choice(options(ids), ids[0], rate)), ratings),
-    section("routeQuota", h("div", { class: "set-box" }, numeric("thread_max", [1, 20]),
+    section("routeQuota", h("div", { class: "set-box" },
       ...Object.entries(p.ranges).map(([key, range]) => numeric(key, range)))))];
 }
 
@@ -1586,6 +1590,11 @@ function drawSetPage() {
   if (p === "gateway") loadGateway();
   if (p === "changes" && !changes?.list && !changes?.busy) loadChanges();
   focusProjectPart(p);
+  if (p === "models" && S.focusMaximum) {  // CON-563: from the threads list
+    S.focusMaximum = false;
+    $('#card-models [name="thread_max"]')?.focus({ preventScroll: true });
+    $('#card-models [name="thread_max"]')?.scrollIntoView({ block: "center" });
+  }
 }
 /* each page's icon in its heading: the one of its menu row */
 const SET_ICONS = { general: "cog", models: "box", accounts: "bot", memory: "database", folders: "folder",

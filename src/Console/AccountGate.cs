@@ -51,14 +51,11 @@ static class AccountGate
         Default(cfg, engine) is var d && Auto(cfg, engine, d) && Why(cfg, engine, d).Length == 0 ? d : Next(cfg, engine) ?? d;
 
     /// <summary>CON-562: the accounts of these engines, each with why it may not get work; none when one of them may.</summary>
-    static List<(string Engine, string Name, string Why)> Off(Cfg cfg, IEnumerable<string> engines)
+    public static List<(string Engine, string Name, string Why)> Off(Cfg cfg, IEnumerable<string> engines)
     {
         var all = engines.Distinct().SelectMany(e => Named(e).Prepend(PC).Where(n => Auto(cfg, e, n)).Select(n => (e, n, Why(cfg, e, n)))).ToList();
         return all.Any(x => x.Item3.Length == 0) ? [] : all;
     }
-
-    /// <summary>CON-562: the same in words; "" when one of them may get work.</summary>
-    public static string Nobody(Cfg cfg, IEnumerable<string> engines) => string.Join("; ", Off(cfg, engines).Select(x => Words(x.Engine, x.Name, x.Why)));
 
     /// <summary>CON-562: no account of these engines may get work, and a new sign-in would help.</summary>
     public static bool NobodySignedIn(Cfg cfg, IEnumerable<string> engines) => Off(cfg, engines).Any(x => x.Why == "signed_out");

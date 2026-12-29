@@ -386,6 +386,7 @@ static partial class Threads
                         x["waiting_since"] = x.Num("look_since", Sessions.Now);
                         if (unseen) x["unseen"] = true; else x.Remove("unseen");
                         if (local) x["background"] = true; else x.Remove("background");
+                        x["waits_kind"] = local ? "background" : seen.Length > 0 ? "ci" : "";  // CON-567
                         foreach (var name in DoubtFields) x.Remove(name);
                     });
                     result = $"waits for {waits}. It is not done; it goes on by itself.";

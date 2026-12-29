@@ -24,6 +24,7 @@ class Hub
             if (ev.Str("t") is "user" or "assistant" or "done" && ev["at"] == null) ev["at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();  // CON-114
             // CON-77: a full text makes its streaming pieces useless; when full, the oldest piece goes before any text or tool
             if (ev.Str("t") == "assistant") backlog.RemoveAll(IsDelta);
+            if (ev.Str("t") == "capacity") backlog.RemoveAll(e => e.Str("t") == "capacity");  // CON-566: only the last numbers count
             backlog.Add(ev);
             if (backlog.Count > Backlog)
             {

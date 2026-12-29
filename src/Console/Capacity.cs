@@ -88,12 +88,22 @@ public sealed record QuotaAccount(string Engine, string Name, JsonObject Data, I
     public bool Offers(Candidate c) => Engine == c.Engine && !Lacks.Contains(c.Model) && (Models.Count == 0 || Models.Contains(c.Model));
 }
 
+/// <summary>CON-565, CON-569: why an account takes no more of a task now: full, low, busy, unknown, avoid (a limit just stopped the
+/// task there) or model; the reset only of a full or low account, when it is known.</summary>
+public sealed record AccountBar(string Engine, string Name, string Why, DateTimeOffset? Reset = null)
+{
+    public string Key => Engine + "/" + Name;
+}
+
 /// <summary>CON-404: one pass of the scheduler over every account of every project. The numbers are read before
 /// <see cref="Threads"/> takes its lock (no network call under it); the reservations are the running tasks of the store.</summary>
 public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> accounts)
 {
     static readonly Dictionary<string, string> Bands = [];  // CON-404: the last band of each account, for the hysteresis
     public int Limit { get; private set; }
+    /// <summary>CON-564: the places the accounts give, whatever `thread_max` says, and whether that is only for want of numbers.</summary>
+    public int Room { get; private set; }
+    public bool Unknown { get; private set; }
     public IReadOnlyList<QuotaAccount> Accounts => accounts;
     /// <summary>The accounts that give places: those the console picks by itself, else what there is.</summary>
     IReadOnlyList<QuotaAccount> Giving => accounts.Any(a => a.Auto) ? accounts.Where(a => a.Auto).ToList() : accounts;
@@ -127,7 +137,10 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
                 a.Active = counts.GetValueOrDefault(a.Key);
             }
         }
-        Limit = policy.Limit(Giving.Select(x => x.Quota.Band).ToArray(), ceiling);
+        var bands = Giving.Select(x => x.Quota.Band).ToArray();
+        Room = policy.Limit(bands, int.MaxValue);
+        Limit = Math.Min(ceiling, Room);
+        Unknown = bands.Contains("unknown") && !bands.Any(b => b is "low" or "mid" or "high");
     }
 
     /// <summary>CON-404, CON-406: the accounts that can take `c` now, best first: the pinned one only; else the preferred one
@@ -136,11 +149,23 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
     /// the main session's own account, which may be the PC's sign-in (CON-557).</summary>
     public IEnumerable<QuotaAccount> Eligible(Candidate c, string pin, string preferred, bool finishing, bool confirmed, bool heavy, bool free,
         string avoid = "", string lead = "") =>
-        accounts.Where(a => a.Offers(c) && (pin == "" ? a.Auto || a.Name == lead : a.Name == pin) && a.Key != avoid
-                && (free || (a.Quota.Band != "full" && (finishing || a.Quota.Band != "low") && (!confirmed || a.Quota.Band != "unknown")
-                    && a.Active < policy.PerAccount(a.Quota.Band, heavy))))
+        accounts.Where(a => a.Offers(c) && Asked(a, pin, lead) && Bar(a, finishing, confirmed, heavy, free, avoid) == "")
             .OrderByDescending(a => a.Name == preferred).ThenByDescending(a => a.Quota.Room / (1 + a.Active))
             .ThenBy(a => a.Active).ThenBy(a => a.Name, StringComparer.Ordinal);
+
+    static bool Asked(QuotaAccount a, string pin, string lead) => pin == "" ? a.Auto || a.Name == lead : a.Name == pin;
+
+    /// <summary>"" when the account may take one more task, else why not.</summary>
+    string Bar(QuotaAccount a, bool finishing, bool confirmed, bool heavy, bool free, string avoid) =>
+        a.Key == avoid ? "avoid" : free ? "" : a.Quota.Band == "full" ? "full" : a.Quota.Band == "low" && !finishing ? "low"
+        : a.Quota.Band == "unknown" && confirmed ? "unknown" : a.Active < policy.PerAccount(a.Quota.Band, heavy) ? "" : a.Active > 0 ? "busy" : "unknown";
+
+    /// <summary>CON-565: the accounts <see cref="Eligible"/> looked at for these models, each with why it takes nothing now. `lead`: the
+    /// main session's own account of an engine.</summary>
+    public List<AccountBar> Bars(IReadOnlyCollection<Candidate> list, string pin, bool finishing, bool confirmed, bool heavy, string avoid = "", Func<string, string>? lead = null) =>
+        accounts.Where(a => list.Any(c => c.Engine == a.Engine) && Asked(a, pin, lead?.Invoke(a.Engine) ?? ""))
+            .Select(a => (Of: a, Why: list.Any(a.Offers) ? Bar(a, finishing, confirmed, heavy, false, avoid) : "model")).Where(x => x.Why != "")
+            .Select(x => new AccountBar(x.Of.Engine, x.Of.Name, x.Why, x.Why is "full" or "low" ? x.Of.Quota.Reset : null)).ToList();
 
     /// <summary>Why a task waits for room, in words for its card: each account's band and its running tasks (no numbers
     /// that are not shown elsewhere, never a token).</summary>

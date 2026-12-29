@@ -275,6 +275,7 @@ class Accounts(GatewayTest):
         got = self.wait("Pinned", lambda t: t["route"]["wait"] == "account")
         self.assertIn("b1", got["route"]["wait_why"])
         self.assertIn("not there", got["route"]["wait_why"])
+        self.assertEqual(got["route"].get("accounts"), [{"engine": "claude", "name": "b1", "why": "removed"}])  # CON-565
         self.assertEqual(self.runs(), ["a1", "a1"])
         self.assertTrue(until(20, lambda: self.told("not there any more")))
         time.sleep(3)  # several looks of the scheduler
@@ -322,6 +323,138 @@ class Accounts(GatewayTest):
         self.renew("a1")
         self.wait("One", "done")
         self.assertEqual(self.runs(), ["a1", "a1"])
+
+    # ---- the places and the reasons of the queue (c26) -------------------------------------------------------------------
+
+    def capacity(self):
+        return self.w.page("/api/threads?sid=" + self.sid)[1].get("capacity") or {}
+
+    def full(self, **used):
+        """How full each account is (0 to 1), read by the console at once."""
+        for name, part in used.items():
+            Usage.full[self.token[name]] = part
+        self.addCleanup(lambda: [Usage.full.pop(self.token[n], None) for n in used])
+        self.w.page("/api/usage?fresh=1")
+        def known():
+            now = {a["name"]: a for a in self.w.page("/api/usage")[1]}
+            return all((now.get(n, {}).get("five_hour") or {}).get("used") == round(part * 100) for n, part in used.items())
+        self.assertTrue(until(20, known), self.w.page("/api/usage")[1])
+
+    @staticmethod
+    def blockers(route):
+        return [x["title"] for x in route.get("by") or []]
+
+    # Rule: CON-563
+    def test_the_maximum_is_a_setting_with_bounds(self):
+        w = self.start("b1")
+        seen = lambda: w.page("/api/state")[1]["thread_defaults"]
+        self.assertEqual((seen().get("max"), seen().get("max_range")), (3, [1, 20]))
+        for bad in (0, 21, 2.5, "4", None):
+            self.assertEqual(w.page("/api/settings", {"thread_max": bad})[0], 400, bad)
+        self.assertEqual(seen().get("max"), 3)
+        self.assertEqual(self.post("/api/settings", thread_max=1)["thread_defaults"].get("max"), 1)
+        self.main()
+        for n in ("a", "b"):
+            self.hand(n.upper(), f"worker {n} wait 40", engine="claude")
+        self.wait("A", "working")
+        self.wait("B", "queued")
+        self.post("/api/settings", thread_max=2)
+        self.wait("B", "working")  # by itself
+        self.post("/api/settings", thread_max=1)
+        self.hand("C", "worker c", engine="claude")
+        self.wait("C", "queued")
+        time.sleep(2)
+        t = self.threads()
+        self.assertEqual((t["A"]["state"], t["B"]["state"], t["C"]["state"]), ("working", "working", "queued"))  # none was stopped
+        self.assertEqual((self.capacity()["max"], self.capacity()["running"]), (1, 2))
+        w.end()
+        w.start(on=False)
+        self.assertEqual(seen().get("max"), 1)  # kept
+
+    # Rule: CON-564
+    # Rule: CON-568
+    # Rule: CON-566
+    def test_the_places_are_the_schedulers_numbers(self):
+        self.start("b1", thread_max=4, slots_many=2, slots_two=2, slots_one_high=2, quota_unknown_slots=2)
+        self.full(a1=0, b1=0)
+        self.main()
+        self.hand("A", "worker a wait 60", engine="claude")
+        self.hand("Ask", "worker askq ask me", engine="claude")
+        self.wait("A", "working")
+        self.wait("Ask", "question")
+        got = self.capacity()
+        self.assertEqual({k: got.get(k) for k in ("max", "limit", "room", "why", "running", "resting", "queued", "requests", "parallel", "reset")},
+                         {"max": 4, "limit": 2, "room": 2, "why": "room", "running": 1, "resting": 1, "queued": 0, "requests": 0, "parallel": True, "reset": None})
+        self.hand("B", "worker b wait 60", engine="claude")
+        self.wait("B", "working")
+        self.hand("C", "worker c", engine="claude")
+        route = self.wait("C", lambda t: t["route"]["wait"])["route"]
+        self.assertEqual((route["wait"], sorted(self.blockers(route))), ("room", ["A", "B"]))  # not the maximum: raising it would not help
+        self.say("[[console:control]] " + json.dumps({"title": "A", "action": "continue"}))
+        self.assertTrue(until(20, lambda: self.told('"C" (normal)')), self.told("")[-3:])  # an older report is not the answer
+        text = self.told('"C" (normal)')[-1]
+        self.assertIn("2 at work", text)
+        self.assertIn("2 places now", text)
+        self.assertIn("at most 4", text)
+        line = next(x for x in text.splitlines() if '"C"' in x)
+        self.assertIn('"A"', line)
+        self.assertIn('"B"', line)
+        # CON-566: an open main chat hears of the new maximum
+        self.post("/api/settings", thread_max=1)
+        ev = self.c.until(lambda e: e.get("t") == "capacity" and e["capacity"]["max"] == 1)
+        self.assertEqual((ev["capacity"]["limit"], ev["capacity"]["why"], ev["capacity"]["running"]), (1, "max", 2))
+        self.post("/api/settings", threads=False, thread_max=4)
+        ev = self.c.until(lambda e: e.get("t") == "capacity" and e["capacity"]["parallel"] is False)
+        self.assertEqual((ev["capacity"]["max"], ev["capacity"]["limit"], ev["capacity"]["why"]), (4, 1, "serial"))
+
+    # Rule: CON-565
+    # Rule: CON-569
+    def test_each_waiting_thread_says_its_own_reason(self):
+        self.start("b1", thread_max=6, slots_many=6, slots_two=6, slots_one_high=6, model_caps={"*": ["image"]})
+        self.full(a1=0.6, b1=1)
+        self.main()
+        self.hand("A", "worker a wait 90", engine="claude", account="a1", touches=["web/"])
+        self.wait("A", "working")
+        self.hand("Files", "worker f", engine="claude", touches=["web/a.css"])
+        self.hand("Busy", "worker g", engine="claude", account="a1")
+        self.hand("Full", "worker h", engine="claude", account="b1")
+        self.hand("After", "worker i", engine="claude", after=["A", "Full"])
+        self.hand("Picture", "worker j", engine="claude", category="image", complexity="low")
+        why = lambda title: self.wait(title, lambda t: t["route"]["wait"])["route"]
+        busy = why("Busy")
+        self.assertEqual((busy["wait"], busy.get("pinned"), self.blockers(busy)), ("capacity", True, ["A"]))
+        self.assertEqual([(a["name"], a["why"]) for a in busy["accounts"]], [("a1", "busy")])
+        self.assertFalse(busy["reset"])  # the reset of b1 would not help it
+        full = why("Full")
+        self.assertEqual((full["wait"], full.get("pinned"), [(a["name"], a["why"]) for a in full["accounts"]]), ("capacity", True, [("b1", "full")]))
+        self.assertTrue(full["reset"])
+        self.assertEqual(full["reset"], full["accounts"][0]["reset"])
+        after = why("After")
+        self.assertEqual((after["wait"], sorted(self.blockers(after)), after.get("broken")), ("dependency", ["A", "Full"], False))
+        why("Picture")
+        self.post("/api/settings", model_caps={})  # the owner takes the skill away while it waits
+        picture = self.wait("Picture", lambda t: t["route"]["wait"] == "refused")["route"]
+        self.assertEqual((picture["wait"], picture.get("refused")), ("refused", {"code": "skill", "name": "image"}))
+        self.full(b1=0)  # room again: now only the files hold the first one back
+        files = self.wait("Files", lambda t: t["route"]["wait"] == "conflict")["route"]
+        self.assertEqual(self.blockers(files), ["A"])
+
+    # Rule: CON-565
+    # Rule: CON-569
+    def test_the_last_place_names_its_thread_and_a_lost_account_comes_first(self):
+        self.start("b1", default="a1", thread_max=1)
+        self.main()
+        self.hand("A", "worker a wait 60", engine="claude", account="a1")
+        self.wait("A", "working")
+        self.hand("Next", "worker b", engine="claude")
+        route = self.wait("Next", lambda t: t["route"]["wait"])["route"]
+        self.assertEqual((route["wait"], self.blockers(route)), ("slots", ["A"]))
+        self.hand("Pinned", "worker c", engine="claude", account="b1")
+        self.wait("Pinned", lambda t: t["route"]["wait"] == "slots")
+        self.post("/api/accounts/remove", name="b1")
+        route = self.wait("Pinned", lambda t: t["route"]["wait"] == "account")["route"]
+        self.assertEqual((route["pinned"], route["accounts"]), (True, [{"engine": "claude", "name": "b1", "why": "removed"}]))
+        self.assertEqual(self.threads()["A"]["state"], "working")
 
 
 if __name__ == "__main__":

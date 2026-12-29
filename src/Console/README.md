@@ -52,7 +52,7 @@ login newer than `shell_reauth` (600 s). The page has tabs, one per shell (CON-7
 ## Code
 
 `Main` (`start`, `run`, `version`), `Launcher` (CON-472), `Releases` (CON-473: the signed update and its public keys), `Program` (the other commands), `Store` (paths, key, seal, store), `Audit`, `Config` (settings, folder
-policy), `AccountGate` (CON-557: which account may get work, and why not), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
+policy), `AccountGate` (CON-557: which account may get work, and why not), `Threads.Standing` (CON-564..569: the places and why each task waits, one record for the page and the main session), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
 SSE), `Tunnel` (contract v1 with `dalan`, docs/CONSOLE-CONTRACT.md), `Auth` (gateway secret, Dalan passkey guard, cookie, CSRF), `Api` (routes), `Sessions`, `Chat`, `Term`, `Pty`,
 `Speech` (CON-546: the pinned files of speech to text on the page's device), `Programs` (CON-84: a program on PATH, an npm `.cmd`, a Windows command line, folder rules), `Windows` (DPAPI key, ConPTY),
 `Memory` (the shared memory and the remember marker), `PrWatch` (CON-92..94: pull requests a session printed, their badges, the message to the session), `Usage` (limits and titles), `History` (token history, CON-73: read from the transcripts, nothing stored), `Sources` (CON-128: the app that made a session), `Health`, `Json`, `Libc`, the AI Gateway (`Gateway`, `GatewayApi`, `GatewayBody`, `GatewaySettings`, `Chat.Api`, `TextOnly`; docs/AI-GATEWAY.md). JSON is `JsonNode` only (no reflection); P/Invoke is source

@@ -332,6 +332,45 @@ public class ThreadPolicyTests
         Assert.Empty(pool.Eligible(Std, "", "", false, false, false, false));
     }
 
+    [Fact, Trait("Rule", "CON-564")]
+    public void The_room_is_what_the_accounts_give_whatever_the_maximum_is()
+    {
+        var pool = new QuotaPool(Policy, [new QuotaAccount("claude", "a", Usage(60, 0), []), new QuotaAccount("claude", "b", Usage(60, 0), [])]);
+        pool.Begin(Now, 1, []);
+        Assert.Equal((1, 2, false), (pool.Limit, pool.Room, pool.Unknown));
+        pool.Begin(Now, 20, []);
+        Assert.Equal((2, 2, false), (pool.Limit, pool.Room, pool.Unknown));
+        var blind = new QuotaPool(Policy, [new QuotaAccount("claude", "x", new JsonObject { ["error"] = "…" }, [])]);
+        blind.Begin(Now, 20, []);
+        Assert.Equal((2, true), (blind.Room, blind.Unknown));
+    }
+
+    [Fact, Trait("Rule", "CON-565"), Trait("Rule", "CON-569")]
+    public void Each_account_says_why_it_takes_nothing_and_only_a_full_or_low_one_has_a_reset()
+    {
+        var pool = Pool(("full", Usage(100, 0)), ("low", Usage(85, 0)), ("busy", Usage(60, 0)));
+        pool.Accounts[2].Active++;
+        List<AccountBar> Bars(string pin = "", bool finishing = false, string avoid = "") => pool.Bars([Std], pin, finishing, false, false, avoid);
+        Assert.Equal(["full", "low", "busy"], Bars().Select(x => x.Why));
+        Assert.Equal(new DateTimeOffset?[] { Now.AddHours(2), Now.AddHours(2), null }, Bars().Select(x => x.Reset));
+        Assert.Equal(["full", "busy"], Bars(finishing: true).Select(x => x.Why));  // a task that goes on may use the low one
+        var pinned = Assert.Single(Bars(pin: "busy"));
+        Assert.Equal(("claude/busy", "busy"), (pinned.Key, pinned.Why));
+        Assert.Null(pinned.Reset);  // the reset of another account does not help it
+        Assert.Contains(Bars(finishing: true, avoid: "claude/low"), x => x is { Name: "low", Why: "avoid", Reset: null });
+        Assert.Empty(pool.Bars([new("gpt", "codex", "medium")], "", false, false, false));  // no account of that engine was asked
+    }
+
+    [Fact, Trait("Rule", "CON-565")]
+    public void A_refused_route_says_what_is_missing_as_a_code_and_a_name()
+    {
+        Assert.Equal(("skill", "image"), Routing.Decide(Spec("image", "low"), Catalog[..3], []).Lack);
+        Assert.Equal(("model", "absent"), Routing.Decide(TaskSpec.None, Catalog, [], "absent").Lack);
+        Assert.Equal(("none", ""), Routing.Decide(TaskSpec.None, [], []).Lack);
+        Assert.Equal(("effort", "low"), Routing.Decide(TaskSpec.None, Catalog, [], "strong", "low").Lack);
+        Assert.Null(Routing.Decide(TaskSpec.None, Catalog, []).Lack.Code);
+    }
+
     [Fact, Trait("Rule", "CON-557")]
     public void The_hidden_sign_in_takes_work_only_from_a_pin_or_its_own_main_session()
     {

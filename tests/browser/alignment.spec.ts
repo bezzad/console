@@ -268,8 +268,9 @@ for (const lang of ["en", "fa"] as const) {
     const threads = [{ id: "t1", title: "Fix login", state: "done", sid: "s1", tasks: tk("done") },
       { id: "t2", title: "Write the test for the payment page and its gateway", state: "working", sid: "s2", tasks: tk("running", "high"),
         steps: [{ text: "Read the page", state: "done" }, { text: "Write the test", state: "running" }, { text: "Run it", state: "pending" }] },
-      { id: "t3", title: "Docs", state: "queued", sid: null, tasks: tk("queued", "low") }];
-    await page.route("**/console/api/threads?*", route => route.fulfill({ json: { main: "fixture", threads } }));
+      { id: "t3", title: "Docs", state: "queued", sid: null, tasks: tk("queued", "low"), route: { wait: "slots", by: [{ id: "t2", title: "Write the test" }] } }];
+    const capacity = { max: 1, parallel: true, limit: 1, room: 4, why: "max", running: 1, resting: 1, queued: 1, requests: 0, reset: null };  // CON-564
+    await page.route("**/console/api/threads?*", route => route.fulfill({ json: { main: "fixture", threads, capacity } }));
     await openConsole(page, lang, "/console/");
     await page.locator('.tabs [data-view="projects"]').click();  // CON-181: a project's chat opens from the Projects tab
     await page.locator("#projects .project-row").first().click();
@@ -279,8 +280,9 @@ for (const lang of ["en", "fa"] as const) {
     await page.locator("#task-strip .task-chip").click();
     await expect(page.locator("#threads-pop .thread-card")).toHaveCount(3);
     expect(await problems(page, {
-      rows: ["#threads-pop .thread-card, #threads-pop .thread-group-toggle", "#threads-pop .step-row"],
-      groups: [{ sel: "#task-strip > button" }, { sel: '#threads-pop .thread-card[data-group="running"] .task-act', same: true }],
+      rows: ["#threads-pop .thread-places, #threads-pop .thread-card, #threads-pop .thread-group-toggle", "#threads-pop .step-row"],
+      groups: [{ sel: "#task-strip > button" }, { sel: '#threads-pop .thread-card[data-group="running"] .task-act', same: true },
+        { sel: "#threads-pop .places-head > *" }, { sel: "#threads-pop .thread-places dd", same: true }],
       acts: [["#threads-pop .thread-card", ".thread-card-acts"]],
     })).toEqual([]);
   });
