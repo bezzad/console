@@ -1505,6 +1505,23 @@ function msgHead(el) {
   el.before(el._head);
 }
 const note = (text, bad) => add(esc(text), "note" + (bad ? " bad" : ""));
+/** CON-573: use this notice's own reset, even after the chat changes accounts. */
+function chatNotice(ev) {
+  if (ev.kind === "info") return note("ℹ " + ev.text);
+  if (!ev.limit && ev.kind !== "limit") return note("⚠ " + ev.text, true);
+  const el = note("", true);
+  const when = ev.at ? dayName(ev.at) + " " + hourOf(ev.at) + " · " : "";
+  function draw() {
+    if (!el.isConnected) return;
+    const left = ev.reset * 1000 - Date.now();
+    const past = !!ev.reset && left <= 0;
+    el.classList.toggle("bad", !past);
+    el.replaceChildren(when, past ? t("pastLimit") : "⚠ ");
+    if (!past) el.append(h("bdi", {}, ev.text));
+    if (left > 0) setTimeout(draw, Math.min(Math.ceil(left), 2 ** 31 - 1));
+  }
+  draw();
+}
 function toolDetail(name, input) {
   if (!input) return "";
   if ((name === "Edit" || name === "MultiEdit") && input.old_string !== undefined)
@@ -1707,7 +1724,7 @@ function onEvent(ev) {
     case "compact": compactLine(ev); break;  // CON-99
     case "clear": clearEvent(ev); break;  // CON-272
     case "title": S.title = ev.title; if (S.sid) store.set("last", { id: S.sid, cwd: S.cwd, title: S.title }); chatBar(); toast(t("renamed"), "ok"); break;  // CON-136
-    case "notice": ev.kind === "info" ? note("ℹ " + ev.text) : note("⚠ " + ev.text, true); break;  // CON-138; CON-278: an info notice is not red
+    case "notice": chatNotice(ev); break;
     case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
       note("↪ " + t("carried", { name: movedName(ev), n: L.num(ev.chars) })); break;
     case "moved": note(movedText(ev)); break;  // CON-420: the main session's own move; its state follows
@@ -1869,7 +1886,7 @@ async function openSession(s, place) {
         else if (it.kind === "done") { spend(it); add(doneLine(it), "note turn-line"); }  // CON-130: the same line as a live turn
         else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: movedName(it) }));  // CON-101
         else if (it.kind === "moved") note(movedText(it));  // CON-420
-        else if (it.kind === "notice") note("⚠ " + it.text, true);  // CON-138
+        else if (it.kind === "notice") chatNotice(it);
         else if (it.kind === "summary") addSummary(it);  // CON-274
       }
       if (place) chatScroll.restore(place); else chatScroll.toEnd();  // CON-191: no "Session continues" line, as the approved design (m235 C8)

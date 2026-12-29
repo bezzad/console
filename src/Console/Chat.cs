@@ -572,6 +572,17 @@ sealed partial class Chat : Hub
     }
 
     // ---- stream-json -> page events ---------------------------------------------------------------------------------
+    void Notice(string text, bool limit)
+    {
+        if (text.Length == 0) return;
+        var at = Sessions.Now;
+        Emit(new JsonObject
+        {
+            ["t"] = "notice", ["kind"] = limit ? "limit" : "error", ["text"] = text, ["at"] = at,
+            ["reset"] = limit ? Sessions.NoticeReset(text, at, limitedUntil) : null,
+        });
+    }
+
     void OnMessage(JsonObject o, bool untouched)
     {
         var t = o.Str("type");
@@ -671,7 +682,7 @@ sealed partial class Chat : Hub
                 else if (IsSignIn(o, said)) SignInRefused("claude", Account);
                 noticed = true;
                 Audit.Write("notice", ("sid", Sid), ("account", Account), ("kind", limit ? "limit" : "error"), ("text", said.Length > 200 ? said[..200] : said));
-                if (said.Length > 0) Emit(new JsonObject { ["t"] = "notice", ["kind"] = limit ? "limit" : "error", ["text"] = said });
+                Notice(said, limit);
                 break;
             }
             case "assistant":
@@ -797,6 +808,11 @@ sealed partial class Chat : Hub
         {
             Limit(limitedUntil ?? Usage.FullResetOf(Account));
             apiCode = "usage_limit";
+            if (!noticed && o.Str("result") is { Length: > 0 } words)
+            {
+                Notice(words, true);
+                noticed = true;
+            }
             Emit(State(false));
             threadTurn |= selfTurn;  // CON-446: a limit in Claude's own turn pauses the thread like any other
         }

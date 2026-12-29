@@ -12,6 +12,7 @@ const cases: Example[] = [
   { name: "speech", path: "/console/", ready: "#home h1" },  // CON-550
   { name: "chat", path: "/console/", ready: "#home h1" },
   { name: "account", path: "/console/", ready: "#home h1", active: true, open: "#btn-usage" },
+  { name: "limits", path: "/console/", ready: "#home h1", active: true },  // CON-573
   { name: "active", path: "/console/", ready: "#home h1", active: true },
   { name: "attach", path: "/console/", ready: "#home h1", active: true, attach: true },  // CON-304: a photo that waits for the connection
   { name: "sessions", path: "/console/#sessions", ready: "#sessions .sess", open: "#btn-archived" },
@@ -152,6 +153,13 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
         console.onEvent({ t: "tool", name: "Bash", summary: "npm test", id: "bash", input: { command: "npm test" } });
       });
       await page.waitForFunction("S.usage.some(a => a.name === 'work')");
+    }
+    if (entry.name === "limits") {
+      if (size === "mobile") await page.setViewportSize({ width: 320, height: 800 });
+      await page.evaluate(now => {
+        for (const shift of [-3600, 3600]) (window as any).onEvent({ t: "notice", kind: "limit", at: now + shift - 5400,
+          text: "You've hit your 5-hour limit · resets 6:30pm (Asia/Tehran)", reset: now + shift });
+      }, FIXED_NOW);
     }
     if (entry.attach) {
       await page.route("**/console/api/upload**", route => {

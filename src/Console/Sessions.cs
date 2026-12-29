@@ -42,6 +42,26 @@ static partial class Sessions
         o.Str("type") == "assistant" && (o.Bool("isApiErrorMessage") || o.Str("error").Length > 0
             || o.O("message").Str("model") == "<synthetic>" && LimitText().IsMatch(TextOf(o.O("message")["content"])));
 
+    // CON-573: older transcripts have only Claude's local clock and the time of the notice.
+    [GeneratedRegex(@"\bresets\s+((?:1[0-2]|0?[1-9])(?::[0-5][0-9])?[ap]m)(?:\s*\(([^()]+)\))?\s*\.?$", RegexOptions.IgnoreCase)]
+    private static partial Regex ResetClock();
+
+    public static long? NoticeReset(string text, double at, string? until)
+    {
+        if (DateTimeOffset.TryParse(until, out var reset)) return reset.ToUnixTimeSeconds();
+        var match = ResetClock().Match(text);
+        if (!match.Success || at <= 0) return null;
+        var zone = TimeZoneInfo.Local;
+        if (match.Groups[2].Success && !TimeZoneInfo.TryFindSystemTimeZoneById(match.Groups[2].Value, out zone)) return null;
+        var clock = match.Groups[1].Value;
+        if (!DateTime.TryParseExact(clock, clock.Contains(':') ? "h:mmtt" : "htt", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) return null;
+        var hit = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds((long)at), zone).DateTime;
+        var local = hit.Date + time.TimeOfDay;
+        if (local < hit) local = local.AddDays(1);
+        if (zone.IsInvalidTime(local) || zone.IsAmbiguousTime(local)) return null;
+        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUnixTimeSeconds();
+    }
+
     /// <summary>CON-138, CON-139: an old console report that quoted a thread's limit or error text: not content.</summary>
     static bool IsErrorReport(string text) => text.StartsWith(Threads.Tag + " The thread ", StringComparison.Ordinal) && text.Contains(" stopped with an error.", StringComparison.Ordinal);
 
@@ -644,7 +664,16 @@ static partial class Sessions
             }
             else if (IsNotice(o))  // CON-138: a red note, never Claude's answer
             {
-                if (TextOf(content).Trim() is { Length: > 0 } nt) items.Add(new JsonObject { ["kind"] = "notice", ["text"] = nt });
+                if (TextOf(content).Trim() is { Length: > 0 } nt)
+                {
+                    var hit = When(o.Str("timestamp"));
+                    var limit = o.Str("error") == "rate_limit" || LimitText().IsMatch(nt);
+                    items.Add(new JsonObject
+                    {
+                        ["kind"] = "notice", ["text"] = nt, ["limit"] = limit, ["at"] = hit,
+                        ["reset"] = limit ? NoticeReset(nt, hit, Usage.ResetAt(o.O("rate_limit_info"))) : null,
+                    });
+                }
             }
             else if (type == "assistant")
             {

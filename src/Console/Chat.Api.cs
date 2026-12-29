@@ -139,7 +139,7 @@ sealed partial class Chat
             else if (IsSignIn(o, said)) SignInRefused("claude", Account);
             (noticed, apiReply, apiMessage) = (true, "", "");
             Audit.Write("notice", ("sid", Sid), ("account", Account), ("kind", apiCode == "usage_limit" ? "limit" : "error"), ("code", apiCode));
-            if (said.Length > 0) Emit(new JsonObject { ["t"] = "notice", ["kind"] = apiCode == "usage_limit" ? "limit" : "error", ["text"] = said });
+            Notice(said, apiCode == "usage_limit");
             return;
         }
         if (o.Str("parent_tool_use_id").Length > 0) { ApiTool("Task"); return; }

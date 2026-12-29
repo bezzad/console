@@ -3528,7 +3528,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(line).toHaveClass(/bad/);
     await expect(line).toContainText("5-hour limit");
     await expect(line).toContainText(lang === "fa" ? /[۰-۹]{2}:[۰-۹]{2}/ : /\d{2}:\d{2}/);
-    await expect(line).toContainText(lang === "fa" ? "زمان بازنشانی گذشته" : "Reset time passed");
+    await expect(line).toContainText(lang === "fa" ? "زمان این محدودیت گذشته" : "limit has since reset");
     await expect(line).not.toHaveClass(/bad/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
