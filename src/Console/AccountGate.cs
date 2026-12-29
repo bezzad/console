@@ -93,6 +93,7 @@ static class AccountGate
     /// <summary>A turn or a read that began at `since` worked on this account.</summary>
     public static void Works(string engine, string name, double since)
     {
+        if (name == PC) SignIn.Works(engine);
         if (Store.Doc.O("account_out")[Key(engine, name)] is not JsonObject mark || mark.Num("at") > since) return;
         Forget(engine, name);
         Audit.Write("account_signed_in", ("engine", engine), ("name", name));
