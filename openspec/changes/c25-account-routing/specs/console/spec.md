@@ -14,8 +14,8 @@ account. It SHALL pick the machine's own sign-in (`pc`) only when its engine has
 ### Requirement: CON-558 A refused sign-in takes an account out until it works again
 When an engine refuses an account's sign-in, in a turn or in Claude's usage read (401), the console SHALL give it no work by
 itself, also after a restart, until its sign-in changes, a turn on it works or its usage is read. A usage limit, a busy server
-and a network failure SHALL NOT do this. The owner's own message SHALL still go to it. The console SHALL keep only a short hash
-of the sign-in.
+and a network failure SHALL NOT do this. A turn that works on `pc` SHALL count as signed in at once. The owner's own message
+SHALL still go to it. The console SHALL keep only a short hash of the sign-in.
 
 #### Scenario: A refused sign-in and a new one
 - **GIVEN** the accounts `a1` and `b1`, and Claude refuses the sign-in of `a1`
@@ -25,6 +25,11 @@ of the sign-in.
 #### Scenario: Another failure
 - **WHEN** the usage read of an account answers 500, or a turn on it meets a usage limit
 - **THEN** the account is not signed out
+
+#### Scenario: This computer's own sign-in is back
+- **GIVEN** Claude's program said that `pc` is signed out
+- **WHEN** a turn on `pc` works
+- **THEN** `pc` counts as signed in at once, not only when the program is asked again
 
 ### Requirement: CON-559 A deleted account is gone at once
 Deleting an account SHALL take it out of every list, cache and choice at once. If it was the default, the default SHALL move to

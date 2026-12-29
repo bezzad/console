@@ -4653,6 +4653,7 @@ serve(d["inbounds"][0]["port"])
             row = self.threads_of(main, h)["OAuth 7"]
             self.assertEqual((row["state"], row["tasks"][0]["state"]), ("limited", "limited"))
             s.until(lambda e: e.get("t") == "done")
+            self.post("/api/codex-accounts/add", {"name": "quota9", "way": "key", "key": "sk-proj-" + "z" * 30})  # CON-557: with quota7 full, never the hidden `pc`
             s.send({"t": "send", "id": "cw2", "text": "thread Offline|keep me gateway down"})
             failed, _ = s.until(lambda e: e.get("t") == "user" and e.get("from") == "console", timeout=20)
             self.assertIn('The thread "Offline" failed', failed["text"])
@@ -4667,6 +4668,7 @@ serve(d["inbounds"][0]["port"])
             self.post("/api/settings", {"default_codex_account": "pc", "thread_engine": "claude", "quota_fresh": 600})
             self.post("/api/settings", {"main_engine": "claude"})
             self.post("/api/codex-accounts/remove", {"name": "quota7"})
+            self.post("/api/codex-accounts/remove", {"name": "quota9"})
 
     # Rule: CON-350
     def test_a_codex_thread_paused_by_its_quota_goes_on_after_the_reset(self):
@@ -7064,6 +7066,23 @@ echo "npm ERR! code EACCES" >&2; echo "npm ERR! path {root}/lib/node_modules/x" 
             self.assertEqual(self.signed_in({"claude": None, "codex": None}), {"claude": None, "codex": None})
         finally:
             conf.unlink() if before is None else conf.write_text(before)
+
+    # Rule: CON-558
+    def test_a_turn_that_works_says_this_computer_is_signed_in(self):
+        self.sign_ins("out", "in")
+        self.assertEqual(self.signed_in({"claude": False, "codex": True}), {"claude": False, "codex": True})
+        self.post("/api/settings", {"sign_in_ttl": 600})  # that answer is kept for long
+        s, _, _ = self.chat(cwd=str(WORK), account="pc", engine="claude", model="sonnet")
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "id": "si1", "text": "plain hi"})
+            s.until(lambda e: e.get("t") == "done")
+            self.assertEqual(self.signed_in(), {"claude": True, "codex": True})
+        finally:
+            s.send({"t": "close"}); s.close()
+            (TMP / "claude-auth").write_text("in")  # the next test starts with a true answer
+            self.post("/api/settings", {"sign_in_ttl": 1})
+            self.signed_in({"claude": True, "codex": True})
 
     # Rule: CON-459
     def test_the_first_account_becomes_the_default_only_with_no_usable_one(self):

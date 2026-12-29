@@ -1035,12 +1035,12 @@ static partial class Threads
         if (moved.Count > 0) Schedule(cfg);
     }
 
-    /// <summary>CON-559: a task a limit paused on an account that was deleted since goes back to the queue: no reset frees it.</summary>
-    public static void Orphans()
+    /// <summary>CON-559: a task a limit paused on an account that was deleted since goes back to the queue: no reset frees it. Not
+    /// where automatic resume is off or gave up: that work waits for the owner.</summary>
+    public static void Orphans(Cfg cfg)
     {
-        List<string> ids;
-        lock (Gate) ids = Doc.Where(kv => kv.Value.Str("state") == "limited").Select(kv => kv.Key).ToList();
-        foreach (var id in ids)
+        var off = cfg.Projects().Where(p => !p.AutoResume).Select(p => p.Name).ToHashSet();
+        foreach (var id in Limited().Where(x => !x.Held && !off.Contains(x.Project)).Select(x => x.Key))
         {
             if (Get(id) is not { } t || AccountGate.Exists(EngineOf(t), OwnAccount(t))) continue;
             lock (Gate)
@@ -1055,7 +1055,7 @@ static partial class Threads
     /// <summary>An account was added, deleted, suspended or signed in: waiting work may start, or has lost its account.</summary>
     public static void AccountsChanged() => ThreadPool.QueueUserWorkItem(_ =>
     {
-        try { Orphans(); Schedule(Cfg.Load()); }
+        try { var cfg = Cfg.Load(); Orphans(cfg); Schedule(cfg); }
         catch (Exception e) when (e is IOException or InvalidOperationException or HttpRequestException) { Health.Error($"threads: {e.Message}"); }
     });
 
