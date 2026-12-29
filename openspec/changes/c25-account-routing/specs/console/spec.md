@@ -29,12 +29,18 @@ of the sign-in.
 ### Requirement: CON-559 A deleted account is gone at once
 Deleting an account SHALL take it out of every list, cache and choice at once. If it was the default, the default SHALL move to
 another account of its engine that may get work, else to `pc` unless it is signed out, else to the other engine's. Nothing SHALL
-run on `pc` in the place of a deleted account: a chat on it SHALL refuse the message with its name and what to do.
+run on `pc` in the place of a deleted account: a chat on it SHALL refuse the message with its name and what to do. Work a limit
+paused on it SHALL go back to the queue only where automatic resume is on and did not give up.
 
 #### Scenario: The default is deleted
 - **GIVEN** the default `a1`, the account `b1` and an open chat on `a1`
 - **WHEN** the owner deletes `a1` and sends a message in that chat
 - **THEN** the default is `b1`, the message is refused and nothing is started; after a restart the default is still `b1`
+
+#### Scenario: Paused work where automatic resume is off
+- **GIVEN** a thread a limit paused on `a1`, in a project with automatic resume off
+- **WHEN** the owner deletes `a1`
+- **THEN** the thread stays paused and nothing is started
 
 ### Requirement: CON-560 A pinned account is never replaced
 A task whose account was named by the owner or the main session SHALL NOT run on another one. When that account was deleted, is

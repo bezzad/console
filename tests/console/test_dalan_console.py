@@ -2411,6 +2411,7 @@ serve(d["inbounds"][0]["port"])
         main = "fa55fa55-1222-cccc-dddd-eeeeeeeeeeee"
         repo = TMP / "ownfolder"
         repo.mkdir()
+        PC_CODEX.mkdir(parents=True, exist_ok=True)  # CON-557: with no Codex folder this computer is signed out of Codex
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True, capture_output=True)
         self.assertEqual(cli("projects", "add", "ownfolder", str(repo))[0], 0)
         transcript(main, repo, "plan the files")
@@ -4325,13 +4326,22 @@ serve(d["inbounds"][0]["port"])
 
     def resume_end(self, s=None, main=None):
         USAGE.update({"5h": (0, 0), "7d": (0, 0), "fail": False})
+        sids = []
+        if main is not None:  # CON-559: work that is left goes on on another account when rs1 is deleted: never in the next test
+            h, _ = self.login()
+            left = self.threads_of(main, h)
+            for title, x in reversed(left.items()):
+                for k in x["tasks"]:
+                    if k["state"] not in ("done", "failed", "cancelled", "stopped"):
+                        self.post("/api/threads/control", {"sid": main, "title": title, "action": "cancel"})
+            sids = [main, *(x["sid"] for x in left.values())]  # the main session heard of it
+            time.sleep(0.3)
         if s is not None:
             s.send({"t": "close"}); s.close(); time.sleep(0.3)
         if main is not None:  # the threads' chats too: a token account leaves its runtime file while a chat is open
-            h, _ = self.login()
-            for x in self.threads_of(main, h).values():
-                if x["sid"]:
-                    c, _, _ = self.chat(sid=x["sid"], account="rs1", engine="claude", model="default")
+            for sid in sids:
+                if sid:
+                    c, _, _ = self.chat(sid=sid, account="rs1", engine="claude", model="default")
                     c.until(lambda e: e.get("t") == "state")
                     c.send({"t": "close"}); c.close()
             time.sleep(0.5)
@@ -5447,6 +5457,7 @@ serve(d["inbounds"][0]["port"])
             again = [x for x in self.go_ons() if "worker w7" in x]
             self.assertEqual(len(again), 2)  # tries, not more
             self.assertEqual(self.threads_of(main, h)["Again"]["state"], "limited")
+            self.still_paused_without_rs1(main, h, ("Dark", "Again"))  # CON-559: it waits for the owner, also then
         finally:
             self.resume_end(s, main)
 
@@ -5552,6 +5563,29 @@ serve(d["inbounds"][0]["port"])
             self.assertIn("CI passed", self.go_ons()[0])
         finally:
             self.resume_end(None, main)
+
+    def still_paused_without_rs1(self, main, h, titles):
+        """rs1 is deleted: these paused threads stay as they are. Then it is there again."""
+        before = len(self.go_ons())
+        self.post("/api/accounts/remove", {"name": "rs1"})
+        time.sleep(3)  # some looks of the loop
+        t = self.threads_of(main, h)
+        self.post("/api/accounts/add", {"name": "rs1", "token": TOKEN})
+        self.assertEqual(([t[x]["state"] for x in titles], len(self.go_ons()) - before), (["limited"] * len(titles), 0))
+
+    # Rule: CON-559
+    def test_a_deleted_account_starts_no_paused_work_where_automatic_resume_is_off(self):
+        main = self.resume_setup()
+        t0 = time.time()
+        USAGE["5h"], USAGE["7d"] = (100, t0 + 4 * 3600), (10, t0 + 86400)
+        s, h, _ = self.chat(sid=main, account="rs1", engine="claude", model="default")
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            self.limited_thread(main, h, s, self.hand("Wall", "worker del1 hit the wall"))
+            self.post("/api/settings", {"projects": [{"name": "work", "folders": [str(WORK)], "auto_resume": False}]})
+            self.still_paused_without_rs1(main, h, ["Wall"])
+        finally:
+            self.resume_end(s, main)
 
     # Rule: CON-446
     # Rule: CON-324
