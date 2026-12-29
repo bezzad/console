@@ -3496,7 +3496,7 @@ serve(d["inbounds"][0]["port"])
         # CON-121: no thread model or effort is kept any more: an old page's values are ignored
         code, st = self.post("/api/settings", {"thread_engine": "claude", "thread_model": "claude-opus-5-5", "thread_effort": "high", "thread_mode": "plan", "thread_limit_warn": 85})
         self.assertEqual(code, 200)
-        self.assertEqual(st["thread_defaults"], {"parallel": True, "idle": 900, "engine": "claude", "mode": "plan", "limit_warn": 85})
+        self.assertEqual(st["thread_defaults"], {"parallel": True, "idle": 900, "engine": "claude", "mode": "plan", "limit_warn": 85, "max": 3, "max_range": [1, 20]})  # CON-563
         self.post("/api/settings", {"thread_mode": "acceptEdits", "thread_limit_warn": 90})
 
     # Rule: CON-142
@@ -7420,8 +7420,16 @@ echo "npm ERR! code EACCES" >&2; echo "npm ERR! path {root}/lib/node_modules/x" 
     # Rule: CON-462
     def test_the_notice_reads_the_quota_only_now_and_then(self):
         self.codex_account("rs")
+        # the scheduler reads a new account at once, maybe before its answer is written here: suspended, that read is dropped
+        self.assertEqual(self.post("/api/codex-accounts/suspend", {"name": "rs", "suspended": True})[0], 200)
         self.quota("rs", self.with_resets(1, [self.credit("n", int(time.time()) + 3600)]))
-        self.assertEqual([n["name"] for n in self.notices() if n["name"] == "rs"], ["rs"])  # read for it, with no menu open
+        self.assertEqual(self.post("/api/codex-accounts/suspend", {"name": "rs", "suspended": False})[0], 200)
+        for _ in range(50):  # a dropped read that still runs answers nothing; the next one is a new read
+            told = [n["name"] for n in self.notices() if n["name"] == "rs"]
+            if told:
+                break
+            time.sleep(0.1)
+        self.assertEqual(told, ["rs"])  # read for it, with no menu open
         (TMP / "codex.log").write_text("")
         self.notices(); self.notices()
         self.assertEqual([x for x in codex_log() if x.get("rpc") and x["home"].endswith("/rs")], [])
