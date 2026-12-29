@@ -121,6 +121,7 @@ class World:
 
     def quota(self, account, used):
         home = self.home / ".codex" if account == "pc" else self.console / "codex" / account
+        (home / "quota.json").unlink(missing_ok=True)  # never through the link of a named account to the PC's file
         (home / "quota.json").write_text(json.dumps({"result": {"rateLimits": {"limitId": "codex", "primary": {"windowDurationMins": 300, "usedPercent": used, "resetsAt": int(time.time()) + 3600}}}}))
 
     def sign_in(self, engine):

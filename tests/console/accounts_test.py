@@ -19,6 +19,7 @@ class Accounts(GatewayTest):
         for n in names:
             self.token[n] = f"sk-ant-oat01-{n}-" + self._testMethodName.replace("_", "") + "c" * 20
             w.cli("accounts", "add", n, stdin=self.token[n])
+        self.names = {v: k for k, v in self.token.items()}
         w.start(on=False)
         if default:
             self.post("/api/settings", default_account=default)
@@ -34,6 +35,12 @@ class Accounts(GatewayTest):
     def refuse(self, *names, how=""):
         """Claude refuses the sign-in of these accounts; `tool`: only after a tool ran."""
         (self.w.home / "claude-out.json").write_text(json.dumps({self.token[n]: how for n in names}))
+
+    def renew(self, name):
+        """The owner signs in to this account again."""
+        self.token[name] = f"sk-ant-oat01-{name}-{time.monotonic_ns()}-" + "n" * 20
+        self.names[self.token[name]] = name
+        self.post("/api/accounts/add", name=name, token=self.token[name])
 
     def main(self):
         w = self.w
@@ -74,8 +81,7 @@ class Accounts(GatewayTest):
 
     def runs(self):
         """The accounts of the Claude processes that were started, in order: only threads run on Claude here."""
-        names = {v: k for k, v in self.token.items()}
-        return [names.get(x["token"], "?") for x in self.log("fake.log") if "argv" in x]
+        return [self.names.get(x["token"], "?") for x in self.log("fake.log") if "argv" in x]
 
     def told(self, part):
         """What the main session heard from the console about its threads."""
@@ -151,19 +157,20 @@ class Accounts(GatewayTest):
         w.end()
         w.start(on=False)
         self.assertIs(self.out("a1"), True)
-        self.main()
+        self.c = w.chat(sid=self.sid)  # the same main session: only that one hands out tasks
+        self.addCleanup(self.c.close)
+        self.c.until(lambda e: e.get("t") == "state")
         self.hand("Three", "worker three", engine="claude")
         self.wait("Three", "done")
         self.assertEqual(self.runs()[3:], ["b1"])
         # a new sign-in: it may work again
-        self.token["a1"] = "sk-ant-oat01-" + "new" * 12
-        self.post("/api/accounts/add", name="a1", token=self.token["a1"])
+        self.renew("a1")
         self.assertIs(self.out("a1"), False)
         self.hand("Four", "worker four", engine="claude", account="a1")
         self.wait("Four", "done")
         self.assertEqual(self.runs()[4:], ["a1"])
         kept = w.cli("audit", "5000")
-        for token in self.token.values():
+        for token in self.names:
             self.assertFalse(token and token in kept)
 
     # Rule: CON-558
@@ -207,7 +214,7 @@ class Accounts(GatewayTest):
         chat = w.chat(cwd=str(w.work), engine="claude", account="a1", model="sonnet")
         self.addCleanup(chat.close)
         chat.until(lambda e: e.get("t") == "state")
-        before = len(self.runs())
+        self.assertTrue(until(10, lambda: self.runs() == ["a1"]), self.runs())  # an open chat starts its Claude
         self.post("/api/settings", default_account="a1")
         state = self.post("/api/accounts/remove", name="a1")
         self.assertEqual((state["default_account"], state["default_engine"]), ("b1", "claude"))
@@ -216,7 +223,7 @@ class Accounts(GatewayTest):
         chat.send(t="send", id="x1", text="plain hello")
         said = chat.until(lambda e: "a1" in str(e.get("text", "")) or e.get("t") in ("assistant", "done"))
         self.assertIn("not there", said.get("text", ""), said)
-        self.assertEqual(self.runs()[before:], [])
+        self.assertEqual(self.runs(), ["a1"])
         w.end()
         w.start(on=False)
         self.assertEqual(w.page("/api/state")[1]["default_account"], "b1")
@@ -266,8 +273,7 @@ class Accounts(GatewayTest):
         time.sleep(3)
         self.assertEqual(self.runs(), ["b1"])
         self.refuse()
-        self.token["b1"] = "sk-ant-oat01-" + "again" * 8
-        self.post("/api/accounts/add", name="b1", token=self.token["b1"])
+        self.renew("b1")
         self.wait("Pinned", "done")  # by itself
         self.assertEqual(self.runs(), ["b1", "b1"])
 
@@ -287,12 +293,11 @@ class Accounts(GatewayTest):
         self.assertEqual({a["name"]: a["usable"] for a in w.call("/api/v1/ai/options")[2]["accounts"] if a["engine"] == "claude"}, {"pc": False, "a1": False})
         self.refused(w.call(body={"source": "x", "prompt": "fake-say hi", "engine": "claude", "account": "a1"}), 422, "not_signed_in")
         self.say("[[console:usage]]")
-        self.assertTrue(until(20, lambda: self.told("needs a new sign-in")))
-        line = next(x for x in self.told("needs a new sign-in")[-1].splitlines() if x.startswith('- "a1"'))
+        self.assertTrue(until(20, lambda: self.told("Accounts and usage")))
+        line = next(x for x in self.told("Accounts and usage")[-1].splitlines() if x.startswith('- "a1"'))
         self.assertIn("needs a new sign-in", line)
         self.refuse()
-        self.token["a1"] = "sk-ant-oat01-" + "fresh" * 8
-        self.post("/api/accounts/add", name="a1", token=self.token["a1"])
+        self.renew("a1")
         self.wait("One", "done")
         self.assertEqual(self.runs(), ["a1", "a1"])
 
