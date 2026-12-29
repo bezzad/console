@@ -587,6 +587,10 @@ Open Settings › AI Gateway and turn on the switch. The default local address i
 If the port is in use, enter a free port and choose Save port. A program needs no token: every
 program and every user on this computer can use the accounts through the gateway while it is on (CON-544). Turning the gateway off cancels open requests.
 
+**Minimum remaining quota (%)** applies to both text and project requests (CON-570). With the defaults, an account
+with 17% left can take a request while a new thread needs 20%. At exactly 2% the request still qualifies. Saving a
+new minimum rechecks waiting requests at once. In Settings › AI accounts, tap either percentage to edit its limit.
+
 Sessions groups API chats by program. Open a running chat to follow it or choose Stop to cancel the request.
 After it ends, you can send text in the same chat. This leaves the program's result as it was.
 To connect a program (the contract, a Python example, errors and limits), see [AI Gateway](AI-GATEWAY.md).
@@ -740,7 +744,8 @@ Defaults:
 | `model_tiers`, `model_caps` | family patterns, {} | Tier and verified capabilities by model |
 | `route_rules`, `project_route_rules` | category preferences, {} | Ordered global and project rules |
 | `quota_fresh`, `quota_unknown_slots` | 600, 2 | Reading lifetime in seconds and unknown quota slots |
-| `quota_low`, `quota_high`, `quota_hysteresis` | 20, 50, 5 | Remaining percentages and recovery margin |
+| `quota_low`, `quota_high`, `quota_hysteresis` | 20, 50, 5 | Thread bands and recovery margin |
+| `gateway_quota_min` | 2 | Minimum remaining percentage for AI Gateway, whole numbers from 1 to 99. Also 2 on upgrade |
 | `slots_many`, `slots_two`, `slots_one_high` | 4, 2, 2 | Dynamic limits below thread_max |
 | `queue_aging`, `route_cooldown` | 1800, 60 | Seconds per priority increase and after escalation |
 | `route_nudges`, `route_escalate_max` | 2, 2 | Reminders and escalations per task |

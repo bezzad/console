@@ -17,6 +17,7 @@ static class GatewaySettings
         ["gateway_queue_max"] = (20, 1, 500),          // CON-503: requests that may wait
         ["gateway_parallel"] = (1, 1, 20),             // CON-509: text requests
         ["gateway_project_parallel"] = (1, 1, 20),     // CON-543: project chats
+        ["gateway_quota_min"] = (2, 1, 99),           // CON-570: percent left for a text or project request
         ["gateway_files_max"] = (20, 1, 100),          // CON-540: relative paths in one request
         ["gateway_timeout_max"] = (3600, 10, 86400),   // CON-513: the largest timeout_seconds
         ["gateway_timeout"] = (600, 10, 86400),        // CON-513: timeout_seconds when a program gives none
@@ -50,6 +51,7 @@ static class GatewaySettings
         return key == "gateway_timeout" ? Math.Min(n, cfg.Gateway("gateway_timeout_max")) : n;
     }
 
+    public static int GatewayQuotaMin(this Cfg cfg) => cfg.Gateway("gateway_quota_min");
     public static bool GatewayProjects(this Cfg cfg) => cfg.Raw.Bool("gateway_projects");
     public static string ProjectMode(this Cfg cfg) => cfg.Raw.Str("gateway_project_mode", "acceptEdits");
 

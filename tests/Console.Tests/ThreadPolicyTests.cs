@@ -402,6 +402,44 @@ public class ThreadPolicyTests
         Assert.Single(pool.Eligible(Std, "", "", finishing: true, false, false, false));
     }
 
+    [Fact, Trait("Rule", "CON-570")]
+    public void Gateway_uses_the_smaller_remaining_window_and_keeps_shared_places()
+    {
+        var pool = Pool(("review", Usage(10, 98)));
+        IEnumerable<QuotaAccount> Gateway(int min) => pool.Eligible(Std, "", "", false, false, false, false, gatewayMin: min);
+        Assert.Equal(1, pool.Limit);
+        Assert.Empty(Gateway(3));
+        var account = Assert.Single(Gateway(2));
+        account.Active++;
+        Assert.Empty(Gateway(2));
+        Assert.Empty(pool.Eligible(Std, "", "", true, false, false, false));
+        account.Data["seven_day"]!["used"] = 78d;
+        pool.Begin(Now, 4, []);
+        Assert.Equal("low", account.Quota.Band);
+        Assert.Empty(pool.Eligible(Std, "", "", false, false, false, false));
+        Assert.Single(Gateway(22));
+        Assert.Empty(Gateway(23));
+        account.Data["seven_day"]!["used"] = 30d;
+        pool.Begin(Now, 4, []);
+        Assert.Equal("high", account.Quota.Band);
+        Assert.Empty(Gateway(71));
+    }
+
+    [Fact, Trait("Rule", "CON-570")]
+    public void Gateway_keeps_unknown_slots_and_respects_pins_and_model_lists()
+    {
+        var pool = Pool(("old", Usage(100, 0, at: Now.AddHours(-1))), ("full", Usage(0, 100)), ("ready", Usage(0, 0)));
+        IEnumerable<QuotaAccount> Gateway(string name) => pool.Eligible(Std, name, "", false, false, false, false, gatewayMin: 2);
+        Assert.Empty(Gateway("full"));
+        var old = Assert.Single(Gateway("old"));
+        old.Active = Policy.Unknown;
+        Assert.Empty(Gateway("old"));
+        Assert.Equal("ready", Assert.Single(Gateway("")).Name);
+        var other = new QuotaPool(Policy, [new QuotaAccount("claude", "other", Usage(83, 0), ["another"])]);
+        other.Begin(Now, 4, []);
+        Assert.Empty(other.Eligible(Std, "other", "", false, false, false, false, gatewayMin: 2));
+    }
+
     [Fact, Trait("Rule", "CON-404"), Trait("Rule", "CON-410")]
     public void Unknown_room_is_bounded_and_never_used_for_a_failover()
     {

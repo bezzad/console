@@ -339,7 +339,7 @@ static partial class Api
                     Speech.Start(cfg, r.User);
                     r.Reply(200, Speech.Json());
                     return;
-                case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516, CON-538: {on?, port?, projects?, project_mode?, project_parallel?}
+                case "/api/gateway": GatewaySwitch(r, data); return;  // CON-516, CON-538: {on?, port?, projects?, project_mode?, project_parallel?, quota_min?}
                 case "/api/threads/control":  // CON-145: the owner stops, continues, cancels, closes or reprioritises a thread
                 {
                     var s = Sessions.Find(cfg, data.Str("sid"));
@@ -678,12 +678,13 @@ static partial class Api
             }
             changed["gateway_projects"] = data.Bool("projects");
         }
-        foreach (var (key, kind) in new[] { ("project_mode", System.Text.Json.JsonValueKind.String), ("project_parallel", System.Text.Json.JsonValueKind.Number) })
+        foreach (var (key, kind) in new[] { ("project_mode", System.Text.Json.JsonValueKind.String), ("project_parallel", System.Text.Json.JsonValueKind.Number),
+            ("quota_min", System.Text.Json.JsonValueKind.Number) })
         {
             if (!data.ContainsKey(key)) continue;
             if (data[key] is not JsonValue v || v.GetValueKind() != kind || GatewaySettings.Read("gateway_" + key, v.ToString()) is not { } read)
             {
-                r.Error(400, key == "project_mode" ? "project_mode: a permission mode of the console" : "project_parallel: a number in its range");
+                r.Error(400, key == "project_mode" ? "project_mode: a permission mode of the console" : $"{key}: a number in its range");
                 return;
             }
             changed["gateway_" + key] = read;
@@ -966,6 +967,7 @@ static partial class Api
             },
             ["time_gap"] = cfg.TimeGap,
             ["routing"] = RouteSettings.State(cfg),
+            ["gateway_quota_min"] = cfg.GatewayQuotaMin(),  // CON-570: AI accounts
             ["thread_defaults"] = new JsonObject  // CON-121, CON-122
             {
                 ["parallel"] = cfg.ParallelThreads, ["idle"] = cfg.ThreadIdle, ["engine"] = cfg.ThreadEngine, ["mode"] = cfg.ThreadMode, ["limit_warn"] = cfg.ThreadLimitWarn,

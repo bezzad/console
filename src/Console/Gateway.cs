@@ -135,6 +135,7 @@ static partial class Gateway
 
     // ---- the port (CON-500) ------------------------------------------------------------------------------------------------
     static HttpServer? server;
+    static int quotaMin;
     static volatile string state = "off";
 
     public static string State => state;
@@ -144,8 +145,12 @@ static partial class Gateway
     /// <summary>Open, move or close the port as the settings say; off also ends every open request.</summary>
     public static void Apply(Cfg cfg)
     {
+        bool quotaChanged;
         lock (Door)
         {
+            var minimum = cfg.GatewayQuotaMin();
+            quotaChanged = quotaMin != minimum;
+            quotaMin = minimum;
             var port = cfg.GatewayPort();
             var want = cfg.Enabled && cfg.GatewayOn() && port != cfg.Port;
             if (server != null && (!want || server.Port != port))
@@ -169,6 +174,7 @@ static partial class Gateway
         }
         if (state == "off") EndAll("cancelled", "gateway_off");
         else if (!cfg.GatewayProjects()) EndAll("cancelled", "projects_off", projectsOnly: true);
+        if (quotaChanged && Takes && Waiting) Move();  // CON-570: both queues, also after a CLI change
     }
 
     static readonly string[] Engines = ["claude", "codex"];
@@ -182,6 +188,7 @@ static partial class Gateway
         {
             ["on"] = cfg.GatewayOn(), ["port"] = cfg.GatewayPort(), ["state"] = state, ["address"] = $"http://127.0.0.1:{cfg.GatewayPort()}",
             ["projects"] = cfg.GatewayProjects(), ["project_mode"] = cfg.ProjectMode(), ["project_parallel"] = cfg.Gateway("gateway_project_parallel"),
+            ["quota_min"] = cfg.GatewayQuotaMin(),
             ["queued"] = queued, ["running"] = running,
             ["engines"] = new JsonArray(Engines.Select(e =>
             {
@@ -585,7 +592,7 @@ static partial class Threads
                     var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
                     if (!model.Free && paid >= pool.Limit) continue;
                     var preferred = AccountGate.ForNew(cfg, c.Engine);
-                    var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free).FirstOrDefault();
+                    var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free, gatewayMin: cfg.GatewayQuotaMin()).FirstOrDefault();
                     var name = account?.Name ?? (r.Account.Length > 0 ? r.Account : preferred);
                     if (account == null && !model.Free || AccountGate.Why(cfg, c.Engine, name).Length > 0) continue;
                     if (!Gateway.Take(r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, name, model.Free)) break;

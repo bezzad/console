@@ -178,7 +178,7 @@ static partial class Threads
         {
             var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
             var preferred = AccountGate.ForNew(cfg, c.Engine);
-            var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free).FirstOrDefault()?.Name;
+            var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free, gatewayMin: cfg.GatewayQuotaMin()).FirstOrDefault()?.Name;
             if (account == null && model.Free) account = r.Account.Length > 0 ? r.Account : preferred;
             if (account == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && AccountGate.Why(cfg, c.Engine, account).Length > 0)) continue;
             if (!model.Free && paidCount >= pool.Limit) return false;

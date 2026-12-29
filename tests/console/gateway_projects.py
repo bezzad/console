@@ -52,7 +52,9 @@ class Projects(GatewayTest):
         w.end()
         w.start()
         self.assertEqual(minimum(), 99)
-        routing = w.page("/api/state")[1]["routing"]
+        state = w.page("/api/state")[1]
+        self.assertEqual(state.get("gateway_quota_min"), 99)
+        routing = state["routing"]
         self.assertEqual([routing[k] for k in ("quota_low", "quota_high", "quota_hysteresis")], [20, 50, 5])
 
     def room(self, w, left):
@@ -68,6 +70,7 @@ class Projects(GatewayTest):
     # Rule: CON-570
     def test_gateway_remaining_quota(self):
         w = self.start()
+        w.settings(gateway_read_rate=6000)  # allow status checks even when earlier cases time out
         for left in (17, 2, 1, 0):
             self.room(w, left)
             for project in (False, True):
@@ -87,12 +90,15 @@ class Projects(GatewayTest):
         w = self.start()
         self.assertEqual(w.page("/api/settings", {"resume_tick": 3600})[0], 200)
         self.room(w, 17)
-        for project in (False, True):
-            with self.subTest(project=project):
+        for project, cli in ((False, False), (True, False), (True, True)):
+            with self.subTest(project=project, cli=cli):
                 self.assertEqual(w.page("/api/gateway", {"quota_min": 20})[0], 200)
                 rid = self.request(w, project)
                 self.assertFalse(until(2, lambda: w.read(rid)["status"] != "queued"))
-                self.assertEqual(w.page("/api/gateway", {"quota_min": 17})[0], 200)
+                if cli:
+                    w.settings(gateway_quota_min=17)
+                else:
+                    self.assertEqual(w.page("/api/gateway", {"quota_min": 17})[0], 200)
                 self.assertTrue(until(10, lambda: w.read(rid)["status"] == "completed"), w.read(rid)["status"])
 
     # Rule: CON-570
