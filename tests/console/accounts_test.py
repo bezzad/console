@@ -203,10 +203,32 @@ class Accounts(GatewayTest):
         self.main()
         self.hand("One", "worker one", engine="codex")
         self.wait("One", "done")
+        # its first turn was refused before it had a session: the open chat itself moves
         homes = [x["home"].rsplit("/", 1)[-1] for x in self.log("codex.log") if "You are a thread" in x.get("prompt", "") or "Go on with your task" in x.get("prompt", "")]
         self.assertEqual(homes, ["cx", "cy"])
         self.assertIs(self.out("cx", "codex_accounts"), True)
         self.assertIs(self.out("cy", "codex_accounts"), False)
+
+    # Rule: CON-561
+    def test_a_refused_codex_task_goes_on_on_claude(self):
+        w = self.start()
+        self.post("/api/codex-accounts/add", name="cx", way="key", key="made-up-key-cx")
+        w.quota("cx", 0)
+        w.quota("pc", 100)
+        self.post("/api/settings", main_limit_switch=0)
+        w.page("/api/codex-usage?fresh=1")
+        (w.home / "codex-out").write_text("cx")
+        self.post("/api/accounts/suspend", name="a1", suspended=True)  # first only Codex can take it
+        self.main()
+        self.hand("One", "worker one")
+        self.assertTrue(until(30, lambda: self.out("cx", "codex_accounts") is True), self.threads())
+        self.wait("One", "queued")
+        self.assertEqual(self.runs(), [])
+        self.post("/api/accounts/suspend", name="a1", suspended=False)
+        self.wait("One", "done")
+        self.assertEqual(self.runs(), ["a1"])
+        workers = [x["home"].rsplit("/", 1)[-1] for x in self.log("codex.log") if "You are a thread" in x.get("prompt", "") or "Go on with your task" in x.get("prompt", "")]
+        self.assertEqual(workers, ["cx"])
 
     # Rule: CON-559
     def test_a_deleted_default_is_gone_at_once_and_after_a_restart(self):

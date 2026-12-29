@@ -986,13 +986,13 @@ static partial class Threads
         {
             var key = codex ? "codex_account" : "account";
             if (t.Str(key, "pc") != account) Save(id, x => x[key] = account);  // a new thread opens on it
-            return;
         }
-        if (Live(id, sid) is { } chat)
+        if (Live(id, sid) is { } chat)  // CON-561: also one that got no session yet, its first turn was refused
         {
             if (codex) chat.SwitchCodexAccount(account, by); else chat.SwitchAccount(account, by);
             return;
         }
+        if (sid.Length == 0) return;
         sid = Sessions.Latest(sid);
         var old = codex ? CodexAccounts.Of(sid) : Sessions.AccountOf(sid);
         if (old == account) return;
@@ -1143,9 +1143,9 @@ static partial class Threads
                 if (p.Model is { Length: > 0 } m) { x["model"] = m; x["engine"] = engine; }
                 if (p.Effort is { Length: > 0 } e) x["effort"] = e;
             });
-            return;
         }
-        if (Live(id, sid) is { } chat) { chat.SetSetup(p.Model, p.Effort); return; }
+        if (Live(id, sid) is { } chat) { chat.SetSetup(p.Model, p.Effort); return; }  // CON-561: as MoveTo
+        if (sid.Length == 0) return;
         sid = Sessions.Latest(sid);
         var model = p.Model is { Length: > 0 } pm ? pm : Sessions.ModelOf(sid) ?? "default";
         if (p.Model is { Length: > 0 }) Sessions.SetEngine(sid, engine);
