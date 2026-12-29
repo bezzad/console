@@ -151,6 +151,7 @@ static partial class Threads
         "capacity" => "no account has room" + (Time(k.Str("reset")) is { } r ? $" until {r.ToLocalTime():HH:mm}" : "")
             + (k.Str("wait_why") is { Length: > 0 } bands ? $" ({bands})" : ""),
         "refused" => "no fitting model is on: " + k.Str("wait_why"),
+        "account" => k.Str("wait_why"),  // CON-560, CON-562
         "conflict" => "another task changes the same files",
         _ => k.Str("wait"),
     };
@@ -255,8 +256,8 @@ static partial class Threads
                 Audit.Write("thread_no_spec", ("parent", parent), ("title", h.Title), ("tier", cfg.Raw.Str("route_missing")));
             var first = plan!.Candidates[0];
             hands.Add((h with { Spec = h.Spec with { Engine = engine } }, new NewSetup(first.Engine, first.Model, first.Effort,
-                first.Engine == "claude" && named.Length > 0 ? named : main.Engine == "claude" ? main.Account : Accounts.Default(cfg),
-                first.Engine == "codex" && named.Length > 0 ? named : main.Engine == "codex" ? main.CodexAccount : CodexAccounts.Default(cfg),
+                first.Engine == "claude" && named.Length > 0 ? named : main.Engine == "claude" ? main.Account : AccountGate.ForNew(cfg, "claude"),
+                first.Engine == "codex" && named.Length > 0 ? named : main.Engine == "codex" ? main.CodexAccount : AccountGate.ForNew(cfg, "codex"),
                 named.Length > 0)));
         }
         var routed = Route(parent, new Orders(hands.Select(x => x.Hand).ToList(), orders.Controls, said));  // CON-324: just before saving
@@ -526,14 +527,15 @@ static partial class Threads
         return Chat.OpenOf(latest)?.Engine ?? Sessions.EngineOf(latest);
     }
 
-    /// <summary>The account of its own engine a thread runs on now (its open chat's, its session's, else the kept one).</summary>
+    /// <summary>The account of its own engine a thread runs on now (its open chat's, its session's, else the kept one). Also a
+    /// deleted one: a pin by hand is never another account (CON-560).</summary>
     static string OwnAccount(JsonObject t)
     {
         var codex = EngineOf(t) == "codex";
         var sid = t.Str("sid") is { Length: > 0 } s ? Sessions.Latest(s) : null;
         var open = sid != null ? Chat.OpenOf(sid) : null;
-        return codex ? open?.CodexAccount ?? CodexAccounts.Of(sid) ?? t.Str("codex_account", "pc")
-            : open?.Account ?? Sessions.AccountOf(sid) ?? t.Str("account", "pc");
+        var kept = sid == null ? "" : Store.Doc.O(codex ? "session_codex_accounts" : "session_accounts").Str(sid);
+        return (codex ? open?.CodexAccount : open?.Account) ?? (kept.Length > 0 ? kept : t.Str(codex ? "codex_account" : "account", "pc"));
     }
 
     /// <summary>The scheduler's look at a paused thread: when it waits for, how often it was tried, whether it gave up.</summary>
@@ -925,8 +927,8 @@ static partial class Threads
                 lines.Add(Blocker(k) is { } w ? $"- blocked: \"{title}\" ({k.Str("priority")}), waits for \"{w.Title}\""
                     + (w.State is "failed" or "cancelled" or "unknown" ? $" ({w.State}: blocked until replanned or unblocked)" : "")
                     : Ready(k) ? $"- ready: \"{title}\" ({k.Str("priority")}), woken, waits for a place"  // CON-486
-                        + (k.Str("wait") is "capacity" or "refused" or "conflict" ? $": {WaitText(k)}" : "")
-                    : k.Str("wait") is "capacity" or "refused" or "conflict" ? $"- queued: \"{title}\" ({k.Str("priority")}), {WaitText(k)}"
+                        + (k.Str("wait") is "capacity" or "refused" or "account" or "conflict" ? $": {WaitText(k)}" : "")
+                    : k.Str("wait") is "capacity" or "refused" or "account" or "conflict" ? $"- queued: \"{title}\" ({k.Str("priority")}), {WaitText(k)}"
                     : $"- next: \"{title}\" ({k.Str("priority")})");
             }
             foreach (var (_, t, k) in mine.Where(x => x.Task.Str("state") is "stopped" or "failed"))
@@ -984,13 +986,13 @@ static partial class Threads
         {
             var key = codex ? "codex_account" : "account";
             if (t.Str(key, "pc") != account) Save(id, x => x[key] = account);  // a new thread opens on it
-            return;
         }
-        if (Live(id, sid) is { } chat)
+        if (Live(id, sid) is { } chat)  // CON-561: also one that got no session yet, its first turn was refused
         {
             if (codex) chat.SwitchCodexAccount(account, by); else chat.SwitchAccount(account, by);
             return;
         }
+        if (sid.Length == 0) return;
         sid = Sessions.Latest(sid);
         var old = codex ? CodexAccounts.Of(sid) : Sessions.AccountOf(sid);
         if (old == account) return;
@@ -1032,6 +1034,30 @@ static partial class Threads
         }
         if (moved.Count > 0) Schedule(cfg);
     }
+
+    /// <summary>CON-559: a task a limit paused on an account that was deleted since goes back to the queue: no reset frees it. Not
+    /// where automatic resume is off or gave up: that work waits for the owner.</summary>
+    public static void Orphans(Cfg cfg)
+    {
+        var off = cfg.Projects().Where(p => !p.AutoResume).Select(p => p.Name).ToHashSet();
+        foreach (var id in Limited().Where(x => !x.Held && !off.Contains(x.Project)).Select(x => x.Key))
+        {
+            if (Get(id) is not { } t || AccountGate.Exists(EngineOf(t), OwnAccount(t))) continue;
+            lock (Gate)
+            {
+                if (Get(id) is not { } now || now.Str("state") != "limited" || TasksOf(now).FirstOrDefault(k => k.Str("state") == "running") is not { } k) continue;
+                GoOn(id, k);
+            }
+            Changed(id);
+        }
+    }
+
+    /// <summary>An account was added, deleted, suspended or signed in: waiting work may start, or has lost its account.</summary>
+    public static void AccountsChanged() => ThreadPool.QueueUserWorkItem(_ =>
+    {
+        try { var cfg = Cfg.Load(); Orphans(cfg); Schedule(cfg); }
+        catch (Exception e) when (e is IOException or InvalidOperationException or HttpRequestException) { Health.Error($"threads: {e.Message}"); }
+    });
 
     /// <summary>CON-360: the thread has a task an account switch from its own chat continues (as CON-326).</summary>
     /// A read without the lock: the caller holds its chat's lock; OwnerSwitched checks again under it.
@@ -1117,9 +1143,9 @@ static partial class Threads
                 if (p.Model is { Length: > 0 } m) { x["model"] = m; x["engine"] = engine; }
                 if (p.Effort is { Length: > 0 } e) x["effort"] = e;
             });
-            return;
         }
-        if (Live(id, sid) is { } chat) { chat.SetSetup(p.Model, p.Effort); return; }
+        if (Live(id, sid) is { } chat) { chat.SetSetup(p.Model, p.Effort); return; }  // CON-561: as MoveTo
+        if (sid.Length == 0) return;
         sid = Sessions.Latest(sid);
         var model = p.Model is { Length: > 0 } pm ? pm : Sessions.ModelOf(sid) ?? "default";
         if (p.Model is { Length: > 0 }) Sessions.SetEngine(sid, engine);
@@ -1136,18 +1162,19 @@ static partial class Threads
             var at = DateTimeOffset.TryParse(w.Str("resets_at"), out var r) && r > DateTimeOffset.Now ? $" (resets {r.ToLocalTime():yyyy-MM-dd HH:mm})" : "";
             return $"{name} {w.Num("used")}%{at}";
         }
-        static string Line(JsonObject a, string label, bool isDefault)
+        string Line(string engine, JsonObject a, string label, bool isDefault)
         {
             var windows = new[] { Window(a, "five_hour", "5-hour"), Window(a, "seven_day", "7-day") }.Where(x => x.Length > 0).ToList();
             var use = windows.Count > 0 ? string.Join(", ", windows) + (a.Bool("stale") ? " (old numbers)" : "")
                 : a.Str("error") is { Length: > 0 } err ? $"usage not known ({Cut(err, 60)})" : "usage not known";
             var name = a.Str("name");
+            if (AccountGate.Why(cfg, engine, name) == "signed_out") use = "needs a new sign-in, gets no work";  // CON-562
             return $"- \"{name}\"{(label.Length > 0 && label != name ? $" ({Cut(label, 40)})" : "")}{(isDefault ? " [default]" : "")}: {use}";
         }
         var lines = new List<string> { "Accounts and usage (percent used of each window):", "Claude:" };
         var labels = Accounts.List().OfType<JsonObject>().ToDictionary(a => a.Str("name"), a => a.Str("label"));
         var claudeDefault = Accounts.Default(cfg);
-        foreach (var a in Usage.All(cfg).OfType<JsonObject>()) lines.Add(Line(a, labels.GetValueOrDefault(a.Str("name"), ""), a.Str("name") == claudeDefault));
+        foreach (var a in Usage.All(cfg).OfType<JsonObject>().Where(a => AccountGate.Auto(cfg, "claude", a.Str("name")))) lines.Add(Line("claude", a, labels.GetValueOrDefault(a.Str("name"), ""), a.Str("name") == claudeDefault));
         var models = Accounts.Models(cfg);
         var codex = models.Bool("codex_installed");
         if (codex)
@@ -1155,7 +1182,7 @@ static partial class Threads
             var codexLabels = CodexAccounts.List().OfType<JsonObject>().ToDictionary(a => a.Str("name"), a => a.Str("label"));
             var codexDefault = CodexAccounts.Default(cfg);
             lines.Add("Codex:");
-            foreach (var a in CodexUsage.All(cfg).OfType<JsonObject>()) lines.Add(Line(a, codexLabels.GetValueOrDefault(a.Str("name"), ""), a.Str("name") == codexDefault));
+            foreach (var a in CodexUsage.All(cfg).OfType<JsonObject>().Where(a => AccountGate.Auto(cfg, "codex", a.Str("name")))) lines.Add(Line("codex", a, codexLabels.GetValueOrDefault(a.Str("name"), ""), a.Str("name") == codexDefault));
         }
         lines.Add("Models that are on (the model decides the engine): Claude: " + string.Join(", ", models.Strings("claude")) +
             (codex ? "; Codex: " + string.Join(", ", models.Strings("codex")) : "") + ".");

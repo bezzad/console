@@ -123,9 +123,12 @@ static class Usage
     {
         JsonObject data;
         if (Accounts.Suspended("claude", name)) return;  // CON-497: its usage is not read
+        var (since, stamp) = (Sessions.Now, AccountGate.Stamp("claude", name));
         try { data = name == Accounts.PC ? Pc(cfg) : Tokened(Accounts.Token(name), Timeout(cfg)); }
         catch (Exception e) { data = new JsonObject { ["error"] = e.GetType().Name }; }
         if (!Accounts.Exists(name)) return;  // removed while it was read
+        if (!data.ContainsKey("error")) AccountGate.Works("claude", name, since);  // CON-558
+        else if (name != Accounts.PC && data.Str("error").StartsWith("Claude answered 401", StringComparison.Ordinal)) AccountGate.Refuse("claude", name, stamp);
         if (!data.ContainsKey("error") && Good.TryGetValue(name, out var last) && Half(data, last)) data = new JsonObject { ["error"] = HalfAnswer };
         if (!data.ContainsKey("error"))
         {

@@ -34,7 +34,7 @@ static partial class Accounts
         foreach (var (name, v) in Store.Doc.O("accounts").OrderBy(kv => kv.Key, StringComparer.Ordinal))
             res.Add((JsonNode)new JsonObject { ["name"] = name, ["label"] = v.Str("label") is { Length: > 0 } l ? l : name, ["added"] = v.Str("added"), ["note"] = v.Str("note"), ["plan_end"] = v.Str("plan_end"), ["plan_repeat"] = v.Str("plan_repeat"),
                 ["has_plan"] = !v.Str("token").StartsWith("sk-ant-api", StringComparison.Ordinal),  // CON-450: an API key has no plan
-                ["suspended"] = v.Bool("suspended") });  // CON-499
+                ["suspended"] = v.Bool("suspended"), ["signed_out"] = AccountGate.Refused("claude", name) });  // CON-499, CON-562
         return res;
     }
 
@@ -52,6 +52,8 @@ static partial class Accounts
     public static string Blocked(Cfg cfg, string engine, string? account)
     {
         var mine = Store.Doc.O(Section(engine));
+        if (account is not null && !AccountGate.Exists(engine, account))  // CON-559: never `pc` in its place
+            return $"the account \"{account}\" is not there any more; pick another account in Settings › AI accounts";
         if (account is null or PC)
         {
             if (mine.Count == 0 || !mine.All(kv => kv.Value.Bool("suspended")) || DefaultOf(cfg, engine) == PC) return "";
@@ -147,16 +149,34 @@ static partial class Accounts
     public static bool Remove(string name)
     {
         if (!ValidName(name) || name == PC || !Exists(name)) return false;
+        var was = Cfg.Load().Raw.Str("default_account", PC) == name;
         Store.Update(d => ((JsonObject)d["accounts"]!).Remove(name));
         ModelCatalog.Forget("claude", name);
+        Usage.Forget(name);
+        AccountGate.Forget("claude", name);
+        if (was) DefaultRemoved(Cfg.Load());
         return true;
+    }
+
+    /// <summary>CON-559: the default was deleted: another Claude account, else `pc` unless it is signed out, else a Codex account.</summary>
+    static void DefaultRemoved(Cfg cfg)
+    {
+        var codex = AccountGate.Next(cfg, "claude") == null && DefaultEngine(cfg) == "claude" && SignIn.IsOut(cfg, "claude") ? AccountGate.Next(cfg, "codex") : null;
+        Cfg.Set(c =>
+        {
+            c["default_account"] = AccountGate.Next(cfg, "claude") ?? PC;
+            if (codex != null) { c["default_codex_account"] = codex; c["main_engine"] = "codex"; }
+        });
     }
 
     public static string Token(string? name) =>
         name == null || name == PC ? "" : Store.Doc.O("accounts").O(name).Str("token");
 
-    /// <summary>The account of new sessions: the saved one when it still exists, else pc.</summary>
-    public static string Default(Cfg cfg) => cfg.Raw.Str("default_account", PC) is var n && Exists(n) ? n : PC;
+    /// <summary>CON-559: what a process of this account gets: a deleted account's never falls back to the PC's own sign-in.</summary>
+    static string RunToken(string account) => Exists(account) ? Token(account) : "deleted-account";
+
+    /// <summary>The account of new sessions: the saved one when it still exists, else another one that may get work, else pc.</summary>
+    public static string Default(Cfg cfg) => cfg.Raw.Str("default_account", PC) is var n && Exists(n) ? n : AccountGate.Next(cfg, "claude") ?? PC;
 
     /// <summary>CON-459, CON-321: make a Claude account the one default.</summary>
     public static void SetDefault(string name, string by)
@@ -223,7 +243,7 @@ static partial class Accounts
         }
         else
         {
-            env["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account);
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = RunToken(account);
             ConsoleNetwork.Apply(env);
         }
         if (!env.ContainsKey("LANG")) env["LANG"] = "C.UTF-8";
@@ -257,7 +277,7 @@ static partial class Accounts
     public static Dictionary<string, string> RunEnv(Cfg cfg, string account, string model)
     {
         if (model.StartsWith(Local)) return LocalEnv(cfg, model);
-        var env = new Dictionary<string, string> { ["CLAUDE_CODE_OAUTH_TOKEN"] = Token(account) };
+        var env = new Dictionary<string, string> { ["CLAUDE_CODE_OAUTH_TOKEN"] = RunToken(account) };
         foreach (var (key, value) in ConsoleNetwork.Variables()) env[key] = value;
         return env;
     }

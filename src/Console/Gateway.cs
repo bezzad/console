@@ -496,7 +496,7 @@ static partial class Gateway
             {
                 cfg = Cfg.Load();
                 var why = i.CheckProject(cfg);
-                if (why.Length == 0 && !(i.RunEngine == "codex" ? CodexAccounts.Exists(i.RunAccount) : Accounts.Exists(i.RunAccount))) why = "account_suspended";
+                if (why.Length == 0 && !AccountGate.Exists(i.RunEngine, i.RunAccount)) why = "account_suspended";
                 if (why.Length == 0 && !cfg.SupportsProject(i.RunEngine)) why = "mode_unsupported";
                 if (why.Length > 0) { Ended(id, why, "", null); return; }
                 cwd = i.Folder;
@@ -559,9 +559,9 @@ static partial class Threads
             foreach (var r in Gateway.Queue(true).OrderBy(i => i.Seq))
             {
                 if (Gateway.CountRunning(true) >= cfg.Gateway("gateway_project_parallel")) break;
-                if (r.Account.Length > 0 && Accounts.Blocked(cfg, r.Engine, r.Account).Length > 0)
+                if (r.Account.Length > 0 && AccountGate.Code(cfg, r.Engine, r.Account) is { Length: > 0 } off)
                 {
-                    refused.Add((r.Id, "account_suspended"));
+                    refused.Add((r.Id, off));
                     continue;
                 }
                 var pin = r.Model == "auto" ? "" : r.Model;
@@ -575,14 +575,19 @@ static partial class Threads
                     refused.Add((r.Id, fitting.Count == 0 ? "mode_unsupported" : plan.Refused.Contains("effort", StringComparison.Ordinal) ? "effort_unsupported" : "model_unavailable"));
                     continue;
                 }
+                if (r.Account.Length == 0 && AccountGate.NobodySignedIn(cfg, plan.Candidates.Select(c => c.Engine)))  // CON-562
+                {
+                    refused.Add((r.Id, "not_signed_in"));
+                    continue;
+                }
                 foreach (var c in plan.Candidates)
                 {
                     var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
                     if (!model.Free && paid >= pool.Limit) continue;
-                    var preferred = c.Engine == "codex" ? CodexAccounts.Default(cfg) : Accounts.Default(cfg);
+                    var preferred = AccountGate.ForNew(cfg, c.Engine);
                     var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free).FirstOrDefault();
                     var name = account?.Name ?? (r.Account.Length > 0 ? r.Account : preferred);
-                    if (account == null && !model.Free || Accounts.Blocked(cfg, c.Engine, name).Length > 0) continue;
+                    if (account == null && !model.Free || AccountGate.Why(cfg, c.Engine, name).Length > 0) continue;
                     if (!Gateway.Take(r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, name, model.Free)) break;
                     if (!model.Free) { paid++; account!.Active++; }
                     launch.Add(r.Id);

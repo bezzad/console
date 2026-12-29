@@ -182,6 +182,8 @@ for line in sys.stdin:
         out({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": {}}})
         continue
     text = (o.get("message") or {}).get("content")
+    if isinstance(text, str) and "[End of context. My new message:]\n[Console thread]" in text:  # CON-561: a task that came from the other engine
+        text = text.split("[End of context. My new message:]\n", 1)[1]
     if isinstance(text, str) and text.startswith("<console-carry>") and "--resume" not in args:
         sid = CARRIED
     if isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "--resume" not in args and re.search(r"worker (\w+)", text):
@@ -227,6 +229,19 @@ for line in sys.stdin:
         out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "line 1\n  line 2 \n"})
         continue
     out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd(), "model": named, "permissionMode": "default"})
+    try:  # CON-558: <the log's folder>/claude-out.json: {token: "" or "tool"}: Claude refuses this sign-in, at once or after a tool
+        refused = json.load(open(os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "claude-out.json"))).get(env.get("CLAUDE_CODE_OAUTH_TOKEN", ""))
+    except (OSError, ValueError):
+        refused = None
+    if refused is not None:
+        said = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run /login"
+        if refused == "tool":
+            out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t0", "name": "Bash", "input": {"command": "git push"}}]}})
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t0", "content": "pushed"}]}})
+        out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": said}]},
+             "error": "authentication_failed", "isApiErrorMessage": True, "session_id": sid})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": said})
+        continue
     if isinstance(text, str) and not text.startswith("/compact") and (turn := play(text, sid)) is not None:  # CON-478..482
         if n := turn.get("create"):
             out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"pr{n}", "name": "Bash", "input": {"command": "git push && gh pr create --fill"}}]}})

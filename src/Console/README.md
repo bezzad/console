@@ -29,6 +29,7 @@ console serve             # http://127.0.0.1:8792
 | (in `store`) `session_sources` | CON-128: {sid: "app:Name"} of a headless session the console saw running under another program |
 | (in `store`) `sends` | CON-113: the ids of the last `sends_kept` messages the console took (`Sends.cs`) |
 | (in `store`) `model_catalog` | CON-551: {engine: {account: {at, tried, error, models}}}, the models each account's own program lists (`ModelCatalog.cs`) |
+| (in `store`) `account_out` | CON-558: {engine/account: {stamp, at}}, the sign-ins an engine refused: a short hash and the time, never a token (`AccountGate.cs`) |
 | (in `store`) `pr_watch` | CON-92: {sid: [pull request]} the agent watches with `gh pr view` (`PrWatch.cs`) |
 | `codex/NAME/` | a Codex account's `CODEX_HOME` (CON-62): its own `auth.json` (written by Codex), links to every other entry of `~/.codex` |
 
@@ -51,7 +52,7 @@ login newer than `shell_reauth` (600 s). The page has tabs, one per shell (CON-7
 ## Code
 
 `Main` (`start`, `run`, `version`), `Launcher` (CON-472), `Releases` (CON-473: the signed update and its public keys), `Program` (the other commands), `Store` (paths, key, seal, store), `Audit`, `Config` (settings, folder
-policy), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
+policy), `AccountGate` (CON-557: which account may get work, and why not), `Accounts` (accounts, child env, settings files, processes, HTTP clients), `Http` (a small HTTP/1.1 server and
 SSE), `Tunnel` (contract v1 with `dalan`, docs/CONSOLE-CONTRACT.md), `Auth` (gateway secret, Dalan passkey guard, cookie, CSRF), `Api` (routes), `Sessions`, `Chat`, `Term`, `Pty`,
 `Speech` (CON-546: the pinned files of speech to text on the page's device), `Programs` (CON-84: a program on PATH, an npm `.cmd`, a Windows command line, folder rules), `Windows` (DPAPI key, ConPTY),
 `Memory` (the shared memory and the remember marker), `PrWatch` (CON-92..94: pull requests a session printed, their badges, the message to the session), `Usage` (limits and titles), `History` (token history, CON-73: read from the transcripts, nothing stored), `Sources` (CON-128: the app that made a session), `Health`, `Json`, `Libc`, the AI Gateway (`Gateway`, `GatewayApi`, `GatewayBody`, `GatewaySettings`, `Chat.Api`, `TextOnly`; docs/AI-GATEWAY.md). JSON is `JsonNode` only (no reflection); P/Invoke is source

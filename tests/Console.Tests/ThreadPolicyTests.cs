@@ -332,6 +332,19 @@ public class ThreadPolicyTests
         Assert.Empty(pool.Eligible(Std, "", "", false, false, false, false));
     }
 
+    [Fact, Trait("Rule", "CON-557")]
+    public void The_hidden_sign_in_takes_work_only_from_a_pin_or_its_own_main_session()
+    {
+        var pool = new QuotaPool(Policy, [new QuotaAccount("claude", "a", Usage(90, 0), []), new QuotaAccount("claude", "pc", Usage(0, 0), []) { Auto = false }]);
+        pool.Begin(Now, 4, []);
+        Assert.Equal("a", pool.Eligible(Std, "", "pc", true, false, false, false).Single().Name);
+        Assert.Equal("pc", pool.Eligible(Std, "pc", "", false, false, false, false).Single().Name);
+        Assert.Equal("pc", pool.Eligible(Std, "", "pc", false, false, false, false, lead: "pc").First().Name);
+        Assert.Equal(1, pool.Limit);  // it gives no place
+        Assert.DoesNotContain("pc", pool.Describe());
+        Assert.Equal("a", MainMove.Target(pool.Accounts, Catalog, Policy, Now, "claude", "other", "standard", 95)?.Account.Name);
+    }
+
     [Fact, Trait("Rule", "CON-404"), Trait("Rule", "CON-224")]
     public void The_main_chats_account_comes_first_then_the_most_room_and_a_pin_is_kept()
     {

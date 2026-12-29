@@ -71,6 +71,7 @@ static class Resume
     public static void Pass(Cfg cfg)
     {
         if (Threads.ShuttingDown) return;
+        Threads.Orphans(cfg);  // CON-559
         lock (Gate)
         {
             var now = DateTimeOffset.Now;

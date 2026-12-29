@@ -15,6 +15,16 @@ static class SignIn
 
     public static JsonObject Json(Cfg cfg) => new() { ["claude"] = Of(cfg, "claude"), ["codex"] = Of(cfg, "codex") };
 
+    /// <summary>CON-557: nobody is signed in there, as far as is known now.</summary>
+    public static bool IsOut(Cfg cfg, string engine) => Of(cfg, engine) == false;
+
+    /// <summary>CON-558: a turn on this computer's own sign-in worked, whatever its program said before.</summary>
+    public static void Works(string engine)
+    {
+        var k = Kept[engine];
+        lock (k) (k.Value, k.At) = (true, Clock);
+    }
+
     /// <summary>What is known now; an old answer stays while the program is asked again.</summary>
     static bool? Of(Cfg cfg, string engine)
     {

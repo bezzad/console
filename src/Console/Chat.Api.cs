@@ -122,6 +122,7 @@ sealed partial class Chat
             var said = Sessions.TextOf(msg["content"]).Trim();
             apiCode = o.Str("error") == "rate_limit" ? "usage_limit" : TextOnly.CodeOf(said);
             if (apiCode == "usage_limit") Limit(limitedUntil ?? Usage.FullResetOf(Account));
+            else if (IsSignIn(o, said)) SignInRefused("claude", Account);
             (noticed, apiReply, apiMessage) = (true, "", "");
             Audit.Write("notice", ("sid", Sid), ("account", Account), ("kind", apiCode == "usage_limit" ? "limit" : "error"), ("code", apiCode));
             if (said.Length > 0) Emit(new JsonObject { ["t"] = "notice", ["kind"] = apiCode == "usage_limit" ? "limit" : "error", ["text"] = said });

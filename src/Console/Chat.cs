@@ -298,7 +298,7 @@ sealed partial class Chat : Hub
         if (c == null || c.Closed)
         {
             var setup = model != null ? new JsonObject { ["model"] = model } : new JsonObject();  // CON-122: a thread reopens on its model
-            (c, var why) = Open(cfg, sid, Accounts.Default(cfg), CodexAccounts.Default(cfg), null, "console", setup, false, null);
+            (c, var why) = Open(cfg, sid, AccountGate.ForNew(cfg, "claude"), AccountGate.ForNew(cfg, "codex"), null, "console", setup, false, null);
             if (c == null)
             {
                 Audit.Write("console_not_told", ("sid", sid), ("why", why));
@@ -332,8 +332,8 @@ sealed partial class Chat : Hub
         var (dispatch, seen, given) = (lease, marks, string.Join("\n", handed));
         var message = turnText.StartsWith(Threads.Tag, StringComparison.Ordinal) ? "" : turnText;  // CON-446: a task is sent again anyway
         var rejected = refused.Count == 0 ? "" : "its file: " + string.Join(", ", refused.Select(r => $"{r.Key} ({r.Value})"));  // CON-430
-        var (end, live) = (ended, background);
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message, end, live));
+        var (end, live, signIn) = (ended, background, signInRefused);
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message, end, live, signIn));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -411,10 +411,24 @@ sealed partial class Chat : Hub
     }
 
     string? networkAtStart;
+    string signIn = "";  // CON-558: the stamp of the sign-in this process, or this Codex turn, started with
+    bool signInRefused;  // the engine refused it in this turn
+
+    /// <summary>CON-558: the engine says that it does not take this account's sign-in.</summary>
+    void SignInRefused(string engine, string account)
+    {
+        if (Model.StartsWith(Accounts.Local, StringComparison.Ordinal)) return;
+        signInRefused = true;
+        AccountGate.Refuse(engine, account, signIn);
+    }
+
+    /// <summary>CON-558: Claude's own message about a refused sign-in: by its code, or by its words from a version that gives none.</summary>
+    static bool IsSignIn(JsonObject notice, string said) => notice.Str("error") is var code && (code == "authentication_failed" || code.Length == 0 && TextOnly.CodeOf(said) == "not_signed_in");
 
     void Start()
     {
         networkAtStart = ConsoleNetwork.Address;
+        signIn = AccountGate.Stamp("claude", Account);
         lock (stderr) stderr.Clear();  // CON-87: a new process shows only its own errors
         // CON-198: say which part is missing, the folder or the program, never the system's bare "No such file"
         if (!Directory.Exists(Cwd)) throw new IOException($"the folder {Cwd} does not exist");
@@ -648,6 +662,7 @@ sealed partial class Chat : Hub
                 var said = Sessions.TextOf(o.O("message")["content"]).Trim();
                 var limit = o.Str("error") == "rate_limit" || Sessions.LimitText().IsMatch(said);
                 if (limit) Limit(limitedUntil ?? Usage.FullResetOf(Account));
+                else if (IsSignIn(o, said)) SignInRefused("claude", Account);
                 noticed = true;
                 Audit.Write("notice", ("sid", Sid), ("account", Account), ("kind", limit ? "limit" : "error"), ("text", said.Length > 200 ? said[..200] : said));
                 if (said.Length > 0) Emit(new JsonObject { ["t"] = "notice", ["kind"] = limit ? "limit" : "error", ["text"] = said });
@@ -781,6 +796,8 @@ sealed partial class Chat : Hub
         threadTurn |= selfTurn && Threads.Judged(ThreadId!, lease);  // CON-479
         selfTurn = false;
         Health.Ok();
+        if (signInRefused) Stop();  // CON-558: the next message starts it again, with the sign-in of then
+        else if (!isError && !noticed && !Model.StartsWith(Accounts.Local, StringComparison.Ordinal)) AccountGate.Works("claude", Account, Sessions.Now);
         Emit(new JsonObject
         {
             ["t"] = "done", ["subtype"] = o["subtype"]?.DeepClone(), ["error"] = isError && !noticed,  // CON-138: the notice said it
@@ -792,6 +809,7 @@ sealed partial class Chat : Hub
         noticed = false;
         if (GatewayTurn)  // CON-511, CON-541: no automatic retry or second turn
         {
+            signInRefused = false;
             if (!api)
             {
                 if (edited) Plugins.AfterTurn(cfg, Cwd, Project);
@@ -814,6 +832,7 @@ sealed partial class Chat : Hub
         var usage = o.O("usage");
         ThreadTurnEnded(isError, "Claude ended the turn with an error", tokens: usage.Long("input_tokens") +
             usage.Long("cache_read_input_tokens") + usage.Long("cache_creation_input_tokens") + usage.Long("output_tokens"));
+        signInRefused = false;
         MainTurnEnded();
         if (clearAt > 0) ClearEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
@@ -1799,6 +1818,7 @@ sealed partial class Chat : Hub
     bool CodexTurn(string prompt, List<(string Mime, byte[] Data)> pics)
     {
         var files = pics.Select(p => TempPhoto(p.Mime, p.Data)).ToList();  // CON-54: Codex takes a photo only as a file
+        signIn = AccountGate.Stamp("codex", CodexAccount);
         try { codex = Process.Start(CodexStartInfo(files, false))!; }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception || GatewayTurn && e is IOException)
         {
@@ -1875,7 +1895,7 @@ sealed partial class Chat : Hub
         var errTask = p.StandardError.ReadToEndAsync();
         var reply = "";
         string? failed = null;
-        var quota = false;
+        var (quota, badSignIn) = (false, false);
         long tokens = 0;
         DateTimeOffset? reset = null;
         string? line;
@@ -1969,6 +1989,7 @@ sealed partial class Chat : Hub
                 quota |= CodexLimit(m) || CodexLimit(o.O("error").Str("code")) || CodexLimit(o.O("error").Str("type"));
                 if (quota) reset ??= CodexReset(o.O("error")) ?? CodexReset(o);
                 if (apiCode.Length == 0) apiCode = quota ? "usage_limit" : TextOnly.CodeOf(m);
+                badSignIn |= t == "turn.failed" && TextOnly.CodeOf(m) == "not_signed_in";  // CON-558: a warning on the way is no refusal
                 var said = $"Codex: {Cut(CodexShort(m), 400)}";
                 if (said != failed) Emit(new JsonObject { ["t"] = "error", ["text"] = said });
                 failed = said;
@@ -1982,10 +2003,13 @@ sealed partial class Chat : Hub
         string[] err = failed != null || !errTask.Wait(2000) ? [] : errTask.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.Trim()).Where(l => l.Length > 0 && !CodexLogLine().IsMatch(l)).TakeLast(1).Select(l => Cut(CodexShort(l), 400)).ToArray();
         quota |= code != 0 && err.Any(CodexLimit);
+        badSignIn = !quota && (badSignIn || code != 0 && failed == null && err.Any(l => TextOnly.CodeOf(l) == "not_signed_in"));
         if (quota && !Closed) reset ??= CodexUsage.Of(cfg, account).Until;
         lock (Gate)
         {
             if (api) DropRun();
+            if (badSignIn) SignInRefused("codex", account);
+            else if (code == 0 && failed == null) AccountGate.Works("codex", account, Sessions.Now);
             if (quota) Limit(reset?.ToString("o"));
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
@@ -1997,6 +2021,7 @@ sealed partial class Chat : Hub
             Emit(State(false));
             if (gateway)
             {
+                signInRefused = false;
                 if (!api) Mode = cfg.MainMode;
                 if (!api && edited) Plugins.AfterTurn(cfg, Cwd, Project);
                 edited = false;
@@ -2014,6 +2039,7 @@ sealed partial class Chat : Hub
             if (code != 0 || failed != null || !FlushAttachmentResults())
             {
                 ThreadTurnEnded(code != 0 || failed != null, reason, account, tokens);
+                signInRefused = false;
                 if (quota && ThreadId == null) ThreadPool.QueueUserWorkItem(_ => MoveOnLimit());  // CON-420
                 FlushTells();  // CON-94
             }

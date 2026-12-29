@@ -95,7 +95,7 @@ static class CodexUsage
     static void Read(Cfg cfg, string name)
     {
         if (Accounts.Suspended("codex", name)) return;  // CON-497
-        var gen = Gen.GetValueOrDefault(name);
+        var (gen, since) = (Gen.GetValueOrDefault(name), Sessions.Now);
         JsonObject data;
         Slots.Wait();
         try { data = Ask(cfg, name, TimeSpan.FromSeconds(cfg.CodexUsageTimeout)); }
@@ -103,6 +103,7 @@ static class CodexUsage
         finally { Slots.Release(); }
         if (Gen.GetValueOrDefault(name) != gen || !CodexAccounts.Exists(name)) return;  // removed or signed in again meanwhile
         var now = Sessions.Now;
+        if (!data.ContainsKey("error")) AccountGate.Works("codex", name, since);  // CON-558
         if (!data.ContainsKey("error") && Good.TryGetValue(name, out var last) && Usage.Half(data, last.Data)) data = Error("partial");
         if (!data.ContainsKey("error"))
         {

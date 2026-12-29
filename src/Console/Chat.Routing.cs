@@ -16,7 +16,7 @@ public static class MainMove
     public static (QuotaAccount Account, string Model)? Target(IReadOnlyList<QuotaAccount> accounts, IReadOnlyList<ModelInfo> catalog,
         QuotaPolicy policy, DateTimeOffset now, string engine, string account, string model, double limit)
     {
-        var ready = accounts.Where(a => a.Key != engine + "/" + account && policy.Read(a.Data, now).Band is not ("full" or "unknown") && Used(a.Data, now) < limit)
+        var ready = accounts.Where(a => a.Auto && a.Key != engine + "/" + account && policy.Read(a.Data, now).Band is not ("full" or "unknown") && Used(a.Data, now) < limit)
             .OrderBy(a => Used(a.Data, now)).ThenBy(a => a.Name, StringComparer.Ordinal).ToList();
         if (ready.FirstOrDefault(a => a.Engine == engine && (model == "default" || a.Offers(new(model, engine, "")))) is { } same) return (same, model);
         foreach (var strong in catalog.Where(m => m.Tier == 3 && !m.Free && m.Engine != engine).OrderBy(m => m.Order))

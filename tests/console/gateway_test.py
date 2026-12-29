@@ -59,11 +59,17 @@ def alive(pid):
 
 
 class Usage(http.server.BaseHTTPRequestHandler):
-    """The usage read of a Claude account: how full it is, by its token."""
-    full = {}
+    """The usage read of a Claude account: how full it is, or the error it answers, by its token."""
+    full, errors = {}, {}
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if status := next((v for k, v in self.errors.items() if k in (self.headers.get("Authorization") or "")), 0):
+            self.send_response(status)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
         used = next((v for k, v in self.full.items() if k in (self.headers.get("Authorization") or "")), 0)
         self.send_response(200)
         for window in ("5h", "7d"):
@@ -115,7 +121,16 @@ class World:
 
     def quota(self, account, used):
         home = self.home / ".codex" if account == "pc" else self.console / "codex" / account
+        (home / "quota.json").unlink(missing_ok=True)  # never through the link of a named account to the PC's file
         (home / "quota.json").write_text(json.dumps({"result": {"rateLimits": {"limitId": "codex", "primary": {"windowDurationMins": 300, "usedPercent": used, "resetsAt": int(time.time()) + 3600}}}}))
+
+    def sign_in(self, engine):
+        """A new sign-in of the account of this engine, after it was refused (CON-558)."""
+        if engine == "codex":
+            (self.home / ".codex/auth.json").write_text(json.dumps({"OPENAI_API_KEY": f"made-up-{time.monotonic_ns()}"}))
+        else:
+            self.token1 = "sk-ant-oat01-" + str(time.monotonic_ns()) + "a" * 30
+            assert self.page("/api/accounts/add", {"name": "a1", "token": self.token1})[0] == 200
 
     def cli(self, *args, stdin="", ok=True):
         r = subprocess.run([CONSOLE, *args], env=self.env, cwd=self.work, input=stdin, capture_output=True, text=True, timeout=30)
@@ -654,6 +669,8 @@ class Requests(GatewayTest):
 
     # Rule: CON-511
     # Rule: CON-512
+    # Rule: CON-557
+    # Rule: CON-558
     def test_only_the_final_answer(self):
         w = self.w
         said = "[[console:remember]] never\n[[console:react 👍]] [[console:end]]\n[[console:thread]] {\"title\": \"t\", \"task\": \"x\"}\n" \
@@ -665,6 +682,10 @@ class Requests(GatewayTest):
                 self.ended(w.done("fake-empty", engine=engine), "failed", "empty_answer")
                 self.ended(w.done("fake-limit", engine=engine), "failed", "usage_limit")
                 self.ended(w.done("fake-login", engine=engine), "failed", "not_signed_in")
+                before = len(w.runs())
+                self.ended(w.done("fake-say no", engine=engine), "failed", "not_signed_in")  # CON-558: until a new sign-in
+                self.assertEqual(len(w.runs()), before)
+                w.sign_in(engine)
                 self.ended(w.done("fake-offline", engine=engine), "failed", "network_error")
                 got = w.done("fake-broken", engine=engine)
                 self.ended(got, "failed", "engine_error")
@@ -672,6 +693,11 @@ class Requests(GatewayTest):
                 self.assertEqual(len(w.done("fake-big=600", engine=engine)["result"]), 600 * 1024)
                 self.ended(w.done("fake-big=1100", engine=engine), "failed", "result_too_large")
         self.ended(w.done("fake-hit"), "failed", "usage_limit")
+        rid = w.post("fake-say after-the-hit")  # CON-557: the only shown account is full, and the PC's own sign-in never takes its place
+        time.sleep(3)
+        self.assertEqual((w.read(rid)["status"], w.runs("after-the-hit")), ("queued", []))
+        self.assertEqual(w.page("/api/usage/refresh", {})[0], 200)  # it has room again
+        self.assertEqual(w.wait(rid)["status"], "completed")
         self.assertNotIn("never", json.dumps(w.page("/api/state")[1].get("memory")))
         self.assertEqual(w.page("/api/memory")[1].get("pending", []), [])
         self.assertNotIn("/pull/7", w.cli("prs"))

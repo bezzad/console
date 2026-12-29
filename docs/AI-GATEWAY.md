@@ -117,7 +117,7 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 | 411 | `length_required` |
 | 413 | `body_too_large` |
 | 415 | `unsupported_media_type` |
-| 422 | `unknown_account`, `account_ambiguous`, `account_suspended`, `model_unavailable`, `effort_unsupported`, `text_only_unavailable` |
+| 422 | `unknown_account`, `account_ambiguous`, `account_suspended`, `not_signed_in`, `model_unavailable`, `effort_unsupported`, `text_only_unavailable` |
 | 422 | `projects_off`, `unknown_project`, `project_ambiguous`, `project_missing`, `invalid_file`, `mode_unsupported` |
 | 429 | `queue_full`, `rate_limited`, with `Retry-After` in seconds |
 | 500 | `internal_error` |
@@ -252,7 +252,7 @@ A choice that is not possible is refused with `422` at once. The answer of a rea
 | `host_refused`, `browser_refused`, `forwarded_refused` | Call `127.0.0.1` directly: no proxy, no browser, no tunnel |
 | `not_found` | A wrong address, or the request is no longer kept. Post it again with a new key if you still need it |
 | `idempotency_conflict` | Use one key for one body. Make a new key |
-| `unknown_account`, `account_ambiguous`, `account_suspended`, `model_unavailable`, `effort_unsupported`, `text_only_unavailable` | Choose something else, or `auto`; or the owner fixes it in the console |
+| `unknown_account`, `account_ambiguous`, `account_suspended`, `not_signed_in` (422), `model_unavailable`, `effort_unsupported`, `text_only_unavailable` | Choose something else, or `auto`; or the owner fixes it in the console |
 | `queue_full`, `rate_limited`, `stopping`, `storage_error`, `internal_error` | Wait `Retry-After` seconds (if given) and post again with the **same** key and body |
 | Connection refused | The console or the gateway is off. Wait and try again with the same key, then tell the user |
 | `failed`: `usage_limit`, `not_signed_in`, `network_error`, `engine_not_found` | The owner looks at the account or at Network. Post again later with a **new** key |
