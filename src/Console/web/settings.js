@@ -80,6 +80,7 @@ async function saveModels(body, focusKey) {
   try {
     S.st = { ...S.st, ...await api("/api/settings", body) };
     renderPicks(); renderModelsCard(); toast(t("saved"));
+    if ("quota_low" in body) renderAccounts();
   } catch (e) { toast(e.message, "error"); renderModelsCard(); }
   if (focusKey) $(`#card-models [data-key="${CSS.escape(focusKey)}"]`)?.focus();
 }
@@ -538,6 +539,22 @@ function accountForms() {
   sync(); resumeLogin();
   return acctForms;
 }
+// CON-570: the owner can go straight from either minimum to its field.
+function quotaLimits() {
+  const thread = S.st.routing?.quota_low, gateway = S.st.gateway_quota_min;
+  if (thread == null || gateway == null) return null;
+  const shortcut = (key, value, onclick) => button({ class: "small", onclick },
+    t(key), h("bdi", { dir: "ltr" }, "≥ " + pctText(value)));
+  return h("div", { class: "acct-links quota-limits", role: "group", "aria-label": t("quotaLimits") },
+    shortcut("threads", thread, () => {
+      S.routePolicy = true;
+      S.routeSection = "routeQuota";
+      renderModelsCard();
+      openSetPage("models");
+      $('#card-models [name="quota_low"]')?.scrollIntoView({ block: "center" });
+    }),
+    shortcut("quotaGateway", gateway, () => { S.focusGatewayQuota = true; openSetPage("gateway"); }));
+}
 function renderAccounts() {
   const el = $("#card-accounts"); if (!el) return;
   const byName = (list, engine) => ordered(engine, list).map((n) => list.find((a) => a.name === n));
@@ -592,6 +609,7 @@ function renderAccounts() {
     pageHead(t("accounts"), "accounts-title"),
     h("div", { class: "acct-toolbar" }, h("span", { class: "tag-grey" }, t("accountsDefaultsTag")),
       button({ type: "button", "data-icon": "plus", class: "add-account", onclick: () => { if (add.hidden) showAdd(); else { add.hidden = true; drawPrograms(); } } }, t("addAccount"))),
+    quotaLimits(),
     h("div", { class: "program-list", id: "acct-programs", hidden: true }),  // CON-281
     sortable(h("div", { class: "acct-grid", role: "radiogroup", "aria-labelledby": "accounts-title" }, ...accts.map((a) => row("claude", a)), ...codexAccts.map((a) => row("codex", a))), saveOrder),
     [...accts.flatMap((a) => [planPage("claude", a), usagePage(a)]), ...codexAccts.map((a) => planPage("codex", a))].some(Boolean) ? h("p", { class: "note plan-page-note" }, t("planPageNote")) : null,
@@ -1948,11 +1966,14 @@ function renderChanges() {
 /** CON-500, CON-516, CON-519, CON-544. */
 let gatewayRead, gatewayUpdating = false;
 function gatewayProjectFields(data, change) {
-  const limit = h("input", { name: "gateway_project_parallel", type: "number", value: data.project_parallel, min: 1, max: 20,
-    step: 1, dir: "ltr", required: true, "aria-label": t("gatewayProjectParallel") });
-  limit.onchange = () => {
-    if (limit.reportValidity()) change({ project_parallel: limit.valueAsNumber });
-    else limit.value = data.project_parallel;
+  const number = (key, label, max) => {
+    const input = h("input", { name: "gateway_" + key, type: "number", value: data[key], min: 1, max,
+      step: 1, dir: "ltr", required: true, "aria-label": t(label) });
+    input.onchange = () => {
+      if (input.reportValidity()) change({ [key]: input.valueAsNumber });
+      else input.value = data[key];
+    };
+    return h("div", { class: "gateway-actions" }, input);
   };
   const mode = choice(MODES.map(x => [x, t(x === "acceptEdits" ? "gatewayEditMode" : "mode_" + x)]), data.project_mode, async value => {
     if (value === "bypassPermissions" && !await ask(t("bypassAsk"), t("mode_bypassPermissions"), true)) {
@@ -1964,7 +1985,8 @@ function gatewayProjectFields(data, change) {
   return [
     setSwitch("folder", "gateway_projects", "gatewayProjects", "gatewayProjectsNote", data.projects, box => change({ projects: box.checked })),
     setField("lock", t("gatewayProjectMode"), t("gatewayProjectModeNote"), mode),
-    setField("threads", t("gatewayProjectParallel"), null, h("div", { class: "gateway-actions" }, limit)),
+    setField("threads", t("gatewayProjectParallel"), null, number("project_parallel", "gatewayProjectParallel", 20)),
+    setField("gauge", t("gatewayQuotaMin"), t("gatewayQuotaNote"), number("quota_min", "gatewayQuotaMin", 99)),
   ];
 }
 function gatewayFields(data, change) {
@@ -1991,11 +2013,21 @@ function gatewayFields(data, change) {
 function showGatewayCard() {
   $("#gateway-loading").hidden = S.setPage !== "gateway" || !!gatewayRead;
   $("#card-gateway").hidden = S.setPage !== "gateway" || !gatewayRead;
+  if (S.focusGatewayQuota && gatewayRead && S.setPage === "gateway") {
+    S.focusGatewayQuota = false;
+    $('#card-gateway [name="gateway_quota_min"]')?.scrollIntoView({ block: "center" });
+  }
+}
+function readGatewaySettings(data) {
+  gatewayRead = data;
+  if (data.quota_min != null && S.st.gateway_quota_min !== data.quota_min) {
+    S.st.gateway_quota_min = data.quota_min;
+    renderAccounts();
+  }
 }
 function renderGateway() {
-  const data = gatewayRead;
-  if (!data) return;
-  setPage("gateway", "gatewayTitle", "", gatewayFields(data, updateGateway));
+  if (!gatewayRead) return;
+  setPage("gateway", "gatewayTitle", "", gatewayFields(gatewayRead, updateGateway));
   showGatewayCard();
 }
 let gatewayLoading = false;
@@ -2009,7 +2041,7 @@ async function loadGateway(quiet = false) {
     if (gatewayUpdating || gatewayRead !== previous || JSON.stringify(data) === JSON.stringify(gatewayRead)) return;
     const port = $("#card-gateway input[type=number]");
     if (quiet && ($("#card-gateway :focus") || (port && port.valueAsNumber !== gatewayRead?.port))) return;
-    gatewayRead = data;
+    readGatewaySettings(data);
     renderGateway();
   } catch {
     if (!quiet) {
@@ -2026,7 +2058,7 @@ async function updateGateway(body) {
   card?.setAttribute("aria-busy", "true");
   for (const control of $$("input, select, button", card)) control.disabled = true;
   try {
-    gatewayRead = await api("/api/gateway", body);
+    readGatewaySettings(await api("/api/gateway", body));
     if (Object.keys(body).some(k => gatewayRead[k] !== body[k])) throw new Error(t("gatewaySaveFailed"));
     toast(t("saved"));
   } catch {

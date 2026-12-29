@@ -344,6 +344,17 @@ class Accounts(GatewayTest):
     def blockers(route):
         return [x["title"] for x in route.get("by") or []]
 
+    # Rule: CON-570
+    def test_new_thread_still_waits_at_seventeen_percent(self):
+        self.start(quota_low=20)
+        self.full(a1=0.83)
+        self.main()
+        self.hand("New", "worker new", engine="claude", account="a1")
+        thread = self.wait("New", lambda t: t["route"]["wait"] == "capacity")
+        self.assertEqual(thread["state"], "queued")
+        self.assertEqual([(a["name"], a["why"]) for a in thread["route"]["accounts"]], [("a1", "low")])
+        self.assertEqual(self.runs(), [])
+
     # Rule: CON-563
     def test_the_maximum_is_a_setting_with_bounds(self):
         w = self.start("b1")

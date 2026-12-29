@@ -3,7 +3,7 @@ import json
 import shutil
 import unittest
 
-from gateway_test import API, TMP, GatewayTest, alive, until
+from gateway_test import API, TMP, GatewayTest, Usage, alive, until
 from profile_fakes import Internal
 
 OPTIONS = "/api/v1/ai/options"
@@ -32,6 +32,84 @@ class Projects(GatewayTest):
         live = w.chat(sid=row["sid"])
         self.addCleanup(live.close)
         return live
+
+    # Rule: CON-570
+    def test_gateway_minimum_saved_and_checked(self):
+        w = self.start(False)
+        # Existing settings and accounts, with no gateway_quota_min in the store.
+        minimum = lambda: w.page("/api/gateway")[1].get("quota_min")
+        self.assertEqual(minimum(), 2)
+        for bad in (0, 100, -1, 2.5, "2", True, None):
+            with self.subTest(bad=bad):
+                self.assertEqual(w.page("/api/gateway", {"projects": True, "quota_min": bad})[0], 400)
+                self.assertFalse(w.page("/api/gateway")[1]["projects"])
+                self.assertEqual(minimum(), 2)
+        for bad in ("0", "100", "2.5", "x"):
+            self.assertNotEqual(w.cli("gateway", "gateway_quota_min", bad, ok=False)[0], 0)
+        w.settings(gateway_quota_min=1)
+        self.assertEqual(minimum(), 1)
+        self.assertEqual(w.page("/api/gateway", {"quota_min": 99})[0], 200)
+        w.end()
+        w.start()
+        self.assertEqual(minimum(), 99)
+        state = w.page("/api/state")[1]
+        self.assertEqual(state.get("gateway_quota_min"), 99)
+        routing = state["routing"]
+        self.assertEqual([routing[k] for k in ("quota_low", "quota_high", "quota_hysteresis")], [20, 50, 5])
+
+    def room(self, w, left):
+        Usage.full[w.token1] = (100 - left) / 100
+        self.addCleanup(Usage.full.pop, w.token1, None)
+        self.assertEqual(w.page("/api/usage/refresh", {})[0], 200)
+        self.assertTrue(until(10, lambda: any(a["name"] == "a1" and (a.get("five_hour") or {}).get("used") == 100 - left
+                                             for a in w.page("/api/usage")[1])))
+
+    def request(self, w, project):
+        return self.submit(w) if project else w.post("fake-say review", account="a1")
+
+    # Rule: CON-570
+    def test_gateway_remaining_quota(self):
+        w = self.start()
+        w.settings(gateway_read_rate=6000)  # allow status checks even when earlier cases time out
+        for left in (17, 2, 1, 0):
+            self.room(w, left)
+            for project in (False, True):
+                with self.subTest(left=left, project=project):
+                    rid = self.request(w, project)
+                    try:
+                        if left >= 2:
+                            until(10, lambda: w.read(rid)["status"] == "completed")
+                            self.assertEqual(w.read(rid)["status"], "completed")
+                        else:
+                            self.assertFalse(until(2, lambda: w.read(rid)["status"] != "queued"))
+                    finally:
+                        w.call(f"{API}/{rid}/cancel", method="POST")
+
+    # Rule: CON-570
+    def test_gateway_minimum_wakes_waiters(self):
+        w = self.start()
+        self.assertEqual(w.page("/api/settings", {"resume_tick": 3600})[0], 200)
+        self.room(w, 17)
+        for project, cli in ((False, False), (True, False), (True, True)):
+            with self.subTest(project=project, cli=cli):
+                self.assertEqual(w.page("/api/gateway", {"quota_min": 20})[0], 200)
+                rid = self.request(w, project)
+                self.assertFalse(until(2, lambda: w.read(rid)["status"] != "queued"))
+                if cli:
+                    w.settings(gateway_quota_min=17)
+                else:
+                    self.assertEqual(w.page("/api/gateway", {"quota_min": 17})[0], 200)
+                self.assertTrue(until(10, lambda: w.read(rid)["status"] == "completed"), w.read(rid)["status"])
+
+    # Rule: CON-570
+    def test_gateway_has_no_recovery_margin(self):
+        w = self.start()
+        self.room(w, 17)
+        self.assertEqual(w.page("/api/gateway", {"quota_min": 22})[0], 200)
+        rid = self.submit(w)
+        self.assertFalse(until(2, lambda: w.read(rid)["status"] != "queued"))
+        self.room(w, 22)  # still in the thread low band until 25%
+        self.assertTrue(until(10, lambda: w.read(rid)["status"] == "completed"), w.read(rid)["status"])
 
     # CON-538
     def test_default_off(self):

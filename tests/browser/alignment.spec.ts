@@ -253,10 +253,13 @@ for (const lang of ["en", "fa"] as const) {
     await page.evaluate(`S.st.models = { ...S.st.models, codex_installed: true, engines_off: [] };
       S.st.accounts = [{ name: "pc", label: "pc" }, { name: "work", label: "Work" }, { name: "home", label: "Home" }];
       S.st.codex_accounts = [{ name: "pc", label: "pc", ready: true }, { name: "gpt", label: "GPT work", ready: true }, { name: "side", label: "Side", ready: true }];
+      S.st.routing = { ...S.st.routing, quota_low: 20 };
+      S.st.gateway_quota_min = 2;
       renderAccounts();`);
     await expect(page.locator("#card-accounts .acct-card .grip")).toHaveCount(4);
     expect(await problems(page, {
-      groups: [{ sel: '#card-accounts .acct-card[data-account="home"] .acct-pick > :not(input)' },
+      groups: [{ sel: "#card-accounts .quota-limits > button" },  // CON-570
+        { sel: '#card-accounts .acct-card[data-account="home"] .acct-pick > :not(input)' },
         { sel: '#card-accounts .acct-card[data-provider="codex"][data-account="side"] .acct-pick > :not(input)' }],
     })).toEqual([]);
   });

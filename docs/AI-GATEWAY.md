@@ -149,12 +149,19 @@ console is off. The owner can change every number (`console gateway KEY VALUE`):
 | Requests that wait | 20 |
 | Text requests that run at once | 1 |
 | Project chats that run at once | 1 |
+| Minimum remaining quota for text and project requests | 2% |
 | File paths in a project request | 20 |
 | New requests per minute | 30 |
 | Other calls per minute | 600 |
 | A finished request is kept | 24 hours, at most 500 of them |
 
 After that a read gives `404`. The chat stays in the console until the owner deletes it.
+
+Set **Minimum remaining quota (%)** in Settings › AI Gateway or run `console gateway gateway_quota_min 2`.
+Choose a whole number from 1 to 99. New and existing installations start at 2%. For accounts with known quota,
+the smaller remaining percentage across the 5-hour and weekly windows must meet this minimum. Exactly 2% qualifies
+at the default. A full account waits. The thread minimum and its recovery margin do not apply. Unknown quota and
+shared capacity keep their usual limits. Saving a change immediately rechecks the queue.
 
 ## Changes of this contract
 

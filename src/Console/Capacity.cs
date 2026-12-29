@@ -146,19 +146,30 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
     /// <summary>CON-404, CON-406: the accounts that can take `c` now, best first: the pinned one only; else the preferred one
     /// (the main chat's, CON-224), then the most room per task. `finishing`: the task goes on (only such work may use an
     /// account in the low band); `confirmed`: only known room (a failover); `free`: a free or local model needs no room; `lead`:
-    /// the main session's own account, which may be the PC's sign-in (CON-557).</summary>
+    /// the main session's own account, which may be the PC's sign-in (CON-557). Gateway requests supply their own
+    /// minimum for known room (CON-570). The bands still determine shared places and per-account concurrency.</summary>
     public IEnumerable<QuotaAccount> Eligible(Candidate c, string pin, string preferred, bool finishing, bool confirmed, bool heavy, bool free,
-        string avoid = "", string lead = "") =>
-        accounts.Where(a => a.Offers(c) && Asked(a, pin, lead) && Bar(a, finishing, confirmed, heavy, free, avoid) == "")
+        string avoid = "", string lead = "", int? gatewayMin = null) =>
+        accounts.Where(a => a.Offers(c) && Asked(a, pin, lead) && Bar(a, finishing, confirmed, heavy, free, avoid, gatewayMin) == "")
             .OrderByDescending(a => a.Name == preferred).ThenByDescending(a => a.Quota.Room / (1 + a.Active))
             .ThenBy(a => a.Active).ThenBy(a => a.Name, StringComparer.Ordinal);
 
     static bool Asked(QuotaAccount a, string pin, string lead) => pin == "" ? a.Auto || a.Name == lead : a.Name == pin;
 
     /// <summary>"" when the account may take one more task, else why not.</summary>
-    string Bar(QuotaAccount a, bool finishing, bool confirmed, bool heavy, bool free, string avoid) =>
-        a.Key == avoid ? "avoid" : free ? "" : a.Quota.Band == "full" ? "full" : a.Quota.Band == "low" && !finishing ? "low"
-        : a.Quota.Band == "unknown" && confirmed ? "unknown" : a.Active < policy.PerAccount(a.Quota.Band, heavy) ? "" : a.Active > 0 ? "busy" : "unknown";
+    string Bar(QuotaAccount a, bool finishing, bool confirmed, bool heavy, bool free, string avoid, int? gatewayMin = null)
+    {
+        if (a.Key == avoid) return "avoid";
+        if (free) return "";
+        var band = a.Quota.Band;
+        if (band == "full") return "full";
+        if (band == "unknown")
+        {
+            if (confirmed) return "unknown";
+        }
+        else if (gatewayMin is int min ? a.Quota.Room < min : band == "low" && !finishing) return "low";
+        return a.Active < policy.PerAccount(band, heavy) ? "" : a.Active > 0 ? "busy" : "unknown";
+    }
 
     /// <summary>CON-565: the accounts <see cref="Eligible"/> looked at for these models, each with why it takes nothing now. `lead`: the
     /// main session's own account of an engine.</summary>
