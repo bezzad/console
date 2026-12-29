@@ -668,6 +668,7 @@ class Requests(GatewayTest):
 
     # Rule: CON-511
     # Rule: CON-512
+    # Rule: CON-557
     # Rule: CON-558
     def test_only_the_final_answer(self):
         w = self.w
@@ -691,6 +692,11 @@ class Requests(GatewayTest):
                 self.assertEqual(len(w.done("fake-big=600", engine=engine)["result"]), 600 * 1024)
                 self.ended(w.done("fake-big=1100", engine=engine), "failed", "result_too_large")
         self.ended(w.done("fake-hit"), "failed", "usage_limit")
+        rid = w.post("fake-say after-the-hit")  # CON-557: the only shown account is full, and the PC's own sign-in never takes its place
+        time.sleep(3)
+        self.assertEqual((w.read(rid)["status"], w.runs("after-the-hit")), ("queued", []))
+        self.assertEqual(w.page("/api/usage/refresh", {})[0], 200)  # it has room again
+        self.assertEqual(w.wait(rid)["status"], "completed")
         self.assertNotIn("never", json.dumps(w.page("/api/state")[1].get("memory")))
         self.assertEqual(w.page("/api/memory")[1].get("pending", []), [])
         self.assertNotIn("/pull/7", w.cli("prs"))
