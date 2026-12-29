@@ -123,6 +123,14 @@ class World:
         home = self.home / ".codex" if account == "pc" else self.console / "codex" / account
         (home / "quota.json").write_text(json.dumps({"result": {"rateLimits": {"limitId": "codex", "primary": {"windowDurationMins": 300, "usedPercent": used, "resetsAt": int(time.time()) + 3600}}}}))
 
+    def sign_in(self, engine):
+        """A new sign-in of the account of this engine, after it was refused (CON-558)."""
+        if engine == "codex":
+            (self.home / ".codex/auth.json").write_text(json.dumps({"OPENAI_API_KEY": f"made-up-{time.monotonic_ns()}"}))
+        else:
+            self.token1 = "sk-ant-oat01-" + str(time.monotonic_ns()) + "a" * 30
+            assert self.page("/api/accounts/add", {"name": "a1", "token": self.token1})[0] == 200
+
     def cli(self, *args, stdin="", ok=True):
         r = subprocess.run([CONSOLE, *args], env=self.env, cwd=self.work, input=stdin, capture_output=True, text=True, timeout=30)
         assert not ok or r.returncode == 0, (args, r.stdout + r.stderr)
@@ -660,6 +668,7 @@ class Requests(GatewayTest):
 
     # Rule: CON-511
     # Rule: CON-512
+    # Rule: CON-558
     def test_only_the_final_answer(self):
         w = self.w
         said = "[[console:remember]] never\n[[console:react 👍]] [[console:end]]\n[[console:thread]] {\"title\": \"t\", \"task\": \"x\"}\n" \
@@ -671,6 +680,10 @@ class Requests(GatewayTest):
                 self.ended(w.done("fake-empty", engine=engine), "failed", "empty_answer")
                 self.ended(w.done("fake-limit", engine=engine), "failed", "usage_limit")
                 self.ended(w.done("fake-login", engine=engine), "failed", "not_signed_in")
+                before = len(w.runs())
+                self.ended(w.done("fake-say no", engine=engine), "failed", "not_signed_in")  # CON-558: until a new sign-in
+                self.assertEqual(len(w.runs()), before)
+                w.sign_in(engine)
                 self.ended(w.done("fake-offline", engine=engine), "failed", "network_error")
                 got = w.done("fake-broken", engine=engine)
                 self.ended(got, "failed", "engine_error")
