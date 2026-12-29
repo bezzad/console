@@ -182,6 +182,8 @@ for line in sys.stdin:
         out({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": {}}})
         continue
     text = (o.get("message") or {}).get("content")
+    if isinstance(text, str) and "[End of context. My new message:]\n[Console thread]" in text:  # CON-561: a task that came from the other engine
+        text = text.split("[End of context. My new message:]\n", 1)[1]
     if isinstance(text, str) and text.startswith("<console-carry>") and "--resume" not in args:
         sid = CARRIED
     if isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "--resume" not in args and re.search(r"worker (\w+)", text):
