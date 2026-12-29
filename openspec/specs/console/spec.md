@@ -1480,7 +1480,7 @@ knows nothing newer.
 
 ### Requirement: CON-138 A limit or error notice is not chat content
 A usage-limit or API error message from Claude (Claude Code's `<synthetic>` message, `isApiErrorMessage`) SHALL be a
-notice: the chat and its history show it as one red note, never as Claude's answer. It SHALL NOT be a turn's reply, a
+notice: the chat and its history show it as one note, red until reset (CON-573), never as a reply. It SHALL NOT be a turn's reply, a
 thread's result, a part of a carried text (CON-101) or of the other engine's context. A console `/compact` SHALL tell
 Claude to leave such notices out of its summary. A limit notice SHALL mark the chat limited (CON-98).
 
@@ -6557,7 +6557,7 @@ With an `Idempotency-Key`, a POST with the same `source`, key and body SHALL giv
 - **THEN** it gets 200 with `completed` and the result
 
 ### Requirement: CON-508 Each request is a new chat of the console
-Each request SHALL run once, in a new chat with no history and nothing of another chat. It SHALL use the runner, the accounts with their sign-in, and the Network connection of the console's normal chats.
+Except for a refusal before work (CON-572), each request SHALL run once, in a new chat with no history and nothing of another chat. It SHALL use the runner, the accounts with their sign-in, and the Network connection of the console's normal chats.
 
 #### Scenario: Two requests
 - **GIVEN** a request that said "the word is apple"
@@ -6570,7 +6570,7 @@ Each request SHALL run once, in a new chat with no history and nothing of anothe
 - **THEN** its process has the console's local proxy address, as a normal chat has
 
 ### Requirement: CON-509 One queue for threads and requests
-Requests SHALL wait in the console's one scheduler (CON-404 to CON-406): they SHALL share the places and the room of each account with the threads, at most `gateway_parallel` text and `gateway_project_parallel` project requests at once. With `auto` the router SHALL pick the model (CON-401 to CON-403). A named account SHALL be the only one tried. A suspended account SHALL never be used (CON-497). A usage limit during the run SHALL end it with `usage_limit`; it SHALL not run again.
+Requests SHALL wait in the console's one scheduler (CON-404 to CON-406): they SHALL share the places and the room of each account with the threads, at most `gateway_parallel` text and `gateway_project_parallel` project requests at once. With `auto` the router SHALL pick the model (CON-401 to CON-403). A named account SHALL be the only one tried. A suspended account SHALL never be used (CON-497). A usage limit SHALL end it with `usage_limit` unless CON-572 applies.
 
 #### Scenario: The last place
 - **GIVEN** one free place, a waiting thread task and a waiting request
@@ -6621,7 +6621,7 @@ Without a project, the AI SHALL get only the system prompt, the prompt and what 
 - **THEN** `result` is only the final answer
 
 #### Scenario: A limit notice
-- **WHEN** the engine answers with its usage limit notice
+- **WHEN** a named account answers with its usage limit notice
 - **THEN** the request is `failed` with `usage_limit` and `result` is null
 
 ### Requirement: CON-513 Two times
@@ -7199,3 +7199,36 @@ Text and project requests SHALL use the inclusive `gateway_quota_min` percentage
 #### Scenario: Find both limits
 - **WHEN** the owner opens AI accounts in Persian or English
 - **THEN** one line shows both current limits and opens the corresponding settings section for each
+
+### Requirement: CON-571 Known room comes first
+For a gateway model the scheduler SHALL prefer an eligible account with known room to one with unknown usage, even the default. It SHALL keep an account that refused a gateway request for usage full until its known reset.
+
+#### Scenario: An old reading
+- **WHEN** the default has stale usage and another eligible account has known room
+- **THEN** the gateway picks the second account
+
+#### Scenario: A late reading
+- **WHEN** a gateway account refused until a known reset and a usage read shows room before then
+- **THEN** the scheduler still skips the account
+
+### Requirement: CON-572 A refusal before work
+On a clear usage refusal before any answer text or tool, an unpinned text or project request SHALL return to the queue with its ID, original queue deadline and any engine and model choices. It SHALL wait for known room and skip each refusing account until its reset, or for this request if unknown. A named account, any work or doubt SHALL end in `usage_limit`. Cancellation, timeout and switching off SHALL win.
+
+#### Scenario: Another account
+- **WHEN** the first account refuses before work and a second has room
+- **THEN** the same request completes on the second account
+
+#### Scenario: No room
+- **WHEN** all fitting accounts refuse before work
+- **THEN** the request waits without looping, even after restart, until room, cancellation, timeout or switch-off
+
+#### Scenario: Work may have started
+- **WHEN** an answer, streamed fragment, tool or unknown event precedes the refusal
+- **THEN** the request fails once with no result
+
+### Requirement: CON-573 A past limit looks past
+In the chat and history a usage limit notice SHALL show when it happened if known. Once its known reset passes the line SHALL say so in muted text in Persian or English. A current limit SHALL remain red.
+
+#### Scenario: Reopen after reset
+- **WHEN** the owner sees a limit before reset and reads it again after reset
+- **THEN** the red line with the time becomes a muted past limit with that time
