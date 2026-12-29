@@ -391,8 +391,8 @@ class Accounts(GatewayTest):
         route = self.wait("C", lambda t: t["route"]["wait"])["route"]
         self.assertEqual((route["wait"], sorted(self.blockers(route))), ("room", ["A", "B"]))  # not the maximum: raising it would not help
         self.say("[[console:control]] " + json.dumps({"title": "A", "action": "continue"}))
-        self.assertTrue(until(20, lambda: self.told("The queue (")))
-        text = self.told("The queue (")[-1]
+        self.assertTrue(until(20, lambda: self.told('"C" (normal)')), self.told("")[-3:])  # an older report is not the answer
+        text = self.told('"C" (normal)')[-1]
         self.assertIn("2 at work", text)
         self.assertIn("2 places now", text)
         self.assertIn("at most 4", text)
@@ -410,7 +410,7 @@ class Accounts(GatewayTest):
     # Rule: CON-565
     # Rule: CON-569
     def test_each_waiting_thread_says_its_own_reason(self):
-        self.start("b1", thread_max=6, slots_many=6, slots_two=6, slots_one_high=6)
+        self.start("b1", thread_max=6, slots_many=6, slots_two=6, slots_one_high=6, model_caps={"*": ["image"]})
         self.full(a1=0.6, b1=1)
         self.main()
         self.hand("A", "worker a wait 90", engine="claude", account="a1", touches=["web/"])
@@ -419,7 +419,7 @@ class Accounts(GatewayTest):
         self.hand("Busy", "worker g", engine="claude", account="a1")
         self.hand("Full", "worker h", engine="claude", account="b1")
         self.hand("After", "worker i", engine="claude", after=["A", "Full"])
-        self.hand("Picture", "worker j", category="image", complexity="low")
+        self.hand("Picture", "worker j", engine="claude", category="image", complexity="low")
         why = lambda title: self.wait(title, lambda t: t["route"]["wait"])["route"]
         busy = why("Busy")
         self.assertEqual((busy["wait"], busy.get("pinned"), self.blockers(busy)), ("capacity", True, ["A"]))
@@ -431,7 +431,9 @@ class Accounts(GatewayTest):
         self.assertEqual(full["reset"], full["accounts"][0]["reset"])
         after = why("After")
         self.assertEqual((after["wait"], sorted(self.blockers(after)), after.get("broken")), ("dependency", ["A", "Full"], False))
-        picture = why("Picture")
+        why("Picture")
+        self.post("/api/settings", model_caps={})  # the owner takes the skill away while it waits
+        picture = self.wait("Picture", lambda t: t["route"]["wait"] == "refused")["route"]
         self.assertEqual((picture["wait"], picture.get("refused")), ("refused", {"code": "skill", "name": "image"}))
         self.full(b1=0)  # room again: now only the files hold the first one back
         files = self.wait("Files", lambda t: t["route"]["wait"] == "conflict")["route"]
