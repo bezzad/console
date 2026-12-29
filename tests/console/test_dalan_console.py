@@ -5916,6 +5916,7 @@ serve(d["inbounds"][0]["port"])
                                                                self.hand("Free", "worker wb88", touches=["docs/"]))})
             t = self.wait_threads(main, h, lambda t: t.get("Free", {}).get("state") == "done")
             self.assertEqual((t["Print"]["state"], t["Print"]["waits"], t["Same files"]["state"]), ("outside", "the printer", "queued"))
+            self.assertEqual((t["Print"].get("waits_kind"), [x["title"] for x in t["Same files"]["route"].get("by") or []]), ("", ["Print"]))  # CON-565, CON-567
             t = self.wait_threads(main, h, lambda t: t["Same files"]["state"] == "done")  # after thread_wait_max its paths are free
             self.assertEqual(t["Print"]["state"], "outside")
             self.wait_told('The thread "Print" still waits')
@@ -5936,6 +5937,7 @@ serve(d["inbounds"][0]["port"])
     # Rule: CON-405
     # Rule: CON-406
     # Rule: CON-479
+    # Rule: CON-567
     def test_waiting_yields_the_mid_account_and_waking_needs_it_back(self):
         main, s, h = self.ends_setup(thread_max=3, quota_fresh=600, resume_tick=60)
         try:
@@ -5949,6 +5951,7 @@ serve(d["inbounds"][0]["port"])
                     hand("Busy", "worker busy90 wait 30"), hand("New", "worker new90"))})
             t = self.wait_threads(main, h, lambda t: t.get("Busy", {}).get("state") == "working" and t["Ship"]["state"] == "outside")
             self.assertEqual((t["Ship"]["account"], t["Busy"]["account"], t["New"]["state"]), ("rs1", "rs1", "queued"))
+            self.assertEqual(t["Ship"].get("waits_kind"), "ci")  # CON-567
             sid = t["Ship"]["sid"]
             self.pr(90, checks=[("build", "SUCCESS")])
             t = self.wait_threads(main, h, lambda t: t["Ship"]["route"]["wait"] or t["Ship"]["state"] in ("done", "look"))
@@ -6092,6 +6095,7 @@ serve(d["inbounds"][0]["port"])
             t = self.turn_over(main, h, "Build")
             self.assertEqual(t["state"], "outside")
             self.assertIn("build the app", t["waits"])
+            self.assertEqual(t.get("waits_kind"), "background")  # CON-567
             t = self.wait_threads(main, h, lambda t: t["Build"]["state"] == "done")
             self.assertEqual(t["Build"]["summary"], "Built.")
             self.assertEqual(len(self.got("bg89")), 1)
