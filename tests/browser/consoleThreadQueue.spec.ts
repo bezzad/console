@@ -92,7 +92,7 @@ for (const lang of ["en", "fa"] as const) for (const [width, theme] of [[320, "l
     const looks = await Promise.all(["run", "ci", "slots", "dep", "bad"].map(id => list.locator(`.thread-card[data-thread="${id}"] .thread-card-title svg`).innerHTML()));
     expect(new Set(looks).size).toBe(5);
     // what the owner can do about it
-    await expect(list.locator('.thread-card[data-thread="out"] .wait-act')).toHaveText(lang === "fa" ? "اکانت‌های هوش مصنوعی" : "AI accounts");
+    await expect(list.locator('.thread-card[data-thread="out"] .wait-act')).toHaveText(lang === "fa" ? "اکانت‌های AI" : "AI accounts");
     await expect(list.locator('.thread-card[data-thread="model"] .wait-act')).toHaveCount(1);
     await expect(list.locator('.thread-card[data-thread="slots"] .wait-act')).toHaveCount(0);  // the accounts give no more places: a higher maximum would not help
     expect(await fits(page)).toBe(true);

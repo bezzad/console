@@ -60,7 +60,7 @@ function threadPart(m) {
     h("h3", { class: "set-group-title" }, t("childThreads")), h("p", { class: "note" }, t("threadSetupNote")),
     h("div", { class: "set-box" },
       setSwitch("threads", "threads", "threadsOn", "threadsOnNote", d.parallel !== false, (box) => save({ threads: box.checked })),
-      setField("gauge", t("threadMax"), t("threadMaxNote"), h("span", { class: "set-unit" }, most)),
+      setField("chart", t("threadMax"), t("threadMaxNote"), h("span", { class: "set-unit" }, most)),
       setField("bot", t("engine"), t("threadEngineNote"), choice([["claude", "Claude"], ["codex", "Codex"]].filter(([e]) => enginesOn(m).includes(e)), engine,
         (v) => save({ thread_engine: v }), { id: "thread-engine", "aria-label": t("engine") })),
       setField("lock", t("permissions"), t("threadPermsNote"), choice(MODES.map((x) => [x, `${MODE_ICON[x]} ${t("mode_" + x)}`]), d.mode, async (v) => {

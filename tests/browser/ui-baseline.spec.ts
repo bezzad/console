@@ -117,6 +117,8 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
       });
     }
     if (entry.name === "threads-queue") {
+      if (size === "mobile") await page.setViewportSize({ width: 390, height: 1300 });  // every card in one picture
+      await page.route("**/console/api/history?*", route => route.fulfill({ json: { items: [] } }));
       const at = new Date((FIXED_NOW + 7200) * 1000).toISOString(), by = [{ id: "t1", title: lang === "fa" ? "صفحه‌ی ورود" : "Login page" }];
       const thread = (id: string, en: string, fa: string, state: string, more: object = {}) => ({ id, title: lang === "fa" ? fa : en, state, sid: state === "working" ? "s-" + id : null,
         model: "claude-sonnet-5-6", created: FIXED_NOW - 300, updated: FIXED_NOW - 60, tasks: [{ id: "k" + id, task: "x", priority: "normal", created: 1, state: state === "working" ? "running" : state, waits_for: null }], ...more });
