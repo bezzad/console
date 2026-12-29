@@ -220,7 +220,7 @@ class Accounts(GatewayTest):
         (w.home / "codex-out").write_text("cx")
         self.post("/api/accounts/suspend", name="a1", suspended=True)  # first only Codex can take it
         self.main()
-        self.hand("One", "worker one")
+        self.hand("One", "worker one", category="edit", complexity="low")  # CON-400: without a spec it keeps its engine
         self.assertTrue(until(30, lambda: self.out("cx", "codex_accounts") is True), self.threads())
         self.wait("One", "queued")
         self.assertEqual(self.runs(), [])
