@@ -8,7 +8,7 @@ namespace Dalan.WebConsole;
 static partial class Threads
 {
     static readonly string[] DispatchClears = ["reason", "wait", "wait_why", "reset", "retry_at", "retry", "blocked_by", "avoid", "confirm_room", "next", "limit_told",
-        "waits", "waits_told", "waiting_since", "wait_told", "account_told", "unseen", "background", "unclear", "look"];  // CON-479, CON-480
+        "waits", "waits_told", "waiting_since", "wait_told", "account_told", "unseen", "background", "waits_kind", "unclear", "look"];  // CON-479, CON-480
 
     /// <summary>What the scheduler reads about a thread before it takes the lock (session lookups read files).</summary>
     sealed record Look((string Engine, string Account)? Target, string Engine, string Account);
@@ -37,25 +37,12 @@ static partial class Threads
     /// <summary>CON-408: the paths a task changes ([] when it does not say: it overlaps nothing).</summary>
     static IReadOnlyList<string> PathsOf(JsonObject task) => TaskSpec.FromJson(task["spec"]).Touches;
 
-    /// <summary>CON-408: a running task (not paused by a limit) in the same folder changes an overlapping path.</summary>
-    static bool Conflict(JsonObject t, JsonObject k, IEnumerable<(string Id, JsonObject Task)> active)
+    /// <summary>CON-408: the threads with a running task (not paused by a limit) in the same folder that changes an overlapping path.</summary>
+    static List<string> Conflicts(JsonObject t, JsonObject k, IEnumerable<(string Id, JsonObject Task)> active)
     {
         var paths = PathsOf(k);
-        return paths.Count > 0 && active.Any(x => Get(x.Id) is { } other && KeepsPaths(other, x.Task) && other.Str("cwd") == t.Str("cwd")
-            && Routing.Overlap(paths, PathsOf(x.Task)));
-    }
-
-    /// <summary>Keep why a task waits (shown on its card); saved only when it changed.</summary>
-    static bool Wait(string id, JsonObject k, string why, DateTimeOffset? reset = null, string detail = "")
-    {
-        if (k.Str("wait") == why && k.Str("reset") == (Iso(reset) ?? "") && k.Str("wait_why") == detail) return false;
-        SaveTask(id, k.Str("id"), task =>
-        {
-            task["wait"] = why;
-            if (reset != null) task["reset"] = Iso(reset); else task.Remove("reset");
-            if (detail.Length > 0) task["wait_why"] = detail; else task.Remove("wait_why");
-        });
-        return true;
+        return paths.Count == 0 ? [] : active.Where(x => Get(x.Id) is { } other && KeepsPaths(other, x.Task) && other.Str("cwd") == t.Str("cwd")
+            && Routing.Overlap(paths, PathsOf(x.Task))).Select(x => x.Id).Distinct().ToList();
     }
 
     /// <summary>The thread's pin for this task: the hand's or the owner's account, model and effort (CON-375, CON-376), and
@@ -85,11 +72,11 @@ static partial class Threads
     /// <summary>CON-401..CON-404, CON-410: the model, effort and account a task starts on now, or why it cannot.
     /// `confirmed` asks for known room (a failover); `avoid` is the account a limit stopped.</summary>
     static bool CandidateFor(Cfg cfg, JsonObject t, JsonObject k, Look look, QuotaPool pool, List<ModelInfo> models,
-        out (Candidate Choice, string Account, ModelInfo Model, string Reason) result, out string why, bool confirmed = false, string avoid = "")
+        out (Candidate Choice, string Account, ModelInfo Model, string Reason) result, out Held held, bool confirmed = false, string avoid = "")
     {
         result = default;
         (var spec, var pin, models, var plan, var list) = Fitting(cfg, t, k, look, models);
-        why = plan.Refused.Length > 0 ? plan.Refused : "capacity";
+        held = new("refused", plan.Refused) { Lack = plan.Lack };
         var heavy = spec.Workload == "large" || spec.Scope == "large";
         var finishing = k.Bool("resume");
         // CON-479: wait for the session's own place if it is occupied. Only a full account calls for
@@ -104,46 +91,55 @@ static partial class Threads
                 list = list.Where(c => c.Engine == current.Engine);
             }
         }
+        string Lead(string of) => look.Target is { } main && main.Engine == of ? main.Account : "";
         foreach (var c in list)
         {
             var model = models.First(m => m.Id == c.Model && m.Engine == c.Engine);
             var preferred = look.Target is { } target && target.Engine == c.Engine ? target.Account
                 : c.Engine == "codex" ? t.Str("codex_account", CodexAccounts.PC) : t.Str("account", Accounts.PC);
-            var lead = look.Target is { } main && main.Engine == c.Engine ? main.Account : "";
-            var a = pool.Eligible(c, pin.Account, preferred, finishing, confirmed, heavy, model.Free, avoid, lead).FirstOrDefault()?.Name;
+            var a = pool.Eligible(c, pin.Account, preferred, finishing, confirmed, heavy, model.Free, avoid, Lead(c.Engine)).FirstOrDefault()?.Name;
             if (a == null && model.Free && !confirmed) a = pin.Account.Length > 0 ? pin.Account : preferred;  // a free model needs no room
             if (a == null || (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && AccountGate.Why(cfg, c.Engine, a).Length > 0)) continue;  // CON-497
             result = (c, a, model, plan.Reason);
             return true;
         }
-        if (plan.Refused.Length == 0 && Unusable(cfg, pin.Account, PinOf(t, k, look).Engine, list, pool, look) is { Length: > 0 } nobody) why = NoAccount + nobody;
+        if (plan.Refused.Length > 0) return false;
+        var (asked, engine) = PinOf(t, k, look);
+        var off = Unusable(cfg, pin.Account, engine, list, pool, look);
+        if (off.Count > 0)
+            held = new("account", string.Join("; ", off.Select(x => AccountGate.Words(x.Engine, x.Name, x.Why)))) { Accounts = off.Select(x => new AccountBar(x.Engine, x.Name, x.Why)).ToList() };
+        else
+        {
+            var bars = pool.Bars(list.ToList(), pin.Account, finishing, confirmed, heavy, avoid, Lead);
+            held = new("capacity", pool.Describe(), bars.Min(x => x.Reset)) { Accounts = bars };  // CON-569: only a reset that frees one of them
+        }
+        held = held with { Pinned = asked.Account != "" };
         return false;
     }
 
     static readonly string[] BothEngines = ["claude", "codex"];
-    const string NoAccount = "account: ";  // CON-560, CON-562: before the reason of a task that waits for an account, not for room
 
-    /// <summary>CON-560, CON-562: why the pinned account, or every account of the fitting models, may not get work; "" when it is only full.</summary>
-    static string Unusable(Cfg cfg, string pin, string engine, IEnumerable<Candidate> list, QuotaPool pool, Look look)
+    /// <summary>CON-560, CON-562: the pinned account, or every account of the fitting models, that may not get work, with why; none when it is only full.</summary>
+    static List<(string Engine, string Name, string Why)> Unusable(Cfg cfg, string pin, string engine, IEnumerable<Candidate> list, QuotaPool pool, Look look)
     {
         if (pin.Length == 0)
-            return list.Any(c => pool.Accounts.Any(a => a.Engine == c.Engine && (a.Auto || (look.Target is { } main && main.Engine == a.Engine && main.Account == a.Name)))) ? ""
-                : AccountGate.Nobody(cfg, list.Select(c => c.Engine));
+            return list.Any(c => pool.Accounts.Any(a => a.Engine == c.Engine && (a.Auto || (look.Target is { } main && main.Engine == a.Engine && main.Account == a.Name)))) ? []
+                : AccountGate.Off(cfg, list.Select(c => c.Engine));
         var why = (engine.Length > 0 ? [engine] : BothEngines).Select(e => (Engine: e, Why: AccountGate.Why(cfg, e, pin))).ToList();
-        if (why.Any(x => x.Why.Length == 0)) return "";
+        if (why.Any(x => x.Why.Length == 0)) return [];
         var said = why.OrderBy(x => x.Why == "removed").First();
-        return AccountGate.Words(said.Engine, pin, said.Why);
+        return [(said.Engine, pin, said.Why)];
     }
 
     /// <summary>CON-404, CON-479: count the same reservations for a dispatch and a spontaneous wake under Gate.</summary>
     static (int Count, int Paid) Reservations(Cfg cfg, QuotaPool pool, DateTimeOffset now, List<(string Id, JsonObject Task)> active)
     {
-        var count = active.Count(x => Occupied(Get(x.Id)));
-        var paid = active.Where(x => Occupied(Get(x.Id)) && !x.Task.Bool("free"))
-            .Select(x => x.Task.Str("engine", EngineOf(Get(x.Id)!)) + "/" + x.Task.Str("account", Get(x.Id)!.Str(x.Task.Str("engine") == "codex" ? "codex_account" : "account", "pc"))).ToList();
+        var count = Holders(active).Count;
+        var paid = active.Where(x => Occupied(Get(x.Id)) && !x.Task.Bool("free")).Select(x => PlaceOf(x.Id, x.Task)).ToList();
         count += Gateway.Running;  // CON-509
         paid.AddRange(Gateway.Held().Where(x => x.Length > 0));
         pool.Begin(now, cfg.ThreadSlots, paid);
+        places = new(pool.Room, pool.Unknown, pool.NextReset());  // CON-564
         return (count, paid.Count);
     }
 
@@ -203,6 +199,7 @@ static partial class Threads
     /// <summary>CON-143, CON-404..CON-408: start what may start now, across every project.</summary>
     public static void Schedule(Cfg cfg)
     {
+        TellCapacity();  // CON-566: also when nothing waits
         if (ShuttingDown || !(AllTasks().Any(x => x.Task.Str("state") == "queued") || Gateway.Waiting)) return;
         cfg = Cfg.Load();
         var models = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache"));
@@ -252,39 +249,39 @@ static partial class Threads
                 if (graph != "ready")
                 {
                     var key = string.Join(",", blockers.Order(StringComparer.Ordinal));
-                    if (graph == "blocked" && k.Str("blocked_by") != key)  // CON-407: told once per set of broken prerequisites
+                    var broken = graph == "blocked";
+                    var by = (broken ? blockers : k.Strings("after").Where(a => states.GetValueOrDefault(a) != "done")).Select(a => all.FirstOrDefault(x => x.Task.Str("id") == a).Id).OfType<string>().Distinct().ToList();
+                    if (Wait(id, k, new("dependency") { Broken = broken, By = by })) changes.Add(id);
+                    if (broken && k.Str("blocked_by") != key)  // CON-407: told once per set of broken prerequisites
                     {
-                        SaveTask(id, item.Key, x => { x["blocked_by"] = key; x["wait"] = "dependency"; });
+                        SaveTask(id, item.Key, x => x["blocked_by"] = key);
                         reports.Add((t.Str("parent"), $"The task of \"{title}\" is blocked: a task it waits for failed, was cancelled or is unknown. " +
                             $"Replan it, or drop those prerequisites with:\n{ControlMarker} " + J.Dump(new JsonObject { ["title"] = title, ["action"] = "unblock" })));
                         changes.Add(id);
                     }
-                    else if (graph == "waiting" && (k.Str("blocked_by").Length > 0 || k.Str("wait") != "dependency"))
+                    else if (!broken && k.Str("blocked_by").Length > 0)
                     {
-                        SaveTask(id, item.Key, x => { x.Remove("blocked_by"); x["wait"] = "dependency"; });
+                        SaveTask(id, item.Key, x => x.Remove("blocked_by"));
                         changes.Add(id);
                     }
                     continue;
                 }
-                if (Time(k.Str("retry_at")) > now) continue;
-                if (Live(id, t.Str("sid"))?.Busy == true) continue;  // the owner talks with it in its chat: the task starts after that turn
-                if (count >= cfg.ThreadSlots) { if (Wait(id, k, "slots")) changes.Add(id); continue; }
-                if (Conflict(t, k, Ready(k) ? active : active.Concat(ready))) { if (Wait(id, k, "conflict")) changes.Add(id); continue; }
+                void Hold(Held held) { if (Wait(id, k, held)) changes.Add(id); }
+                if (Time(k.Str("retry_at")) is { } again && again > now) { Hold(new("retry", "", again)); continue; }
+                if (Live(id, t.Str("sid"))?.Busy == true) { Hold(new("chat")); continue; }  // the owner talks with it in its chat: the task starts after that turn
+                // CON-569: a task that cannot start shows what stays when the rest is gone: its account or model, the room, the files, the place
                 if (!CandidateFor(cfg, t, k, look, pool, models, out var match, out var why, k.Bool("confirm_room"), k.Str("avoid")))
                 {
-                    if (why.StartsWith(NoAccount, StringComparison.Ordinal))
-                    {
-                        why = why[NoAccount.Length..];
-                        if (Wait(id, k, "account", null, why)) changes.Add(id);
-                        if (k.Str("account_told") == why) continue;  // CON-560, CON-562: told once per reason
-                        SaveTask(id, item.Key, x => x["account_told"] = why);
-                        reports.Add((t.Str("parent"), $"The task of \"{title}\" waits: {why}. It goes on by itself when that is done, or name another account with setup."));
-                    }
-                    else if (why == "capacity" ? Wait(id, k, "capacity", pool.NextReset(), pool.Describe()) : Wait(id, k, "refused", null, why)) changes.Add(id);
+                    Hold(OnAccounts(why, active));
+                    if (why.Code != "account" || k.Str("account_told") == why.Why) continue;  // CON-560, CON-562: told once per reason
+                    SaveTask(id, item.Key, x => x["account_told"] = why.Why);
+                    reports.Add((t.Str("parent"), $"The task of \"{title}\" waits: {why.Why}. It goes on by itself when that is done, or name another account with setup."));
                     continue;
                 }
                 var (c, account, model, reason) = match;
-                if (!model.Free && paidCount >= pool.Limit) { if (Wait(id, k, "capacity", pool.NextReset(), pool.Describe())) changes.Add(id); continue; }
+                if (!model.Free && paidCount >= pool.Limit && pool.Limit < cfg.ThreadSlots) { Hold(new("room", pool.Describe(), pool.NextReset()) { By = Holders(active, paid: true) }); continue; }
+                if (Conflicts(t, k, Ready(k) ? active : active.Concat(ready)) is { Count: > 0 } same) { Hold(new("conflict") { By = same }); continue; }
+                if (count >= cfg.ThreadSlots || (!model.Free && paidCount >= pool.Limit)) { Hold(new("slots") { By = Holders(active) }); continue; }
                 var handoff = k.Str("engine") is { Length: > 0 } was && was != c.Engine;
                 JsonObject? sent = null;
                 Save(id, x =>
@@ -315,6 +312,8 @@ static partial class Threads
                 if (!model.Free) { paidCount++; if (pool.Accounts.FirstOrDefault(a => a.Engine == c.Engine && a.Name == account) is { } used) used.Active++; }
                 if (handoff) reports.Add((t.Str("parent"), $"\"{title}\" goes on with {c.Engine} ({c.Model}) after a handoff."));
             }
+            var queued = AllTasks().Where(x => x.Task.Str("state") == "queued").Select(x => x.Task.Str("id")).ToHashSet();
+            foreach (var gone in Reasons.Keys.Where(x => !queued.Contains(x))) Reasons.TryRemove(gone, out _);
             foreach (var (id, k) in AllTasks().Where(x => x.Task.Str("state") == "queued").ToList())  // CON-442: what each waiting task would run on now
                 if (looks.TryGetValue(id, out var look) && Get(id) is { } t && Choose(cfg, id, t, k, look, models)) changes.Add(id);
         }

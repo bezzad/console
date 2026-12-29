@@ -107,6 +107,8 @@ public sealed record Candidate(string Model, string Engine, string Effort);
 /// <summary>CON-403: the router's answer: the fitting models in order, the reason, or why none fits.</summary>
 public sealed record RoutePlan(IReadOnlyList<Candidate> Candidates, string Reason, string Refused = "")
 {
+    /// <summary>CON-565: the same as a code for the page: model, engine, none, skill, skills, effort or tier, and its name.</summary>
+    public (string Code, string Name) Lack { get; init; }
     public bool Ok => Refused.Length == 0 && Candidates.Count > 0;
 }
 
@@ -270,14 +272,20 @@ public static class Routing
         var reason = (fixedPolicy ? (spec.Missing ? "no task spec" : "automatic routing off") : $"{spec.Category} {spec.Complexity} {spec.Risk}".Trim())
             + (pinned ? $" · pinned {pinModel}" : $" · {Tiers[tier]} tier") + $" · {effort} effort"
             + (needs.Count > 0 ? " · needs " + string.Join(", ", needs.Order()) : "") + (steps > 0 ? $" · escalation {steps}" : "");
-        string refused = "";
-        if (list.Count == 0)
-            refused = engineOk.Count == 0 ? (pinned ? $"the model {pinModel} is not on" : spec.Engine != "" ? $"no model of {spec.Engine} is on" : "no model is on")
-                : needs.FirstOrDefault(n => !engineOk.Any(m => m.Caps.Contains(n))) is { } lack ? $"no model that is on has the capability {lack}"
-                : capable.Count == 0 ? "no model that is on has every needed capability"
-                : lockedEffort ? $"no fitting model supports the effort {pinEffort}"
-                : $"no model of the {Tiers[tier]} tier or above fits the rules";
-        return new(list, reason, refused);
+        if (list.Count > 0) return new(list, reason);
+        (string Code, string Name) lack = engineOk.Count == 0 ? (pinned ? ("model", pinModel) : spec.Engine != "" ? ("engine", spec.Engine) : ("none", ""))
+            : needs.FirstOrDefault(n => !engineOk.Any(m => m.Caps.Contains(n))) is { } need ? ("skill", need)
+            : capable.Count == 0 ? ("skills", "") : lockedEffort ? ("effort", pinEffort) : ("tier", Tiers[tier]);
+        return new(list, reason, lack.Code switch
+        {
+            "model" => $"the model {lack.Name} is not on",
+            "engine" => $"no model of {lack.Name} is on",
+            "none" => "no model is on",
+            "skill" => $"no model that is on has the capability {lack.Name}",
+            "skills" => "no model that is on has every needed capability",
+            "effort" => $"no fitting model supports the effort {lack.Name}",
+            _ => $"no model of the {lack.Name} tier or above fits the rules",
+        }) { Lack = lack };
     }
 
     // ---- the settings (CON-402, CON-403, rule 4) ---------------------------------------------------------------------

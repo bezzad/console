@@ -1366,6 +1366,16 @@ input[type="color"].accent-custom { appearance: none; -webkit-appearance: none; 
 .step-meter > span { display: block; block-size: 100%; inline-size: 0; border-radius: inherit; background: var(--brand); transition: inline-size .5s ease; }
 .dependency-note { display: flex; gap: var(--console-space-xs); margin-block-start: var(--space-s); color: var(--muted); font-size: var(--console-text-12); line-height: 1.5; }
 .dependency-note .icon { flex: none; inline-size: var(--console-size-14); block-size: var(--console-size-14); margin-block-start: var(--console-size-2-5); }
+.dependency-note > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.thread-card > .button.wait-act { position: relative; z-index: 1; justify-self: start; margin-block-start: var(--space-s); }  /* CON-565: what the owner can do; above the card's open layer */
+/* CON-564: the places on top of the threads list: three numbers on one line, then why there are fewer */
+.thread-places { display: grid; gap: var(--space-s); margin-block-end: var(--space-m); padding: var(--thread-card-pad); border: var(--console-border) solid var(--line); border-radius: var(--thread-card-radius); color: var(--text); }
+.places-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); }
+.places-head > strong { min-inline-size: 0; font-size: var(--console-text-13); font-weight: 600; }
+.thread-places dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-s); margin: 0; }
+.thread-places dt { color: var(--muted); font-size: var(--console-text-12); }
+.thread-places dd { margin: 0; font-size: var(--console-text-20); font-weight: 600; font-variant-numeric: tabular-nums; }
+.thread-places .note { margin: 0; font-size: var(--console-text-12); line-height: 1.5; }
 .thread-prs { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: var(--console-space-xs); min-inline-size: 0; margin-block-start: var(--space-s); }  /* CON-222: above the card's open layer */
 .threads-sheet .thread-row { flex-wrap: wrap; }
 .threads-sheet .thread-row .thread-prs { flex: 1 1 100%; margin-block-start: 0; }

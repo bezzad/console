@@ -256,6 +256,23 @@ after a try on high failed, or when the hand asks for them by name; an effort th
 
 **Which account gets work (CON-557 to CON-562).** One place (`AccountGate.cs`) says whether an account may get work: a deleted, suspended or signed-out one never does. This computer's own sign-in is picked by itself only where the page shows it: with no other account of its engine, or as the default. When an engine refuses a sign-in, the account gets no work until you sign in again (add it again with the same name; a Codex account: remove it and add it again), also after a restart; a usage limit or a network failure does not do this. Its task goes on, in the same session, on another account that fits. A task with an account you named waits and says why; it is never moved. When nobody can take a task, the card and the main session say each account's reason.
 
+**Places and reasons (CON-563 to CON-569).** The threads list starts with three numbers of all projects: **Running**, **Places now** and **Maximum**, and says why there are fewer places than the maximum. Set the maximum in ⚙︎ Settings → Models → Child threads (`thread_max`, 1 to 20, start value 3); it counts at once, never stops a running thread and never gives more places than the accounts' room. A thread that waits for an answer, a reset, CI or a look holds no place and is counted apart; one that waits for a permission, and a running request of the AI Gateway, hold one.
+
+Each waiting thread says on its card why it waits, in this order when there is more than one reason:
+
+| Reason | What helps |
+|---|---|
+| A prerequisite is not done, or did not finish | Wait for the named thread; for a broken one the main session changes the plan |
+| The start failed, or its own chat is answering | It goes on by itself |
+| Its account cannot take work: deleted, suspended, needs a new sign-in | Settings → AI accounts |
+| No model that is on fits: a skill, an effort, a level | Settings → Models |
+| Its accounts are full, low, busy or not known yet, each named with its known reset | It goes on at the reset, or name another account |
+| The accounts have room for fewer threads than the maximum | Another account, or wait |
+| A running thread in the same folder changes the same files | It goes on when the named thread ends |
+| Every place is taken | A higher maximum, when the accounts have more room |
+
+The list, the live updates and the queue the main session gets read one record of the scheduler. A reset is shown only when an account reported it and it helps this thread.
+
 **Queue and recovery.** The scheduler checks both usage windows. With three or more healthy accounts the starting target is four threads, two accounts allow two, one above 50% allows two, and one at 50%, 20% or lower allows one. The saved hard ceiling always applies. A lower ceiling delays new work. Unknown readings have a separate cap. Check the account sign-in, last successful read, model switches, required skills and pins if a task waits. A limited task with automatic resume enabled can move to a compatible account with fresh room, then to the other engine. The handoff includes its task, acceptance, recent checkpoint and checklist. Check the repository and remote state before repeating side effects. Without a safe destination the resume loop waits.
 
 A worker can signal `[[console:blocked]] assertion` for repeated related failures or `[[console:blocked]] complexity` for an unexpected design problem. Tool, permission, flaky test and conflict blockers need review. `escalate` requests a stronger next dispatch within the configured cap. The sealed history survives archiving. It only affects routing after enough samples. Durations and retries are estimates. Concurrent subscription usage is not a per-task cost.
@@ -693,7 +710,7 @@ Defaults:
 | `thread_idle` | 900 s | Warn once after this many seconds without worker output. Checked every `resume_tick`. Set to 0 to disable (CON-335) |
 | `thread_wait_max` | 3600 s | How long a thread may wait for work outside before its main session is told once and its paths are free; 1 to 604800 (CON-479) |
 | `thread_wait_check` | 600 s | How often a thread that waits for something the console cannot see is woken for one look, until `thread_wait_max`; 0 disables it, at most 604800 (CON-485) |
-| `thread_max` | 3 | Threads that may work at once; a queued task waits for a place (CON-143) |
+| `thread_max` | 3 | Threads that may work at once in all projects, 1 to 20; a queued task waits for a place (CON-143, CON-563) |
 | `network_probe`, `network_interval`, `network_timeout` | HTTPS generate_204 at www.gstatic.com, 10 s, 5 s | Small HEAD through the proxy (must be 2xx), interval and timeout |
 | `network_probe_ai` | claude=https://api.anthropic.com/v1/messages, codex=https://chatgpt.com/backend-api/codex/responses | At most 5 HTTPS addresses, comma separated, that must answer through the route and not refuse it (403, 451) for Connected. `claude=` or `codex=` names the program; without a name an address counts for both. Empty turns this off (CON-437) |
 | `network_dead` | 5 | Retries with no passed check before the route stops (CON-373) |
@@ -830,7 +847,7 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/api/build` | The build id (the page reloads on a new build) |
 | GET `/api/folders` | `?path=` (empty = the home folder): the subfolders' names, each with `git`, and `why` when it cannot be listed (CON-490) |
 | GET `/api/sessions` | Recent sessions |
-| GET `/api/threads` | `?sid=`: the main session of a session (itself, or its thread's) and its threads: id, title, task, session, state, last reply, priority, tasks (state, priority, what it waits for), and `thread_max` (CON-124, CON-147) |
+| GET `/api/threads` | `?sid=`: the main session of a session (itself, or its thread's) and its threads: id, title, task, session, state, last reply, priority, tasks (state, priority, what it waits for), why each one waits (`route`: `wait`, `by`, `accounts`, `refused`, `reset`), `capacity` (`max`, `limit`, `room`, `why`, `running`, `resting`, `queued`, `requests`, `reset`) and `thread_max` (CON-124, CON-147, CON-564, CON-565) |
 | POST `/api/projects/main` | `{sid}`: this session becomes its project's one main session (CON-152); `/api/state` lists `project_mains`, `/api/sessions` marks `main` |
 | POST `/api/threads/control` | `{sid, title, action, priority, account}`: stop, continue, cancel, close or priority of a thread, as the main session's control line, or `account` (switch its account and continue, CON-327); the main session is told (CON-145) |
 | GET `/api/history` | A session's visible conversation; for a running session also `seq` and `run`, the event it ends at (CON-77). `sent=<ids>`: `taken` says which of these message ids the console took (CON-317) |

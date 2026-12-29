@@ -145,17 +145,6 @@ static partial class Threads
 
     static string Cut(string s, int n) => s.Length > n ? s[..n] + "…" : s;
 
-    /// <summary>CON-406: why a ready task waits, in words for the main session.</summary>
-    static string WaitText(JsonObject k) => k.Str("wait") switch
-    {
-        "capacity" => "no account has room" + (Time(k.Str("reset")) is { } r ? $" until {r.ToLocalTime():HH:mm}" : "")
-            + (k.Str("wait_why") is { Length: > 0 } bands ? $" ({bands})" : ""),
-        "refused" => "no fitting model is on: " + k.Str("wait_why"),
-        "account" => k.Str("wait_why"),  // CON-560, CON-562
-        "conflict" => "another task changes the same files",
-        _ => k.Str("wait"),
-    };
-
     /// <summary>The reply without the thread and control lines, and what they hold (a bad line is dropped).</summary>
     public static (string Text, Orders Orders) Take(string text)
     {
@@ -924,12 +913,11 @@ static partial class Threads
             foreach (var (_, t, k) in mine.Where(x => x.Task.Str("state") == "queued").OrderBy(x => Rank(x.Task.Str("priority"))).ThenBy(x => x.Task.Long("seq")))
             {
                 var title = t.Str("title");
+                var text = WaitText(t, k);
                 lines.Add(Blocker(k) is { } w ? $"- blocked: \"{title}\" ({k.Str("priority")}), waits for \"{w.Title}\""
                     + (w.State is "failed" or "cancelled" or "unknown" ? $" ({w.State}: blocked until replanned or unblocked)" : "")
-                    : Ready(k) ? $"- ready: \"{title}\" ({k.Str("priority")}), woken, waits for a place"  // CON-486
-                        + (k.Str("wait") is "capacity" or "refused" or "account" or "conflict" ? $": {WaitText(k)}" : "")
-                    : k.Str("wait") is "capacity" or "refused" or "account" or "conflict" ? $"- queued: \"{title}\" ({k.Str("priority")}), {WaitText(k)}"
-                    : $"- next: \"{title}\" ({k.Str("priority")})");
+                    : Ready(k) ? $"- ready: \"{title}\" ({k.Str("priority")}), woken, waits for a place" + (text.Length > 0 ? ": " + text : "")  // CON-486
+                    : $"- {(k.Str("wait") is "" or "slots" or "dependency" ? "next" : "queued")}: \"{title}\" ({k.Str("priority")})" + (text.Length > 0 ? ", " + text : ""));
             }
             foreach (var (_, t, k) in mine.Where(x => x.Task.Str("state") is "stopped" or "failed"))
             {
@@ -937,7 +925,11 @@ static partial class Threads
                 lines.Add($"- {k.Str("state")}: \"{t.Str("title")}\"" + (reason.Length > 0 ? $" ({reason})" : ""));
             }
         }
-        return lines.Count == 0 ? "" : $"\n\nThe queue (at most {Cfg.Load().ThreadSlots} thread{(Cfg.Load().ThreadSlots == 1 ? "" : "s")} at once, fewer when the accounts have little room):\n{string.Join("\n", lines)}";
+        if (lines.Count == 0) return "";
+        JsonObject now;  // CON-564: the numbers of the page
+        lock (Gate) now = Capacity(Cfg.Load());
+        var (most, free) = (now.Bool("parallel") ? now.Long("max") : 1, now.Long("limit"));
+        return $"\n\nThe queue (at most {most} thread{(most == 1 ? "" : "s")} at once; {now.Long("running")} at work in all projects, {free} place{(free == 1 ? "" : "s")} now by the accounts' room):\n{string.Join("\n", lines)}";
     }
 
     // ---- CON-224: a thread takes its main chat's account only when it starts or goes on ------------------------------
@@ -1195,10 +1187,7 @@ static partial class Threads
         // CON-377, CON-405, CON-412: the room each account has, the places it gives, the models' tiers and skills and the rules
         var catalog = Routing.Catalog(cfg, cacheSec: (int)cfg.Raw.Long("route_catalog_cache"));
         var pool = QuotaPool.Snapshot(cfg, catalog);
-        List<string> paid;
-        lock (Gate) paid = AllTasks().Where(x => x.Task.Str("state") == "running" && Occupied(Get(x.Id)) && !x.Task.Bool("free"))
-            .Select(x => x.Task.Str("engine") + "/" + x.Task.Str("account")).ToList();
-        pool.Begin(DateTimeOffset.Now, cfg.ThreadSlots, paid);
+        lock (Gate) Reservations(cfg, pool, DateTimeOffset.Now, AllTasks().Where(x => x.Task.Str("state") == "running").ToList());
         lines.Add($"The console picks each thread's model, effort and account by the task spec and the accounts' room; now {pool.Limit} " +
             $"thread place{(pool.Limit == 1 ? "" : "s")} (thread_max {cfg.ThreadSlots}).");
         foreach (var a in pool.Accounts)
@@ -1248,6 +1237,7 @@ static partial class Threads
         if (Card(id) is not { } ev) return;
         ev["t"] = "thread";
         Chat.Notice(ev.Str("parent"), ev);
+        TellCapacity();
     }
 
     /// <summary>One thread for the page, with the model it names (CON-442: that may read its transcript, so only here).</summary>
@@ -1286,6 +1276,7 @@ static partial class Threads
             ["limited_until"] = state == "limited" && t.Str("until").Length > 0 ? t.Str("until") : null,  // CON-139
             ["resume_next"] = state == "limited" && t.Str("resume_next").Length > 0 && !t.Bool("resume_held") ? t.Str("resume_next") : null,  // CON-228: when the console looks again
             ["account"] = OwnAccount(t), ["engine"] = EngineOf(t),  // CON-325, CON-327: the account of its own engine
+            ["waits_kind"] = state == "outside" ? run.Str("waits_kind") : null,  // CON-567: ci, background or ""
             ["waits"] = state == "outside" ? run.Str("waits") : state == "look" ? run.Str("look") : null,  // CON-479, CON-480
             ["updated"] = t.Num("updated"),
             ["steps"] = t.A("steps").DeepClone(),  // CON-161: its own checklist
@@ -1300,7 +1291,7 @@ static partial class Threads
         var (engine, model, effort) = SetupOf(t, k);
         var after = k.Strings("after").Select(edge => AllTasks().FirstOrDefault(x => x.Task.Str("id") == edge))
             .Select(x => x.Task == null ? "?" : Get(x.Id).Str("title"));
-        return new JsonObject
+        var route = new JsonObject
         {
             ["category"] = spec.Str("category"), ["needs"] = spec["needs"]?.DeepClone(), ["after"] = J.Arr(after),
             ["reason"] = k.Str("route"), ["wait"] = k.Str("wait"), ["wait_why"] = k.Str("wait_why"), ["reset"] = k.Str("reset", k.Str("retry_at")),
@@ -1309,6 +1300,8 @@ static partial class Threads
             ["model"] = ModelNames.Known(model) ?? "", ["effort"] = effort,
             ["phase"] = k.Str("phase"), ["escalations"] = k.Long("escalations"), ["transfer"] = k.Str("transfer")
         };
+        Explain(route, t, k);  // CON-565
+        return route;
     }
 
     /// <summary>CON-134: does a thread work now (starting, working, or waiting for a permission)?</summary>
@@ -1410,6 +1403,7 @@ static partial class Threads
             ["main"] = main, ["main_title"] = Sessions.Find(cfg, main)?.Str("title"),
             ["threads"] = new JsonArray(ids.Select(Card).Where(i => i != null).ToArray<JsonNode?>()),
             ["thread_max"] = cfg.ThreadSlots,  // CON-147, CON-232: one when they run one after another
+            ["capacity"] = CapacityNow(cfg),  // CON-564
         };
     }
 }

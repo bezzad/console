@@ -126,6 +126,20 @@ function renderGallery() {
       threadCard({ id: "gallery-wait1", state: "outside", waits: "PR #81", title: label("Ship the release", "انتشار نسخه"), tasks: [{ id: "k1", state: "outside" }] }),
       threadCard({ id: "gallery-wait2", state: "look", title: label("Clean the folder", "مرتب کردن پوشه"), tasks: [{ id: "k2", state: "look" }] }),
       threadCard({ id: "gallery-wait3", state: "ready", title: label("Update the docs", "به‌روزرسانی مستندات"), tasks: [{ id: "k3", state: "ready" }] }))),  // CON-486
+    // CON-564 to CON-569: the places and each reason of a waiting thread
+    card(label("Places and reasons", "جاها و دلیل انتظار"), h("div", { id: "gallery-places", class: "gallery-threads", inert: true },
+      threadPlaces({ max: 6, limit: 2, room: 2, why: "room", running: 2, resting: 1, requests: 0, reset: soon }),
+      ...[["queued", { wait: "slots", by: [{ title: label("Login page", "صفحه‌ی ورود") }, { title: label("Images", "تصویرها") }] }],
+        ["queued", { wait: "room", by: [{ title: label("Login page", "صفحه‌ی ورود") }], reset: soon }],
+        ["queued", { wait: "capacity", pinned: true, accounts: [{ engine: "claude", name: "work", why: "full", reset: soon }] }],
+        ["queued", { wait: "account", accounts: [{ engine: "codex", name: "team", why: "signed_out" }] }],
+        ["queued", { wait: "refused", refused: { code: "skill", name: "image" } }],
+        ["queued", { wait: "conflict", by: [{ title: label("Theme", "پوسته"), project: "shop" }] }],
+        ["blocked", { wait: "dependency", by: [{ title: label("Login page", "صفحه‌ی ورود") }] }],
+        ["blocked", { wait: "dependency", broken: true, by: [{ title: label("Old docs", "مستندات قدیمی") }] }],
+        ["queued", { wait: "retry", reset: soon }], ["ready", { wait: "chat" }]]
+        .map(([state, route], i) => threadCard({ id: "gallery-why" + i, state, route, title: label("Write the tests", "نوشتن تست‌ها") })),
+      threadCard({ id: "gallery-ci", state: "outside", waits_kind: "ci", waits: "PR #81", title: label("Ship the release", "انتشار نسخه") }))),
     // CON-148: the cards under a message, with the approved arrows: a new thread (brand) and one named before (muted)
     card(label("Thread cards", "کارت ترد"), h("div", { class: "gallery-threads" },
       h("div", { class: "msg assistant", dir: "auto" }, label("I split the work into four threads.", "کار را به چهار ترد دادم.")),

@@ -14,7 +14,7 @@ static partial class Threads
         TaskEnd.WaitingMarker + " and a few words for what you wait for, and set no timer: the console watches the pull requests you open and the runs after their " +
         "merge, and wakes you when they change. For anything else it wakes you from time to time to look once. Close a pull request you no longer need. With neither line your task is not done.";
 
-    static readonly string[] WaitFields = ["waits", "wait_told", "background"], DoubtFields = ["wait_told", "unclear", "look"];
+    static readonly string[] WaitFields = ["waits", "wait_told", "background", "waits_kind"], DoubtFields = ["wait_told", "unclear", "look"];
     static readonly HashSet<string> Judging = [];  // threads whose ended turn is being judged: still at work for the page
 
     /// <summary>The thread waits for work outside or needs a look: it holds its task, not a place.</summary>
@@ -119,7 +119,7 @@ static partial class Threads
             var model = new Candidate(task.Str("model"), task.Str("engine"), task.Str("effort"));
             var room = task.Bool("free") || paid < pool.Limit && pool.Eligible(model, task.Str("account"), "", true, false,
                 spec.Workload == "large" || spec.Scope == "large", false).Any();
-            if (count < cfg.ThreadSlots && room && !Conflict(t, task, active)) Note(id, "working", publish: false);
+            if (count < cfg.ThreadSlots && room && Conflicts(t, task, active).Count == 0) Note(id, "working", publish: false);
             else
             {
                 Save(id, thread =>

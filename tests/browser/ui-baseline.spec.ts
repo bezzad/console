@@ -29,6 +29,9 @@ const cases: Example[] = [
   { name: "settings", path: "/console/#settings", ready: "#set-home" },
   { name: "models", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: "#models-refresh" },  // CON-553
   { name: "models-failed", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: "#models-refresh" },
+  { name: "threads-queue", path: "/console/#sessions", ready: "#sessions .sess" },  // CON-564, CON-565
+  { name: "threads-max", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: '#card-models [name="thread_max"]' },  // CON-563
+  { name: "gallery-places", path: "/console/#gallery", ready: "#view-gallery .card", scroll: "#gallery-places" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
   { name: "gallery-attach", path: "/console/#gallery", ready: "#gallery-files", scroll: "#gallery-attach" },
   { name: "gallery", path: "/console/#gallery", ready: "#view-gallery .card", open: "#gallery-toggle" },
@@ -113,6 +116,19 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
           : entries.slice(-Number(url.searchParams.get("n"))) });
       });
     }
+    if (entry.name === "threads-queue") {
+      const at = new Date((FIXED_NOW + 7200) * 1000).toISOString(), by = [{ id: "t1", title: lang === "fa" ? "صفحه‌ی ورود" : "Login page" }];
+      const thread = (id: string, en: string, fa: string, state: string, more: object = {}) => ({ id, title: lang === "fa" ? fa : en, state, sid: state === "working" ? "s-" + id : null,
+        model: "claude-sonnet-5-6", created: FIXED_NOW - 300, updated: FIXED_NOW - 60, tasks: [{ id: "k" + id, task: "x", priority: "normal", created: 1, state: state === "working" ? "running" : state, waits_for: null }], ...more });
+      await page.route("**/console/api/threads?*", route => route.fulfill({ json: { main: "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee",
+        capacity: { max: 4, parallel: true, limit: 2, room: 2, why: "room", running: 2, resting: 1, queued: 3, requests: 0, reset: at }, threads: [
+          thread("t1", "Login page", "صفحه‌ی ورود", "working"),
+          thread("t2", "Ship the release", "انتشار نسخه", "outside", { waits_kind: "ci", waits: "PR #81" }),
+          thread("t3", "Images", "عکس‌ها", "queued", { route: { wait: "capacity", pinned: true, accounts: [{ engine: "claude", name: "work", why: "full", reset: at }] } }),
+          thread("t4", "Texts", "متن‌ها", "queued", { route: { wait: "room", by, reset: at } }),
+          thread("t5", "Tests", "تست‌ها", "blocked", { route: { wait: "dependency", by } }),
+        ] } }));
+    }
     if (entry.name === "speech") {
       if (size === "mobile") await page.setViewportSize({ width: 320, height: 700 });
       await page.addInitScript(() => localStorage.setItem("ac.dict", JSON.stringify("fa-IR")));
@@ -149,6 +165,11 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     if (entry.name === "folder-picker") {
       await page.locator(".np-dialog .ps-source-actions button").click();
       await expect(page.locator(".folder-dialog .fp-row").first()).toBeVisible();
+    }
+    if (entry.name === "threads-queue") {
+      await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
+      if (await page.locator("#threads-col").isHidden()) await page.locator("#task-strip .task-chip").click();
+      await expect(page.locator(".thread-card:visible")).toHaveCount(5);
     }
     if (entry.fill && await there(entry.fill[0])) await page.locator(entry.fill[0]).fill(entry.fill[1]);
     if (entry.scroll && await there(entry.scroll)) await page.locator(entry.scroll).scrollIntoViewIfNeeded();

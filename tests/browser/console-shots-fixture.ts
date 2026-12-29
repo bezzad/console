@@ -95,7 +95,7 @@ export function threads(lang: Lang) {
   const step = (text: string, state: string) => ({ text, state });
   const thread = (id: string, title: string, state: string, rest: object) => ({ id, title, state, sid: "thread-" + id, account: "work", engine: "claude", model: OPUS, updated: NOW - 60,
     tasks: [{ id: "k" + id, task: title, priority: "normal", state: state === "working" ? "running" : state }], steps: [], prs: [], ...rest });
-  return { main: MAIN, main_title: "mysite", threads: [
+  return { main: MAIN, main_title: "mysite", capacity: { max: 3, parallel: true, limit: 3, room: 4, why: "max", running: 2, resting: 0, queued: 1, requests: 0, reset: null }, threads: [
     thread("t1", home, "working", { steps: [
       step(fa ? "چیدمان صفحه" : "Page layout", "done"), step(fa ? "متن‌های فارسی و انگلیسی" : "Texts in two languages", "done"),
       step(fa ? "نمایش در گوشی" : "Phone view", "running"), step(fa ? "تست مرورگر" : "Browser tests", "pending")] }),

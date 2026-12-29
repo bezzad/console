@@ -294,7 +294,8 @@ sealed class Cfg(JsonObject raw)
     public long ThreadWaitMax => Math.Clamp(Raw.Long("thread_wait_max", 3600), 1, 604800);
     public long ThreadWaitCheck => Math.Clamp(Raw.Long("thread_wait_check", 600), 0, 604800);
     public int ThreadIdle => (int)Math.Clamp(Raw.Long("thread_idle", 900), 0, 86400);
-    public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), 1, 20);
+    public int ThreadMax => (int)Math.Clamp(Raw.Long("thread_max", 3), ThreadMaxLow, ThreadMaxHigh);
+    public const long ThreadMaxLow = 1, ThreadMaxHigh = 20;  // CON-563: the bounds of `thread_max`, also on the page
     /// <summary>CON-232: how many threads may work at once: `thread_max`, or 1 when they run one after another.</summary>
     public int ThreadSlots => ParallelThreads ? ThreadMax : 1;
     public string ThreadEngine => Raw.Str("thread_engine", "claude") is "codex" ? "codex" : "claude";
