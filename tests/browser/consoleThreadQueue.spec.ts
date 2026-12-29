@@ -144,12 +144,12 @@ for (const lang of ["en", "fa"] as const) {
     expect((await max.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     expect(await max.evaluate(x => parseFloat(getComputedStyle(x).fontSize))).toBeGreaterThanOrEqual(16);
     await max.fill("21");
-    await max.dispatchEvent("change");
+    await max.blur();
     await expect(page.locator(".toast").last()).toContainText(lang === "fa" ? "۲۰" : "20");
     expect(posts).toEqual([]);
     await expect(max).toHaveValue("3");
     await max.fill("5");
-    await max.dispatchEvent("change");
+    await max.blur();
     await expect.poll(() => posts).toEqual([{ thread_max: 5 }]);
     await expect(max).toHaveValue("5");
     expect(await fits(page)).toBe(true);

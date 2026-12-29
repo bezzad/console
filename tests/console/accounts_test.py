@@ -341,7 +341,7 @@ class Accounts(GatewayTest):
         self.assertTrue(until(20, known), self.w.page("/api/usage")[1])
 
     @staticmethod
-    def names(route):
+    def blockers(route):
         return [x["title"] for x in route.get("by") or []]
 
     # Rule: CON-563
@@ -389,7 +389,7 @@ class Accounts(GatewayTest):
         self.wait("B", "working")
         self.hand("C", "worker c", engine="claude")
         route = self.wait("C", lambda t: t["route"]["wait"])["route"]
-        self.assertEqual((route["wait"], sorted(self.names(route))), ("room", ["A", "B"]))  # not the maximum: raising it would not help
+        self.assertEqual((route["wait"], sorted(self.blockers(route))), ("room", ["A", "B"]))  # not the maximum: raising it would not help
         self.say("[[console:control]] " + json.dumps({"title": "A", "action": "continue"}))
         self.assertTrue(until(20, lambda: self.told("The queue (")))
         text = self.told("The queue (")[-1]
@@ -422,7 +422,7 @@ class Accounts(GatewayTest):
         self.hand("Picture", "worker j", category="image", complexity="low")
         why = lambda title: self.wait(title, lambda t: t["route"]["wait"])["route"]
         busy = why("Busy")
-        self.assertEqual((busy["wait"], busy.get("pinned"), self.names(busy)), ("capacity", True, ["A"]))
+        self.assertEqual((busy["wait"], busy.get("pinned"), self.blockers(busy)), ("capacity", True, ["A"]))
         self.assertEqual([(a["name"], a["why"]) for a in busy["accounts"]], [("a1", "busy")])
         self.assertFalse(busy["reset"])  # the reset of b1 would not help it
         full = why("Full")
@@ -430,12 +430,12 @@ class Accounts(GatewayTest):
         self.assertTrue(full["reset"])
         self.assertEqual(full["reset"], full["accounts"][0]["reset"])
         after = why("After")
-        self.assertEqual((after["wait"], sorted(self.names(after)), after.get("broken")), ("dependency", ["A", "Full"], False))
+        self.assertEqual((after["wait"], sorted(self.blockers(after)), after.get("broken")), ("dependency", ["A", "Full"], False))
         picture = why("Picture")
         self.assertEqual((picture["wait"], picture.get("refused")), ("refused", {"code": "skill", "name": "image"}))
         self.full(b1=0)  # room again: now only the files hold the first one back
         files = self.wait("Files", lambda t: t["route"]["wait"] == "conflict")["route"]
-        self.assertEqual(self.names(files), ["A"])
+        self.assertEqual(self.blockers(files), ["A"])
 
     # Rule: CON-565
     # Rule: CON-569
@@ -446,7 +446,7 @@ class Accounts(GatewayTest):
         self.wait("A", "working")
         self.hand("Next", "worker b", engine="claude")
         route = self.wait("Next", lambda t: t["route"]["wait"])["route"]
-        self.assertEqual((route["wait"], self.names(route)), ("slots", ["A"]))
+        self.assertEqual((route["wait"], self.blockers(route)), ("slots", ["A"]))
         self.hand("Pinned", "worker c", engine="claude", account="b1")
         self.wait("Pinned", lambda t: t["route"]["wait"] == "slots")
         self.post("/api/accounts/remove", name="b1")
