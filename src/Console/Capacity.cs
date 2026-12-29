@@ -100,6 +100,23 @@ public sealed record AccountBar(string Engine, string Name, string Why, DateTime
 public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> accounts)
 {
     static readonly Dictionary<string, string> Bands = [];  // CON-404: the last band of each account, for the hysteresis
+    // CON-571: a rejected turn is stronger evidence than a cached or late usage read.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> Refusals = new();
+
+    internal static void Refused(string key, DateTimeOffset until)
+    {
+        if (until > DateTimeOffset.UtcNow)
+            Refusals.AddOrUpdate(key, until, (_, old) => old > until ? old : until);
+    }
+
+    internal static DateTimeOffset? FullUntil(string key, DateTimeOffset now)
+    {
+        if (!Refusals.TryGetValue(key, out var until)) return null;
+        if (until > now) return until;
+        Refusals.TryRemove(new KeyValuePair<string, DateTimeOffset>(key, until));
+        return null;
+    }
+
     public int Limit { get; private set; }
     /// <summary>CON-564: the places the accounts give, whatever `thread_max` says, and whether that is only for want of numbers.</summary>
     public int Room { get; private set; }
@@ -133,6 +150,8 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
             foreach (var a in accounts)
             {
                 a.Quota = policy.Read(a.Data, now, Bands.GetValueOrDefault(a.Key, ""));
+                if (FullUntil(a.Key, now) is { } until && (a.Quota.Band != "full" || a.Quota.Reset < until))
+                    a.Quota = new("full", 0, until);
                 Bands[a.Key] = a.Quota.Band;
                 a.Active = counts.GetValueOrDefault(a.Key);
             }
@@ -151,7 +170,8 @@ public sealed class QuotaPool(QuotaPolicy policy, IReadOnlyList<QuotaAccount> ac
     public IEnumerable<QuotaAccount> Eligible(Candidate c, string pin, string preferred, bool finishing, bool confirmed, bool heavy, bool free,
         string avoid = "", string lead = "", int? gatewayMin = null) =>
         accounts.Where(a => a.Offers(c) && Asked(a, pin, lead) && Bar(a, finishing, confirmed, heavy, free, avoid, gatewayMin) == "")
-            .OrderByDescending(a => a.Name == preferred).ThenByDescending(a => a.Quota.Room / (1 + a.Active))
+            .OrderBy(a => gatewayMin != null && a.Quota.Band == "unknown")
+            .ThenByDescending(a => a.Name == preferred).ThenByDescending(a => a.Quota.Room / (1 + a.Active))
             .ThenBy(a => a.Active).ThenBy(a => a.Name, StringComparer.Ordinal);
 
     static bool Asked(QuotaAccount a, string pin, string lead) => pin == "" ? a.Auto || a.Name == lead : a.Name == pin;

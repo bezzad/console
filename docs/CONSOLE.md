@@ -591,6 +591,10 @@ program and every user on this computer can use the accounts through the gateway
 with 17% left can take a request while a new thread needs 20%. At exactly 2% the request still qualifies. Saving a
 new minimum rechecks waiting requests at once. In Settings › AI accounts, tap either percentage to edit its limit.
 
+If the account hits its limit before any answer or tool, the same request waits for another account with known room.
+The original queue deadline still applies. A request tied to one account fails on that account. If work might have
+started, the console leaves the request failed to avoid doing it twice (CON-571, CON-572).
+
 Sessions groups API chats by program. Open a running chat to follow it or choose Stop to cancel the request.
 After it ends, you can send text in the same chat. This leaves the program's result as it was.
 To connect a program (the contract, a Python example, errors and limits), see [AI Gateway](AI-GATEWAY.md).

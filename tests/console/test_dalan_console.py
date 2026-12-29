@@ -4248,6 +4248,7 @@ serve(d["inbounds"][0]["port"])
             self.post("/api/accounts/remove", {"name": "carry4"})
 
     # Rule: CON-138
+    # Rule: CON-573
     def test_a_limit_notice_is_not_chat_content(self):
         sid, carried = "c7c7c7c7-bbbb-cccc-dddd-eeeeeeeeeeee", "cccccccc-2222-3333-4444-555555555555"
         limit = "You've hit your 5-hour limit · resets 10:10pm (Asia/Tehran)"
@@ -4255,7 +4256,7 @@ serve(d["inbounds"][0]["port"])
         d = TMP / "projects" / str(WORK).replace("/", "-")
         with open(d / f"{sid}.jsonl", "a") as f:  # Claude Code's limit message, and an old console report that quoted it
             f.write(json.dumps({"type": "user", "sessionId": sid, "message": {"role": "user", "content": "go on"}}) + "\n")
-            f.write(json.dumps({"type": "assistant", "sessionId": sid, "isApiErrorMessage": True, "error": "rate_limit",
+            f.write(json.dumps({"type": "assistant", "sessionId": sid, "timestamp": "2026-12-29T13:28:37Z", "isApiErrorMessage": True, "error": "rate_limit",
                                 "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": limit}]}}) + "\n")
             f.write(json.dumps({"type": "user", "sessionId": sid, "message": {"role": "user", "content":
                                 f'[Console thread] The thread "x" stopped with an error. Its last reply:\n{limit}'}}) + "\n")
@@ -4263,12 +4264,15 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=sid, account="pc")
         try:
             items = json.loads(self.req("GET", f"/api/history?sid={sid}", h)[2])["items"]
-            self.assertEqual([i["text"] for i in items if i["kind"] == "notice"], [limit])
+            notice, = [i for i in items if i["kind"] == "notice"]
+            self.assertEqual((notice["text"], notice["limit"], notice["at"]), (limit, True, 1798550917))
+            self.assertEqual(notice["reset"], 1798569600)  # 22:10 in Tehran
             self.assertFalse(any(limit in i.get("text", "") for i in items if i["kind"] in ("assistant", "user")))
             s.until(lambda e: e.get("t") == "state")
             s.send({"t": "send", "id": "ln1", "text": "limit notice"})
             ev, seen = s.until(lambda e: e.get("t") == "notice")
             self.assertEqual((ev["kind"], ev["text"]), ("limit", limit))
+            self.assertGreater(ev["at"], 0)
             s.until(lambda e: e.get("t") == "state" and e.get("limited"))
             _, seen2 = s.until(lambda e: e.get("t") == "done")
             self.assertFalse(any(e.get("t") == "assistant" for e in seen + seen2))  # never Claude's answer

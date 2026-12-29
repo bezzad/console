@@ -14,6 +14,25 @@ sealed class GatewayItem
     public string Key = "", Hash = "", Status = "queued", RunEngine = "", RunModel = "", RunAccount = "", Code = "";
     public string Project = "", ProjectName = "", Folder = "", Sid = "";
     public List<string> Files = [];
+    public JsonObject Refusals = new();  // CON-572: engine/account -> reset in Unix seconds, zero if unknown
+    public string ChatFolder => Folder.Length > 0 ? Folder : Id["req_".Length..];
+
+    public bool Skips(string key, DateTimeOffset now)
+    {
+        var reset = Refusals.Long(key, -1);
+        return reset == 0 || reset > now.ToUnixTimeSeconds();
+    }
+
+    public string? PickAccount(Cfg cfg, QuotaPool pool, Candidate c, bool free)
+    {
+        var preferred = AccountGate.ForNew(cfg, c.Engine);
+        var retry = Refusals.Count > 0;
+        var now = DateTimeOffset.UtcNow;
+        var account = pool.Eligible(c, Account, preferred, false, retry, false, free, gatewayMin: cfg.GatewayQuotaMin())
+            .FirstOrDefault(a => !Skips(a.Key, now))?.Name;
+        return account ?? (free && !retry ? Account.Length > 0 ? Account : preferred : null);
+    }
+
     public bool InProject => Project.Length > 0;
     public int Timeout, PromptChars, ResultChars;
     public long Seq;
@@ -41,6 +60,8 @@ sealed class GatewayItem
             (o["project"], o["project_name"], o["folder"]) = (Project, ProjectName, Folder);
             o["files"] = J.Arr(Files);
         }
+        if (Refusals.Count > 0) o["refusals"] = Refusals.DeepClone();
+        if (!InProject && Folder.Length > 0) o["folder"] = Folder;
         if (Sid.Length > 0) o["sid"] = Sid;
         if (Open) (o["prompt"], o["system"]) = (Prompt, SystemPrompt);
         else if (result != null) o["result"] = result;
@@ -49,6 +70,7 @@ sealed class GatewayItem
 
     public static GatewayItem From(JsonObject o) => new()
     {
+        Refusals = o.O("refusals"),
         Project = o.Str("project"), ProjectName = o.Str("project_name"), Folder = o.Str("folder"), Files = o.Strings("files"), Sid = o.Str("sid"),
         Id = o.Str("id"), Source = o.Str("source"), Title = o.Str("title"), Engine = o.Str("engine"), Model = o.Str("model"), Effort = o.Str("effort"), Account = o.Str("account"),
         Key = o.Str("key"), Hash = o.Str("hash"), Status = o.Str("status"), RunEngine = o.Str("run_engine"), RunModel = o.Str("run_model"), RunAccount = o.Str("run_account"),
@@ -249,6 +271,8 @@ static partial class Gateway
             {
                 i.Seq = ++seq;
                 Items[i.Id] = i;
+                foreach (var (key, _) in i.Refusals)
+                    QuotaPool.Refused(key, DateTimeOffset.FromUnixTimeSeconds(i.Refusals.Long(key)));
                 if (i.Status != "running") continue;
                 try { Finish(i, "failed", "interrupted_by_restart", null); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Health.Error($"gateway: {e.GetType().Name}"); }
@@ -325,7 +349,10 @@ static partial class Gateway
     {
         lock (Gate)
         {
-            var id = request ?? (Cfg.IsApi(cwd) ? "req_" + Path.GetFileName(cwd) : Items.Values.FirstOrDefault(x => sid != null && x.Sid == sid)?.Id);
+            var folder = Path.GetFileName(cwd);
+            var id = request ?? (Cfg.IsApi(cwd)
+                ? Items.Values.FirstOrDefault(x => !x.InProject && x.ChatFolder == folder)?.Id
+                : Items.Values.FirstOrDefault(x => sid != null && x.Sid == sid)?.Id);
             if (id == null) return null;
             if (!Items.TryGetValue(id, out var item)) return null;
             return !item.Open || request != null || (sid != null && item.Chat?.Sid == sid) ? item.Status : null;
@@ -377,18 +404,51 @@ static partial class Gateway
     public static void Fail(string id, string code) => End(id, "failed", code);
 
     /// <summary>CON-512: the run ended: with its answer (`code` is "") or an error. From its chat, under the chat's lock.</summary>
-    public static void Ended(string id, string code, string result, string? model)
+    public static void Ended(string id, string code, string result, string? model, bool untouched = false, string? reset = null)
     {
-        var most = Cfg.Load().Gateway("gateway_result_kb") * 1024L;
+        var cfg = Cfg.Load();
         lock (Gate)
         {
-            if (!Items.TryGetValue(id, out var i) || !i.Open) return;
-            if (model is { Length: > 0 }) i.RunModel = model;
-            if (code.Length == 0 && Encoding.UTF8.GetByteCount(result) > most) code = "result_too_large";
-            Finish(i, code.Length == 0 ? "completed" : code == "cancelled_by_owner" ? "cancelled" : "failed", code, code.Length == 0 ? result : null);
+            if (!Items.TryGetValue(id, out var i) || i.Status != "running") return;
             i.Chat = null;
+            if (model is { Length: > 0 }) i.RunModel = model;
+            if (code == "usage_limit")
+            {
+                var key = i.RunEngine + "/" + i.RunAccount;
+                var now = DateTimeOffset.UtcNow;
+                var known = DateTimeOffset.TryParse(reset, out var until) && until.ToUnixTimeSeconds() > now.ToUnixTimeSeconds();
+                i.Refusals[key] = known ? until.ToUnixTimeSeconds() : 0;
+                if (known) QuotaPool.Refused(key, until);
+                if (!cfg.GatewayOn() || state == "off") Finish(i, "cancelled", "gateway_off", null);
+                else if (i.InProject && !cfg.GatewayProjects()) Finish(i, "cancelled", "projects_off", null);
+                else if (now >= i.Started?.AddSeconds(i.Timeout)) Finish(i, "timeout", "run_timeout", null);
+                else if (!untouched || i.Account.Length > 0 || !Takes) Finish(i, "failed", code, null);
+                else if (now >= i.Created.AddSeconds(cfg.Gateway("gateway_queue_timeout"))) Finish(i, "timeout", "queue_timeout", null);
+                else Requeue(i);
+            }
+            else
+            {
+                if (code.Length == 0 && Encoding.UTF8.GetByteCount(result) > cfg.Gateway("gateway_result_kb") * 1024L) code = "result_too_large";
+                Finish(i, code.Length == 0 ? "completed" : code == "cancelled_by_owner" ? "cancelled" : "failed", code, code.Length == 0 ? result : null);
+            }
         }
         Move();
+    }
+
+    // CON-572: keep the original prompt, key, place and queue deadline. Never start from an old chat.
+    static void Requeue(GatewayItem i)
+    {
+        if (i.Model != "auto") i.Engine = i.RunEngine;
+        if (!i.InProject) i.Folder = Guid.NewGuid().ToString("N");
+        (i.Status, i.Started, i.Sid, i.RunEngine, i.RunModel, i.RunAccount) = ("queued", null, "", "", "", "");
+        try { Save(i); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            i.Status = "running";  // still running on disk, so a failed write cannot replay it
+            Finish(i, "failed", "storage_error", null);
+            return;
+        }
+        Log(i);
     }
 
     /// <summary>CON-513: each time with its own end.</summary>
@@ -452,12 +512,20 @@ static partial class Gateway
     public static List<string> Held() { lock (Gate) return Items.Values.Where(i => i.Status == "running").Select(i => i.Free ? "" : i.RunEngine + "/" + i.RunAccount).ToList(); }
 
     /// <summary>The queue gives a request its place: it runs from here, and the disk says so before an engine starts (CON-514).</summary>
-    public static bool Take(string id, string engine, string model, string effort, string account, bool free)
+    public static bool Take(Cfg cfg, string id, string engine, string model, string effort, string account, bool free)
     {
         lock (Gate)
         {
             if (!Takes || !Items.TryGetValue(id, out var i) || i.Status != "queued") return false;
-            (i.Status, i.Started, i.RunEngine, i.RunModel, i.RunAccount, i.Effort, i.Free) = ("running", DateTimeOffset.UtcNow, engine, model, account, effort, free);
+            var now = DateTimeOffset.UtcNow;
+            if (now >= i.Created.AddSeconds(cfg.Gateway("gateway_queue_timeout")))
+            {
+                Finish(i, "timeout", "queue_timeout", null);
+                return false;
+            }
+            var key = engine + "/" + account;
+            if (!free && QuotaPool.FullUntil(key, now) != null || i.Skips(key, now)) return false;
+            (i.Status, i.Started, i.RunEngine, i.RunModel, i.RunAccount, i.Effort, i.Free) = ("running", now, engine, model, account, effort, free);
             try { Save(i); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -511,7 +579,7 @@ static partial class Gateway
             }
             else
             {
-                cwd = Path.Combine(Policy.Real(Paths.Dir(Paths.ApiChats)), id["req_".Length..]);
+                cwd = Path.Combine(Policy.Real(Paths.Dir(Paths.ApiChats)), i.ChatFolder);
                 if (Directory.Exists(cwd)) throw new IOException("the folder is there");
                 Paths.Dir(cwd);
             }
@@ -591,12 +659,10 @@ static partial class Threads
                 {
                     var model = fitting.First(m => m.Id == c.Model && m.Engine == c.Engine);
                     if (!model.Free && paid >= pool.Limit) continue;
-                    var preferred = AccountGate.ForNew(cfg, c.Engine);
-                    var account = pool.Eligible(c, r.Account, preferred, false, false, false, model.Free, gatewayMin: cfg.GatewayQuotaMin()).FirstOrDefault();
-                    var name = account?.Name ?? (r.Account.Length > 0 ? r.Account : preferred);
-                    if (account == null && !model.Free || AccountGate.Why(cfg, c.Engine, name).Length > 0) continue;
-                    if (!Gateway.Take(r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, name, model.Free)) break;
-                    if (!model.Free) { paid++; account!.Active++; }
+                    var name = r.PickAccount(cfg, pool, c, model.Free);
+                    if (name == null || AccountGate.Why(cfg, c.Engine, name).Length > 0) continue;
+                    if (!Gateway.Take(cfg, r.Id, c.Engine, c.Model, c.Effort.Length > 0 ? c.Effort : r.Effort, name, model.Free)) break;
+                    if (!model.Free) { paid++; pool.Accounts.First(a => a.Engine == c.Engine && a.Name == name).Active++; }
                     launch.Add(r.Id);
                     break;
                 }
