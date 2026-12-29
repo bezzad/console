@@ -108,6 +108,20 @@ sealed partial class Chat
         return TextOnly.Prompt(before + text);
     }
 
+    // CON-572: a notice clears apiReply. Only an unbroken stream of setup and refusal events
+    // proves that no answer, partial text, tool, permission or child activity preceded it.
+    static bool BeforeWork(JsonObject o) => o["parent_tool_use_id"] == null && o.Str("type") switch
+    {
+        "control_response" => o.O("response").Str("request_id").StartsWith("init-", StringComparison.Ordinal),
+        "system" => o.Str("subtype") == "init",
+        "rate_limit_event" => true,
+        "assistant" => Sessions.IsNotice(o) && (o.Bool("isApiErrorMessage") || o.O("message").Str("model") == "<synthetic>")
+            && o.O("message")["content"] is JsonArray { Count: > 0 } blocks && blocks.All(b => b.Str("type") == "text")
+            && (o.Str("error") == "rate_limit" || Sessions.LimitText().IsMatch(Sessions.TextOf(blocks))),
+        "result" => o.Bool("is_error") && o.Long("num_turns") <= 1 && o.A("permission_denials").Count == 0,
+        _ => false,
+    };
+
     /// <summary>One of Claude's messages: its text as it is. Anything else than text and thinking is a tool.</summary>
     void ApiAssistant(JsonObject o)
     {
@@ -168,13 +182,13 @@ sealed partial class Chat
     }
 
     /// <summary>The turn is over: `code` is "" when it went well. The request gets its end, once; the chat stays only while a page watches it.</summary>
-    void ApiEnded(string code)
+    void ApiEnded(string code, bool untouched = false)
     {
         if (request is not { } r) return;
         request = null;
         apiSystem = r.System;
         if (code.Length == 0 && string.IsNullOrWhiteSpace(apiReply)) code = "empty_answer";
-        Gateway.Ended(r.Id, code, code.Length == 0 ? apiReply : "", Engine == "claude" ? realModel : null);
+        Gateway.Ended(r.Id, code, code.Length == 0 ? apiReply : "", Engine == "claude" ? realModel : null, untouched, limitedUntil);
         Emit(State());
         ThreadPool.QueueUserWorkItem(_ => { if (!Watched) Close("the request ended"); });
     }

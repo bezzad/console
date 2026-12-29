@@ -133,7 +133,11 @@ A refused call: `{"error": {"code": "queue_full", "message": "…"}}`. Use `code
 
 `auto` takes Claude. It takes Codex only when the owner sets `console gateway gateway_codex_auto true`, or `model` is a Codex model. On Windows Codex cannot run text requests (`text_only_unavailable`).
 
-The console never runs a request a second time. To try again, post it again with a **new** `Idempotency-Key`.
+For text and project chats, a clear usage refusal before any answer text or tool can take `running` back to `queued`.
+Keep polling the **same ID**. The original queue deadline still applies. The console waits for known room, keeps any
+named engine and model, and skips each refusing account until reset (for this request if the reset is unknown).
+A named `account`, any work or doubt means `failed` with `usage_limit`. Check for work already done before posting
+a new request with a **new** `Idempotency-Key`.
 
 ## Times and limits
 
@@ -161,7 +165,7 @@ Set **Minimum remaining quota (%)** in Settings › AI Gateway or run `console g
 Choose a whole number from 1 to 99. New and existing installations start at 2%. For accounts with known quota,
 the smaller remaining percentage across the 5-hour and weekly windows must meet this minimum. Exactly 2% qualifies
 at the default. A full account waits. The thread minimum and its recovery margin do not apply. Unknown quota and
-shared capacity keep their usual limits. Saving a change immediately rechecks the queue.
+shared capacity keep their usual limits. For each model, known room comes before unknown usage, even on the default account. Saving a change immediately rechecks the queue.
 
 ## Changes of this contract
 

@@ -537,14 +537,19 @@ sealed partial class Chat : Hub
 
     void ReadOut(Process p, bool forProject)
     {
+        var untouched = api || forProject;
         try
         {
             string? line;
             while ((line = p.StandardOutput.ReadLine()) != null)
             {
-                if (J.Obj(line) is not { } o) { Health.Error("not JSON from claude" + (GatewayTurn ? "" : ": " + (line.Length > 120 ? line[..120] : line))); continue; }
-                try { lock (Gate) if (!(api || forProject) || p == proc) OnMessage(o); }  // CON-507: a late answer of a stopped request changes nothing
-                catch (Exception e) { Health.Error(GatewayTurn ? $"gateway chat: {e.GetType().Name}" : $"{o.Str("type")}: {e.GetType().Name}: {e.Message}"); }  // a changed format must never kill the reader
+                if (J.Obj(line) is not { } o) { untouched = false; Health.Error("not JSON from claude" + (GatewayTurn ? "" : ": " + (line.Length > 120 ? line[..120] : line))); continue; }
+                try
+                {
+                    untouched = untouched && BeforeWork(o);
+                    lock (Gate) if (!(api || forProject) || p == proc) OnMessage(o, untouched);  // CON-507
+                }
+                catch (Exception e) { untouched = false; Health.Error(GatewayTurn ? $"gateway chat: {e.GetType().Name}" : $"{o.Str("type")}: {e.GetType().Name}: {e.Message}"); }  // a changed format must never kill the reader
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
@@ -567,7 +572,7 @@ sealed partial class Chat : Hub
     }
 
     // ---- stream-json -> page events ---------------------------------------------------------------------------------
-    void OnMessage(JsonObject o)
+    void OnMessage(JsonObject o, bool untouched)
     {
         var t = o.Str("type");
         Progress();
@@ -752,7 +757,7 @@ sealed partial class Chat : Hub
                 CancelPending(o.Str("request_id"));
                 break;
             case "result":
-                OnResult(o);
+                OnResult(o, untouched);
                 break;
             case "rate_limit_event":
             {
@@ -773,7 +778,7 @@ sealed partial class Chat : Hub
         }
     }
 
-    void OnResult(JsonObject o)
+    void OnResult(JsonObject o, bool untouched)
     {
         Busy = false;
         if (deferredWake) { deferredWake = false; Resume.Poke(); }
@@ -787,6 +792,7 @@ sealed partial class Chat : Hub
             Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = w });
         }
         var isError = o.Bool("is_error");
+        untouched &= limited || apiCode == "usage_limit";  // a result string alone is not proof of refusal
         if (isError && Sessions.LimitText().IsMatch(o["result"]?.ToString() ?? ""))
         {
             Limit(limitedUntil ?? Usage.FullResetOf(Account));
@@ -808,7 +814,7 @@ sealed partial class Chat : Hub
                 ? tu.Long("input_tokens") + tu.Long("cache_read_input_tokens") + tu.Long("cache_creation_input_tokens") + tu.Long("output_tokens") : null,
         });
         noticed = false;
-        if (GatewayTurn)  // CON-511, CON-541: no automatic retry or second turn
+        if (GatewayTurn)  // CON-511, CON-541: no second turn in this chat
         {
             signInRefused = false;
             if (!api)
@@ -817,7 +823,7 @@ sealed partial class Chat : Hub
                 edited = false;
                 Stop();  // the extra instructions and gateway permissions end here
             }
-            ApiEnded(isError || o.Str("subtype") is not ("success" or "") ? apiCode.Length > 0 ? apiCode : TextOnly.CodeOf(o["result"]?.ToString() ?? "") : apiCode);
+            ApiEnded(isError || o.Str("subtype") is not ("success" or "") ? apiCode.Length > 0 ? apiCode : TextOnly.CodeOf(o["result"]?.ToString() ?? "") : apiCode, untouched);
             if (nextAccount is { } to)
             {
                 nextAccount = null;
@@ -1897,14 +1903,17 @@ sealed partial class Chat : Hub
         var reply = "";
         string? failed = null;
         var (quota, badSignIn) = (false, false);
+        var (untouched, refused) = (gateway, false);
         long tokens = 0;
         DateTimeOffset? reset = null;
         string? line;
         while ((line = p.StandardOutput.ReadLine()) != null)
         {
-            if (J.Obj(line) is not { } o) continue;
+            if (J.Obj(line) is not { } o) { untouched = false; continue; }
             if (gateway && !api && request == null) continue;  // late output after a cancellation
             var t = o.Str("type");
+            // CON-572: any item (including a tool we do not display) or unknown event rules out a move.
+            untouched &= t is "thread.started" or "turn.started" or "error" or "turn.failed";
             Progress();
             var item = o.O("item");
             var kind = item.Str("type") is { Length: > 0 } k ? k : item.Str("item_type");
@@ -1987,7 +1996,10 @@ sealed partial class Chat : Hub
             {
                 // CON-280: one short line per failure (turn.failed repeats the error before it), then the turn ends
                 var m = o.O("error").Str("message") is { Length: > 0 } em ? em : o.Str("message") is { Length: > 0 } om ? om : "failed";
-                quota |= CodexLimit(m) || CodexLimit(o.O("error").Str("code")) || CodexLimit(o.O("error").Str("type"));
+                var hit = CodexLimit(m) || CodexLimit(o.O("error").Str("code")) || CodexLimit(o.O("error").Str("type"));
+                quota |= hit;
+                untouched &= hit;
+                refused = hit && t == "turn.failed";
                 if (quota) reset ??= CodexReset(o.O("error")) ?? CodexReset(o);
                 if (apiCode.Length == 0) apiCode = quota ? "usage_limit" : TextOnly.CodeOf(m);
                 badSignIn |= t == "turn.failed" && TextOnly.CodeOf(m) == "not_signed_in";  // CON-558: a warning on the way is no refusal
@@ -2026,7 +2038,7 @@ sealed partial class Chat : Hub
                 if (!api) Mode = cfg.MainMode;
                 if (!api && edited) Plugins.AfterTurn(cfg, Cwd, Project);
                 edited = false;
-                if (failed != null || code == 0) ApiEnded(failed != null ? apiCode : "");
+                if (failed != null || code == 0) ApiEnded(failed != null ? apiCode : "", untouched && refused);
                 else ApiDied(quota ? "usage_limit" : TextOnly.CodeOf(string.Join("\n", err)));
                 if (request == null) ReleaseHeld();
                 p.Dispose();
