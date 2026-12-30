@@ -3,24 +3,19 @@ using Facts = Dalan.WebConsole.OwnerTaskRules.Facts;
 
 namespace Dalan.Console.Tests;
 
-/// <summary>c29: the parts of the owner's tasks that need no store and no engine.</summary>
+/// <summary>c29, c30: the parts of the owner's tasks that need no store and no engine.</summary>
 public class OwnerTaskRulesTests
 {
-    [Theory, Trait("Rule", "CON-575")]
-    [InlineData("\n  \n  Fix it \nmore", "", "Fix it")]
-    [InlineData("a\tb\u0007c", "", "a b c")]
-    [InlineData("0123456789 and more", "", "0123456789")]
-    [InlineData("012345678\U0001F600", "", "012345678")]  // never half of a character
-    [InlineData(" ", "plan.txt", "plan.txt")]
-    public void A_title_is_the_first_line_with_words(string text, string file, string title) =>
-        Assert.Equal(title, OwnerTaskRules.TitleFrom([text], file, 10));
-
-    [Theory, Trait("Rule", "CON-581")]
-    [InlineData("Use [[file:2]] and [[file:9]].", "Use [[file:2]] and .\n\n[[file:1]]")]
-    [InlineData("Nothing", "Nothing\n\n[[file:1]] [[file:2]]")]
-    [InlineData("[[file:01]] [[file:2]] [[file:2]]", "[[file:1]] [[file:2]] [[file:2]]")]
-    [InlineData("[[file:99999999999999999999]] [[file:1]] [[file:2]]", "[[file:1]] [[file:2]]")]
-    public void A_prompt_names_every_file_and_no_other(string text, string got) => Assert.Equal(got, OwnerTaskRules.References(text, [1, 2]));
+    [Theory, Trait("Rule", "CON-597")]
+    [InlineData("Fix it", "and test it", "Fix it", "and test it")]
+    [InlineData("\n Fix it \r\n\r\nmore", "", "Fix it", "more")]
+    [InlineData("Fix it all", "x", "Fix it", "Fix it all\n\nx")]  // a title that was cut does not hold the line
+    [InlineData("a\tb", "x", "a b", "a\tb\n\nx")]
+    [InlineData("  ", "one", "", "one")]
+    [InlineData("Fix it", "", "", "Fix it")]  // the owner's own title: the text stays as it is
+    [InlineData("Fix it", " ", "Fix it", "")]
+    public void The_notes_of_an_older_task_are_one_description(string first, string second, string title, string text) =>
+        Assert.Equal(text, OwnerTaskRules.Description([first, second], title));
 
     [Fact, Trait("Rule", "CON-588")]
     public void The_line_about_a_run_is_read_and_taken_out()

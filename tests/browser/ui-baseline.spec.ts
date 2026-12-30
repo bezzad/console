@@ -7,7 +7,7 @@ import { PHOTO, TASK, state as demoState, taskRow, tasks } from "./console-shots
 
 const capture = process.env.UI_CAPTURE;
 const before = !!process.env.UI_SOURCE;  // the page of the revision before the change
-type Example = { name: string; path: string; ready: string; active?: boolean; attach?: boolean; open?: string; fill?: [string, string]; scroll?: string };
+type Example = { name: string; path: string; ready: string; active?: boolean; attach?: boolean; open?: string; fill?: [string, string]; scroll?: string; view?: [number, number] };
 
 const cases: Example[] = [
   { name: "speech", path: "/console/", ready: "#home h1" },  // CON-550
@@ -33,13 +33,19 @@ const cases: Example[] = [
   { name: "models-failed", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: "#models-refresh" },
   { name: "threads-queue", path: "/console/#sessions", ready: "#sessions .sess" },  // CON-564, CON-565
   { name: "threads-max", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: '#card-models [name="thread_max"]' },  // CON-563
-  // CON-592 to CON-595: the owner's tasks at 320px, and one on a phone on its side
-  { name: "tasks", path: "/console/#tasks", ready: "#tasks .task-item" },
-  { name: "tasks-none", path: "/console/#tasks", ready: ".tasks-none, #task-composer" },
-  { name: "task-prompt", path: "/console/#tasks/" + TASK.ready, ready: ".task-prompt" },
-  { name: "task-side", path: "/console/#tasks/" + TASK.ready, ready: ".task-prompt" },
-  { name: "task-loose", path: "/console/#tasks/" + TASK.loose, ready: ".task-entry" },
-  { name: "task-question", path: "/console/#tasks/" + TASK.asks, ready: ".task-run" },
+  // CON-592 to CON-598: the owner's tasks at 390px and 320px, and on a phone on its side
+  { name: "tasks", path: "/console/#tasks", ready: "#tasks .task-item", view: [390, 844] },
+  { name: "tasks-small", path: "/console/#tasks", ready: "#tasks .task-item", view: [320, 740] },
+  { name: "tasks-side", path: "/console/#tasks", ready: "#tasks .task-item", view: [740, 360] },
+  { name: "tasks-ticked", path: "/console/#tasks", ready: "#tasks .task-item", view: [390, 844], open: `#tasks [data-task="${TASK.loose}"] .task-check` },
+  { name: "tasks-none", path: "/console/#tasks", ready: ".tasks-none", view: [320, 740] },
+  { name: "task-new", path: "/console/#tasks", ready: "#tasks .task-item", view: [390, 844], open: "#btn-new-task" },
+  { name: "task", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [390, 844] },
+  { name: "task-small", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [320, 740] },
+  { name: "task-side", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [740, 360] },
+  { name: "task-low", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [320, 740], scroll: "#btn-run" },
+  { name: "task-question", path: "/console/#tasks/" + TASK.asks, ready: "#task-now .task-run", view: [390, 844] },
+  { name: "task-done", path: "/console/#tasks/" + TASK.done, ready: ".task-result", view: [390, 844], scroll: "#task-runs" },
   { name: "gallery-tasks", path: "/console/#gallery", ready: "#view-gallery .card", scroll: "#gallery-tasks" },
   { name: "gallery-places", path: "/console/#gallery", ready: "#view-gallery .card", scroll: "#gallery-places" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
@@ -57,10 +63,11 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
     if (/^tasks?(-|$)/.test(entry.name)) {
-      test.skip(before, "This page is new");  // CON-592
-      if (size === "mobile") await page.setViewportSize(entry.name === "task-side" ? { width: 740, height: 360 } : { width: 320, height: 740 });
+      test.skip(before, "This page is new");  // CON-592: another page, with other answers of the console
+      if (size === "mobile" && entry.view) await page.setViewportSize({ width: entry.view[0], height: entry.view[1] });
       const all = entry.name === "tasks-none" ? [] : tasks(lang);
       await page.route("**/console/api/tasks", route => route.fulfill({ json: { refresh: 60, max: 500, tasks: all.map(taskRow) } }));
+      await page.route("**/console/api/tasks/edit", route => { const body = route.request().postDataJSON(), one = Object.assign(all.find(t => t.id === body.task)!, body); return route.fulfill({ json: { task: one } }); });
       await page.route("**/console/api/task?*", route => route.fulfill({ json: { task: all.find(t => route.request().url().includes(t.id)) } }));
       await page.route("**/console/api/file?*", route => route.fulfill({ body: PHOTO, contentType: "image/svg+xml" }));
     }

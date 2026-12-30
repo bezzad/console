@@ -894,14 +894,20 @@ for (const lang of ["en", "fa"] as const) for (const width of [375, 1280]) {
   });
 }
 
-// c29: the rows of the tasks and their lightning buttons
+// c30: the rows of the tasks and their check boxes; the fields of a task
 for (const lang of ["en", "fa"] as const) for (const width of [375, 1280]) {
   test(`CON-127 CON-592 the tasks line up (${lang}, ${width})`, async ({ page }) => {
-    const task = (n: number, state: string, project: string | null) => ({ id: "w" + String(n).padStart(16, "0"), rev: 1, title: ["Fix the login", "یادداشت‌های انتشار", "A long title of a task that does not fit in one row of a phone"][n % 3], project, state, why: "", wait: null, ask: null,
-      created: n, updated: n, archived: false, entry_count: 1, file_count: n, rewritten: false, rewriting: false, rewrite_error: "", can_run: { ok: !!project, why: project ? "" : "no_project" }, search: "" });
-    await page.route("**/console/api/tasks", (route) => route.fulfill({ json: { refresh: 60, max: 500, tasks: [task(1, "open", "Dalan"), task(2, "open", null), task(3, "failed", "EasyKala"), task(4, "done", "Dalan"), task(5, "running", "Dalan")] } }));
+    const task = (n: number, state: string, project: string | null, status = "todo") => ({ id: "w" + String(n).padStart(16, "0"), rev: 1, title: ["Fix the login", "یادداشت‌های انتشار", "A long title of a task that does not fit in one row of a phone"][n % 3], project, state, status, why: "", wait: null, ask: null,
+      created: n, updated: n, archived: false, file_count: n % 2, rewriting: false, rewrite_error: "", can_run: { ok: !!project, why: project ? "" : "no_project" }, search: "" });
+    await page.route("**/console/api/tasks", (route) => route.fulfill({ json: { refresh: 60, max: 500, tasks: [task(1, "open", "Dalan"), task(2, "open", null), task(3, "failed", "EasyKala"), task(4, "done", "Dalan", "done"), task(5, "running", "Dalan", "doing")] } }));
+    await page.route("**/console/api/task?*", (route) => route.fulfill({ json: { task: { ...task(1, "open", "Dalan"), text: "Some words", previous: true, runs: [], files: [1, 2].map(n => ({ id: String(n).padStart(16, "0"), n, name: `plan-${n}.txt`, size: 9, kind: "file", mime: "text/plain", link: "#" })) } } }));
     await openConsole(page, lang, "/console/#tasks", width);
     await expect(page.locator("#tasks .task-item")).toHaveCount(5);
-    expect(await problems(page, { rows: ["#tasks .task-item", "#tasks .task-group"], acts: [["#tasks .task-item", ".task-bolt"]] })).toEqual([]);
+    expect(await problems(page, { rows: ["#tasks .task-item", "#tasks .task-group", "#tasks .task-check"], groups: [{ sel: '#task-filters > .segment' }] })).toEqual([]);
+    // the circle and the title stand on one line, also with details under the title
+    expect(await page.locator("#tasks .task-item").evaluateAll(rows => rows.filter(r => { const [a, b] = [".task-ring", ".sess-title"].map(s => r.querySelector(s)!.getBoundingClientRect()), line = parseFloat(getComputedStyle(r.querySelector(".sess-title")!).lineHeight); return Math.abs(a.top + a.height / 2 - b.top - line / 2) > 1; }).length)).toBe(0);
+    await page.locator("#tasks .task-open").first().click();
+    await expect(page.locator("#task-files .task-file")).toHaveCount(2);
+    expect(await problems(page, { rows: ["#task-form .task-part"], groups: [{ sel: "#task-status > [data-status]", same: true, gaps: true }], acts: [["#task-files .task-file", ".task-file-drop"]] })).toEqual([]);
   });
 }
