@@ -2545,6 +2545,7 @@ dialog.files-sheet { padding: var(--space-m); }
 #task-filters > .button.segment { flex: 1 1 auto; min-block-size: var(--console-size-32); padding-inline: var(--console-size-2); }  /* five words in a 270px column: each as wide as its word needs */
 
 /* the page of one task: one column of fields; the title, the status and the description first (CON-593) */
+@media (max-width: 23.125em) { #view-task { --head-btn: var(--console-size-34); } }  /* few buttons here: no need for the chat's smallest */
 .task-form { flex: 1; min-block-size: 0; }
 .task-page { display: flex; flex-direction: column; gap: var(--space-m); max-inline-size: var(--console-size-640); margin-inline: auto; padding: var(--space-m); }
 .task-page[hidden], .task-part[hidden], .task-part:empty, .task-foot[hidden] { display: none; }
@@ -2619,6 +2620,8 @@ dialog.files-sheet { padding: var(--space-m); }
 .tr-acts:empty { display: none; }
 .tr-acts > .button { flex: 1 1 0; min-inline-size: fit-content; white-space: nowrap; }
 .task-result { min-inline-size: 0; }
+.task-page .thread-ref-group { margin: 0; padding: 0; }  /* the chat's cards, without its arrow: no message is above them */
+.task-page .thread-branch { display: none; }
 .task-old { color: var(--muted); font-size: var(--console-text-13); }
 .task-old > summary { min-block-size: var(--console-size-32); align-content: center; cursor: pointer; }
 .task-old > .task-run { margin-block-start: var(--space-s); color: var(--text); }
