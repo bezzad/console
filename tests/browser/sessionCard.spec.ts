@@ -306,8 +306,8 @@ for (const lang of ["fa", "en"] as const) {
       await expect(page.locator("#view-gallery .sess.picked .sess-check")).toBeChecked();
       await expect(page.locator("#view-gallery .sess.ext.on")).toHaveCount(1);
       await expect(page.locator("#view-gallery .sess.arch .sess-act .icon-btn.danger")).toHaveCount(1);
-      await page.locator("#view-gallery .sess .sess-act .icon-btn:not(.pin)").first().click();
-      await page.locator("#view-gallery .sess").first().click();
+      await page.locator("#view-gallery .gallery-sessions .sess .sess-act .icon-btn:not(.pin)").first().click();
+      await cards.first().click();
       await expect(page.locator("#view-gallery")).toBeVisible();              // nothing opened
       expect(await posts(page)).toEqual([]);                                  // nothing sent
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
