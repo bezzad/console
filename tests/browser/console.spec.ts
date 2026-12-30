@@ -2181,7 +2181,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect.poll(() => sent.some(p => p.includes('"config"') && p.includes('"model":"claude-sonnet-5-5"') && p.includes('"effort":"medium"'))).toBe(true);
     expect(await page.evaluate(() => (S.st.main_defaults["model.claude"] as string) ?? "")).not.toContain("sonnet");
     // inside the screen, in the page flow under the bar
-    const pop = await page.locator(".chat-bar").boundingBox();
+    const pop = await page.locator("#view-chat .chat-bar").boundingBox();
     expect(pop!.x).toBeGreaterThanOrEqual(0);
     expect(await page.evaluate("shortModel('claude-sonnet-5-5')")).toBe("Sonnet 5.5");
     expect(await page.evaluate("shortModel('claude-opus-5-5[1m]')")).toBe("Opus 5.5 1M");
@@ -2355,7 +2355,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(page.locator("#chat-title")).toContainText("Fix login");
     await expect(page.locator("#btn-main")).toBeVisible();
     await expect(page.locator("#btn-main")).toHaveAttribute("title", lang === "fa" ? "سشن اصلی" : "Main session");
-    await expect(page.locator(".chat-bar > :not([hidden])").first()).toHaveId("btn-main");
+    await expect(page.locator("#view-chat .chat-bar > :not([hidden])").first()).toHaveId("btn-main");
     await expect(page.locator("#chat-thread-state")).toBeVisible();
     await expect(page.locator("#chat-thread-state")).toHaveClass(/\bdone\b/);
     await expect(page.locator("#chat-thread-state")).toContainText(lang === "fa" ? "تمام شد" : "Done");

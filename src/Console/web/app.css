@@ -2551,6 +2551,13 @@ dialog.files-sheet { padding: var(--space-m); }
 #view-tasks.none .list-foot { display: grid; justify-items: center; margin-block-end: auto; border: 0; }
 #view-tasks.none .list-foot > .button.project-new { padding-inline: var(--console-size-20); background: var(--brand); color: var(--on-brand); }
 
+#task-filters > .button.segment { flex: 1 1 auto; min-block-size: var(--console-size-32); padding-inline: var(--console-size-2); }  /* five words in a 270px column: each as wide as its word needs */
+/* the smallest phones: this page's buttons stay 32px */
+@media (max-width: 23.125em) { #view-task { --head-btn: var(--console-size-32); } }
+@media (max-width: 20.5em) { #view-task { --composer-tool: var(--console-size-32); --composer-send: var(--console-size-32); } }
+#task-composer textarea { font-size: var(--console-text-16); }
+#task-composer textarea:placeholder-shown { direction: inherit; }  /* dir="auto" makes an empty box left to right (CON-231) */
+
 /* the page of one task: its header, with the title in a field and the project as a small button */
 #task-tile { cursor: pointer; }
 .task-blank { display: grid; place-items: center; inline-size: var(--head-mark); block-size: var(--head-mark); border: var(--console-size-1-5) dashed var(--control-line); border-radius: var(--head-mark-radius); color: var(--muted); }
@@ -2646,7 +2653,7 @@ span.task-att > .att-n { position: absolute; inset-block-start: var(--console-sp
 .tr-copy { display: grid; flex: 1; min-inline-size: 0; }
 .tr-copy strong { font-size: var(--console-text-14); font-weight: 600; overflow-wrap: anywhere; }
 .tr-copy small { color: var(--muted); font-size: var(--console-text-12-5); line-height: 1.55; overflow-wrap: anywhere; }
-.tr-prs { display: flex; flex-wrap: wrap; gap: var(--space-s); }
+.tr-prs { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-s); }
 .tr-prs .button.pr-badge { block-size: var(--console-size-32); min-block-size: var(--console-size-32); }
 .tr-acts { display: flex; flex-wrap: wrap; gap: var(--space-s); }
 .tr-acts:empty { display: none; }
@@ -2692,7 +2699,7 @@ dialog:is(.task-sheet, .task-projects, .task-own):not([open]) { display: none; }
   #view-task #task-composer { flex: 1 1 0; min-inline-size: 0; }
   #view-task #task-now { flex: 1 1 100%; max-inline-size: none; }
   #view-task #task-editing { flex: 1 1 100%; order: -1; margin: 0; }
-  #view-task .task-steps { order: 1; flex: 0 0 auto; flex-direction: column; flex-wrap: nowrap; max-inline-size: 40%; margin: 0; container-type: normal; }
+  #view-task .task-steps { flex: 0 0 auto; flex-direction: column; flex-wrap: nowrap; max-inline-size: 40%; margin: 0; container-type: normal; }
   #view-task .task-steps .long { display: none; }
   #view-task .task-steps > .button, #view-task .task-steps > .task-why { flex: none; }
 }

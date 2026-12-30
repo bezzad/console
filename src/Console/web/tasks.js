@@ -119,7 +119,7 @@ const Tasks = (() => {
   const GROUPS = [["needs", "taskNeeds", (x) => ["failed", "question"].includes(x.state)], ["running", "fRunning", (x) => ["queued", "running"].includes(x.state)],
     ["open", "fToDo", (x) => x.state === "open"], ["done", "fDone", (x) => x.state === "done"]];
   const FILTERS = { all: ["fAll", (x) => !x.archived], open: ["fToDo", (x) => !x.archived && ["open", "failed"].includes(x.state)], running: ["fRunning", (x) => !x.archived && active(x)],
-    done: ["fDone", (x) => !x.archived && x.state === "done"], archived: ["fArchived", (x) => x.archived] };
+    done: ["fDone", (x) => !x.archived && x.state === "done"], archived: ["fArchive", (x) => x.archived] };
   function drawFilters() {
     segments($("#task-filters"), Object.entries(FILTERS).map(([id, [name]]) => [id, t(name)]), filter, (id) => { filter = id; drawFilters(); drawList(); $(`#task-filters [data-filter="${id}"]`).focus(); });
   }
@@ -269,7 +269,7 @@ const Tasks = (() => {
     $("#btn-task-archive").hidden = !x || x.archived || x.state !== "done";
     $("#btn-task-remove").hidden = !x || x.rewriting || !(x.archived || ["open", "failed"].includes(x.state));
     form.hidden = !fresh && (!x || locked(x));
-    input.placeholder = t(fresh || !x?.entries.length ? "taskWrite" : "taskMore");
+    input.placeholder = t(fresh || !x?.entries.length ? "taskWrite" : "taskMore"); input.setAttribute("aria-label", input.placeholder);
     const now = $("#task-now"); now.hidden = !x || x.archived || !active(x);
     fill(now, now.hidden ? null : runCard(x, newest(x)));
     form.parentElement.hidden = form.hidden && now.hidden;
@@ -391,12 +391,13 @@ const Tasks = (() => {
       : x.state === "question" ? [there && asked.title && asked.title + ":", asked?.text].filter(Boolean).join(" ") : x.state === "failed" ? failedWhy(x.why)
       : [res?.seconds ? lasting(res.seconds) : "", r.threads.length ? count("taskThread", "taskThreads", r.threads.length) : ""].filter(Boolean).join(" · ");
     const main = r.sid ? button({ class: "task-go-main" + (!there && !over && x.state !== "queued" ? " primary" : ""), onclick: () => openChat(r, x) }, icon("chat", 18), t(x.state === "question" && !there ? "taskAnswer" : over ? "taskSeeChat" : "taskOpenChat")) : null;
+    const prs = res?.prs?.length ? h("div", { class: "tr-prs" }, ...res.prs.map(prLink)) : null, single = res?.prs?.length === 1;  // one stands in the card's first line
     return h("section", { class: "task-run " + tone, "data-run": r.id, "data-state": x.state, "aria-label": t(word) },
       over ? threadCards(r, x) : null,
       res?.text ? h("div", { class: "msg assistant task-result" }, ...words(res.text, "").childNodes) : null,
       h("div", { class: "tr-card" },
-        h("div", { class: "tr-line" }, h("span", { class: "tr-icon" }, icon(ic, 18)), h("span", { class: "tr-copy" }, h("strong", {}, key ? named(key, x.project || r.project) : t(word)), small ? h("small", { dir: "auto" }, small) : null, over && r.ended ? h("small", {}, h("time", {}, dayName(r.ended) + " " + hourOf(r.ended))) : null)),
-        res?.prs?.length ? h("div", { class: "tr-prs" }, ...res.prs.map(prLink)) : null,
+        h("div", { class: "tr-line" }, h("span", { class: "tr-icon" }, icon(ic, 18)), h("span", { class: "tr-copy" }, h("strong", {}, key ? named(key, x.project || r.project) : t(word)), small ? h("small", { dir: "auto" }, small) : null, over && r.ended ? h("small", {}, h("time", {}, dayName(r.ended) + " " + hourOf(r.ended))) : null), single && prs),
+        !single && prs,
         h("div", { class: "tr-acts" },
           x.state === "queued" ? button({ id: "btn-withdraw", onclick: () => tryCall("withdraw", { task: x.id, run: r.id }, "taskWithdrawn") }, t("taskWithdraw")) : null,
           there ? button({ class: "primary task-go-thread", "data-sid": asked.sid, onclick: () => openChat(r, x, asked) }, icon("chat", 18), t("taskAnswer")) : null, main)));

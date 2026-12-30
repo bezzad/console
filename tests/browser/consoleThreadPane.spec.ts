@@ -64,7 +64,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(frame.locator("#btn-main")).toBeVisible();
     await page.frames().find((f) => f.url().includes("pane="))!.evaluate(`S.prs = ${JSON.stringify(PRS)}; chatBar()`);
     // CON-258: no badge in the thread's header; its badges are links above its box
-    await expect(frame.locator(".chat-bar .pr-badge")).toHaveCount(0);
+    await expect(frame.locator("#view-chat .chat-bar .pr-badge")).toHaveCount(0);
     const pills = frame.locator("#task-strip .task-prs a.pr-badge");
     await expect(pills).toHaveCount(2);
     await expect(pills.first()).toHaveAttribute("href", PRS[0].url);
@@ -76,7 +76,7 @@ for (const lang of ["en", "fa"] as const) {
     expect(Math.abs(mbox.y + mbox.height - (fbox.y + fbox.height)), "bottom").toBeLessThanOrEqual(TOL);
     expect(Math.abs(mid(await box(page, "#btn-send")) - mid(await box(page, "#btn-send", true))), "send").toBeLessThanOrEqual(TOL);
     // both headers: one height, the title on the bar's middle, the thread's buttons on the same line
-    const [mbar, fbar] = [await box(page, ".chat-bar"), await box(page, ".chat-bar", true)];
+    const [mbar, fbar] = [await box(page, "#view-chat .chat-bar"), await box(page, "#view-chat .chat-bar", true)];
     expect(Math.abs(mbar.height - fbar.height), "header height").toBeLessThanOrEqual(TOL);
     expect(Math.abs(mid(await box(page, "#chat-title", true)) - mid(fbar)), "thread title centre").toBeLessThanOrEqual(TOL);
     expect(Math.abs(mid(await box(page, "#chat-title")) - mid(mbar)), "main title centre").toBeLessThanOrEqual(TOL);
@@ -91,14 +91,14 @@ for (const lang of ["en", "fa"] as const) {
     await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
     const card = page.locator('#messages .thread-ref[data-thread="t1"]');
     await expect(card).toBeVisible();
-    const [mbox, mbar] = [await box(page, "#composer"), await box(page, ".chat-bar")];
+    const [mbox, mbar] = [await box(page, "#composer"), await box(page, "#view-chat .chat-bar")];
     await card.click();
     await expect.poll(() => page.evaluate("S.sid")).toBe("thread-1");
     await expect(page.locator("#btn-main")).toBeVisible();
     await page.evaluate(`S.prs = ${JSON.stringify(PRS)}; chatBar()`);
-    await expect(page.locator(".chat-bar .pr-badge")).toHaveCount(0);
+    await expect(page.locator("#view-chat .chat-bar .pr-badge")).toHaveCount(0);
     await expect(page.locator("#task-strip .task-prs a.pr-badge")).toHaveCount(2);
-    const [tbox, tbar, strip] = [await box(page, "#composer"), await box(page, ".chat-bar"), await box(page, "#task-strip")];
+    const [tbox, tbar, strip] = [await box(page, "#composer"), await box(page, "#view-chat .chat-bar"), await box(page, "#task-strip")];
     expect(strip.y + strip.height).toBeLessThanOrEqual(tbox.y + TOL);
     expect(Math.abs(mbox.y + mbox.height - (tbox.y + tbox.height)), "bottom").toBeLessThanOrEqual(TOL);
     expect(Math.abs(mbox.height - tbox.height), "height").toBeLessThanOrEqual(TOL);

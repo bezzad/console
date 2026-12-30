@@ -167,7 +167,7 @@ for (const lang of ["en", "fa"] as const) {
       groups: [
         { sel: ".top > .anchor:not([hidden]) > button, .top > button" },
         // CON-163: the header is one row (the tile, the title's block, the actions); its actions share one centre line and gaps
-        { sel: "#chat-mark, .chat-head, .chat-actions" },
+        { sel: "#chat-mark, #view-chat .chat-head, #view-chat .chat-actions" },
         { sel: ".chat-actions > button, .chat-actions > .anchor > button", gaps: true },
         { sel: ".chat-actions > button, #more-anchor > button", same: true },
         { sel: "#threads-pop .pop-head > *" },
@@ -580,7 +580,7 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     await expect(page.locator("#chat-title .title-text")).toBeVisible();
     await expect(page.locator("#chat-project")).toBeHidden();
     await expect(page.locator(".chat-role")).toHaveCount(0);
-    await expect(page.locator(".chat-head")).not.toContainText(lang === "fa" ? "پایدار" : "Persistent");
+    await expect(page.locator("#view-chat .chat-head")).not.toContainText(lang === "fa" ? "پایدار" : "Persistent");
     const dot = page.locator("#chat-state");
     await expect(dot).toBeVisible();
     await expect(dot).toHaveAttribute("title", /.+/);  // the state in words
@@ -595,7 +595,7 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     expect(Math.abs(mid(d) - mid(name))).toBeLessThanOrEqual(1);
     if (lang === "en") { expect(d.x).toBeGreaterThanOrEqual(name.x + name.width - 1); expect(name.x).toBeGreaterThan(tile.x + tile.width - 1); }
     else { expect(d.x + d.width).toBeLessThanOrEqual(name.x + 1); expect(name.x + name.width).toBeLessThan(tile.x + 1); }
-    expect(await problems(page, { groups: [{ sel: "#chat-mark, .chat-head, .chat-actions" }, { sel: "#chat-title .title-text, #chat-state" }] })).toEqual([]);
+    expect(await problems(page, { groups: [{ sel: "#chat-mark, #view-chat .chat-head, #view-chat .chat-actions" }, { sel: "#chat-title .title-text, #chat-state" }] })).toEqual([]);
   });
 }
 

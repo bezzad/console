@@ -167,6 +167,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(row(page, 8)).toHaveCount(0);
     expect(await faults(page, "#view-tasks")).toEqual([]);
     expect(await fits(page)).toBe(true);
+    expect(await page.locator("#task-filters .button-label").evaluateAll(xs => xs.filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.textContent))).toEqual([]);
     // filters and search
     const filter = (name: string) => page.locator(`#task-filters .segment[data-filter="${name}"]`), shown = () => page.locator("#tasks .task-item").evaluateAll(xs => xs.map(x => (x as HTMLElement).dataset.task));
     await filter("archived").click();
@@ -275,7 +276,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(go).toHaveAttribute("aria-disabled", "true");
     await expect(go).toHaveAccessibleDescription(w.link);
     await expect(page.locator("#task-why")).toHaveText(w.link);
-    await go.click();
+    await go.click({ force: true });  // Playwright itself waits for an aria-disabled button
     await expect(page.locator("dialog.task-sheet")).toHaveCount(0);
     await page.locator("#task-project").click();
     const picker = page.locator("dialog.task-projects");
