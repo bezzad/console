@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { CHAT, MAIN, NOW, OPUS, chat, codexUsage, history, mainChat, network, sessions, state, terminal, threads, usage, type Lang } from "./console-shots-fixture";
+import { CHAT, MAIN, NOW, OPUS, PHOTO, TASK, chat, codexUsage, history, mainChat, network, sessions, state, taskRow, tasks, terminal, threads, usage, type Lang } from "./console-shots-fixture";
 
 type Theme = "light" | "dark";
 type Shot = { name: string; device: "phone" | "desktop"; width: number; height: number };
@@ -23,6 +23,9 @@ async function demo(page: Page, lang: Lang) {
   await json("**/console/api/network", () => network(lang));
   await page.route("**/console/api/history?*", route => route.fulfill({ json: route.request().url().includes(MAIN) ? mainChat(lang) : chat(lang) }));
   await page.route("**/console/api/threads?*", route => route.fulfill({ json: route.request().url().includes(MAIN) ? threads(lang) : { main: null, threads: [] } }));
+  await json("**/console/api/tasks", () => ({ refresh: 60, max: 500, tasks: tasks(lang).map(taskRow) }));
+  await page.route("**/console/api/task?*", route => route.fulfill({ json: { task: tasks(lang).find(t => route.request().url().includes(t.id)) } }));
+  await page.route("**/console/api/file?*", route => route.fulfill({ body: PHOTO, contentType: "image/svg+xml" }));
   await json("**/.dalan/passkey/devices", () => ({ devices: [{ id: 1, name: "Windows", created_at: "2026-11-20T09:00:00Z", last_used_at: "2026-12-03T16:50:00Z", current: true }] }));
   await json("**/.dalan/passkey/device", () => ({ url: "https://mypc.dalans.ir/.dalan/passkey/register", svg: qr, expires_at: new Date((NOW + 300) * 1000).toISOString() }));
 }
@@ -49,6 +52,7 @@ async function openTerminal(page: Page) {
   await page.waitForFunction("S.tws && S.tws.readyState === 1");
   await page.evaluate(text => (new Function("text", "return new Promise(done => { S.term.reset(); S.term.write(text, done); })"))(text), terminal);
 }
+const openTask = async (page: Page, id: string, ready: string) => { await page.goto("/console/#tasks/" + id); await expect(page.locator(ready).first()).toBeVisible(); };
 const screens: Record<string, (page: Page, lang: Lang) => Promise<void>> = {
   sessions: async page => { await page.goto("/console/#sessions"); await expect(page.locator("#sessions .sess")).toHaveCount(6); },
   chat: async (page, lang) => {
@@ -109,6 +113,17 @@ const screens: Record<string, (page: Page, lang: Lang) => Promise<void>> = {
     await page.locator(".folder-dialog .fp-type").click();
     await page.locator(".np-path").fill("/home/me/blog");
   },
+  tasks: async page => { await page.goto("/console/#tasks"); await expect(page.locator("#tasks .task-item")).toHaveCount(6); },
+  "tasks-new": async (page, lang) => { await page.goto("/console/#tasks/new"); await page.locator("#task-input").fill(lang === "fa" ? "یادآوری تمدید دامنه‌ی سایت" : "Renew the domain of the site"); },
+  "task-prompt": page => openTask(page, TASK.ready, ".task-prompt"),
+  "task-text": page => openTask(page, TASK.loose, ".task-entry"),
+  "task-ask": async page => { await openTask(page, TASK.ready, ".task-prompt"); await page.locator("#btn-run").click(); await expect(page.locator("dialog.task-sheet")).toBeVisible(); },
+  "task-running": page => openTask(page, TASK.works, ".task-run"),
+  "task-question": page => openTask(page, TASK.asks, ".task-run"),
+  "task-failed": page => openTask(page, TASK.broke, ".task-run"),
+  "task-done": page => openTask(page, TASK.done, ".task-result"),
+  "desktop-tasks": page => openTask(page, TASK.ready, ".task-prompt"),
+  "desktop-task-running": page => openTask(page, TASK.works, ".task-run"),
   "desktop-threads": openMain,
   "desktop-usage": async page => { await page.goto("/console/#settings/tokens"); await expect(page.locator(".hist-chart path.line")).toHaveCount(2); },
   "desktop-terminal": openTerminal,

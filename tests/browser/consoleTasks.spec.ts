@@ -1,4 +1,4 @@
-// Rules: CON-154, CON-574, CON-578, CON-580, CON-581, CON-582, CON-583, CON-586, CON-587, CON-590, CON-591, CON-592, CON-593, CON-595
+// Rules: CON-154, CON-574, CON-576, CON-578, CON-580, CON-581, CON-582, CON-583, CON-585, CON-586, CON-587, CON-590, CON-591, CON-592, CON-593, CON-595
 // c29: the owner's tasks on the page. The names of the parts and the calls are the contract in openspec/changes/c29-tasks/design.md.
 // The console here is a fake one: it keeps the tasks in this test and notes every call. Both languages.
 import { expect, test, type Page } from "@playwright/test";
@@ -32,7 +32,7 @@ const ALL = () => [
   task(5, "Asks", { state: "question", ask: ASK }), task(6, "Broke", { state: "failed", why: "interrupted" }), task(7, "Ready", DONE), task(8, "Old one", { ...DONE, archived: true }),
 ];
 
-type Fake = { tasks: any[]; posts: [string, any][]; fail: number };
+type Fake = { tasks: any[]; posts: [string, any][]; fail: number; refuse?: string };
 /** The page with these tasks. Every POST is noted in `posts`; while `fail` is over 0 a POST is lost (the line drops). */
 async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390, theme = "light", path = "#tasks", mic = false } = {}) {
   const fake: Fake = { tasks, posts: [], fail: 0 };
@@ -59,6 +59,11 @@ async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390
     const body = route.request().postDataJSON();
     fake.posts.push([what, body]);
     if (fake.fail > 0) { fake.fail--; return route.abort("failed"); }
+    if (fake.refuse) {  // another device was first
+      const code = fake.refuse, now = fake.tasks.find(x => x.id === body.task);
+      fake.refuse = undefined; now.rev++;
+      return route.fulfill({ status: 409, json: { error: code, code, task: now } });
+    }
     return route.fulfill({ json: answer(fake, what, body) });
   });
   await page.goto("/console/" + path);
@@ -71,6 +76,8 @@ function answer(fake: Fake, what: string, body: any) {
     if (!t) fake.tasks.push(t = task(90, body.text.split("\n")[0], { project: body.project || null, entries: [] }));
     if (!t.entries.some((e: any) => e.id === body.entry)) t.entries.push({ id: body.entry, text: body.text, voice: !!body.voice, at: 1764700000, files: body.files.map((f: string, i: number) => ({ id: f, n: i + 1, name: `file${i + 1}.png`, size: PNG.length, kind: "image", mime: "image/png", link: "api/file?id=" + f })) });
   }
+  if (what === "entry/edit") Object.assign(t.entries.find((e: any) => e.id === body.entry), { text: body.text });
+  if (what === "entry/remove") t.entries = t.entries.filter((e: any) => e.id !== body.entry);
   if (what === "edit") { Object.assign(t, body.title !== undefined && { title: body.title }, body.project !== undefined && { project: body.project || null }); t.can_run = { ok: !!t.project, why: t.project ? "" : "no_project" }; }
   if (what === "rewrite") Object.assign(t, { rewriting: true, can_run: { ok: false, why: "rewriting" } });
   if (what === "rewrite/cancel") Object.assign(t, { rewriting: false, can_run: { ok: true, why: "" } });
@@ -403,5 +410,106 @@ for (const lang of ["en", "fa"] as const) {
     await expect(page.locator(".task-entry")).toBeVisible();
     await page.locator("#btn-run").focus();
     expect(await page.locator("#btn-run").evaluate(b => { const s = getComputedStyle(b); return s.outlineStyle !== "none" || s.boxShadow !== "none"; })).toBe(true);
+  });
+
+  test(`CON-576 CON-593 a note is changed in the box and removed after a question (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` }), box = page.locator("#task-input"), entry = "e" + "1".padStart(16, "0");
+    const menu = page.locator('.msg-menu:not(.gallery-menu) [role="menuitem"]');
+    await expect(box).toBeVisible();
+    await box.fill("half a thought");
+    await page.locator(".task-entry .task-foot button").click();
+    await expect(menu).toHaveCount(3);
+    await menu.first().click();
+    await expect(box).toHaveValue("The words of Draft");
+    await expect(page.locator("#task-editing")).toBeVisible();
+    await box.fill("Better words");
+    await sends(page);
+    await expect(page.locator(".task-entry .task-text")).toHaveText("Better words");
+    expect(of(fake, "entry/edit")).toEqual([{ task: id(1), rev: 3, entry, text: "Better words", files: [] }]);
+    await expect(box).toHaveValue("half a thought");  // what was in the box before is back
+    await expect(page.locator("#task-editing")).toBeHidden();
+    await page.locator(".task-entry .task-foot button").click();
+    await menu.last().click();
+    await expect(page.locator("dialog[open]")).toBeVisible();
+    expect(of(fake, "entry/remove")).toEqual([]);
+    await page.locator("dialog[open] .button.danger").click();
+    await expect.poll(() => of(fake, "entry/remove")).toEqual([{ task: id(1), rev: 4, entry }]);
+    await expect(page.locator(".task-entry")).toHaveCount(0);
+  });
+
+  test(`CON-580 CON-581 the ready prompt is edited, and names a file the AI did not read (${lang})`, async ({ page }) => {
+    const file = { id: "f".repeat(16), n: 2, name: "plan.pdf", size: 9, kind: "file", mime: "application/pdf", link: "api/file?id=" + "f".repeat(16) }, one = task(1, "Draft", { rewritten: true });
+    one.entries[0].files = [file];
+    one.prompt = { text: "Follow [[file:2]].", at: 1764700100, use: true, covers: [one.entries[0].id], unread: [2] } as any;
+    const fake = await open(page, [one], { lang, width: 320, path: `#tasks/${id(1)}` }), prompt = page.locator(".task-prompt");
+    await expect(prompt.locator(".att-ref")).toContainText(lang === "fa" ? "پیوست ۲" : "File 2");
+    await expect(prompt).not.toContainText("[[file");
+    await expect(prompt.locator(".tp-unread")).toContainText(lang === "fa" ? "۲" : "2");
+    await expect(prompt.locator(".task-att.file")).toContainText("plan.pdf");
+    expect(await faults(page, "#view-task")).toEqual([]);
+    await page.locator("#task-prompt-edit").click();
+    const text = page.locator("#task-prompt-text");
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("Follow [[file:2]].");
+    await text.fill("Follow [[file:2]] step by step.");
+    await page.waitForTimeout(1500);  // a refresh of the page does not take the words
+    await expect(text).toHaveValue("Follow [[file:2]] step by step.");
+    await page.locator("#task-prompt-save").click();
+    await expect.poll(() => of(fake, "prompt")).toEqual([{ task: id(1), rev: 3, text: "Follow [[file:2]] step by step." }]);
+    await expect(prompt).toContainText("step by step.");
+  });
+
+  test(`CON-576 CON-583 a change from another device and a lost answer lose nothing (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` }), title = page.locator("#task-title"), sheet = page.locator("dialog.task-sheet");
+    await expect(title).toHaveValue("Draft");
+    fake.refuse = "changed";
+    await title.fill("A better title");
+    await title.press("Enter");
+    await expect.poll(() => of(fake, "edit").map(b => b.rev)).toEqual([3, 4]);  // once more, on top of the new one
+    await expect(title).toHaveValue("A better title");
+    // the line drops on Run: the sheet stays, says so, and the same press goes again
+    await page.locator("#btn-run").click();
+    fake.fail = 9;
+    await sheet.locator("#run-ok").click();
+    await expect(sheet.locator('[role="alert"]')).toBeVisible({ timeout: 30_000 });
+    fake.fail = 0;
+    await sheet.locator("#run-ok").click();
+    await expect(sheet).toHaveCount(0);
+    expect(new Set(of(fake, "run").map(b => b.press)).size).toBe(1);
+    expect(fake.tasks[0].state).toBe("queued");
+  });
+
+  test(`CON-585 CON-590 the project's chat says a message came from a task, and Back goes to the task (${lang})`, async ({ page }) => {
+    await page.route("**/console/api/history?*", route => route.fulfill({ json: { session: {}, items: [
+      { kind: "user", at: 1764700010, from: "console", text: `[Console task] ${id(4)} r${"0".repeat(16)} Works\nThe words of Works` }] } }));
+    await open(page, [task(4, "Works", { state: "running" })], { lang, path: `#tasks/${id(4)}` });
+    await page.locator(".task-run .task-go-main").click();
+    const said = page.locator("#messages .msg.user");
+    await expect(said).toContainText("The words of Works");
+    await expect(said).not.toContainText("[Console task]");
+    await expect(said.locator(".from-tasks")).toContainText("Works");
+    await page.locator("#btn-list").click();
+    await expect(page).toHaveURL(new RegExp(`#tasks/${id(4)}$`));
+    await page.locator(".task-run .task-go-main").click();
+    await said.locator(".from-tasks").click();
+    await expect(page).toHaveURL(new RegExp(`#tasks/${id(4)}$`));
+  });
+
+  test(`CON-154 CON-595 a phone on its side keeps the places, the steps and the box on the screen (${lang})`, async ({ page }) => {
+    await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` });
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect(page.locator("#btn-run")).toBeVisible();
+    const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("nav.tabs > button, #btn-run, #btn-rewrite, #task-composer, #task-content")].filter(el => {
+      const r = el.getBoundingClientRect(); return r.height < 31 || r.top < -1 || r.bottom > innerHeight + 1 || r.left < -1 || r.right > innerWidth + 1; }).map(el => el.id || el.dataset.view));
+    expect(outside).toEqual([]);
+    expect(await fits(page)).toBe(true);
+  });
+
+  test(`CON-592 the gallery shows the tasks' parts (${lang})`, async ({ page }) => {
+    await open(page, [], { lang, width: 320, path: "#gallery" });
+    await expect(page.locator("#gallery-tasks .task-item")).toHaveCount(6);
+    await expect(page.locator("#gallery-tasks .task-prompt")).toBeVisible();
+    await expect(page.locator("#gallery-tasks .task-run")).toHaveCount(4);
+    expect(await fits(page)).toBe(true);
   });
 }

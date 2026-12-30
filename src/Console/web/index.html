@@ -92,7 +92,7 @@
               <input type="file" id="file-camera" accept="image/*" capture="environment" hidden>
               <button type="button" id="btn-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
               <div class="anchor" id="mic-anchor" hidden>
-                <span id="speech-progress" role="progressbar" hidden></span>
+                <span id="speech-progress" class="speech-progress" role="progressbar" hidden></span>
                 <button type="button" id="btn-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"></button>
                 <div id="mic-menu" class="popover mic-menu" role="menu" hidden></div>
                 <p id="mic-note" class="popover mic-menu mic-note" role="status" hidden></p>
@@ -177,6 +177,64 @@
       <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
     </section>
 
+    <section id="view-tasks" class="view list-col" hidden>
+      <div class="panel-head"><h2 data-t="tasks"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
+      <div class="list-head">
+        <label class="search-wrap" data-icon="search"><input id="task-search" type="search" dir="auto" data-t-ph="searchTasks" data-t-label="searchTasks"></label>
+      </div>
+      <div id="task-filters" class="segments" role="group" data-t-label="taskFilters"></div>
+      <div id="tasks" class="tasks scroll"></div>
+      <div class="list-foot"><button id="btn-new-task" class="button project-new" type="button" data-icon="plus"><span data-t="newTask"></span></button></div>
+      <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
+    </section>
+
+    <section id="view-task" class="view" hidden>
+      <header class="chat-bar">
+        <button id="btn-task-back" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="back"></button>
+        <span id="task-tile" class="chat-mark" aria-hidden="true"></span>
+        <div class="chat-head">
+          <input id="task-title" class="chat-title" type="text" dir="auto" autocomplete="off" enterkeyhint="done" data-t-ph="taskTitlePh" data-t-label="taskTitle">
+          <div class="chat-sub"><button id="task-project" class="button task-proj" type="button"></button><span id="task-saved" class="task-saved" hidden></span></div>
+        </div>
+        <div class="chat-actions">
+          <button id="btn-task-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveTask" hidden></button>
+          <button id="btn-task-remove" class="button icon-btn" type="button" data-icon="trash" data-t-title="removeTask" hidden></button>
+        </div>
+      </header>
+      <div id="task-content" class="messages scroll"></div>
+      <div class="composer-zone">
+        <div id="task-now" hidden></div>
+        <div id="task-steps" class="task-steps" hidden>
+          <p id="task-why" class="task-why" hidden></p>
+          <button id="btn-rewrite" class="button rewrite" type="button"></button>
+          <button id="btn-run" class="button run" type="button" aria-describedby="task-why"></button>
+        </div>
+        <div id="task-editing" class="reply-bar" hidden></div>
+        <form id="task-composer" class="composer task-box">
+          <div id="task-attach" class="attach" hidden></div>
+          <p id="task-attach-say" class="sr-only" role="status"></p>
+          <textarea id="task-input" dir="auto" rows="1" enterkeyhint="send"></textarea>
+          <div class="composer-tools">
+            <div class="composer-start">
+              <input type="file" id="task-file" multiple hidden>
+              <input type="file" id="task-camera" accept="image/*" capture="environment" hidden>
+              <button type="button" id="btn-task-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
+              <div class="anchor" id="task-mic-anchor" hidden>
+                <span id="task-speech-progress" class="speech-progress" role="progressbar" hidden></span>
+                <button type="button" id="btn-task-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"></button>
+                <div id="task-mic-menu" class="popover mic-menu" role="menu" hidden></div>
+                <p id="task-mic-note" class="popover mic-menu mic-note" role="status" hidden></p>
+              </div>
+              <span class="task-listen" data-t="taskListening"></span>
+            </div>
+            <div class="composer-end">
+              <button type="submit" id="btn-task-send" class="button send-btn send" data-icon="plus" data-t-title="taskAdd"></button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
     <section id="view-gallery" class="view gallery scroll" hidden><div class="page"></div></section>
 
     <section id="view-settings" class="view scroll" hidden>
@@ -197,10 +255,12 @@
   <nav class="tabs" data-t-label="navigation">
     <button class="button" type="button" data-view="projects" data-icon="folder" data-t-title="projects"><span data-t="projects"></span></button>
     <button class="button" type="button" data-view="chat" data-icon="chat" data-t-title="chatTab"><span data-t="chatTab"></span></button>
+    <button class="button" type="button" data-view="tasks" data-icon="tasks" data-t-title="tasks"><span data-t="tasks"></span></button>
     <button class="button" type="button" data-view="term" data-icon="terminal" data-t-title="terminal"><span data-t="terminal"></span></button>
     <button class="button" type="button" data-view="settings" data-icon="cog" data-t-title="settings"><span data-t="settings"></span></button>
   </nav>
 </div>
+<p id="task-live" class="sr-only" role="status"></p>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="static/vendor/xterm.js"></script>
 <script src="static/ui.js?v={{V}}"></script>
@@ -213,6 +273,7 @@
 <script src="static/speech.js?v={{V}}"></script>
 <script src="static/voice.js?v={{V}}"></script>
 <script src="static/sessions.js?v={{V}}"></script>
+<script src="static/tasks.js?v={{V}}"></script>
 <script src="static/term.js?v={{V}}"></script>
 <script src="static/settings.js?v={{V}}"></script>
 <script src="static/first.js?v={{V}}"></script>

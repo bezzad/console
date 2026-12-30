@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FIXED_NOW, projects, sessions } from "./session-fixture";
+import { PHOTO, TASK, state as demoState, taskRow, tasks } from "./console-shots-fixture";
 
 const capture = process.env.UI_CAPTURE;
 const before = !!process.env.UI_SOURCE;  // the page of the revision before the change
@@ -32,6 +33,14 @@ const cases: Example[] = [
   { name: "models-failed", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: "#models-refresh" },
   { name: "threads-queue", path: "/console/#sessions", ready: "#sessions .sess" },  // CON-564, CON-565
   { name: "threads-max", path: "/console/#settings/models", ready: "#card-models .model-part", scroll: '#card-models [name="thread_max"]' },  // CON-563
+  // CON-592 to CON-595: the owner's tasks at 320px, and one on a phone on its side
+  { name: "tasks", path: "/console/#tasks", ready: "#tasks .task-item" },
+  { name: "tasks-none", path: "/console/#tasks", ready: ".tasks-none, #task-composer" },
+  { name: "task-prompt", path: "/console/#tasks/" + TASK.ready, ready: ".task-prompt" },
+  { name: "task-side", path: "/console/#tasks/" + TASK.ready, ready: ".task-prompt" },
+  { name: "task-loose", path: "/console/#tasks/" + TASK.loose, ready: ".task-entry" },
+  { name: "task-question", path: "/console/#tasks/" + TASK.asks, ready: ".task-run" },
+  { name: "gallery-tasks", path: "/console/#gallery", ready: "#view-gallery .card", scroll: "#gallery-tasks" },
   { name: "gallery-places", path: "/console/#gallery", ready: "#view-gallery .card", scroll: "#gallery-places" },
   { name: "gallery-files", path: "/console/#gallery", ready: "#gallery-files .file-card", scroll: "#gallery-files" },
   { name: "gallery-attach", path: "/console/#gallery", ready: "#gallery-files", scroll: "#gallery-attach" },
@@ -47,6 +56,14 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(info.project.name !== `chromium-${size}`, "Use the matching device");
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
+    if (/^tasks?(-|$)/.test(entry.name)) {
+      test.skip(before, "This page is new");  // CON-592
+      if (size === "mobile") await page.setViewportSize(entry.name === "task-side" ? { width: 740, height: 360 } : { width: 320, height: 740 });
+      const all = entry.name === "tasks-none" ? [] : tasks(lang);
+      await page.route("**/console/api/tasks", route => route.fulfill({ json: { refresh: 60, max: 500, tasks: all.map(taskRow) } }));
+      await page.route("**/console/api/task?*", route => route.fulfill({ json: { task: all.find(t => route.request().url().includes(t.id)) } }));
+      await page.route("**/console/api/file?*", route => route.fulfill({ body: PHOTO, contentType: "image/svg+xml" }));
+    }
     if (entry.name === "language" && size === "mobile") await page.setViewportSize({ width: 320, height: 800 });
     if (entry.name === "gateway" || entry.name === "gateway-projects") {
       test.skip(before, "This page is new");  // CON-516
@@ -78,6 +95,7 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     await page.route("**/console/api/state", async route => {
       const state = await (await route.fetch()).json();
       if (entry.name === "sessions") state.projects = projects;
+      if (/^tasks?(-|$)/.test(entry.name)) Object.assign(state, demoState(state, lang));
       if (entry.name.startsWith("models")) {
         const at = "2026-12-03T14:05:00Z", failed = entry.name === "models-failed";
         const claude = ["default", "opus", "fable", "sonnet", "haiku", "claude-opus-5-5"], codex = ["default", "gpt-6.3-astra", "gpt-6.2-sol"];

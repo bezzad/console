@@ -3,12 +3,11 @@
    come from the console (Speech.cs), through the service worker where there is one (CON-556). voice.js has the button and calls this while the switch is on and Persian is spoken. */
 "use strict";
 const Speech = (() => {
-  const box = $("#input"), mic = $("#btn-mic");
+  const places = [];  // each message box with a microphone (voice.js): {box, mic, ring, note, paint, wrote}
   let ready = null, worker = null, cancel = null, turn = 0;  // the recogniser: its promise, and which try it is
   let run = null, count = 0;                                  // the dictation now
-  let paint = () => {}, denied = () => {}, line = null;      // line: the port to the service worker's transfer
+  let denied = () => {}, line = null;                        // line: the port to the service worker's transfer
   let enabled = store.get("speech", null), started = false, usable = false;
-  const ring = $("#speech-progress"), note = $("#mic-note");
   const supported = () => !!(window.crypto?.subtle && window.AudioContext && window.WebAssembly && window.Worker &&
     window.AudioWorkletNode && window.DecompressionStream && navigator.mediaDevices?.getUserMedia);
   const on = () => enabled ?? (dictCode().startsWith("fa") && supported());
@@ -27,41 +26,47 @@ const Speech = (() => {
   // CON-550: the console transfer and the browser transfer each have their own measured total.
   function coming(percent) {
     const known = Number.isFinite(percent);
-    if (known) {
-      ring.setAttribute("aria-valuenow", percent);
-      ring.style.setProperty("--progress", percent + "%");
-    } else {
-      ring.removeAttribute("aria-valuenow");
-      ring.style.removeProperty("--progress");
-    }
     calm();
     const text = known ? t("speechPreparing", { n: L.num(percent) }) : t("speechChecking");
-    ring.setAttribute("aria-label", t("speechHere"));
-    ring.hidden = false;
-    mic.setAttribute("aria-disabled", "true");  // not `disabled`: a long press still opens the language menu (CON-550)
-    mic.setAttribute("aria-busy", "true");
-    mic.title = text; mic.setAttribute("aria-label", text);
+    for (const { ring, mic } of places) {
+      if (known) {
+        ring.setAttribute("aria-valuenow", percent);
+        ring.style.setProperty("--progress", percent + "%");
+      } else {
+        ring.removeAttribute("aria-valuenow");
+        ring.style.removeProperty("--progress");
+      }
+      ring.setAttribute("aria-label", t("speechHere"));
+      ring.hidden = false;
+      mic.setAttribute("aria-disabled", "true");  // not `disabled`: a long press still opens the language menu (CON-550)
+      mic.setAttribute("aria-busy", "true");
+      mic.title = text; mic.setAttribute("aria-label", text);
+    }
   }
-  function calm() { note.hidden = true; mic.classList.remove("speech-failed"); }
+  function calm() { for (const { note, mic } of places) { note.hidden = true; mic.classList.remove("speech-failed"); } }
   function finish() {
-    ring.hidden = true;
     calm();
-    mic.removeAttribute("aria-disabled");
-    mic.removeAttribute("aria-busy");
-    paint(false);
+    for (const { ring, mic, paint } of places) {
+      ring.hidden = true;
+      mic.removeAttribute("aria-disabled");
+      mic.removeAttribute("aria-busy");
+      paint(false);
+    }
   }
   /** CON-548: the files or the recogniser are not there: said at the microphone only; a press tries again. */
   function failed(e) {
     if (e.why === "") return;
-    note.textContent = mic.title = why(e);
-    note.hidden = false;
-    mic.classList.add("speech-failed");
-    mic.setAttribute("aria-label", mic.title);
+    for (const { note, mic } of places) {
+      note.textContent = mic.title = why(e);
+      note.hidden = false;
+      mic.classList.add("speech-failed");
+      mic.setAttribute("aria-label", mic.title);
+    }
   }
   function sync() {
     const toggle = $("#card-language input[name=speech]");
     if (toggle) toggle.checked = on();
-    if (!use() || document.hidden) { if (ready || !ring.hidden || mic.classList.contains("speech-failed")) close(); return; }
+    if (!use() || document.hidden) { if (ready || places.some(({ ring, mic }) => !ring.hidden || mic.classList.contains("speech-failed"))) close(); return; }
     if (!started || ready) return;
     if (!supported()) { failed(new Fault("support")); return; }
     coming();
@@ -158,7 +163,7 @@ const Speech = (() => {
   function broke(e) { const mine = run; close(); if (mine) explain(e); }
 
   /* ---- one dictation ---- */
-  function look(wait) {
+  function look({ mic }, wait) {
     mic.classList.toggle("waiting", wait);
     if (wait) mic.setAttribute("aria-busy", "true"); else mic.removeAttribute("aria-busy");
   }
@@ -173,7 +178,7 @@ const Speech = (() => {
     const me = run; if (!me) return;
     run = null; me.release(); clearTimeout(me.timer); hush(me);
     if (me.open) worker?.postMessage({ t: "drop", n: me.n });
-    paint(false); look(false);
+    me.at.paint(false); look(me.at, false);
   }
   const why = (e) => t("speechFailed", { why: t("speechWhy_" + (e.why || "other")) }) + (e.detail || !e.why ? ` (${e.detail || e.message})` : "");
   function explain(e) {
@@ -214,12 +219,12 @@ const Speech = (() => {
     node.connect(ctx.destination);  // render the worklet in WebKit too; its output is silence
     ctx.resume().catch(() => {});
   }
-  async function start(refused) {
+  async function start(at, refused) {
     if (!usable) { sync(); return; }
     drop(); denied = refused;
-    const me = run = { n: ++count, head: box.value, live: "", tail: "", from: 0, until: 0, queue: [], open: false };
+    const me = run = { at, n: ++count, head: at.box.value, live: "", tail: "", from: 0, until: 0, queue: [], open: false };
     const released = new Promise(done => { me.release = done; });
-    paint(true);
+    at.paint(true);
     try {
       able();
       await Promise.race([listen(me), released]);
@@ -234,7 +239,7 @@ const Speech = (() => {
     const me = run; if (!me) return;
     if (me.stopped || !me.sound) { drop(); return; }
     me.stopped = true; hush(me); clearTimeout(me.timer); send(me, { t: "stop", n: me.n });
-    paint(false); look(true);
+    me.at.paint(false); look(me.at, true);
     if (me.open) alive(me);
   }
   function heard(m) {
@@ -248,13 +253,14 @@ const Speech = (() => {
   /** What the person typed since the last words: before or after them it stays there; inside them, all is theirs now, and only
       words spoken later are added. */
   function typed(me) {
-    const now = box.value;
+    const now = me.at.box.value;
     if (now === me.head + me.live + me.tail) return;
     if (me.live && now.startsWith(me.head + me.live)) me.tail = now.slice((me.head + me.live).length);
     else if (me.live && now.endsWith(me.live + me.tail)) me.head = now.slice(0, now.length - (me.live + me.tail).length);
     else { me.head = now; me.live = me.tail = ""; me.from = me.until; }
   }
   function write(me, words) {
+    const { box } = me.at;
     typed(me);
     const said = words.filter((w) => (w.start + w.end) / 2 > me.from).reduce((s, w) => s + (s && !w.join ? " " : "") + w.text, "");
     for (const w of words) me.until = Math.max(me.until, w.end);
@@ -263,6 +269,7 @@ const Speech = (() => {
     const at = box.selectionStart, end = box.value.length - at, before = at < me.head.length;
     me.live = live; box.value = me.head + live + me.tail;
     if (document.activeElement === box) { const to = before ? at : Math.max(0, box.value.length - end); box.setSelectionRange(to, to); }
+    me.at.wrote?.();
     box.oninput();
   }
 
@@ -280,7 +287,8 @@ const Speech = (() => {
   addEventListener("pagehide", () => close());
   addEventListener("pageshow", sync);
   addEventListener("online", sync);
-  document.addEventListener("click", () => { note.hidden = true; });
-  return { on, use, boot, sync, start, stop, drop, forget, turnTo, calm: () => { note.hidden = true; },
-    bind: (painter) => { paint = painter; }, busy: () => !!run && !run.stopped, active: () => !!run };
+  const quiet = () => { for (const { note } of places) note.hidden = true; };
+  document.addEventListener("click", quiet);
+  return { on, use, boot, sync, start, stop, drop, forget, turnTo, calm: quiet,
+    bind: (place) => { places.push(place); }, busy: () => !!run && !run.stopped, active: () => !!run, at: () => run?.at };
 })();
