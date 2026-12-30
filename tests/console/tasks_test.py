@@ -82,16 +82,16 @@ class Tasks(GatewayTest):
         (self.w.home / f"plays/main-{sid or self.main}.json").write_text(json.dumps(turns))
 
     # ---- calls
-    def post(self, path, **body):
+    def post(self, path, /, **body):
         status, got = self.w.page(path, body)
         self.assertEqual(status, 200, (path, got))
         return got
 
-    def ok(self, what, **body):
+    def ok(self, what, /, **body):
         got = self.post("/api/tasks/" + what, **body)
         return got.get("task", got)
 
-    def no(self, status, code, what, **body):
+    def no(self, status, code, what, /, **body):  # a body may have a `status` too
         got = self.w.page("/api/tasks/" + what, body)
         self.assertEqual((got[0], got[1].get("code")), (status, code), (what, got))
         self.assertTrue(got[1]["error"])
