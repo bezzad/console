@@ -528,8 +528,9 @@ static partial class Files
     }
 
     /// <summary>History: an assistant message's attachment lines become the files they registered (by the path the agent wrote, each
-    /// registration once, in order).</summary>
-    public static (string Text, JsonArray? Files) TakeSent(string sid, string text, HashSet<string> used)
+    /// registration once, in order; CON-601: the first one after the message's time, for the message may be on a page without the
+    /// earlier ones).</summary>
+    public static (string Text, JsonArray? Files) TakeSent(string sid, string text, double at, HashSet<string> used)
     {
         var (rest, asked) = Take(text);
         if (asked.Count == 0) return (text.Contains(Marker) ? rest : text, null);
@@ -538,7 +539,7 @@ static partial class Files
             foreach (var (path, _) in asked)
             {
                 var e = Index().Values.Where(m => m.Str("dir") == "out" && Sessions.Latest(m.Str("origin")) == sid && m.Str("src") == path.Trim() && !used.Contains(m.Str("id")))
-                    .OrderBy(m => m.Num("at")).FirstOrDefault();
+                    .OrderBy(m => m.Num("at") < at - 5).ThenBy(m => m.Num("at")).FirstOrDefault();
                 if (e == null) continue;
                 used.Add(e.Str("id"));
                 found.Add((JsonNode)View(e));
@@ -555,8 +556,9 @@ static partial class Files
     }
 
     /// <summary>CON-382: the history of a chat shows its files and no raw line: the owner's "Attached file:" lines and the agent's
-    /// attachment lines become `files` of their message, and the files a thread gave this chat are items of their own.</summary>
-    public static void Annotate(string sid, JsonArray items)
+    /// attachment lines become `files` of their message, and the files a thread gave this chat are items of their own, on the page
+    /// that holds their time.</summary>
+    public static void Annotate(string sid, JsonArray items, Func<double, bool> holds)
     {
         var used = new HashSet<string>();
         foreach (var it in items.OfType<JsonObject>())
@@ -576,12 +578,12 @@ static partial class Files
             }
             else if (it.Str("kind") == "assistant")
             {
-                var (rest, files) = TakeSent(sid, text, used);
+                var (rest, files) = TakeSent(sid, text, it.Num("at"), used);
                 it["text"] = HideWorkingPaths(OwnerTaskRules.Take(rest).Text);
                 if (files != null) it["files"] = files;
             }
         }
-        foreach (var f in Forwarded(sid))
+        foreach (var f in Forwarded(sid).Where(f => holds(f.Num("at"))))
         {
             var at = f.Num("at");
             var i = items.ToList().FindIndex(x => x is JsonObject o && o.Num("at") > at);

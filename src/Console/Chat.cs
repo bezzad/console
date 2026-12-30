@@ -42,19 +42,32 @@ class Hub
     }
 
     /// <summary>A page joins: hello (the last event number, so a fresh page skips what the transcript shows), the
-    /// backlog, then the prompts still waiting (always shown; the page drops repeats).</summary>
+    /// backlog, then the prompts still waiting (always shown; the page drops repeats). CON-605: `back` says how many events
+    /// of the backlog follow, and a new event never comes before them: it joins only when it has them all.</summary>
     public virtual void Join(Sse s)
     {
         List<JsonNode> back;
-        long last, gone;
+        JsonObject hello;
+        long sent;
         lock (Gate)
         {
-            Subs.Add(s);
             back = backlog.ToList();
-            (last, gone) = (seq, lost);
+            sent = seq;
+            hello = new JsonObject { ["t"] = "hello", ["last"] = seq, ["run"] = run, ["lost"] = lost, ["back"] = back.Count };
         }
-        s.Send(new JsonObject { ["t"] = "hello", ["last"] = last, ["run"] = run, ["lost"] = gone });
-        foreach (var ev in back) s.Send(ev);
+        s.Send(hello);
+        while (true)
+        {
+            foreach (var ev in back) s.Send(ev);
+            lock (Gate)
+            {
+                back = backlog.Where(ev => ev["n"]!.GetValue<long>() > sent).ToList();
+                sent = seq;
+                if (back.Count > 0) continue;
+                Subs.Add(s);
+                break;
+            }
+        }
         foreach (var ev in Waiting()) s.Send(ev);
     }
 
@@ -1415,22 +1428,23 @@ sealed partial class Chat : Hub
         if (unrecorded.Count > 20) unrecorded.RemoveAt(0);
     }
 
-    /// <summary>The history with the owner's messages this chat took that the transcript does not show yet, at its end;
-    /// one the transcript shows now is forgotten.</summary>
-    public JsonArray WithUnrecorded(JsonArray items)
+    /// <summary>The page of history with the owner's messages this chat took that the transcript does not show yet: at the end of
+    /// the last page, by their time on an older one (CON-601); one the transcript shows now is forgotten.</summary>
+    public void WithUnrecorded(Sessions.HistoryPage page, bool last)
     {
         lock (Gate)
             foreach (var pending in unrecorded.ToList())
             {
                 var (u, text) = pending;
                 var recorded = new JsonObject { ["text"] = text, ["at"] = u["at"]?.DeepClone() };
-                if (Sessions.Recorded(items, recorded)) { unrecorded.Remove(pending); continue; }
+                if (Sessions.Recorded(page.Items, recorded)) { unrecorded.Remove(pending); continue; }
+                if (!page.Holds(u.Num("at"))) continue;
                 var it = new JsonObject { ["kind"] = "user", ["text"] = u.Str("text"), ["at"] = u["at"]?.DeepClone() };
                 if (u["images"] is JsonArray imgs) it["images"] = imgs.DeepClone();
                 if (u["files"] is JsonArray files) it["files"] = files.DeepClone();
-                items.Add((JsonNode)it);
+                var place = last ? page.Items.Count : page.Items.ToList().FindLastIndex(i => i.Num("at") > 0 && i.Num("at") <= u.Num("at")) + 1;
+                page.Items.Insert(place, (JsonNode)it);
             }
-        return items;
     }
 
     static JsonObject Ack(string id, bool ok, bool queued = false)
