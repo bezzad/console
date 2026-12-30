@@ -125,12 +125,12 @@ public static class Idle
         return "";
     }
 
-    internal static string Why(Cfg cfg) => Gateway.Running > 0 ? "a request of the AI Gateway runs" : Why(Chat.AnyWorking(), Threads.Working(), SinceUse,
+    internal static string Why(Cfg cfg) => Gateway.Running > 0 ? "a request of the AI Gateway runs" : Why(Chat.AnyWorking() || OwnerTasks.Rewriting, Threads.Working(), SinceUse,
         TimeSpan.FromSeconds(cfg.AutoUpdateQuiet),
         () => Sessions.Running(cfg).Values.Select(s => s.Str("status") is { Length: > 0 } st ? st : s.Str("state")));
 
     /// <summary>CON-134: what in the console's own chats and threads works now ("" when nothing), for GET /api/state.</summary>
-    internal static string Work() => Why(Chat.AnyWorking(), Threads.Working(), TimeSpan.MaxValue, TimeSpan.Zero, () => []);
+    internal static string Work() => Why(Chat.AnyWorking() || OwnerTasks.Rewriting, Threads.Working(), TimeSpan.MaxValue, TimeSpan.Zero, () => []);
 
     /// <summary>CON-135: may an open chat be closed? Not while watched, answering or waiting; else after `after` seconds
     /// from the later of the last look and the last turn.</summary>

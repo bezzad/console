@@ -6,9 +6,9 @@
 "use strict";
 (function swipeBack() {
   const EDGE = 24, MIN = 70, SPEED = 0.3, FOLLOW = 0.4, MAX = 96;  // px, px, px per ms, share of the move, px
-  const NOT = ".msg, .tool, .perm, .thread-card, #composer, #reply-bar, a, button, input, textarea, select, label, summary, "
+  const NOT = ".msg, .tool, .perm, .thread-card, .composer, #reply-bar, a, button, input, textarea, select, label, summary, "
     + "pre, code, table, [contenteditable], .term, #view-term, nav.tabs, dialog";
-  const canBack = () => !desk() && !PANE && ((S.view === "settings" && !!S.setPage) || (S.view === "chat" && chatOpen()));
+  const canBack = () => !desk() && !PANE && ((S.view === "settings" && !!S.setPage) || (S.view === "chat" && chatOpen()) || S.view === "task");
   const selected = () => { const s = getSelection(); return !!s && !s.isCollapsed && String(s).trim() !== ""; };
   const sideways = (el) => {
     for (; el && el !== document.body; el = el.parentElement) {

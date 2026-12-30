@@ -9,7 +9,7 @@ const PANE = new URLSearchParams(location.search).get("pane"), WIDE = matchMedia
     and from WIDE on the parent's threads are a column at the end side. */
 const WS = matchMedia("(min-width: 56.3125em)"), desk = () => WS.matches && !PANE;
 /** The list is on the screen: its own view, or the column beside the chat on a desktop. */
-const listOn = (v) => S.view === v || (S.view === "chat" && desk() && S.list === v);
+const listOn = (v) => S.view === v || (desk() && (S.view === "chat" ? S.list === v : S.view === "task" && v === "tasks"));
 /** The threads column: a wide screen, the chat of a project whose parent has threads, not hidden by the owner. */
 const threadsCol = () => WIDE.matches && !PANE && inChat() && !!shownThreads().length && !store.get("ws.threadsOff", false);
 const chatQuery = (extra) => ({ sid: S.sid || "", new: S.sid ? "" : S.newChat || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
@@ -22,7 +22,7 @@ function acctLabel(name) {  // the account's label (often the email), else the i
   if (name === "pc") return "Claude";
   return (S.st?.accounts || []).find((x) => x.name === name)?.label || name;
 }
-const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(REACT_MARK, "").replace(/^[ \t]*\[\[console:(thread|control|attachment|waiting)\]\][^\n]*$/gm, "")
+const unmark = (text) => String(text).replace(/[ \t]*\[\[console:remember\]\][^\n]*/g, "").replace(REACT_MARK, "").replace(/^[ \t]*\[\[console:(thread|control|attachment|waiting|task)\]\][^\n]*$/gm, "")
   .replace(/\s*\[\[console:(end|archive|question|done)\]\]\s*/g, "\n").trim();  // the engines' markers (CON-122, CON-125: threads; CON-286: react)
 /* CON-285, CON-286: emoji reactions; Claude's own is a marker in its answer, [[console:react 👍]] */
 const QUICK_REACTIONS = ["👍", "❤️", "🎉", "👀", "🚀", "🙏"];
@@ -1908,11 +1908,17 @@ async function openSession(s, place) {
 
 /* ---- the message box and attachments ---- */
 const input = $("#input");
+/* CON-593: a message box of the page: the chat's, and a task's (tasks.js). The files, the parts, and what follows a change of
+   the files; the box, its uploads and its dictation work one way in both. */
+const chatBox = { input, attach: $("#attach"), say: $("#attach-say"), get files() { return S.files; }, set files(v) { S.files = v; },
+  closed: () => !!S.apiChat, held: () => !!S.held?.here, changed: () => goHeld(), release: () => endHold() };
+const boxes = [chatBox];
 /* CON-49: the box grows with its text up to 40% of what is visible, and only 25% while the phone keyboard is open (iOS keeps
    innerHeight full under the keyboard, so a long text pushed the box under it).
    CON-293: with the keyboard open it also never takes more than the room really left above it (the header, a photo tile,
    the reply bar and the tools stay), at least one line; past that it scrolls inside, and the caret's line stays in sight. */
-input.oninput = () => {
+input.oninput = () => growBox(input);
+function growBox(input) {
   const kb = document.body.classList.contains("kb"), seen = window.visualViewport?.height || innerHeight;
   input.style.minHeight = "";
   let cap = Math.round(seen * (kb ? 0.25 : 0.4));
@@ -1931,10 +1937,10 @@ input.oninput = () => {
   input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, cap) + "px";
   zone.style.height = "";
-  caretInSight();
-};
+  caretInSight(input);
+}
 /** CON-293: scroll the box so the caret's line is inside it (setting the height above resets the box's scroll). */
-function caretInSight() {
+function caretInSight(input) {
   const end = input.selectionEnd ?? input.value.length;
   if (input.scrollHeight <= input.clientHeight + 1) return;
   if (end >= input.value.length) { input.scrollTop = input.scrollHeight; return; }
@@ -1949,11 +1955,12 @@ function caretInSight() {
   if (y - parseFloat(cs.paddingTop) < input.scrollTop) input.scrollTop = y - parseFloat(cs.paddingTop);
   else if (bottom > input.scrollTop + input.clientHeight) input.scrollTop = bottom - input.clientHeight;
 }
-input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); $("#composer").requestSubmit(); } };
+const enterSends = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } };
+input.onkeydown = enterSends;
 /** One file of the message box, until it is sent or removed: a photo as a square tile with itself at once (CON-54), any
  * other as its icon and name (CON-384); its percent while it goes up. A refused one stays, marked (CON-304). */
-function fileTile(f) {
-  const drop = iconButton("x", t("remove"), () => dropFile(f), "tiny"), refused = f.failed ? " refused" : "";
+function fileTile(f, box = chatBox) {
+  const drop = iconButton("x", t("remove"), () => dropFile(f, box), "tiny"), refused = f.failed ? " refused" : "";
   const pct = f.busy ? h("span", { class: "pct", "aria-live": "polite" }, pctText(f.pct)) : null;
   if (f.thumb || f.image)
     return f.el = h("span", { class: "tile" + (f.busy ? " busy" : "") + refused },
@@ -1969,19 +1976,19 @@ function waitLine(why) {
     why === "net" ? button({ class: "small", onclick: () => retryNow(true) }, t("tryAgain")) : outLink("./", t("signInOpen")));
 }
 /** CON-465: the message waits for its files. */
-const heldLine = () => h("div", { class: "attach-held" }, h("span", { class: "attach-why" }, icon("send", 16), t("sendsWhenUp")), button({ class: "small", onclick: () => endHold() }, t("cancel")));
-function renderAttach() {
-  const box = $("#attach"); box.hidden = !S.files.length;
-  const why = !S.files.length ? "" : S.signedOut ? "signIn" : S.files.some((f) => f.waits) ? "net" : "", held = !!S.held?.here;
-  box.replaceChildren(...S.files.map(fileTile), ...(why ? [waitLine(why)] : []), ...S.files.filter((f) => f.failed).map(refusedLine), ...(held ? [heldLine()] : []));
-  const say = [why && t(why === "net" ? "connWait" : "signInWait"), ...S.files.filter((f) => f.failed).map((f) => t("uploadGaveUp", { name: f.name }) + " " + f.failed), held && t("sendsWhenUp")].filter(Boolean).join(" ");
-  if ($("#attach-say").textContent !== say) $("#attach-say").textContent = say;  // read by a screen reader once, when it changes
-  input.oninput();  // CON-293: a photo tile takes room, so the box fits again
+const heldLine = (release) => h("div", { class: "attach-held" }, h("span", { class: "attach-why" }, icon("send", 16), t("sendsWhenUp")), button({ class: "small", onclick: release }, t("cancel")));
+function renderAttach(box = chatBox) {
+  const { files, attach } = box; attach.hidden = !files.length;
+  const why = !files.length ? "" : S.signedOut ? "signIn" : files.some((f) => f.waits) ? "net" : "", held = box.held();
+  attach.replaceChildren(...files.map((f) => fileTile(f, box)), ...(why ? [waitLine(why)] : []), ...files.filter((f) => f.failed).map(refusedLine), ...(held ? [heldLine(box.release)] : []));
+  const say = [why && t(why === "net" ? "connWait" : "signInWait"), ...files.filter((f) => f.failed).map((f) => t("uploadGaveUp", { name: f.name }) + " " + f.failed), held && t("sendsWhenUp")].filter(Boolean).join(" ");
+  if (box.say.textContent !== say) box.say.textContent = say;  // read by a screen reader once, when it changes
+  box.input.oninput();  // CON-293: a photo tile takes room, so the box fits again
 }
-function dropFile(f) {
-  S.files = S.files.filter((x) => x !== f);
+function dropFile(f, box = chatBox) {
+  box.files = box.files.filter((x) => x !== f);
   if (f.up) { f.up.gone = true; (f.up.go || f.up.cut)?.(); }  // its upload stops too
-  renderAttach(); goHeld();
+  renderAttach(box); box.changed();
 }
 /** An upload's percent, in the page's digits. */
 const pctText = (n) => new Intl.NumberFormat(L.lang === "fa" ? "fa-IR" : "en-GB", { style: "percent" }).format((n || 0) / 100);
@@ -2017,10 +2024,13 @@ async function shrink(file) {
 }
 /** A user bubble: the text, then its photos. */
 function addUser(text, images, from, files) {
-  if (from === "console") return add(`<b>${esc(t("fromConsole"))}</b><div dir="ltr">${esc(text || "")}</div>`, "msg user console-note");  // CON-94
+  const run = Tasks.message(text);
+  if (run) text = run.body;
+  if (from === "console" && !run) return add(`<b>${esc(t("fromConsole"))}</b><div dir="ltr">${esc(text || "")}</div>`, "msg user console-note");  // CON-94
   const { quote, body } = splitQuote(text || "");
   const el = add(esc(body), "msg user"); el._raw = body;  // CON-276: its own words, for Copy as Markdown
   if (quote) el.prepend(quoteBlock(quote));  // CON-155: the message it answers, on top
+  if (run) el.prepend(run.mark);  // CON-585: a task of the owner, sent by a run
   if (images?.length) el.append(h("div", { class: text ? "photos" : "photos alone" }, ...images.map((src) => photo(src))));
   if (files?.length) el.append(fileBlock(files));  // CON-386
   return el;
@@ -2145,12 +2155,13 @@ document.body.append(msgMenu);
 const menuItem = (name, label, run, cls = "") => button({ class: "selection-row " + cls, role: "menuitem", tabindex: "-1",
   onclick: () => { const el = msgMenu._el; closeMsgMenu(); if (el) run(el); } }, icon(name, 16), label);
 /** The menu at a point (the mouse, or under More); inside the screen. focus: the first item takes the focus (keyboard, More). */
-function openMsgMenu(el, at, focus, kind = "menu") {
+function openMsgMenu(el, at, focus, kind = "menu", items) {
   if (!el) return;
   msgMenu._el = el; msgMenu._back = document.activeElement;
   msgMenu.classList.toggle("react-row", kind === "react");  // CON-285: the quick picks, one row
   msgMenu.setAttribute("aria-label", t(kind === "react" ? "addReaction" : "msgActions"));
   if (kind === "react") msgMenu.replaceChildren(...reactPicks(el));
+  else if (items) msgMenu.replaceChildren(...items);
   else msgMenu.replaceChildren(
     menuItem("reply", t("replyMsg"), replyTo),
     menuItem("copy", t("copyMsg"), (m) => copyMsg(m, false)),
@@ -2274,52 +2285,55 @@ function aiReact(emoji, before) {
   u._aiReact = emoji; drawReactions(u);
 }
 
-async function upload(file) {
-  if (S.apiChat) return;
+async function upload(file, box = chatBox) {
+  if (box.closed()) return;
   const max = S.st?.upload?.max_files || 10;  // CON-384
-  if (S.files.length >= max) { toast(t("filesTooMany", { n: L.num(max) }), "error"); return; }
-  const f = { name: file.name || "paste.png", busy: true, pct: 0, file }; S.files.push(f); renderAttach();
-  try { const s = await shrink(file); f.file = s.file; if (s.thumb) { f.thumb = s.thumb; renderAttach(); } } catch { /* it goes up as it is */ }
-  if (S.files.includes(f)) await sendUp(f);
+  if (box.files.length >= max) { toast(t("filesTooMany", { n: L.num(max) }), "error"); return; }
+  const f = { name: file.name || "paste.png", busy: true, pct: 0, file }; box.files.push(f); renderAttach(box);
+  try { const s = await shrink(file); f.file = s.file; if (s.thumb) { f.thumb = s.thumb; if (box.files.includes(f)) renderAttach(box); } } catch { /* it goes up as it is */ }
+  if (box.files.includes(f)) await sendUp(f, box);
 }
 /** CON-304: the file stays in the box whatever the connection does; only the console's refusal ends its tries. */
-async function sendUp(f) {
+async function sendUp(f, box = chatBox) {
   Object.assign(f, { busy: true, pct: 0, up: {} });
   try {
-    const d = await putFile(f.file, { up: f.up, waits: (on) => { f.waits = on; renderAttach(); },
+    const d = await putFile(f.file, { up: f.up, waits: (on) => { f.waits = on; if (box.files.includes(f)) renderAttach(box); },
       progress: (p) => { f.pct = Math.max(f.pct, Math.round(p * 100)); const el = f.el && $(".pct", f.el); if (el) el.textContent = pctText(f.pct); } });  // the percent never goes back
-    Object.assign(f, d.image ? { image: d.image } : { link: d.link, kind: d.kind });
+    Object.assign(f, d.image ? { image: d.image } : { link: d.link, kind: d.kind }, { id: d.id });
   }
   catch (e) { f.failed = e.message; }
   Object.assign(f, { busy: false, waits: false, up: null });
-  if (S.files.includes(f)) { renderAttach(); goHeld(); }
+  if (box.files.includes(f)) { renderAttach(box); box.changed(); }
 }
-const uploadAll = (files) => [...files].forEach((x) => upload(x));
-$("#btn-attach").onclick = async () => {
-  const camera = matchMedia("(any-pointer: coarse)").matches;
-  const main = S.sid && $("#more-anchor").hidden;  // CON-216: no header menu in a main chat
-  if (!camera && !main) { $("#file").click(); return; }
+const uploadAll = (files, box = chatBox) => [...files].forEach((x) => upload(x, box));
+/** The ways a file comes into a box: its button (with a choice on a phone, or when `more` has one), paste, and drop on its view. */
+function takesFiles(box, attach, picker, camera, view, more = () => false) {
+  attach.onclick = () => pickFiles(picker, camera, more());
+  for (const el of [picker, camera]) el.onchange = () => { uploadAll(el.files, box); el.value = ""; };
+  box.input.addEventListener("paste", (e) => {  // a pasted photo or file (a screenshot): sent as a file
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.length) return;
+    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+    uploadAll(files.map(pasteName), box);
+  });
+  const open = () => !box.input.form.hidden;
+  view.addEventListener("dragover", (e) => { if (open() && e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); view.classList.add("drop"); } });
+  view.addEventListener("dragleave", (e) => { if (e.target === view || !view.contains(e.relatedTarget)) view.classList.remove("drop"); });
+  view.addEventListener("drop", (e) => { view.classList.remove("drop"); if (open() && e.dataTransfer?.files?.length) { e.preventDefault(); uploadAll(e.dataTransfer.files, box); } });
+}
+async function pickFiles(picker, camera, main) {
+  const coarse = matchMedia("(any-pointer: coarse)").matches;
+  if (!coarse && !main) { picker.click(); return; }
   const actions = [{ value: "file", label: t("chooseFiles"), cls: "primary" }];
-  if (camera) actions.push({ value: "file-camera", label: t("takePhoto") });
+  if (coarse) actions.push({ value: "camera", label: t("takePhoto") });
   if (main) actions.push({ value: "files", label: t("filesTitle") });
   actions.push({ value: "", label: t("cancel") });
   const choice = await dialog([h("h2", { class: "card-title" }, t("attach"))], actions);
   if (choice === "files") return openFiles(S.sid);
-  if (choice) document.getElementById(choice).click();
-};
-for (const id of ["file", "file-camera"]) {
-  document.getElementById(id).onchange = (e) => { uploadAll(e.target.files); e.target.value = ""; };
+  if (choice) (choice === "camera" ? camera : picker).click();
 }
-input.addEventListener("paste", (e) => {  // a pasted photo or file (a screenshot): sent as a file
-  const files = [...(e.clipboardData?.files || [])];
-  if (!files.length) return;
-  if (!e.clipboardData.getData("text/plain")) e.preventDefault();
-  uploadAll(files.map(pasteName));
-});
-const chatView = $("#view-chat");
-chatView.addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); chatView.classList.add("drop"); } });
-chatView.addEventListener("dragleave", (e) => { if (e.target === chatView || !chatView.contains(e.relatedTarget)) chatView.classList.remove("drop"); });
-chatView.addEventListener("drop", (e) => { chatView.classList.remove("drop"); if (e.dataTransfer?.files?.length) { e.preventDefault(); uploadAll(e.dataTransfer.files); } });
+takesFiles(chatBox, $("#btn-attach"), $("#file"), $("#file-camera"), $("#view-chat"),
+  () => S.sid && $("#more-anchor").hidden);  // CON-216: no header menu in a main chat
 $("#composer").onsubmit = (e) => { e.preventDefault(); submitMessage(); };
 async function submitMessage() {
   if (S.apiOpen) return;
@@ -2530,6 +2544,7 @@ function dropFiles(box, but) {
 /** False when the files cannot be kept: then the page stays and its box says so (CON-466). */
 async function packTrip() {
   if (!S.st || loggedOff()) return true;  // nothing is open yet: a trip that waits stays as it is
+  if (boxes.some((box) => box !== chatBox && box.files.some((f) => f.busy))) { signedOut(true); return false; }  // CON-593: a task's draft keeps only files that are up
   let id = null;
   if (S.files.length) {
     id = uploadId();

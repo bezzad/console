@@ -301,13 +301,13 @@ for (const lang of ["fa", "en"] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(`CON-66 CON-107 CON-129 the gallery shows the real session card, with no request (${lang}, ${theme})`, async ({ page }) => {
       await load(page, lang, theme, { width: 375, height: 740 }, "/console/#gallery");
-      const cards = page.locator("#view-gallery .sess");
+      const cards = page.locator("#view-gallery .gallery-sessions .sess");
       await expect(cards).toHaveCount(7);
       await expect(page.locator("#view-gallery .sess.picked .sess-check")).toBeChecked();
       await expect(page.locator("#view-gallery .sess.ext.on")).toHaveCount(1);
       await expect(page.locator("#view-gallery .sess.arch .sess-act .icon-btn.danger")).toHaveCount(1);
-      await page.locator("#view-gallery .sess .sess-act .icon-btn:not(.pin)").first().click();
-      await page.locator("#view-gallery .sess").first().click();
+      await page.locator("#view-gallery .gallery-sessions .sess .sess-act .icon-btn:not(.pin)").first().click();
+      await cards.first().click();
       await expect(page.locator("#view-gallery")).toBeVisible();              // nothing opened
       expect(await posts(page)).toEqual([]);                                  // nothing sent
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

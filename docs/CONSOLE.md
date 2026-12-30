@@ -66,9 +66,9 @@ Logging in to Dalan alone never adds a passkey to a console that has one (SITE-6
 another no longer work together (CON-85). `console health --live` checks that your
 the AI works with the console.
 
-The navigation has four tabs (CON-154): **Projects** (each project with its active threads; a tap opens its main
-session, New project opens Settings › Projects), **Chat** (the chat list, or the open chat), **Terminal** and
-**Settings**. On a phone they are the bottom bar, on a computer a dock at the side. Back in a chat, or a swipe from the
+The navigation has five tabs (CON-154): **Projects** (each project with its active threads; a tap opens its main
+session, New project opens Settings › Projects), **Chat** (the chat list, or the open chat),
+**Tasks** (below), **Terminal** and **Settings**. On a phone they are the bottom bar, on a computer a dock at the side. Back in a chat, or a swipe from the
 screen's back edge, goes thread → main session → the list; it never opens the Terminal. On a phone a swipe to the
 right on an empty place of the chat (not on a message or the message box) does the same (CON-206).
 
@@ -194,6 +194,28 @@ A new session starts on Medium (CON-419). The level goes to Claude as `--effort`
 `model_reasoning_effort` on the next turn. It stays with this chat, even after a restart.
 
 A new thread gets an effort for its task (CON-401). Change it inside the thread without changing the main chat.
+
+### Tasks (CON-574 to CON-595)
+
+A list of work you keep now and give to a project later.
+
+1. **New task**: write it, say it, or add photos and files; **+** adds it. More notes can come any time. No AI runs. The
+   title comes from the text until you write one.
+2. **Rewrite with AI** (optional) makes one clear prompt of all notes and files. You can edit it. Your own text stays:
+   **Your original text** shows it, **Restore** brings it back. It only writes and never runs the task.
+3. **Choose a project**, when you want. Without a project the lightning button is off and says why. The project needs a main
+   session: open it once from Projects.
+4. **Run** (the lightning button) asks first, then sends the task to the project's main session, which gives the work to its
+   threads. A project does one task at a time; the others wait in line and start by themselves. **Take it out** takes a queued
+   one back.
+
+While a task is queued, running or has a question, and for ever after it is done, the console refuses every change of it. It is
+done only when the main session says so and every thread of the run is done: a done that comes while a thread still works does
+not count. Then the task has a check, its result, its threads and their pull requests, and stays in the list until you press
+**Archive**. A run that failed, was stopped or was cut by a restart says **Did not finish**: the text and files stay, and it
+runs again only when you press Run again. A task never starts a second run by itself.
+
+A question shows on the task, with a button to the chat where you answer it. The files of a task stay as long as the task.
 
 ### Threads (CON-122 to CON-126)
 
@@ -718,6 +740,10 @@ Defaults:
 | `thread_idle` | 900 s | Warn once after this many seconds without worker output. Checked every `resume_tick`. Set to 0 to disable (CON-335) |
 | `thread_wait_max` | 3600 s | How long a thread may wait for work outside before its main session is told once and its paths are free; 1 to 604800 (CON-479) |
 | `thread_wait_check` | 600 s | How often a thread that waits for something the console cannot see is woken for one look, until `thread_wait_max`; 0 disables it, at most 604800 (CON-485) |
+| `tasks_max`, `task_title_max`, `task_text_max`, `task_files_max` | 500, 120, 100000, 30 | The most tasks (archived ones too), characters of a title and of a task's text, files of a task (CON-577, CON-579) |
+| `task_result_max`, `task_runs_max`, `task_search_max` | 20000, 10, 2000 | Characters kept of a result, runs kept of a task, characters of a task's text that the search reads (CON-590, CON-592) |
+| `task_rewrite_timeout`, `task_rewrite_file_kb`, `task_rewrite_model` | 180 s, 200, "" | Rewrite with AI: its time limit, the largest text file it reads, its model ("": the router picks) (CON-580) |
+| `tasks_refresh` | 3 s | How often the page reads the tasks again while they show (CON-592) |
 | `thread_max` | 3 | Threads that may work at once in all projects, 1 to 20; a queued task waits for a place (CON-143, CON-563) |
 | `network_probe`, `network_interval`, `network_timeout` | HTTPS generate_204 at www.gstatic.com, 10 s, 5 s | Small HEAD through the proxy (must be 2xx), interval and timeout |
 | `network_probe_ai` | claude=https://api.anthropic.com/v1/messages, codex=https://chatgpt.com/backend-api/codex/responses | At most 5 HTTPS addresses, comma separated, that must answer through the route and not refuse it (403, 451) for Connected. `claude=` or `codex=` names the program; without a name an address counts for both. Empty turns this off (CON-437) |
@@ -857,6 +883,11 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/api/folders` | `?path=` (empty = the home folder): the subfolders' names, each with `git`, and `why` when it cannot be listed (CON-490) |
 | GET `/api/sessions` | Recent sessions |
 | GET `/api/threads` | `?sid=`: the main session of a session (itself, or its thread's) and its threads: id, title, task, session, state, last reply, priority, tasks (state, priority, what it waits for), why each one waits (`route`: `wait`, `by`, `accounts`, `refused`, `reset`), `capacity` (`max`, `limit`, `room`, `why`, `running`, `resting`, `queued`, `requests`, `reset`) and `thread_max` (CON-124, CON-147, CON-564, CON-565) |
+| GET `/api/tasks`, `/api/task?id=` | The owner's tasks: the list (title, project, state, `can_run` with why not), and one task with its entries, prompt and runs (CON-574 to CON-592) |
+| POST `/api/tasks/entry`, `/entry/edit`, `/entry/remove`, `/edit`, `/prompt` | Change a task: `{task, rev, …}`; `entry` without `task` makes one. An older `rev` is 409 `changed`, a task at work or done 409 `locked` (CON-579, CON-586) |
+| POST `/api/tasks/rewrite`, `/rewrite/cancel` | Rewrite with AI, text only (CON-580) |
+| POST `/api/tasks/run`, `/withdraw` | `{task, rev, project, press, confirm: true}`: one run for one `press`; take a queued run out of the line (CON-582 to CON-584) |
+| POST `/api/tasks/archive`, `/remove` | Archive a done task; remove a draft, a failed or an archived one (CON-591) |
 | POST `/api/projects/main` | `{sid}`: this session becomes its project's one main session (CON-152); `/api/state` lists `project_mains`, `/api/sessions` marks `main` |
 | POST `/api/threads/control` | `{sid, title, action, priority, account}`: stop, continue, cancel, close or priority of a thread, as the main session's control line, or `account` (switch its account and continue, CON-327); the main session is told (CON-145) |
 | GET `/api/history` | A session's visible conversation; for a running session also `seq` and `run`, the event it ends at (CON-77). `sent=<ids>`: `taken` says which of these message ids the console took (CON-317) |

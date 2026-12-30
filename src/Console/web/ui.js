@@ -7,6 +7,7 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem("ac." + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem("ac." + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem("ac." + k); } catch {} },
 };
 
 /* CON-166: the dictation language: "" follows the page, else one of these (BCP 47); old "fa" and "en" still read */
@@ -83,8 +84,12 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-  // CON-123, CON-124: a thread (a worker of the main session): a line that branches off
+  // CON-574 to CON-581: the owner's tasks, a rewrite by the AI, and the own text back
+  tasks: '<path d="m3 6 1.8 1.8L8 4.6M3 16l1.8 1.8L8 14.6M12 6.5h9M12 16.5h9"/>',
+  sparkle: '<path d="M11 4.5 12.9 10l5.6 2-5.6 2L11 19.5 9.1 14l-5.6-2 5.6-2zM19 3v4M17 5h4"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   sweep: '<path d="M4 6h10M4 11h7M4 16h5"/><path d="m14.5 19.5 6-6M17 12l-3.5 3.5 2.5 2.5L19.5 14.5"/><path d="M18 3v3M16.5 4.5h3"/>',
+  // CON-123, CON-124: a thread (a worker of the main session): a line that branches off
   threads: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 9c0 3 3 3 6 3h4"/>',
   // CON-107, CON-108: a session card's states and its pull requests, line icons
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9.5h.01M15 9.5h.01"/>',

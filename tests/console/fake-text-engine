@@ -4,7 +4,7 @@ It builds the call the real engine would send to the model from its arguments, e
 2.1.358 and Codex 0.180.0), so an option that is missing puts a tool or a marked text into the call. The call goes to FAKE_TEXT_LOG,
 and in the console's check also to the model server the arguments name. A word in the prompt picks what it does: fake-slow=N,
 fake-think, fake-limit, fake-hit, fake-empty, fake-big=KB, fake-tool, fake-ask, fake-login, fake-offline, fake-broken, and
-"fake-say TEXT". Files beside the log change it: bad-claude, bad-codex (it offers a tool in spite of all options)."""
+"fake-say TEXT" or "fake-rewrite<<TEXT>>" (words after it are not the answer). Files beside the log change it: bad-claude, bad-codex (it offers a tool in spite of all options)."""
 import glob
 import json
 import os
@@ -53,6 +53,8 @@ def answer(text):
         time.sleep(int(n))
     if n := word(text, "big"):
         return [], "x" * (int(n) * 1024)
+    if m := re.search(r"fake-rewrite<<(.*?)>>", text, re.S):  # CON-580
+        return [], m.group(1)
     said = "" if word(text, "empty") else text.split("fake-say ", 1)[1] if "fake-say " in text else "ok"
     return ["Let me look first."] if word(text, "think") else [], said
 
@@ -109,7 +111,8 @@ def claude():
         call = {"model": model, "tools": [{"name": t} for t in tools], "system": [{"type": "text", "text": system}],
                 "messages": [*history, {"role": "user", "content": [{"type": "text", "text": seen}]}]}
         check = "ANTHROPIC_BASE_URL" in settings.get("env", {})
-        note(**about(call=call, check=check, sid=sid, deny=settings.get("permissions", {}).get("deny"), settings_mode=oct(os.stat(value("--settings")).st_mode & 0o777),
+        images = [b["source"]["media_type"] for b in content if b.get("type") == "image"] if isinstance(content, list) else []
+        note(**about(call=call, check=check, sid=sid, images=images, deny=settings.get("permissions", {}).get("deny"), settings_mode=oct(os.stat(value("--settings")).st_mode & 0o777),
                      system_mode=oct(os.stat(value("--system-prompt-file")).st_mode & 0o777) if "--system-prompt-file" in args else None,
                      token=env.get("CLAUDE_CODE_OAUTH_TOKEN"), key=env.get("ANTHROPIC_API_KEY")))
         if check:
@@ -144,7 +147,7 @@ def claude():
             out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": part}}, "session_id": sid})
         if said:
             say(said)
-        if not check and projects:
+        if not check and projects and "--no-session-persistence" not in args:
             folder = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
             os.makedirs(folder, exist_ok=True)
             now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
@@ -207,7 +210,8 @@ def codex():
     listed = config.get(f"model_providers.{provider}", {})
     old = args[args.index("resume") + 1] if "resume" in args else None
     thread = old or str(uuid.uuid4())
-    note(**about(call=call, check=bool(provider), sid=thread, auth=text_of(os.path.join(home, "auth.json")), home=sorted(os.listdir(home)), sandbox=value("-s"),
+    images = ["image/png" for a in args if a.startswith("--image=") and open(a[8:], "rb").read(4) == b"\x89PNG"]
+    note(**about(call=call, check=bool(provider), sid=thread, images=images, auth=text_of(os.path.join(home, "auth.json")), home=sorted(os.listdir(home)), sandbox=value("-s"),
                  key=os.environ.get(listed.get("env_key", ""), None)))
     if provider:
         ask_model(listed["base_url"] + "/responses", {"Authorization": "Bearer " + os.environ[listed["env_key"]]}, call)
@@ -237,7 +241,7 @@ def codex():
     before, said = answer(text)
     for t in [*before, *([said] if said else [])]:
         item("agent_message", text=t)
-    if not provider:
+    if not provider and "--ephemeral" not in args:
         day = os.path.join(home, "sessions/2026/12/26")
         os.makedirs(day, exist_ok=True)
         now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())

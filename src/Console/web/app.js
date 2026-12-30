@@ -1,9 +1,9 @@
 /* Console: chat + terminal for AI chat and a terminal on this PC. No framework, nothing from another host.
    i18n.js has the words (Persian and English), ui.js the components; this file the header, the views and the start. */
 "use strict";
-const VIEWS = ["projects", "chat", "term", "sessions", "settings", "gallery"];
+const VIEWS = ["projects", "chat", "term", "sessions", "tasks", "task", "settings", "gallery"];
 /** CON-154: the navigation's tab of each view: the chat list and a chat are both Chat. */
-const TAB_OF = { projects: "projects", chat: "chat", sessions: "chat", term: "term", settings: "settings" };
+const TAB_OF = { projects: "projects", chat: "chat", sessions: "chat", tasks: "tasks", task: "tasks", term: "term", settings: "settings" };
 
 function banner(text, kind, reload) {
   const b = $("#banner"); b.hidden = !text; b.className = "banner " + (kind || ""); b.textContent = text || "";
@@ -22,6 +22,11 @@ async function loadState() {
 }
 
 /* ---- views ---- */
+/** The view an address names: #tasks/<id> (or #tasks/new) is the page of one task (CON-574). */
+function place(hash = location.hash) {
+  const [view, task = ""] = hash.replace(/^#/, "").split("/");
+  return view === "tasks" && task ? { view: "task", task } : { view, task: null };
+}
 const LISTS = ["projects", "sessions"];
 function show(view, how) {
   closeSessionPanels();
@@ -29,11 +34,14 @@ function show(view, how) {
   if (LISTS.includes(view)) S.list = view;
   S.list ||= "projects";
   if (desk() && LISTS.includes(view)) view = "chat";  // CON-162: on a desktop the list is a column beside the conversation
+  if (view === "tasks") S.task = null;
+  if (desk() && view === "tasks") view = "task";  // CON-592: and the tasks beside one of them, or beside a new one
+  else if (!desk() && view === "task" && !S.task) view = "tasks";
   const again = S.view === view;
   if (S.view === "settings" && view !== "settings") stopLog();
   if (view !== "chat") Speech.drop();  // CON-547
   S.view = view;
-  const side = desk() && view === "chat" ? S.list : null;
+  const side = !desk() ? null : view === "chat" ? S.list : view === "task" ? "tasks" : null;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view && v !== side;
   document.body.classList.toggle("ws", !!side);
   $("#thread-pane").hidden = view !== "chat" || !S.paneSid;  // CON-153: the thread's pane only beside the chat
@@ -44,16 +52,17 @@ function show(view, how) {
   if (view === "projects" || side === "projects") { renderProjects(); loadSessions(); }
   if (asked === "projects" && side === "projects" && !(chatOpen() && S.project)) openPickedProject();  // CON-190: a computer shows the picked project's main session
   if (asked === "sessions" && side === "sessions" && chatOpen() && (S.project || S.mainSid)) openPickedChat();  // CON-191: and the Chat tab a general chat
+  Tasks.shown();
   if (view === "settings") { renderSettings(); loadUsage(false); }
   if (view === "gallery") renderGallery();
   if (view === "term") openTerm();
   if (view === "chat") { renderHome(); setTimeout(() => chatScroll.shown(again)); }
   usageRing(); drawThreads();  // CON-119: the header's account and threads follow the page
-  const hash = view === "settings" && S.setPage ? "settings/" + S.setPage : side && LISTS.includes(asked) ? asked : view;
+  const hash = view === "settings" && S.setPage ? "settings/" + S.setPage : view === "task" ? "tasks" + (S.task ? "/" + S.task : "") : side && LISTS.includes(asked) ? asked : view;
   if (how === "tab") history.replaceState(null, "", "#" + hash);  // CON-154: a tab is never a step Back returns to
   else location.hash = hash;
 }
-/* CON-154: Projects, Chat, Terminal, Settings. Chat is the chat list, or the open chat when the list shows; Settings
+/* CON-154: Projects, Chat, Tasks, Terminal, Settings. Chat is the chat list, or the open chat when the list shows; Settings
    always opens its list. */
 const chatOpen = () => !!(S.sid || S.cwd);
 /** CON-190: the project last opened (else the first one of the list, pinned first) opens its main session beside the list. */
@@ -78,6 +87,7 @@ $$(".tabs button").forEach((b) => b.onclick = () => {
   if (desk() && (view === "projects" || view === "chat")) {  // CON-162: the tab picks the list column (and shows it again)
     listOff(false); show(view === "chat" ? "sessions" : "projects", "tab"); return;
   }
+  if (view === "tasks" && desk()) { listOff(false); if (S.task) view = "task"; }  // the task that was open, beside the list
   if (view === "chat") view = S.view !== "chat" && chatOpen() ? "chat" : "sessions";
   if (view === "settings") S.setPage = "";
   show(view, "tab");
@@ -86,7 +96,9 @@ $$(".tabs button").forEach((b) => b.onclick = () => {
     it was opened from, a settings page to the settings list. Never another tab such as the Terminal. */
 function goBack() {
   if (S.view === "settings" && S.setPage) { setBack(); return true; }
+  if (S.view === "task") { show("tasks"); return true; }
   if (S.view !== "chat" || !chatOpen() || PANE) return false;
+  if (S.from === "tasks" && S.task && (S.sid === S.fromSid || !S.mainSid)) { show("task"); return true; }  // CON-590: opened from a task
   if (S.mainSid) { backToMain(); return true; }
   show(S.from === "projects" ? "projects" : "sessions"); return true;
 }
@@ -107,8 +119,12 @@ addEventListener("touchend", (e) => {
 $("#set-back").onclick = () => setBack();
 /* CON-78: the address names the view and the settings page (#settings/models); the browser's back walks them */
 addEventListener("hashchange", () => {
-  const view = location.hash.slice(1).split("/")[0], page = setPageOf();
+  const { view, task } = place(), page = setPageOf();
   if (!VIEWS.includes(view)) return;
+  if (view === "task" || view === "tasks") {
+    if (S.view === "tasks" ? view === "tasks" : S.view === "task" && S.task === task) return;
+    S.task = task; show(view); return;
+  }
   if (view !== S.view && !(view === S.list && S.view === "chat" && desk())) { S.setPage = page; show(view); }
   else if (view === "settings" && page !== (S.setPage || "")) { S.setPage = page; if (!page) setFromList = false; drawSetPage(); }
 });
@@ -167,7 +183,8 @@ WIDE.addEventListener("change", () => drawThreads());
 function setLanguage(lang) {
   L.setLang(lang); L.paint();
   dropAccountForms();  // drawn once, in one language
-  renderPicks(); renderAttach();
+  renderPicks(); boxes.forEach((box) => renderAttach(box));
+  Tasks.redraw();
   if (S.view === "settings") renderSettings();
   if (listOn("sessions")) renderSessions();
   if (listOn("projects")) renderProjects();
@@ -189,7 +206,7 @@ function fitKeyboard(height = vv?.height, top = vv?.offsetTop, width = vv?.width
   const open = fullH - height > 120 && typing(), app = $("#app");
   document.body.classList.toggle("kb", open);
   app.style.height = open ? height + "px" : ""; app.style.top = open ? top + "px" : ""; app.style.bottom = open ? "auto" : "";
-  $("#input")?.oninput?.();  // the box shrinks so it stays above the keyboard, even empty with a photo (CON-293)
+  boxes.forEach((box) => box.input.oninput?.());  // the box shrinks so it stays above the keyboard, even empty with a photo (CON-293)
   if (!open && scrollY) scrollTo(0, 0);  // iOS may leave the page scrolled after the keyboard closes
 }
 function typing(e = document.activeElement) {
@@ -224,7 +241,7 @@ codeCopy($("#messages"));
   if (PANE) { await paneStart(); if (S.st) Speech.boot(); return; }
   if ("serviceWorker" in navigator) S.sw = navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
-  if ("launchQueue" in window) launchQueue.setConsumer((p) => { const v = p.targetURL && new URL(p.targetURL).hash.slice(1); if (VIEWS.includes(v)) show(v); });
+  if ("launchQueue" in window) launchQueue.setConsumer((p) => { const at = p.targetURL && place(new URL(p.targetURL).hash); if (at && VIEWS.includes(at.view)) { S.task = at.task; show(at.view); } });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
   updateResult();
   networkPoll();
@@ -235,9 +252,9 @@ codeCopy($("#messages"));
   document.addEventListener("visibilitychange", loadResetNotices);
   const trip = await takeTrip();  // CON-475: back from the login
   if (trip?.hash && !location.hash) history.replaceState(null, "", trip.hash);
-  let view = location.hash.slice(1).split("/")[0];
+  let { view, task } = place();
   if (view === "tokens") { location.replace("#settings/tokens"); view = "settings"; }  // CON-170: the old address
-  S.setPage = setPageOf();
+  S.setPage = setPageOf(); S.task = task;
   if (trip) unpackTrip(trip);  // its chat opens behind the view
   show(VIEWS.includes(view) ? view : "chat");
   loadUsage(false);

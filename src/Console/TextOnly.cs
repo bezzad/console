@@ -193,15 +193,15 @@ static partial class TextOnly
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Health.Error($"gateway: the Codex sign-in: {e.GetType().Name}"); }
     }
 
-    /// <summary>The start of one Codex turn of such a chat; `thread` goes on.</summary>
-    public static ProcessStartInfo Codex(Cfg cfg, Run run, string cwd, string account, string model, string effort, string? thread)
+    /// <summary>The start of one Codex turn of such a chat; `thread` goes on; `more` options come before the prompt.</summary>
+    public static ProcessStartInfo Codex(Cfg cfg, Run run, string cwd, string account, string model, string effort, string? thread, params IEnumerable<string> more)
     {
         Need(cfg, "codex");
         try
         {
             var codex = cfg.Codex;
             WriteModels(run, codex, account, model, cfg.Gateway("gateway_check_timeout") * 1000);
-            var psi = Piped(Proc.Resolve([codex, .. CodexArgs(cwd, run, Off(cfg), model, effort), .. thread == null ? Array.Empty<string>() : ["resume", thread], "-"]), cwd);
+            var psi = Piped(Proc.Resolve([codex, .. CodexArgs(cwd, run, Off(cfg), model, effort), .. thread == null ? Array.Empty<string>() : ["resume", thread], .. more, "-"]), cwd);
             Accounts.CodexEnv(psi.Environment, codex);
             CodexEnv(psi.Environment, cwd, CodexHome(account), run.Home);
             return psi;
@@ -209,7 +209,7 @@ static partial class TextOnly
         catch (UnauthorizedAccessException) { throw new TextOnlyRefused("engine_error", "the console cannot make Codex's own folder"); }
     }
 
-    static ProcessStartInfo Piped(List<string> argv, string cwd)
+    internal static ProcessStartInfo Piped(List<string> argv, string cwd)
     {
         var psi = new ProcessStartInfo(argv[0])
         {

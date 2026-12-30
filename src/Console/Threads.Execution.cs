@@ -307,7 +307,11 @@ static partial class Threads
             if (!error && !asked && until == null && lease.Length > 0 && Current(id, lease) && RunningTask(id) is { } own) PrWatch.Refresh(cfg, own);
             Judge(cfg, id, reply, asked, error, lease, until, reason, worker, tokens, marks, files, refused, message, end, background ?? [], signInRefused);
         }
-        finally { lock (Gate) Judging.Remove(id); }
+        finally
+        {
+            lock (Gate) Judging.Remove(id);
+            OwnerTasks.Poke();
+        }
     }
 
     static void Judge(Cfg cfg, string id, string reply, bool asked, bool error, string lease, string? until, string? reason,

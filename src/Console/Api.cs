@@ -258,6 +258,8 @@ static partial class Api
                 r.Reply(200, reply);
                 return;
             }
+            case "/api/tasks": r.Reply(200, OwnerTasks.List(cfg)); return;  // CON-574
+            case "/api/task": OwnerTasks.Get(r); return;
             case "/api/threads":  // CON-124
             {
                 var s = Sessions.Find(cfg, r.Q1("sid"));
@@ -298,6 +300,7 @@ static partial class Api
         }
         Idle.Touch();  // CON-67: the owner uses the console (a message, a key in a terminal, a setting)
         if (r.Path == "/api/upload") { Upload(r); return; }
+        if (r.Path.StartsWith(OwnerTasks.Door, StringComparison.Ordinal)) { OwnerTasks.Post(r); return; }  // CON-594: behind the same lock
         var data = r.JsonBody();
         if (data == null) { r.Error(400, "bad body"); return; }
         var cfg = r.Cfg;
@@ -741,6 +744,7 @@ static partial class Api
             changed["account_order"] = order;
         }
         if (RouteSettings.Read(r.Cfg, data, changed) is { Length: > 0 } problem) { r.Error(400, problem); return; }
+        if (OwnerTasks.Read(r.Cfg, data, changed) is { Length: > 0 } wrong) { r.Error(400, wrong); return; }  // CON-579
         if (!ModelSettings(r, data, changed)) return;  // CON-74
         if (data["auto_update"] is JsonValue au && au.TryGetValue(out bool auto)) changed["auto_update"] = auto;  // CON-67
         if (data["shell_enabled"] is JsonValue se && se.TryGetValue(out bool shell)) changed["shell_enabled"] = shell;  // CON-19
@@ -1109,10 +1113,12 @@ static partial class Api
         new Thread(PrWatch.Loop) { IsBackground = true, Name = "pr-watch" }.Start();  // CON-92
         new Thread(ModelCatalog.Loop) { IsBackground = true, Name = "models-loop" }.Start();  // CON-552
         new Thread(Sources.Loop) { IsBackground = true, Name = "sources" }.Start();  // CON-128
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Threads.ShuttingDown = true; foreach (var c in Chat.Open()) c.Close("server stopped"); OwnerTasks.StopRewrites(); };
         Threads.Recover(cfg);  // CON-146, CON-333: reconcile the old queue before any new turn or resume
         new Thread(Resume.Loop) { IsBackground = true, Name = "resume" }.Start();  // CON-228
         Gateway.Recover();  // CON-514: before its port opens
+        OwnerTasks.Recover();  // CON-589: what the restart cut
+        new Thread(OwnerTasks.Loop) { IsBackground = true, Name = "tasks" }.Start();
         new Thread(Gateway.Loop) { IsBackground = true, Name = "gateway-loop" }.Start();
         Audit.Write("server_start", ("bind", $"{cfg.Bind}:{srv.Port}"), ("enabled", cfg.Enabled), ("version", Version));
         System.Console.WriteLine($"dalan console on http://{cfg.Bind}:{srv.Port} ({(cfg.Enabled ? "on" : "OFF")})");

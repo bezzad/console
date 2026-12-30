@@ -29,7 +29,7 @@ sealed partial class Chat
         text = pendingDelta + text;
         pendingDelta = "";
         var cut = text.Length;
-        foreach (var prefix in new[] { Files.Marker, Files.Root + Path.DirectorySeparatorChar })
+        foreach (var prefix in new[] { Files.Marker, OwnerTaskRules.Marker, Files.Root + Path.DirectorySeparatorChar })
         {
             var start = text.IndexOf(prefix, StringComparison.Ordinal);
             if (start >= 0)

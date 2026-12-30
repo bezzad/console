@@ -174,7 +174,51 @@ def play(text, sid=None):
     return turn
 
 
-for line in sys.stdin:
+def lead(text, sid, log):
+    """CON-585..CON-589: a main session that follows a script: plays/main-<session>.json, a list of turns. A message of the console
+    ([Console task], [Console thread]) or the owner's "answer ..." takes the first turn whose "on" (a regex) is in it, else the
+    main session says "noted". A turn: "say" (RUN is the run id it last heard), "wait" (seconds; an interrupt ends it), "error"."""
+    path = os.path.join(os.path.dirname(os.environ[log]), "plays", "main-%s" % sid)
+    if not os.path.exists(path + ".json") or not re.search(r"(?m)^(\[Console (task|thread)\]|answer )", text):
+        return None
+    if run := re.findall(r"\br[0-9a-f]{16}\b", text):
+        open(path + ".run", "w").write(run[-1])
+    turns = json.load(open(path + ".json"))
+    turn = next((t for t in turns if re.search(t["on"], text)), None)
+    if turn:
+        turns.remove(turn)
+        json.dump(turns, open(path + ".json", "w"))
+    turn = dict(turn or {}, say=(turn or {}).get("say", "noted"))
+    if "RUN" in turn["say"]:
+        turn["say"] = turn["say"].replace("RUN", open(path + ".run").read())
+    return turn
+
+
+def busy(seconds):
+    """Works for a while; True when the console interrupts it. A message that comes meanwhile waits in `backlog`."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if select.select([sys.stdin], [], [], 0.1)[0]:
+            line = sys.stdin.readline()
+            if not line:
+                sys.exit(0)
+            c = json.loads(line)
+            if c.get("type") != "control_request":
+                backlog.append(line)
+                continue
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": c["request_id"], "response": {}}})
+            if (c.get("request") or {}).get("subtype") == "interrupt":
+                return True
+    return False
+
+
+def incoming():
+    while line := backlog.pop(0) if backlog else sys.stdin.readline():
+        yield line
+
+
+backlog = []
+for line in incoming():
     o = json.loads(line)
     log.write(json.dumps(o) + "\n")
     log.flush()
@@ -255,6 +299,17 @@ for line in sys.stdin:
         out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": said}]},
              "error": "authentication_failed", "isApiErrorMessage": True, "session_id": sid})
         out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": said})
+        continue
+    words = text if isinstance(text, str) else "\n".join(b.get("text", "") for b in text or [])
+    if (turn := lead(words, sid, "FAKE_LOG")) is not None:  # CON-585..CON-589
+        if busy(turn.get("wait", 0)):
+            out({"type": "result", "subtype": "error_during_execution", "session_id": sid, "is_error": True, "result": ""})
+            continue
+        if turn.get("error"):
+            out({"type": "result", "subtype": "error_during_execution", "session_id": sid, "is_error": True, "result": turn["error"]})
+            continue
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": turn["say"]}]}})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": False, "result": "ok"})
         continue
     if isinstance(text, str) and not text.startswith("/compact") and (turn := play(text, sid)) is not None:  # CON-478..482
         if n := turn.get("create"):

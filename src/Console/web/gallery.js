@@ -182,6 +182,7 @@ function renderGallery() {
         { name: "logo.png", kind: "image", mime: "image/png", size: 8912, link: "static/icon-192.png?" },
         { name: label("project-notes.zip", "یادداشت‌های-پروژه.zip"), kind: "file", mime: "application/zip", size: 140120, link: "#" },
       ])))),
+    card(t("tasks"), h("div", { id: "gallery-tasks", inert: true }, ...demoTasks(label))),
     card(t("gatewayTitle"), apiBadge("ArcaneBot")),
     card(label("Session cards", "کارت سشن"), h("div", { class: "gallery-sessions" }, ...demoSessions(label).map(([s, o]) => sessCard(s, { ...o, demo: true })))),
     // CON-191: the chat list's one label over its cards, as the approved design
@@ -190,11 +191,23 @@ function renderGallery() {
       ...demoSessions(label).slice(0, 2).map(([s], i) => sessCard({ ...s, project: null, source: i ? "console" : "app:ArcaneBot" }, { demo: true, current: i === 1 })))));
 }
 
+/** CON-592, CON-580, CON-586: a row of each state of a task, its ready prompt, and the card of a run. */
+function demoTasks(label) {
+  const now = Date.now() / 1000, title = label("Pay button on phones", "دکمه‌ی پرداخت در گوشی"), entry = { id: "gt", text: title, at: now, files: [] };
+  const run = (state, more) => ({ id: "gallery-" + state, state, project: "EasyKala", sid: "", at: now, ended: 0, ask: null, result: null, threads: [], ...more });
+  const task = (state, more) => ({ id: "gallery-task-" + state, title, project: "EasyKala", state, why: "", wait: null, ask: null, updated: now, file_count: 0, can_run: { ok: true, why: "" }, entries: [entry], prompt: null, runs: [], ...more });
+  const ask = { text: label("Green or blue?", "سبز باشد یا آبی؟"), where: "main", sid: "", title: "" }, wait = { why: "tasks", ahead: 2 };
+  const all = [task("open", { project: null, file_count: 2, can_run: { ok: false, why: "no_project" } }), task("queued", { wait }), task("running"), task("question", { ask }), task("failed", { why: "interrupted" }), task("done")];
+  const prompt = { at: now, use: true, covers: ["gt"], unread: [], text: label("Keep the Pay button above the bottom bar ([[file:1]]).", "دکمه‌ی پرداخت بالای نوار پایین بماند ([[file:1]]).") };
+  return [h("div", { class: "task-group sessions" }, ...all.map((x) => Tasks.row(x, true))), h("div", {}, Tasks.promptCard(task("open", { prompt }), false)),
+    ...all.slice(2).map((x) => Tasks.runCard(x, run(x.state, x.state === "done" && { result: { text: label("The button stays in sight.", "دکمه همیشه دیده می‌شود."), at: now, seconds: 590, prs: [] } })))];
+}
+
 /** CON-304: a photo that waits at 40%, one whose sign-in is over, and one the console refused. */
 function demoAttach(label) {
   const pic = (more) => ({ name: "photo.png", thumb: "static/icon-192.png", pct: 40, ...more });
   const bad = pic({ failed: t("uploadTooBig", { n: L.num(20) }) });
-  return [[fileTile(pic({ busy: true })), waitLine("net"), heldLine()], [fileTile(pic({ busy: true })), waitLine("signIn")],
+  return [[fileTile(pic({ busy: true })), waitLine("net"), heldLine(() => {})], [fileTile(pic({ busy: true })), waitLine("signIn")],
     [fileTile(bad), fileTile({ name: label("notes.txt", "یادداشت.txt"), kind: "text" }), refusedLine(bad)]]
     .map((parts) => h("div", { class: "attach" }, ...parts));
 }

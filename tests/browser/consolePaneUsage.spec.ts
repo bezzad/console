@@ -59,7 +59,7 @@ for (const [lang, theme, width] of [["en", "light", 1440], ["fa", "dark", 1180]]
     await start(page, lang, theme, width);
     await expect(page.locator(".top #btn-usage")).toBeVisible();  // one pane: the app header keeps it
     const { frame, f } = await split(page);
-    const main = page.locator(".chat-bar #btn-usage"), thread = frame.locator(".chat-bar #btn-usage");
+    const main = page.locator("#view-chat .chat-bar #btn-usage"), thread = frame.locator("#view-chat .chat-bar #btn-usage");
     // CON-329: no pill in the app header; one in each pane's header, the main chat's before the gear
     await expect(page.locator(".top #btn-usage")).toHaveCount(0);
     await expect(main).toBeVisible();
@@ -72,12 +72,12 @@ for (const [lang, theme, width] of [["en", "light", 1440], ["fa", "dark", 1180]]
     await expect(thread.locator('span[data-window="five-hour"]')).toHaveText(await pct(f, 12));
     await expect(thread.locator('span[data-window="seven-day"]')).toHaveText(await pct(f, 44));
     // one line and height with the header's buttons; the main pill mirrors in Persian
-    const [mp, gear, tp, more] = [await box(page, ".chat-bar #btn-usage"), await box(page, "#btn-gear"), await box(page, ".chat-bar #btn-usage", true), await box(page, "#btn-more", true)];
+    const [mp, gear, tp, more] = [await box(page, "#view-chat .chat-bar #btn-usage"), await box(page, "#btn-gear"), await box(page, "#view-chat .chat-bar #btn-usage", true), await box(page, "#btn-more", true)];
     expect(Math.abs(mid(mp) - mid(gear)), "main pill centre").toBeLessThanOrEqual(TOL);
     expect(Math.abs(mp.height - gear.height), "main pill height").toBeLessThanOrEqual(TOL);
     expect(Math.abs(mid(tp) - mid(more)), "thread pill centre").toBeLessThanOrEqual(TOL);
     expect(lang === "fa" ? mp.x >= gear.x + gear.width - TOL : mp.x + mp.width <= gear.x + TOL, "before the gear").toBe(true);
-    const [mbar, fbar] = [await box(page, ".chat-bar"), await box(page, ".chat-bar", true)];
+    const [mbar, fbar] = [await box(page, "#view-chat .chat-bar"), await box(page, "#view-chat .chat-bar", true)];
     expect(Math.abs(mbar.height - fbar.height), "header height").toBeLessThanOrEqual(TOL);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -115,10 +115,10 @@ for (const [lang, theme, width] of [["en", "light", 1440], ["fa", "dark", 1180]]
     await expect(frame.locator("#chat-thread-state")).toBeHidden();
     await f.evaluate(`S.limited = true; S.limitedUntil = "${soon()}"; chatBar()`);
     await expect(frame.locator("#chat-title .title-limit")).toHaveCount(0);
-    await expect(frame.locator(".chat-bar")).not.toContainText(limitWords);
+    await expect(frame.locator("#view-chat .chat-bar")).not.toContainText(limitWords);
     await expect(thread).toHaveAttribute("title", new RegExp(limitWords + ".+"));  // with its reset time
     await expect(main).not.toHaveClass(/limited/);
-    expect(Math.abs(mid(await box(page, ".chat-bar #btn-usage", true)) - mid(await box(page, "#btn-more", true))), "limited pill centre").toBeLessThanOrEqual(TOL);
+    expect(Math.abs(mid(await box(page, "#view-chat .chat-bar #btn-usage", true)) - mid(await box(page, "#btn-more", true))), "limited pill centre").toBeLessThanOrEqual(TOL);
 
     // CON-331: a refresh in the thread's menu gives the main chat's pill the same fresh numbers at once
     await page.route("**/console/api/usage/refresh", route => { gm5 = 50; return route.fulfill({ json: { claude: CLAUDE(), codex: CODEX() } }); });
@@ -130,7 +130,7 @@ for (const [lang, theme, width] of [["en", "light", 1440], ["fa", "dark", 1180]]
     await frame.locator("#btn-main").click();
     await expect(page.locator("#thread-pane")).toBeHidden();
     await expect(page.locator(".top #btn-usage")).toBeVisible();
-    await expect(page.locator(".chat-bar #btn-usage")).toHaveCount(0);
+    await expect(page.locator("#view-chat .chat-bar #btn-usage")).toHaveCount(0);
   });
 }
 
@@ -140,7 +140,7 @@ for (const lang of ["en", "fa"] as const) {
     await page.locator('#messages .thread-ref[data-thread="t1"]').click();
     await expect.poll(() => page.evaluate("S.sid")).toBe("thread-1");
     await expect(page.locator(".top #btn-usage")).toBeVisible();
-    await expect(page.locator(".chat-bar #btn-usage")).toHaveCount(0);
+    await expect(page.locator("#view-chat .chat-bar #btn-usage")).toHaveCount(0);
     await expect(page.locator(".top #btn-usage")).toHaveAttribute("title", /Side/);
     await page.evaluate(`S.limited = true; S.limitedUntil = "${soon()}"; chatBar()`);
     await expect(page.locator("#chat-title .title-limit")).toBeVisible();  // CON-98: one pane keeps its title note

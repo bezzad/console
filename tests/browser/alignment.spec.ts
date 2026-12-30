@@ -1,4 +1,4 @@
-// Rules: CON-489, CON-491, CON-374, CON-342, CON-303, CON-302, CON-301, CON-289, CON-288, CON-282, CON-276, CON-272, CON-274, CON-271, CON-266, CON-254, CON-253, CON-248, CON-229, CON-230, CON-231, CON-126, CON-127, CON-129, CON-201
+// Rules: CON-592, CON-489, CON-491, CON-374, CON-342, CON-303, CON-302, CON-301, CON-289, CON-288, CON-282, CON-276, CON-272, CON-274, CON-271, CON-266, CON-254, CON-253, CON-248, CON-229, CON-230, CON-231, CON-126, CON-127, CON-129, CON-201
 // docs/UI.md "Alignment" in a real browser, both languages: rows of a list share both edges; the icon buttons of one group
 // have one size, one centre line and equal gaps; a row's actions sit at one distance from the row's end; RTL mirrors LTR.
 // Every problem is named, so one run lists them all. Also CON-126: threads live inside their session (a Threads button).
@@ -167,7 +167,7 @@ for (const lang of ["en", "fa"] as const) {
       groups: [
         { sel: ".top > .anchor:not([hidden]) > button, .top > button" },
         // CON-163: the header is one row (the tile, the title's block, the actions); its actions share one centre line and gaps
-        { sel: "#chat-mark, .chat-head, .chat-actions" },
+        { sel: "#chat-mark, #view-chat .chat-head, #view-chat .chat-actions" },
         { sel: ".chat-actions > button, .chat-actions > .anchor > button", gaps: true },
         { sel: ".chat-actions > button, #more-anchor > button", same: true },
         { sel: "#threads-pop .pop-head > *" },
@@ -580,7 +580,7 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     await expect(page.locator("#chat-title .title-text")).toBeVisible();
     await expect(page.locator("#chat-project")).toBeHidden();
     await expect(page.locator(".chat-role")).toHaveCount(0);
-    await expect(page.locator(".chat-head")).not.toContainText(lang === "fa" ? "پایدار" : "Persistent");
+    await expect(page.locator("#view-chat .chat-head")).not.toContainText(lang === "fa" ? "پایدار" : "Persistent");
     const dot = page.locator("#chat-state");
     await expect(dot).toBeVisible();
     await expect(dot).toHaveAttribute("title", /.+/);  // the state in words
@@ -595,7 +595,7 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     expect(Math.abs(mid(d) - mid(name))).toBeLessThanOrEqual(1);
     if (lang === "en") { expect(d.x).toBeGreaterThanOrEqual(name.x + name.width - 1); expect(name.x).toBeGreaterThan(tile.x + tile.width - 1); }
     else { expect(d.x + d.width).toBeLessThanOrEqual(name.x + 1); expect(name.x + name.width).toBeLessThan(tile.x + 1); }
-    expect(await problems(page, { groups: [{ sel: "#chat-mark, .chat-head, .chat-actions" }, { sel: "#chat-title .title-text, #chat-state" }] })).toEqual([]);
+    expect(await problems(page, { groups: [{ sel: "#chat-mark, #view-chat .chat-head, #view-chat .chat-actions" }, { sel: "#chat-title .title-text, #chat-state" }] })).toEqual([]);
   });
 }
 
@@ -891,5 +891,17 @@ for (const lang of ["en", "fa"] as const) for (const width of [375, 1280]) {
       groups: [{ sel: '.ps-plugin[data-plugin="openspec"] .ps-plugin-top > *' }],
       acts: [[".ps-plugin", ".ps-plugin-acts > *"]],
     })).toEqual([]);
+  });
+}
+
+// c29: the rows of the tasks and their lightning buttons
+for (const lang of ["en", "fa"] as const) for (const width of [375, 1280]) {
+  test(`CON-127 CON-592 the tasks line up (${lang}, ${width})`, async ({ page }) => {
+    const task = (n: number, state: string, project: string | null) => ({ id: "w" + String(n).padStart(16, "0"), rev: 1, title: ["Fix the login", "یادداشت‌های انتشار", "A long title of a task that does not fit in one row of a phone"][n % 3], project, state, why: "", wait: null, ask: null,
+      created: n, updated: n, archived: false, entry_count: 1, file_count: n, rewritten: false, rewriting: false, rewrite_error: "", can_run: { ok: !!project, why: project ? "" : "no_project" }, search: "" });
+    await page.route("**/console/api/tasks", (route) => route.fulfill({ json: { refresh: 60, max: 500, tasks: [task(1, "open", "Dalan"), task(2, "open", null), task(3, "failed", "EasyKala"), task(4, "done", "Dalan"), task(5, "running", "Dalan")] } }));
+    await openConsole(page, lang, "/console/#tasks", width);
+    await expect(page.locator("#tasks .task-item")).toHaveCount(5);
+    expect(await problems(page, { rows: ["#tasks .task-item", "#tasks .task-group"], acts: [["#tasks .task-item", ".task-bolt"]] })).toEqual([]);
   });
 }

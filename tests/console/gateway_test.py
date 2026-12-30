@@ -980,7 +980,9 @@ class State(GatewayTest):
             w.done(f"fill-{i}")
         self.assertTrue(until(15, lambda: w.call(f"{API}/{ids[0]}")[0] == 404))
         self.assertIn(sid, [x["id"] for x in w.sessions()])
-        self.assertLessEqual(len(list((w.console / "gateway/requests").iterdir())), 11)
+        # the clean-up comes once a second: the last ones may end just after it
+        kept = lambda: len(list((w.console / "gateway/requests").iterdir()))
+        self.assertTrue(until(15, lambda: kept() <= 10), kept())
         w.settings(gateway_rate=1)
         got = [w.call(body={"source": "x", "prompt": "rate"}) for _ in range(3)][-1]
         self.refused(got, 429, "rate_limited")

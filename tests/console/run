@@ -10,4 +10,7 @@ python3 tests/console/gateway_projects.py
 python3 tests/console/profile_test.py
 python3 tests/console/models_test.py
 python3 tests/console/accounts_test.py
-exec python3 -m unittest discover -s tests/console -v "$@"
+tasks=0
+python3 tests/console/tasks_test.py || tasks=$?  # the big suite runs also when this one is red
+python3 -m unittest discover -s tests/console -v "$@"
+exit "$tasks"

@@ -568,6 +568,7 @@ sealed partial class Chat : Hub
             threadTurn |= selfTurn && Threads.Judged(ThreadId!, lease);  // CON-479
             selfTurn = false;
             ThreadTurnEnded(true, $"Claude exited during the turn (code {code})");
+            MainTurnOver(true);
         }
     }
 
@@ -603,6 +604,7 @@ sealed partial class Chat : Hub
                 }
                 lease = dispatch;
             }
+            else if (ThreadId == null) MainTurnStarted(false);
             Emit(State(true));
         }
         switch (t)
@@ -727,7 +729,7 @@ sealed partial class Chat : Hub
                             (text, var end) = TaskEnd.Take(text);
                             if (!attachmentReceipt || end.Said) ended = end;  // CON-478: the last reply counts
                         }
-                        text = Files.HideWorkingPaths(text);
+                        text = Files.HideWorkingPaths(TakeRunWords(text));
                         if (text.Length > 0 && !attachmentReceipt) lastReply = text;
                         else if (text.Length > 0 && refusalTold) retryReply = text;  // CON-430
                         if (ThreadId != null) marks += Threads.Marks(text);  // CON-409: every marker of the turn, not only the last reply's
@@ -736,7 +738,7 @@ sealed partial class Chat : Hub
                             Emit(new JsonObject { ["t"] = "assistant", ["text"] = text, ["react"] = react, ["files"] = attached,
                                 ["threads"] = orders.Hands.Count > 0 ? new JsonArray(orders.Hands.Select(h => (JsonNode?)h.Title).ToArray()) : null });  // CON-143: the cards under it
                         foreach (var rule in proposed) Propose(rule, "claude");  // the card after the reply
-                        if (orders.Any) ThreadPool.QueueUserWorkItem(_ => Threads.Hand(cfg, this, orders));  // never under this chat's lock
+                        if (orders.Any) HandOver(orders);
                         if (turns.Count > 0 && turns[^1].Engine == "claude") turns[^1] = turns[^1] with { Reply = text };
                     }
                     else if (b.Str("type") == "tool_use")
@@ -856,6 +858,7 @@ sealed partial class Chat : Hub
         ThreadTurnEnded(isError, "Claude ended the turn with an error", tokens: usage.Long("input_tokens") +
             usage.Long("cache_read_input_tokens") + usage.Long("cache_creation_input_tokens") + usage.Long("output_tokens"));
         signInRefused = false;
+        MainTurnOver(isError);
         MainTurnEnded();
         if (clearAt > 0) ClearEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
@@ -1203,6 +1206,7 @@ sealed partial class Chat : Hub
                         Threads.StopTask(tid, lease, interrupted: true);
                     }
                     selfTurn = false;
+                    ownerStop |= mainTurn;
                     InterruptNow("owner");
                     break;
                 case "clear": Clear(); break;  // CON-272
@@ -1275,7 +1279,8 @@ sealed partial class Chat : Hub
             return true;
         }
         var seen = from == "console" ? Files.HideWorkingPaths(text) : text;  // CON-423: a thread's report names working copies
-        var head = GatewayTurn ? $"({seen.Length} characters)" : seen.Length > 500 ? seen[..500] : seen;  // CON-517
+        var head = GatewayTurn ? $"({seen.Length} characters)" : seen.StartsWith(OwnerTasks.Tag, StringComparison.Ordinal) && from != null
+            ? OwnerTasks.Ids(seen) : seen.Length > 500 ? seen[..500] : seen;  // CON-517, CON-594
         var shown = new JsonObject { ["t"] = "user", ["text"] = seen, ["from"] = from };
         var (shownImages, shownFiles) = ShowLinks(links);
         if (shownImages.Count > 0) shown["images"] = shownImages;
@@ -1307,6 +1312,7 @@ sealed partial class Chat : Hub
             lease = Threads.LeaseOf(ThreadId);  // the dispatch this turn belongs to ("" for the owner's own turn)
             Progress();
         }
+        else if (!receipt) MainTurnStarted(from == null);
         if (!quiet && show) { Emit(shown); Unrecorded(shown, agentText); }
         Emit(State(true));
         if (Engine == "claude" && !Running && Sessions.NeedsClaudeCarry(Sid)) LeaveCodex();  // CON-296, CON-315
@@ -1333,6 +1339,7 @@ sealed partial class Chat : Hub
                 Busy = false;
                 apiCode = TextOnly.CodeOf(e);
                 ThreadTurnEnded(true, "Claude could not start");
+                MainTurnOver(true);
                 Emit(new JsonObject { ["t"] = "done", ["subtype"] = "start", ["error"] = true, ["text"] = $"cannot start claude: {e.Message}" });
                 return false;
             }
@@ -1341,6 +1348,7 @@ sealed partial class Chat : Hub
         if (Write(UserMessage(prompt, pics))) return Taken(true);
         Busy = false;
         ThreadTurnEnded(true, "Claude could not receive the task");
+        MainTurnOver(true);
         return false;
     }
 
@@ -1486,7 +1494,7 @@ sealed partial class Chat : Hub
     }
 
     /// <summary>A user message for Claude: the text, then each photo as an image block (CON-54).</summary>
-    static JsonObject UserMessage(string text, List<(string Mime, byte[] Data)> pics)
+    internal static JsonObject UserMessage(string text, List<(string Mime, byte[] Data)> pics)
     {
         JsonNode content = text;
         if (pics.Count > 0)
@@ -1850,6 +1858,7 @@ sealed partial class Chat : Hub
             Busy = false;
             apiCode = TextOnly.CodeOf(e);
             ThreadTurnEnded(true, "Codex could not start");
+            MainTurnOver(true);
             Emit(new JsonObject { ["t"] = "done", ["subtype"] = "codex", ["error"] = true, ["text"] = $"cannot start codex: {e.Message}" });
             return false;
         }
@@ -1991,7 +2000,7 @@ sealed partial class Chat : Hub
                     (reply, var end) = TaskEnd.Take(reply);
                     if (!attachmentReceipt || end.Said) ended = end;  // CON-478
                 }
-                reply = Files.HideWorkingPaths(reply);
+                reply = Files.HideWorkingPaths(TakeRunWords(reply));
                 if (reply.Length > 0 && !attachmentReceipt) lastReply = reply;
                 else if (reply.Length > 0 && refusalTold) retryReply = reply;  // CON-430
                 if (ThreadId != null) marks += Threads.Marks(reply);
@@ -2000,7 +2009,7 @@ sealed partial class Chat : Hub
                     Emit(new JsonObject { ["t"] = "assistant", ["text"] = reply, ["files"] = attached,
                         ["threads"] = orders.Hands.Count > 0 ? new JsonArray(orders.Hands.Select(h => (JsonNode?)h.Title).ToArray()) : null });  // CON-143: the cards under it
                 foreach (var rule in proposed) Propose(rule, "codex");
-                if (orders.Any) ThreadPool.QueueUserWorkItem(_ => Threads.Hand(cfg, this, orders));  // never under this chat's lock
+                if (orders.Any) HandOver(orders);
             }
             else if (t is "item.started" or "item.updated" or "item.completed" && kind == "todo_list")
             {
@@ -2068,6 +2077,7 @@ sealed partial class Chat : Hub
             if (code != 0 || failed != null || !FlushAttachmentResults())
             {
                 ThreadTurnEnded(code != 0 || failed != null, reason, account, tokens);
+                MainTurnOver(code != 0 || failed != null);
                 signInRefused = false;
                 if (quota && ThreadId == null) ThreadPool.QueueUserWorkItem(_ => MoveOnLimit());  // CON-420
                 FlushTells();  // CON-94
@@ -2095,6 +2105,7 @@ sealed partial class Chat : Hub
         lock (Gate)
         {
             if (Closed) return;
+            MainClosed(why);
             if (request is { } r && why != "server stopped")  // CON-507; a stop of the console leaves it to Gateway.Recover (CON-514)
                 Gateway.Ended(r.Id, why.StartsWith("start failed:", StringComparison.Ordinal) ? apiCode.Length > 0 ? apiCode : "engine_error" : "cancelled_by_owner", "", null);
             request = null;

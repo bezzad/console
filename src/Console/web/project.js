@@ -28,9 +28,11 @@ function openProjectSettings(name, tab = "general") {
 
 async function psLoad() {
   const me = ps; if (!me) return;
+  const came = (tab) => { if (ps === me && me.tab === tab) psDraw(true); };  // only the page that shows it: another may be typed in
   try { me.mem = await api("/api/memory"); } catch { me.mem = { items: [] }; }
+  came("memory");
   try { me.usage = await api("/api/projects/usage?project=" + encodeURIComponent(me.name)); } catch (e) { me.usage = { error: e.message }; }
-  if (ps === me) psDraw();
+  came("usage");
 }
 
 const psNum = (n) => L.num(Number(n || 0));

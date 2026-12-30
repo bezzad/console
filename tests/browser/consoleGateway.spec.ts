@@ -80,7 +80,7 @@ test("CON-507 CON-515 CON-128 API chats are grouped by their app, stoppable and 
   await expect(card.locator(".api-badge")).toContainText("ArcaneBot");
   await expect(card.locator(".sess-state")).toHaveText("Running");
   await card.getByText(request.title).click();
-  const bar = page.locator(".chat-head");
+  const bar = page.locator("#view-chat .chat-head");
   await expect(bar.locator(".api-badge")).toBeVisible();
   await page.evaluate(ev => (window as any).onEvent(ev), chatState);
   await expect(bar.locator(".api-badge")).toContainText("ArcaneBot");

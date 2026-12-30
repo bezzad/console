@@ -38,7 +38,7 @@ function prefsMove() {
 const rel = (path) => path.replace(/^\//, "");
 
 const loginGone = (r, path) => r.status === 401 || (r.redirected && new URL(r.url).pathname !== new URL(rel(path).split("?")[0], location.href).pathname);
-const callError = (r, data) => Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail, program: data.program });  // CON-365, CON-431: a reason's detail and its program
+const callError = (r, data) => Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail, program: data.program, code: data.code, data });  // CON-365, CON-431: a reason's detail and its program
 /** again: the second and last try, after a new sign-in cookie or csrf token. */
 async function api(path, body, again = false) {
   const r = await fetch(rel(path), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify(body) }
@@ -86,7 +86,7 @@ async function leave(passkey) {
 addEventListener("pageshow", (e) => { if (e.persisted) { left = 0; checkPage(); } });
 
 /** CON-466: the sign-in ended while files wait in the message box: the box says so, and the page is not loaded again. */
-function signedOut(on) { if (!!S.signedOut === on) return; S.signedOut = on; renderAttach(); }
+function signedOut(on) { if (!!S.signedOut === on) return; S.signedOut = on; boxes.forEach((box) => renderAttach(box)); }
 /** CON-466: the csrf token as the console has it now: "new" (after a new sign-in), "same", or "" when it cannot be read.
     asked: the sign-in was just asked about, so it is not asked again. */
 async function freshCsrf(asked = false) {
@@ -237,7 +237,7 @@ async function checkPage() {
   try {
     const b = (await api("/api/build")).build;
     if (!b || !BUILD || b === BUILD) return;
-    if (!$("#input")?.value.trim() && !S.files.length) location.reload();  // CON-466: never over a file in the box
+    if (boxes.every((box) => !box.input.value.trim() && !box.files.length)) location.reload();  // CON-466: never over a file in the box
     else banner(t("newVersion"), "info", () => location.reload());  // CON-38: a typed draft is kept; the button reloads
   } catch {}
 }

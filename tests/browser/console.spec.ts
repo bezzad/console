@@ -2181,7 +2181,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect.poll(() => sent.some(p => p.includes('"config"') && p.includes('"model":"claude-sonnet-5-5"') && p.includes('"effort":"medium"'))).toBe(true);
     expect(await page.evaluate(() => (S.st.main_defaults["model.claude"] as string) ?? "")).not.toContain("sonnet");
     // inside the screen, in the page flow under the bar
-    const pop = await page.locator(".chat-bar").boundingBox();
+    const pop = await page.locator("#view-chat .chat-bar").boundingBox();
     expect(pop!.x).toBeGreaterThanOrEqual(0);
     expect(await page.evaluate("shortModel('claude-sonnet-5-5')")).toBe("Sonnet 5.5");
     expect(await page.evaluate("shortModel('claude-opus-5-5[1m]')")).toBe("Opus 5.5 1M");
@@ -2355,7 +2355,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(page.locator("#chat-title")).toContainText("Fix login");
     await expect(page.locator("#btn-main")).toBeVisible();
     await expect(page.locator("#btn-main")).toHaveAttribute("title", lang === "fa" ? "سشن اصلی" : "Main session");
-    await expect(page.locator(".chat-bar > :not([hidden])").first()).toHaveId("btn-main");
+    await expect(page.locator("#view-chat .chat-bar > :not([hidden])").first()).toHaveId("btn-main");
     await expect(page.locator("#chat-thread-state")).toBeVisible();
     await expect(page.locator("#chat-thread-state")).toHaveClass(/\bdone\b/);
     await expect(page.locator("#chat-thread-state")).toContainText(lang === "fa" ? "تمام شد" : "Done");
@@ -2887,7 +2887,7 @@ for (const lang of ["en", "fa"] as const) {
   });
 }
 
-// CON-154: projects first: Projects, Chat, Terminal, Settings; Back (button or a swipe from the back edge) walks the stack
+// CON-154: projects first: Projects, Chat, Tasks, Terminal, Settings; Back (button or a swipe from the back edge) walks the stack
 for (const lang of ["en", "fa"] as const) {
   test(`CON-154 projects-first navigation with a back stack and an edge swipe (${lang})`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2902,8 +2902,8 @@ for (const lang of ["en", "fa"] as const) {
     await page.addInitScript((l) => localStorage.setItem("dalan.lang", l), lang);
     await page.goto("/console/#projects");
     const tabs = page.locator("nav.tabs > button");
-    await expect(tabs).toHaveCount(4);
-    expect(await tabs.evaluateAll(bs => bs.map(b => (b as HTMLElement).dataset.view))).toEqual(["projects", "chat", "term", "settings"]);
+    await expect(tabs).toHaveCount(5);
+    expect(await tabs.evaluateAll(bs => bs.map(b => (b as HTMLElement).dataset.view))).toEqual(["projects", "chat", "tasks", "term", "settings"]);
     await expect(page.locator('.tabs [data-view="projects"]')).toHaveAttribute("aria-current", "page");
     await expect(page.locator(".top [data-icon=cog], #btn-settings")).toHaveCount(0);  // Settings lives in the navigation
     // a project opens its main session; Back goes to the projects again
@@ -4203,10 +4203,8 @@ for (const lang of ["en", "fa"] as const) {
     await expect(dlg.locator('[role="tab"]')).toHaveCount(5);  // CON-520: Plugins too
     await expect(dlg.locator('#ps-tab-general')).toHaveAttribute("aria-selected", "true");
     // General: instructions with a counter, auto-continue on by default
-    await expect(async () => {  // the dialog may draw its General tab again once its data comes: fill until the text holds
-      await dlg.locator("#ps-instructions").fill("Write tests first.");
-      await expect(dlg.locator(".ps-counter").first()).toContainText(lang === "en" ? "18 / 16,000" : "۱۸", { timeout: 1000 });
-    }).toPass();
+    await dlg.locator("#ps-instructions").fill("Write tests first.");
+    await expect(dlg.locator(".ps-counter").first()).toContainText(lang === "en" ? "18 / 16,000" : "۱۸");
     await expect(dlg.locator("#ps-main_model, #ps-thread_model")).toHaveCount(0);  // CON-121: no model of the project
     await expect(dlg.locator("#ps-auto")).toBeChecked();
     await expect(dlg.locator(".ps-status")).toHaveText(lang === "en" ? "Unsaved changes" : "تغییرات ذخیره‌نشده");
@@ -4246,6 +4244,37 @@ for (const lang of ["en", "fa"] as const) {
     }
   });
 }
+
+// CON-168: the usage is read from transcripts and may come late: it never draws the page again under the hands of who types.
+test("CON-168 typing goes on while the project's usage comes, and the Usage tab shows it when it is there", async ({ page }) => {
+  let send = () => {};
+  await page.route("**/console/api/projects/usage?*", async route => { await new Promise<void>(done => { send = done; }); await route.fallback(); });
+  const dlg = page.locator("dialog.ps-dialog");
+  const open = async () => {
+    await page.locator("#projects .project-item").first().hover();
+    const asked = page.waitForRequest("**/console/api/projects/usage?*");
+    await page.locator("#projects .project-gear").first().click();
+    await asked;
+  };
+  await page.addInitScript(() => { localStorage.setItem("dalan.lang", "en"); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/console/#projects");
+  await open();
+  await dlg.locator("#ps-instructions").focus();
+  await page.keyboard.type("Not ");
+  send();
+  await page.waitForFunction("!!ps.usage");
+  await page.keyboard.type("lost");
+  await expect(dlg.locator("#ps-instructions")).toHaveValue("Not lost");
+  await dlg.locator(".ps-close").click();
+  await dlg.locator(".ps-unsaved button").nth(1).click();  // Discard
+  await expect(dlg).toHaveCount(0);
+  await open();
+  await dlg.locator("#ps-tab-usage").click();
+  await expect(dlg.locator(".ps-usage-table")).toHaveCount(0);
+  send();
+  await expect(dlg.locator(".ps-usage-table tbody tr")).toHaveCount(3);
+});
 
 // CON-176: the Projects list as the approved design: a Pinned group over All projects, the threads line whole, and the gear
 // (the project's settings) only on hover or focus where there is a mouse.
