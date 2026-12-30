@@ -1,0 +1,258 @@
+// Rules: CON-600, CON-601, CON-603, CON-604, CON-605
+// c31: a chat opens at its last message, older pages come in above on scrolling up, and nothing grows under the reader. The
+// history is a made-up chat behind the console's own answers: pages of 20 with a cursor, slow when a test asks for it.
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { projects } from "./session-fixture";
+
+const SID = "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee", OTHER = "aaaaaaa1-bbbb-cccc-dddd-eeeeeeeeeeee", PAGE = 20;
+const T0 = Date.parse("2026-12-01T08:00:00Z") / 1000;
+type Item = Record<string, unknown>;
+const list = (page: Page) => page.locator("#messages");
+const gap = (page: Page) => list(page).evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight);
+const onEnd = (page: Page) => expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
+const words = (n: number) => Array.from({ length: 1 + (n * 7) % 5 }, (_, i) => `Line ${i} of it with a few plain words to read.`).join("\n\n");
+/** Message n of a chat: the owner's on even places, an answer with a tool step before it on odd ones; a new day each 14. */
+const message = (n: number, name = "M"): Item[] => {
+  const at = T0 + Math.floor(n / 14) * 86400 + (n % 14) * 60, text = `${name}${n}. ${words(n)}`;
+  return n % 2 ? [{ kind: "tool", id: name + n, name: "Bash", summary: "echo", input: { command: "echo" } }, { kind: "result", id: name + n, text: "out" },
+    { kind: "assistant", text, at }, { kind: "done", ms: 1000, tokens: 5000, at }] : [{ kind: "user", text, at }];
+};
+/** What the page asked and how it is answered. */
+class Chat {
+  asked: string[] = []; wait: (n: number, before: string) => number = () => 0; fail = 0; more: Item = {};
+  constructor(public size: number, public name = "M") {}
+  answer(before: string | null) {
+    const end = before ? Number(before.slice(1)) : this.size, from = Math.max(0, end - PAGE);
+    const items = Array.from({ length: end - from }, (_, i) => message(from + i, this.name)).flat();
+    return { session: {}, items, ...(before ? {} : { reactions: {}, taken: [], seq: 100, run: "r1", ...this.more }), ...(from ? { older: "c" + from } : {}) };
+  }
+  async handle(route: Route) {
+    const before = new URL(route.request().url()).searchParams.get("before"), n = this.asked.push(before || "");
+    const json = this.answer(before), ms = this.wait(n, before || "");
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    if (before && this.fail > 0) { this.fail--; await route.fulfill({ status: 500, json: { error: "down" } }).catch(() => {}); return; }
+    await route.fulfill({ json }).catch(() => {});
+  }
+}
+async function ready(page: Page, chats: Record<string, Chat>, lang = "en", theme = "light") {
+  await page.addInitScript(([l, t]) => { localStorage.setItem("dalan.lang", l); localStorage.setItem("dalan.theme", t); }, [lang, theme]);
+  await page.route("**/console/api/state", async (route) => { const st = await (await route.fetch()).json(); st.projects = projects; await route.fulfill({ json: st }); });
+  await page.route("**/console/api/history*", (route) => {
+    const chat = chats[new URL(route.request().url()).searchParams.get("sid")!];
+    return chat ? chat.handle(route) : route.fulfill({ json: { session: {}, items: [] } });
+  });
+  await page.goto("/console/");
+  await expect(page.locator(".tabs")).toBeVisible();
+}
+const start = (page: Page, sid = SID) => page.evaluate((id) => { (window as any).openSession({ id, cwd: "/work/dalan", project: "Dalan", title: "A long chat " + id[7], account: "pc", engine: "claude" }); }, sid);
+const ev = (page: Page, e: object) => page.evaluate((x) => (window as any).onEvent(x), e);
+/** The numbers of the messages in the list, in its order. */
+const numbers = (page: Page, name = "M") => page.evaluate((k) => [...document.querySelectorAll("#messages .msg.user, #messages .msg.assistant")]
+  .map((e) => Number(new RegExp(`(?:^|\\s)${k}(\\d+)\\. `).exec(e.textContent!)?.[1] ?? -1)), name);
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
+/** Scroll by px (up is negative) the way a hand does: with the wheel, or a finger on a phone. */
+async function hand(page: Page, touch: boolean, px: number) {
+  const b = (await list(page).boundingBox())!, x = b.x + b.width / 2, steps = Math.max(1, Math.round(Math.abs(px) / 40));
+  if (!touch) {
+    await page.mouse.move(x, b.y + b.height / 2);
+    for (let i = 0; i < steps; i++) { await page.mouse.wheel(0, px / steps); await page.waitForTimeout(16); }
+    return;
+  }
+  const y = px < 0 ? b.y + 40 : b.y + b.height - 40, cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let i = 1; i <= steps; i++) { await page.waitForTimeout(16); await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - px * i / steps }] }); }
+  await page.waitForTimeout(120);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+async function rested(page: Page) {
+  let last = -1;
+  await expect.poll(async () => { const now = await list(page).evaluate((b) => b.scrollTop), same = Math.abs(now - last) < 1; last = now; return same; }, { intervals: [150] }).toBe(true);
+}
+/** From now on every frame notes where the message at the top of the view is; the answer is how far it moved at most. */
+const watch = (page: Page) => page.evaluate(() => {
+  const box = document.querySelector("#messages")!, top = box.getBoundingClientRect().top;
+  const el = [...box.querySelectorAll(".msg.user, .msg.assistant")].find((e) => e.getBoundingClientRect().bottom > top + 1)!;
+  const at = el.getBoundingClientRect().top, w = window as any; w.__moved = 0; w.__on = true;
+  const look = () => { if (!w.__on) return; w.__moved = Math.max(w.__moved, el.isConnected ? Math.abs(el.getBoundingClientRect().top - at) : 1e6); requestAnimationFrame(look); };
+  look();
+});
+const moved = (page: Page) => page.evaluate(() => { const w = window as any; w.__on = false; return w.__moved as number; });
+
+for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
+  const touch = kind === "phone";
+  test.use(touch ? { hasTouch: true, viewport: { width: 390, height: 844 } } : { viewport: { width: 1280, height: 800 } });
+
+  for (const lang of ["en", "fa"]) test(`CON-600 a slow answer opens at the last message, and late parts keep it there, ${lang}`, async ({ page }) => {
+    const chat = new Chat(120); chat.wait = () => 700;
+    await ready(page, { [SID]: chat }, lang, lang === "fa" ? "dark" : "light");
+    await start(page);
+    await expect(list(page).locator(".msg.assistant").last()).toContainText("M119.");
+    expect(await numbers(page)).toEqual(range(100, 120));
+    await onEnd(page);
+    await page.waitForTimeout(400);
+    expect(chat.asked).toEqual([""]);  // nothing older by itself while the view is full
+    await page.evaluate(() => { const el = document.querySelectorAll("#messages .msg.assistant")[8] as HTMLElement; el.append(Object.assign(document.createElement("div"), { style: "height:400px" })); });
+    await onEnd(page);
+    await ev(page, { t: "user", n: 101, text: "next" });
+    await ev(page, { t: "assistant", n: 102, text: words(4) });
+    await onEnd(page);
+  });
+
+  test("CON-603 an answer that does not fill the view brings the older page by itself", async ({ page }) => {
+    const chat = new Chat(60);
+    await ready(page, { [SID]: chat });
+    await page.route("**/console/api/history*", async (route) => {
+      if (new URL(route.request().url()).searchParams.get("before")) { await route.fallback(); return; }
+      await route.fulfill({ json: { session: {}, items: message(59), older: "c59" } });
+    });
+    await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(39, 60));
+    await onEnd(page);
+  });
+
+  for (const lang of ["en", "fa"]) test(`CON-603 scrolling up reads back to the start and the read line stays, ${lang} @webkit`, async ({ page, browserName }) => {
+    test.slow();
+    test.skip(browserName === "webkit" && touch, "a finger is sent through Chromium's own tools");
+    const chat = new Chat(110); chat.wait = (_, before) => before ? 500 : 0;
+    await ready(page, { [SID]: chat }, lang);
+    await start(page); await expect.poll(() => numbers(page)).toEqual(range(90, 110)); await onEnd(page);
+    for (let from = 90; from > 0; from = Math.max(0, from - PAGE)) {
+      const asked = chat.asked.length;
+      for (let i = 0; i < 40 && chat.asked.length === asked; i++) await hand(page, touch, -500);
+      expect(chat.asked.length, "near the top the next page is asked for").toBe(asked + 1);
+      await expect(page.locator("#messages .note.older")).toBeVisible();
+      await rested(page); await watch(page);
+      await expect.poll(async () => (await numbers(page))[0]).toBe(Math.max(0, from - PAGE));
+      await page.waitForTimeout(250);
+      expect(await moved(page), `the page before ${from}`).toBeLessThanOrEqual(1);
+    }
+    expect(await numbers(page)).toEqual(range(0, 110));
+    expect(chat.asked).toEqual(["", "c90", "c70", "c50", "c30", "c10"]);
+    await expect(page.locator("#messages .note.older")).toHaveCount(0);
+    // as if it had been drawn in one go: one heading for each turn, one line for each day, each tool step finished
+    const [heads, days] = await page.evaluate(() => [document.querySelectorAll("#messages .msg-head").length, [...document.querySelectorAll("#messages .time-sep")].map((e) => e.textContent)]);
+    expect(heads).toBe(110);
+    expect(days).toHaveLength(8); expect(new Set(days).size).toBe(8);
+    await expect(page.locator("#messages .tool .st", { hasText: "…" })).toHaveCount(0);
+    for (let i = 0; i < 4; i++) await hand(page, touch, -500);
+    expect(chat.asked).toHaveLength(6);
+  });
+
+  test("CON-603 messages that come while an older page loads", async ({ page }) => {
+    const chat = new Chat(60); chat.wait = (_, before) => before ? 900 : 0;
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    for (let i = 0; i < 40 && chat.asked.length < 2; i++) await hand(page, touch, -500);
+    await rested(page); await watch(page);
+    await ev(page, { t: "user", n: 101, from: "console", text: "[Console thread] a report" });
+    await ev(page, { t: "assistant", n: 102, text: "M60. new" });
+    await expect.poll(() => numbers(page).then((x) => x.filter((n) => n >= 0))).toEqual(range(20, 61));
+    await page.waitForTimeout(250);
+    expect(await moved(page)).toBeLessThanOrEqual(1);
+  });
+
+  test("CON-603 a failed load can be tried again", async ({ page }) => {
+    const chat = new Chat(40); chat.fail = 1;
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(20, 40)); await onEnd(page);
+    for (let i = 0; i < 40 && chat.asked.length < 2; i++) await hand(page, touch, -500);
+    const line = page.locator("#messages .note.older"), again = line.getByRole("button");
+    await expect(again).toBeVisible();
+    for (let i = 0; i < 2; i++) await hand(page, touch, -300);
+    expect(chat.asked).toHaveLength(2);  // never by itself again and again
+    await again.click();
+    await expect.poll(() => numbers(page)).toEqual(range(0, 40));
+    await expect(line).toHaveCount(0);
+  });
+
+  for (const slowFirst of [true, false]) test(`CON-604 two taps draw the chat once, the ${slowFirst ? "first" : "second"} answer late`, async ({ page }) => {
+    const chat = new Chat(60); chat.wait = (n) => (n === 1) === slowFirst ? 700 : 300;
+    await ready(page, { [SID]: chat });
+    await start(page); await page.waitForTimeout(100); await start(page);
+    await page.waitForTimeout(1100);
+    expect(await numbers(page)).toEqual(range(40, 60));
+    await onEnd(page);
+  });
+
+  test("CON-604 a late answer of another chat draws nothing", async ({ page }) => {
+    const a = new Chat(60), b = new Chat(60, "B"); a.wait = () => 800; b.wait = () => 100;
+    await ready(page, { [SID]: a, [OTHER]: b });
+    await start(page); await page.waitForTimeout(50); await start(page, OTHER);
+    await page.waitForTimeout(1200);
+    expect(await numbers(page, "B")).toEqual(range(40, 60));
+    expect(await page.evaluate(() => { const s = (window as any).eval("S"); return [s.sid, s.title, JSON.parse(localStorage.getItem("ac.last") || "{}").id]; })).toEqual([OTHER, "A long chat 1", OTHER]);
+  });
+
+  for (const up of [false, true]) test(`CON-605 many missed events are one update at the end, ${up ? "scrolled up" : "at the end"}`, async ({ page }) => {
+    const chat = new Chat(60);
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    if (up) { await hand(page, touch, -400); await rested(page); expect(await gap(page)).toBeGreaterThan(100); }
+    await page.evaluate(() => {
+      const w = window as any; w.__drawn = 0;
+      new MutationObserver(() => { w.__drawn++; }).observe(document.querySelector("#messages")!, { childList: true });
+    });
+    await ev(page, { t: "hello", last: 160, lost: 0, run: "r1", back: 60 });
+    for (let i = 0; i < 60; i++) { await ev(page, i % 2 ? { t: "assistant", n: 101 + i, text: `M${60 + i}. ${words(i)}` } : { t: "user", n: 101 + i, text: `M${60 + i}. ${words(i)}` }); if (i % 10 === 0) await page.waitForTimeout(20); }
+    await expect.poll(async () => (await numbers(page)).at(-1)).toBe(119);
+    expect(await numbers(page)).toEqual(range(40, 120));
+    await onEnd(page);
+    expect(await page.evaluate(() => (window as any).__drawn)).toBe(1);
+  });
+
+  test("CON-605 a break while the reader reads the running answer keeps the place", async ({ page }) => {
+    const chat = new Chat(60);
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    await ev(page, { t: "user", n: 101, text: "M60. go" }); await ev(page, { t: "state", busy: true });
+    await ev(page, { t: "assistant", n: 102, text: "M61. " + words(3) }); await onEnd(page);
+    await hand(page, touch, -400); await rested(page); await watch(page);
+    await ev(page, { t: "hello", last: 122, lost: 0, run: "r1", back: 20 });
+    for (let i = 0; i < 20; i++) await ev(page, { t: "assistant", n: 103 + i, text: `M${62 + i}. ${words(i)}` });
+    await expect.poll(async () => (await numbers(page)).at(-1)).toBe(81);
+    await page.waitForTimeout(250);
+    expect(await moved(page)).toBeLessThanOrEqual(1);
+  });
+
+  test("CON-604 a chat drawn again during an answer keeps a place on an older page", async ({ page }) => {
+    const chat = new Chat(100);
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(80, 100)); await onEnd(page);
+    await ev(page, { t: "state", busy: true });
+    for (let i = 0; i < 60 && (await numbers(page))[0] > 60; i++) await hand(page, touch, -500);
+    for (let i = 0; i < 40 && (await list(page).evaluate((b) => b.scrollTop)) > 500; i++) await hand(page, touch, -200);
+    await rested(page); await page.waitForTimeout(300);
+    const read = () => page.evaluate(() => {
+      const top = document.querySelector("#messages")!.getBoundingClientRect().top;
+      const el = [...document.querySelectorAll("#messages .msg.user, #messages .msg.assistant")].find((e) => e.getBoundingClientRect().top >= top)!;
+      return { text: el.textContent!.slice(0, 12), y: el.getBoundingClientRect().top };
+    });
+    const was = await read();
+    expect((await numbers(page))[0]).toBeLessThan(80);
+    chat.more = { seq: 900, run: "r1" }; chat.wait = () => 200;
+    const empty = page.evaluate(() => new Promise<boolean>((ok) => {  // the old list stays until the new one is there
+      const box = document.querySelector("#messages")!, end = performance.now() + 1500;
+      const look = () => { if (box.childElementCount < 10) ok(true); else if (performance.now() > end) ok(false); else requestAnimationFrame(look); };
+      look();
+    }));
+    await ev(page, { t: "hello", last: 900, lost: 800, run: "r1", back: 0 });
+    expect(await empty).toBe(false);
+    await expect.poll(async () => { const now = await read(); return now.text === was.text && Math.abs(now.y - was.y) <= 2; }).toBe(true);
+    const all = await numbers(page);
+    expect(all).toEqual(range(all[0], 100));
+  });
+
+  for (const how of ["the app comes back", "another tab of the page"]) test(`CON-605 ${how}: the last message shows`, async ({ page }) => {
+    const chat = new Chat(60);
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    await hand(page, touch, -500); await rested(page);
+    expect(await gap(page)).toBeGreaterThan(100);
+    if (how.startsWith("the app")) await page.evaluate(() => {
+      const say = (state: string) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state }); Object.defineProperty(document, "hidden", { configurable: true, get: () => state === "hidden" }); document.dispatchEvent(new Event("visibilitychange")); };
+      say("hidden"); say("visible");
+    });
+    else await page.evaluate(() => { (window as any).show("settings"); (window as any).show("chat"); });
+    await onEnd(page);
+  });
+});
