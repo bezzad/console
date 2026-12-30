@@ -675,6 +675,17 @@ class Tasks(GatewayTest):
         got = self.wait(t, "failed")
         self.assertEqual((got["why"], [x["state"] for x in got["runs"][0]["threads"]]), ("unclear", ["done"]))
 
+    # Rule: CON-588
+    def test_done_while_a_thread_works_does_not_count(self):
+        """The main session says done in the answer that hands out the first part; a second part comes after it."""
+        self.start(on("marked-soon", hand("First", "first wait 4") + "\n" + end(text="marked-early").split("\n")[1]), on(done("First"), hand("Second", "second wait 4")),
+                   on(done("Second"), end(text="marked-all")))
+        t = self.add("marked-soon", project="work")
+        self.go(t)
+        run = self.wait(t, "done", 60)["runs"][0]
+        self.assertEqual((run["result"]["text"], [(x["title"], x["state"]) for x in run["threads"]]), ("marked-all", [("First", "done"), ("Second", "done")]))
+        self.assertEqual(len(self.sent(run["id"])), 1)  # and nobody had to ask
+
     # Rule: CON-589
     def test_a_stop_an_error_and_a_no_are_not_done(self):
         self.start(on("marked-stop", wait=60), on("marked-error", error="API Error: 500"), on("marked-no", end("failed", "It cannot be done")))
