@@ -38,7 +38,7 @@ sealed class Cfg(JsonObject raw)
 {
     public const int DefaultPort = 8792;  // not 8791 or 8790, so it runs beside an older console on the same PC
 
-    static JsonObject Defaults() => J.Merge(J.Merge(RouteSettings.Defaults(), GatewaySettings.Defaults()), new JsonObject
+    static JsonObject Defaults() => J.Merge(J.Merge(J.Merge(RouteSettings.Defaults(), GatewaySettings.Defaults()), OwnerTasks.Defaults()), new JsonObject
     {
         ["enabled"] = false,               // off: every request gets 503 until `dalan console enable`
         ["bind"] = "127.0.0.1",            // loopback only: the Dalan agent is the only way in
@@ -465,6 +465,7 @@ static class ProjectRename
             var mains = d.O("project_mains");
             if (mains[from] is { } main) { mains.Remove(from); mains[to] = main.DeepClone(); }
             foreach (var (_, t) in d.O("threads")) if (t is JsonObject th && th.Str("project") == from) th["project"] = to;
+            OwnerTasks.Renamed(d, from, to);  // CON-578
             if (d.O("config")["custom_on"] is JsonObject con && con[from] is { } list) { con.Remove(from); con[to] = list.DeepClone(); }  // CON-185
             if (d.O("config")["project_route_rules"] is JsonObject pr && pr[from] is { } rules) { pr.Remove(from); pr[to] = rules.DeepClone(); }  // CON-414
             foreach (var k in ReindexLists)  // CON-115, CON-269

@@ -95,7 +95,13 @@ static partial class Threads
     static int Rank(string p) => Math.Max(0, Array.IndexOf(Priorities, p));
 
     /// <summary>One task handed by the main session (CON-143).</summary>
-    public sealed record HandOrder(string Title, string Task, string Priority, List<string> After, Pick Setup, TaskSpec Spec, List<string> Bad);
+    public sealed record HandOrder(string Title, string Task, string Priority, List<string> After, Pick Setup, TaskSpec Spec, List<string> Bad)
+    {
+        /// <summary>CON-585: the run of the owner's task it names, or "".</summary>
+        public string Run { get; init; } = "";
+        /// <summary>CON-324: the title of the ended thread it was meant for, or "".</summary>
+        public string Moved { get; init; } = "";
+    }
     /// <summary>One control of a thread (CON-145, CON-376).</summary>
     public sealed record ControlOrder(string Title, string Action, string Priority, Pick Setup = default);
     /// <summary>CON-375, CON-376: the account, model and effort a hand or a setup names ("" when not named).</summary>
@@ -154,7 +160,7 @@ static partial class Threads
             {
                 var (spec, bad) = TaskSpec.Of(o);
                 hands.Add(new HandOrder(Cut(title, 80).TrimEnd('…'), task, Priorities.Contains(o.Str("priority")) ? o.Str("priority") : "normal",
-                    o.A("after").Select(a => (a as JsonValue)?.TryGetValue(out string? x) == true ? x!.Trim() : "").Where(x => x.Length > 0).Distinct().ToList(), Pick.Of(o), spec, bad));
+                    o.A("after").Select(a => (a as JsonValue)?.TryGetValue(out string? x) == true ? x!.Trim() : "").Where(x => x.Length > 0).Distinct().ToList(), Pick.Of(o), spec, bad) { Run = o.Str("run").Trim() });
             }
         var controls = new List<ControlOrder>();
         foreach (Match m in ControlRe().Matches(text))
@@ -208,7 +214,8 @@ static partial class Threads
     /// <summary>CON-143..CON-145: the orchestrator's answer: each hand is queued on its thread (a new one, or the thread of
     /// the same title), then each control runs; the queue moves on. The main session is told what failed and what a
     /// control did.</summary>
-    public static void Hand(Cfg cfg, Chat main, Orders orders)
+    /// `startRun`: the run of the owner's tasks this turn of the main session started, or "" (CON-585).
+    public static void Hand(Cfg cfg, Chat main, Orders orders, string startRun = "")
     {
         if (main.Sid is not { } parent) { main.Emit(new JsonObject { ["t"] = "error", ["text"] = "a thread needs the session's id: send the task again" }); return; }
         var said = new List<string>(orders.Said ?? []);
@@ -252,7 +259,7 @@ static partial class Threads
         var routed = Route(parent, new Orders(hands.Select(x => x.Hand).ToList(), orders.Controls, said));  // CON-324: just before saving
         said = routed.Said ?? said;
         hands = hands.Select((x, i) => (routed.Hands[i], x.Setup)).ToList();
-        said.AddRange(Queue(parent, main.Cwd, main.Project, hands));
+        said.AddRange(Queue(parent, main.Cwd, main.Project, hands, startRun));
         foreach (var c in orders.Controls) said.Add(Control(cfg, parent, c.Title, c.Action, c.Priority, "main session", c.Setup.Account, c.Setup));
         if (orders.Usage) said.Add(UsageText(cfg));  // CON-377
         Schedule(cfg);
@@ -305,12 +312,12 @@ static partial class Threads
         }
         if (moved.Count == 0) return o;
         string R(string x) => moved.TryGetValue(x, out var n) ? n : x;
-        return o with { Hands = o.Hands.Select(h => h with { Title = R(h.Title), After = h.After.Select(R).Distinct().ToList() }).ToList(), Said = said };
+        return o with { Hands = o.Hands.Select(h => h with { Title = R(h.Title), Moved = moved.ContainsKey(h.Title) ? h.Title : h.Moved, After = h.After.Select(R).Distinct().ToList() }).ToList(), Said = said };
     }
 
     /// <summary>CON-143, CON-144: put the hands in the store as queued tasks; a hand that names an unknown thread or makes a
     /// cycle is refused. Returns the refusals, for the main session.</summary>
-    static List<string> Queue(string parent, string? cwd, string? project, List<(HandOrder Hand, NewSetup? Setup)> hands)
+    static List<string> Queue(string parent, string? cwd, string? project, List<(HandOrder Hand, NewSetup? Setup)> hands, string startRun = "")
     {
         var said = new List<string>();
         var made = new List<string>();
@@ -379,8 +386,11 @@ static partial class Threads
             {
                 var fresh = Get(p.Thread) == null;
                 var s = NextSeq();
+                var instead = Instead(parent, p.Hand.Moved, p.Thread);
+                var run = OwnerTasks.RunFor(parent, p.Hand.Run, startRun, instead.Count > 0 ? RunOf(instead[0]) ?? "" : "");
                 Save(p.Thread, t =>
                 {
+                    if (instead.Count > 0) t["instead"] = J.Arr(t.Strings("instead").Union(instead));
                     if (fresh)
                     {
                         // CON-354, CON-375: a new thread's setup, once, when created: a preview until dispatch
@@ -399,6 +409,7 @@ static partial class Threads
                         ["id"] = p.Task, ["task"] = p.Hand.Task, ["priority"] = p.Hand.Priority,
                         ["after"] = new JsonArray(p.After.Select(x => (JsonNode?)x).ToArray()), ["state"] = "queued", ["seq"] = s, ["created"] = Sessions.Now,
                     });
+                    if (run.Length > 0) ks[^1]!["run"] = run;  // CON-585
                 });
                 Audit.Write("thread_task_queued", ("id", p.Thread), ("task_id", p.Task), ("parent", parent), ("title", p.Hand.Title),
                     ("priority", p.Hand.Priority), ("after", string.Join(",", p.After)), ("task", Cut(p.Hand.Task, 200)));
@@ -858,6 +869,7 @@ static partial class Threads
     {
         var parent = ParentOf(sid) ?? sid;
         var res = Control(cfg, parent, title, action, priority, "owner", account);
+        if (action is "continue" or "account" && IdOf(parent, title) is { } id) OwnerTasks.Continued(id);  // CON-589
         Schedule(cfg);
         Report(cfg, parent, $"The owner, from the threads list: {res}");
         return res;
@@ -1071,6 +1083,7 @@ static partial class Threads
                 (parent, title) = (t.Str("parent"), t.Str("title"));
             }
             Audit.Write("thread_resume_own_switch", ("id", id), ("engine", engine), ("account", account));
+            OwnerTasks.Continued(id);  // CON-589
             Changed(id);
             var cfg = Cfg.Load();
             Schedule(cfg);
@@ -1234,6 +1247,7 @@ static partial class Threads
     /// <summary>The thread's card in its main chat, when that chat is open.</summary>
     public static void Changed(string id)
     {
+        OwnerTasks.Poke();  // CON-587: a run follows its threads
         if (Card(id) is not { } ev) return;
         ev["t"] = "thread";
         Chat.Notice(ev.Str("parent"), ev);

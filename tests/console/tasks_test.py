@@ -321,6 +321,28 @@ class Tasks(GatewayTest):
         self.no(404, "no_task", "edit", task="w0000000000000000", rev=1, title="x")
         self.no(404, "no_entry", "entry/remove", task=t["id"], rev=t["rev"], entry="e" + "f" * 16)
 
+    # Rule: CON-579
+    # Rule: CON-594
+    def test_a_long_text_comes_in_only_here_and_only_with_the_lock(self):
+        w = self.start(main=False)
+        text = "marked-long " + "word " * 16000  # over the 64 KB of every other door
+        t = self.add(text)
+        self.assertEqual(self.get(t)["entries"][0]["text"], text)
+
+        def refused(path, body, head):
+            try:
+                status, _, said = w.ask(path, "POST", json.dumps(body), {"Content-Type": "application/json", **head}, w.port)
+            except ConnectionError:  # it closed the line without reading the body
+                return
+            self.assertIn(status, (400, 401, 403), (path, said))
+
+        entry = {"task": t["id"], "entry": self.key(), "text": "x" * 19000, "files": []}
+        refused("/api/tasks/entry", entry, {})
+        refused("/api/tasks/entry", entry, {"Cookie": w.cookie})
+        refused("/api/settings", {"thread_idle": 901, "x": text}, {"Cookie": w.cookie, "X-CSRF": w.csrf})
+        self.no(400, "too_big", "entry", **{**entry, "text": "x" * 700000})
+        self.assertEqual(self.get(t), t)
+
     # ---- the rewrite
     # Rule: CON-580
     # Rule: CON-581
@@ -344,6 +366,18 @@ class Tasks(GatewayTest):
             self.assertIn(word, call)
         self.assertNotIn("marked-binary", call)
         self.assertEqual((self.engines(), self.heard(), self.threads(), len(w.sessions())), ([], [], {}, sessions))
+
+    # Rule: CON-580
+    def test_a_rewrite_by_codex_leaves_no_session(self):
+        w = self.start(main=False)
+        self.post("/api/settings", task_rewrite_model="gpt-6-luna")
+        sessions = len(w.sessions())
+        got = self.rewrite(self.add("marked-codex fake-rewrite<<Better>>", [self.upload("shot.png", PNG)]))
+        self.assertEqual((got["rewrite_error"], (got["prompt"] or {}).get("text")), ("", "Better\n\n[[file:1]]"))
+        [run] = w.runs("marked-codex")
+        self.assertIn("--ephemeral", run["argv"])
+        self.assertEqual(sum(x.startswith("--image=") for x in run["argv"]), 1)
+        self.assertEqual((len(w.sessions()), self.engines()), (sessions, []))
 
     # Rule: CON-580
     def test_while_it_is_rewritten_a_task_waits_and_a_cancel_changes_nothing(self):
@@ -515,6 +549,10 @@ class Tasks(GatewayTest):
         self.assertTrue(path, sent)
         with open(path.group(1), "rb") as f:
             self.assertEqual(f.read(), b"marked-file")
+        audit = self.w.cli("audit", "5000")  # CON-594: the log knows the run, never its words
+        self.assertIn(run["id"], audit)
+        for word in ("marked-one", "marked-two", "The title"):
+            self.assertNotIn(word, audit)
 
     # Rule: CON-585
     # Rule: CON-588

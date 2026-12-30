@@ -241,7 +241,7 @@ def codex():
     before, said = answer(text)
     for t in [*before, *([said] if said else [])]:
         item("agent_message", text=t)
-    if not provider:
+    if not provider and "--ephemeral" not in args:
         day = os.path.join(home, "sessions/2026/12/26")
         os.makedirs(day, exist_ok=True)
         now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())

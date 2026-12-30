@@ -235,6 +235,13 @@ static partial class Files
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>CON-577: a file no task has any more goes, unless a chat has it.</summary>
+    public static void Release(string id)
+    {
+        lock (Gate) if (Get(id) is not { } m || m.A("sids").Count > 0) return;
+        Drop(id);
+    }
+
     static long StoredSize(JsonObject m) => m.Long("size") * (HasCopy(m) ? 2 : 1);
 
     /// <summary>Does the agents' folder hold a copy of it: an upload, or a thread's file its main session was given.</summary>
@@ -267,7 +274,8 @@ static partial class Files
         lock (Gate) all.AddRange(Index().Values.Select(m => (m.Str("id"), m.Num("at"), StoredSize(m), false)));
         var cutoff = cfg.FilesKeepDays > 0 ? DateTimeOffset.UtcNow.AddDays(-cfg.FilesKeepDays).ToUnixTimeSeconds() : 0;
         var total = all.Sum(f => f.Size);
-        foreach (var f in all.Where(f => f.Key != keep).OrderBy(f => f.At))
+        var tasks = OwnerTasks.FileIds();  // CON-577: they stay as long as their task
+        foreach (var f in all.Where(f => f.Key != keep && !tasks.Contains(f.Key)).OrderBy(f => f.At))
         {
             if (f.At >= cutoff && total <= cfg.FilesTotalMb * 1024 * 1024) break;  // oldest first: the rest stays
             total -= f.Size;
@@ -569,7 +577,7 @@ static partial class Files
             else if (it.Str("kind") == "assistant")
             {
                 var (rest, files) = TakeSent(sid, text, used);
-                it["text"] = HideWorkingPaths(rest);
+                it["text"] = HideWorkingPaths(OwnerTaskRules.Take(rest).Text);
                 if (files != null) it["files"] = files;
             }
         }
@@ -596,12 +604,12 @@ static partial class Files
     static bool MayOpen(Cfg cfg, JsonObject m)
     {
         var sids = (m["sids"] as JsonArray)?.Select(s => s?.ToString() ?? "").Where(s => s.Length > 0).ToList() ?? [];
-        if (sids.Count == 0) return true;  // not sent yet: only the one who uploaded it knows the id
+        if (sids.Count == 0 || OwnerTasks.FileIds().Contains(m.Str("id"))) return true;  // not sent yet: only the one who uploaded it knows the id; CON-577: a task's file is the owner's
         return sids.Any(s => Sessions.Find(cfg, Sessions.Latest(s))?.Bool("allowed") == true);
     }
 
     /// <summary>Read the protected original, independent of changes to the agent's working copy.</summary>
-    static byte[]? ReadPlain(JsonObject m)
+    internal static byte[]? ReadPlain(JsonObject m)
     {
         var dir = PrivateDir(m.Str("id"));
         var path = OriginalOf(m);

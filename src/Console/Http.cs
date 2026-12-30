@@ -201,11 +201,11 @@ sealed class Request
         return true;
     }
 
-    /// <summary>The JSON body (at most 64 KiB), or null.</summary>
-    public JsonObject? JsonBody()
+    /// <summary>The JSON body (at most `max` bytes), or null.</summary>
+    public JsonObject? JsonBody(long max = 64 * 1024)
     {
         var n = ContentLength;
-        if (n > 64 * 1024 || n < 0) return null;
+        if (n > max || n < 0) return null;
         var ms = new MemoryStream();
         if (!CopyBody(ms, n)) return null;
         return n == 0 ? new JsonObject() : J.Obj(Encoding.UTF8.GetString(ms.ToArray()));
