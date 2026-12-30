@@ -6,7 +6,7 @@ One branch `feat/console-tasks` and one pull request for all phases. The contrac
 
 - [x] 1.1 Rules CON-574 to CON-595, CON-154 and CON-381 (`specs/console/spec.md`) and the contract (`design.md`).
 - [x] 1.2 Red tests: `tests/console/tasks_test.py`, `tests/browser/consoleTasks.spec.ts`, and CON-154 in `tests/browser/console.spec.ts`.
-- [ ] 1.3 The red run of CI is written in `design.md`, "Test evidence".
+- [x] 1.3 The red run of CI is written in `design.md`, "Test evidence".
 
 ## 2. Phase B: the tasks on the server
 

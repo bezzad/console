@@ -7,10 +7,10 @@ import re
 import shutil
 import time
 import unittest
+import uuid
 
 from gateway_test import TMP, GatewayTest, alive, listens, until
 
-MAIN = "c29c29c2-1111-4222-8333-444444444444"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
 LOCKED = ("entry", "entry/edit", "entry/remove", "edit", "edit project", "prompt", "rewrite", "run")
 
@@ -38,6 +38,7 @@ class Tasks(GatewayTest):
 
     def start(self, *turns, main=True, **settings):
         """A console with the project `work`; its main session plays `turns` (fake-claude, `lead`)."""
+        self.main = str(uuid.uuid4())  # its own: the worlds of all tests live to the end, and one session has one place
         self.w = w = self.world(self._testMethodName.replace("test_", "task_")[:40])
         (w.home / "claude-auth").write_text("out")  # only the account a1 works
         w.start(on=False)
@@ -46,8 +47,8 @@ class Tasks(GatewayTest):
             self.lead(*turns)
         return w
 
-    def lead(self, *turns, sid=MAIN, cwd=None):
-        w, cwd = self.w, cwd or self.w.work
+    def lead(self, *turns, sid=None, cwd=None):
+        w, cwd, sid = self.w, cwd or self.w.work, sid or self.main
         folder = w.home / "projects" / str(cwd).replace("/", "-")
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (
@@ -56,9 +57,9 @@ class Tasks(GatewayTest):
         self.post("/api/projects/main", sid=sid)
         self.play(*turns, sid=sid)
 
-    def play(self, *turns, sid=MAIN):
+    def play(self, *turns, sid=None):
         (self.w.home / "plays").mkdir(exist_ok=True)
-        (self.w.home / f"plays/main-{sid}.json").write_text(json.dumps(turns))
+        (self.w.home / f"plays/main-{sid or self.main}.json").write_text(json.dumps(turns))
 
     # ---- calls
     def post(self, path, **body):
@@ -146,11 +147,11 @@ class Tasks(GatewayTest):
     def engines(self):
         return [x["argv"] for x in self.rows() if "argv" in x] + [x["argv"] for x in self.rows("codex.log") if "prompt" in x]
 
-    def threads(self, sid=MAIN):
-        return {t["title"]: t for t in self.w.page("/api/threads?sid=" + sid)[1]["threads"]}
+    def threads(self, sid=None):
+        return {t["title"]: t for t in self.w.page("/api/threads?sid=" + (sid or self.main))[1]["threads"]}
 
-    def chat(self, sid=MAIN):
-        c = self.w.chat(sid=sid, engine="claude", account="a1")
+    def chat(self, sid=None):
+        c = self.w.chat(sid=sid or self.main, engine="claude", account="a1")
         self.addCleanup(c.close)
         c.until(lambda e: e.get("t") == "state")
         return c
@@ -169,9 +170,9 @@ class Tasks(GatewayTest):
         self.say(c, "[Console task] r0123456789abcdef marked-go")
         self.assertTrue(until(30, lambda: self.heard(done("Part"))), (self.heard(), self.threads()))
         self.assertEqual(self.threads()["Part"]["state"], "done")
-        self.assertTrue(until(10, lambda: json.loads((self.w.home / f"plays/main-{MAIN}.json").read_text()) == []))
+        self.assertTrue(until(10, lambda: json.loads((self.w.home / f"plays/main-{self.main}.json").read_text()) == []))
         c.until(lambda e: "Here it is." in json.dumps(e))
-        self.assertEqual((self.w.home / f"plays/main-{MAIN}.run").read_text(), "r0123456789abcdef")
+        self.assertEqual((self.w.home / f"plays/main-{self.main}.run").read_text(), "r0123456789abcdef")
 
     # ---- the tasks
     # Rule: CON-575
@@ -505,7 +506,7 @@ class Tasks(GatewayTest):
         self.assertTrue(until(30, lambda: "Own" in self.threads()))
         got = self.wait(t, "done")
         run = got["runs"][0]
-        self.assertEqual((sorted(x["title"] for x in run["threads"]), run["sid"], run["project"]), (["Named", "Start"], MAIN, "work"))
+        self.assertEqual((sorted(x["title"] for x in run["threads"]), run["sid"], run["project"]), (["Named", "Start"], self.main, "work"))
         self.assertEqual({x["id"] for x in run["threads"]}, {self.threads()[n]["id"] for n in ("Named", "Start")})
         [sent] = self.sent("marked-one")
         for part in ("The title", "marked-two", run["id"], "[[console:thread]]", "[[console:task]]", "File 1 (plan.txt)"):
@@ -557,7 +558,7 @@ class Tasks(GatewayTest):
         self.assertEqual(self.get(later)["state"], "queued")
         self.locked(later)
         got = self.wait(t, "question")
-        self.assertEqual((got["ask"]["text"], got["ask"]["where"], got["ask"]["sid"]), ("Which colour?", "main", MAIN))
+        self.assertEqual((got["ask"]["text"], got["ask"]["where"], got["ask"]["sid"]), ("Which colour?", "main", self.main))
         self.assertEqual(self.get(later)["state"], "queued")  # an asking task keeps its place
         self.locked(t)
         self.say(self.chat(), "answer green")
@@ -611,7 +612,7 @@ class Tasks(GatewayTest):
         self.no(409, "locked", "edit", task=t["id"], rev=self.get(t)["rev"], title="x")
         self.ok("remove", task=t["id"], rev=self.get(t)["rev"])
         self.assertEqual((self.list(), self.threads()["Part"]["state"]), ([], "done"))
-        self.assertIn(MAIN, [s["id"] for s in w.sessions()])
+        self.assertIn(self.main, [s["id"] for s in w.sessions()])
 
     # Rule: CON-588
     def test_done_too_early_is_asked_once_and_is_not_done(self):

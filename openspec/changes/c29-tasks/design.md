@@ -187,4 +187,22 @@ The fake main session: `fake-claude` plays `plays/main-<session>.json`, a list o
 
 ## 9. Test evidence
 
-Written after the red run of CI.
+The red run: https://github.com/bezzad/console/actions/runs/52753038438 (commit a7d74b7, no code of the feature).
+
+| Job | Tests | Expected | Actual |
+|---|---|---|---|
+| console (linux-x64) | 27 of the 28 rule tests of `tasks_test.py` | `200` from `POST /api/tasks/entry` | `404 {"error": "not found"}` |
+| console (linux-x64) | `test_the_same_send_twice_is_one_entry` | six times `200` | six times `404` |
+| Page and browser tests (3/3) | CON-154 CON-574, `consoleTasks.spec.ts` | 5 `nav.tabs > button` | 4 |
+| Page and browser tests (3/3) | CON-592 CON-595, the list | 4 `#tasks .task-group` | 0 |
+| Page and browser tests (3/3) | the other tests of `consoleTasks.spec.ts` (34 red with the two rows above) | the part of the page (`.tasks-none`, `#btn-run`, `#btn-rewrite`, `.task-run`, `#task-input`, `.task-open`) | not found |
+| Page and browser tests (1/3) | CON-154, `console.spec.ts`, en and fa | 5 `nav.tabs > button` | 4 |
+| Page and browser tests (1/3) | CON-127 CON-592, `alignment.spec.ts`, en and fa, 375 and 1280 | 5 `#tasks .task-item` | 0 |
+
+Everything else was green in that run: the .NET tests, the seven Python suites before the tasks, the big suite (240 tests, with the changed fakes) and the other 663 browser tests of the two red shards.
+
+Corrected after that run, no rule changed:
+- `test_the_fake_main_session_plays_its_turns` was red for a fault of the test: all tests had one session id, and an engine of a test before still held it. Each test has its own id now. Its green result is in the pull request.
+- Five browser tests ended by the 30 seconds of a click or a focus. They look for the part first now, so they fail with an assertion.
+
+A red test stops at its first missing part: the steps after it have not run against real code. When a later step disagrees with the rule, the rule wins: correct the test in the same commit and say why. Never make an assertion weaker to get a green.

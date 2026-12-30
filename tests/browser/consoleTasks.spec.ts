@@ -182,6 +182,7 @@ for (const lang of ["en", "fa"] as const) {
 
   test(`CON-593 CON-576 a task is written with the chat's box, and exists from its first entry (${lang})`, async ({ page }) => {
     const fake = await open(page, [], { lang });
+    await expect(page.locator("#btn-new-task")).toBeVisible();
     await page.locator("#btn-new-task").click();
     const box = page.locator("#task-input"), tile = page.locator("#task-attach .tile");
     expect(fake.posts).toEqual([]);
@@ -229,6 +230,7 @@ for (const lang of ["en", "fa"] as const) {
 
   test(`CON-593 what is not sent stays on the device, per task (${lang})`, async ({ page }) => {
     const fake = await open(page, [task(1, "One"), task(2, "Two")], { lang, path: `#tasks/${id(1)}` });
+    await expect(page.locator("#task-input")).toBeVisible();
     await page.locator("#task-input").fill("half a thought");
     await page.goto(`/console/#tasks/${id(2)}`);
     await expect(page.locator("#task-title")).toHaveValue("Two");
@@ -244,6 +246,7 @@ for (const lang of ["en", "fa"] as const) {
     const mic = page.locator("#btn-task-mic"), box = page.locator("#task-input");
     const say = (done: object[], more: object[] = [], t = "words") => page.evaluate(m => (window as any).say(m), { t, done, open: more });
     const word = (text: string, start: number) => ({ text, start, end: start + 0.3 });
+    await expect(box).toBeVisible();
     await box.fill("hello");
     await mic.click();
     await expect.poll(() => page.evaluate(() => (window as any).workers.flatMap((x: any) => x.sent).filter((m: any) => m.t === "pcm").length)).toBeGreaterThan(0);
@@ -281,6 +284,7 @@ for (const lang of ["en", "fa"] as const) {
   for (const width of [320, 1280]) test(`CON-582 CON-583 CON-595 Run asks first, with the keyboard too, and one yes is one run (${lang}, ${width})`, async ({ page }) => {
     const fake = await open(page, [task(1, "Draft")], { lang, width, path: `#tasks/${id(1)}` });
     const go = page.locator("#btn-run"), sheet = page.locator("dialog.task-sheet");
+    await expect(go).toBeVisible();
     await go.focus();
     await page.keyboard.press("Enter");
     await expect(sheet).toBeVisible();
@@ -385,6 +389,7 @@ for (const lang of ["en", "fa"] as const) {
     const long = "A very long title of a task that does not fit on a small phone ".repeat(2).trim().slice(0, 120);
     await open(page, [task(1, long, { project: "EasyKala-Storefront-Checkout-And-Payments", entries: [{ id: "e" + "1".repeat(16), text: "x".repeat(300) + "\nلطفاً login را درست کن", voice: true, at: 1764700000, files: [] }] })], { lang, width, theme });
     // from the list with the keyboard
+    await expect(row(page, 1).locator(".task-open")).toBeVisible();
     await row(page, 1).locator(".task-open").focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("#view-task")).toBeVisible();
