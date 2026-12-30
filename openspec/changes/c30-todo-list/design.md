@@ -82,3 +82,13 @@ Runs, queue, lock at work, done of a run, results and every door (CON-582 to CON
 
 ## 6. Test evidence
 
+The rules and the tests alone, on the code of c29: [run 52845942676](https://github.com/bezzad/console/actions/runs/52845942676).
+
+| Test | Expected | Received |
+|---|---|---|
+| page, "the list is a todo list" (CON-592) | the done task last: `6 5 4 3 2 1 9 7` | a done task in the middle, by the state of a run: `6 5 4 3 9 2 1 7` |
+| page, "a person keeps a todo list" (CON-575, CON-593) | New task: the title has the focus | `inactive`: the message box has it |
+| page, "a tick is at once" (CON-596) | no Archive filter while nothing is archived | 1 |
+| page, "an edit saves by itself" (CON-598) | the description field holds "The words of One" | there is no such field |
+
+54 page tests of the tasks failed so, 269 others passed. The .NET test of the joined notes could not be built there: its function is new.

@@ -57,7 +57,7 @@ static partial class OwnerTasks
             var t = Of(d, id);
             if (Runs(t).Any(r => r.Str("press") == press)) return;  // the same press again
             Check(id, t, rev);
-            if (Entries(t).Count == 0) throw new TaskRefused(409, "empty", "there is nothing to run yet");
+            if (StatusOf(t) == "done") throw new TaskRefused(409, "done", "this task is done: set it back to run it again");
             var linked = t.Str("project");
             if (linked.Length == 0) throw new TaskRefused(409, "no_project", "link a project first");
             if (linked != project) throw new TaskRefused(409, "other_project", "the task is linked to another project");
@@ -65,10 +65,12 @@ static partial class OwnerTasks
             if (main == null) throw new TaskRefused(409, "no_main", "the project has no main session yet");
             if (Runs(t).Any(r => atWork.Contains(r.Str("id")))) throw new TaskRefused(409, "running_before", "a thread of the last run still works");
             Touch(id, t);
+            var was = StatusOf(t);  // CON-596: what a run that does not finish gives back
+            t.Remove("status");
             var runs = (JsonArray)t["runs"]!;
             runs.Add((JsonNode)new JsonObject
             {
-                ["id"] = NewId("r"), ["press"] = press, ["rev"] = t.Long("rev"), ["state"] = "queued", ["project"] = project, ["sid"] = main,
+                ["id"] = NewId("r"), ["press"] = press, ["rev"] = t.Long("rev"), ["state"] = "queued", ["was"] = was, ["project"] = project, ["sid"] = main,
                 ["at"] = Math.Max(Sessions.Now, All(d).SelectMany(kv => Runs(kv.Value)).Select(r => r.Num("at")).DefaultIfEmpty(0).Max() + 0.001),  // the order of the presses
                 ["started"] = 0.0, ["ended"] = 0.0, ["sent"] = false, ["asked_end"] = false, ["why"] = "", ["ask"] = null, ["result"] = null, ["threads"] = new JsonArray(),
             });
@@ -78,7 +80,7 @@ static partial class OwnerTasks
         return id;
     }
 
-    /// <summary>CON-584: a run that was not sent yet leaves the line; the task is a draft again.</summary>
+    /// <summary>CON-584: a run that was not sent yet leaves the line; the task is as before it.</summary>
     static string Withdraw(JsonObject b)
     {
         var (id, run) = (Name(b, "task", TaskIdRe()), Name(b, "run", RunIdRe()));
@@ -333,14 +335,16 @@ static partial class OwnerTasks
 
     static string Message(string task, string run, JsonObject t)
     {
+        var text = TextOf(t);
         var files = FilesOf(t).Select(f => (f.N, Meta: Files.Get(f.Id))).Where(f => f.Meta != null).Select(f => $"File {f.N} ({f.Meta.Str("name")}):\n{Files.AttachedLine(f.Meta!)}").ToList();
         return $"{Tag}{task} {run} {OneLine(t.Str("title"))}\n" +
             $"The owner runs this task of their list. Hand its work to threads as usual, and put \"run\": \"{run}\" into each {Threads.Marker} line of it. " +
             "When every thread of it is done and nothing is left, end your reply with this on its own line:\n" +
             Marker + " {\"run\": \"" + run + "\", \"state\": \"done\", \"text\": \"<what was done, for the owner>\"}\n" +
             "Use the state \"failed\" with the reason when it cannot be done, and \"question\" with your question when you need the owner's answer. Never say done before that." +
-            (files.Count > 0 ? " [[file:N]] in the task means file N below: give a thread the path of each file it needs." : "") +
-            $"\n\nThe task:\n{Visible(t)}" + (files.Count > 0 ? "\n\n" + string.Join("\n", files) : "");
+            (files.Count > 0 ? " Give a thread the path of each file it needs." : "") +
+            (text.Contains("[[file:", StringComparison.Ordinal) ? " [[file:N]] in the task means file N below." : "") +  // a text an older console wrote
+            (text.Length > 0 ? $"\n\nThe task is the title above. Its description:\n{text}" : "\n\nThe task is the title above; it has no description.") + (files.Count > 0 ? "\n\n" + string.Join("\n", files) : "");
     }
 
     /// <summary>CON-588: the one question about an end that is not clear, never with the task's own words.</summary>
