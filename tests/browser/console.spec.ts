@@ -4203,10 +4203,8 @@ for (const lang of ["en", "fa"] as const) {
     await expect(dlg.locator('[role="tab"]')).toHaveCount(5);  // CON-520: Plugins too
     await expect(dlg.locator('#ps-tab-general')).toHaveAttribute("aria-selected", "true");
     // General: instructions with a counter, auto-continue on by default
-    await expect(async () => {  // the dialog may draw its General tab again once its data comes: fill until the text holds
-      await dlg.locator("#ps-instructions").fill("Write tests first.");
-      await expect(dlg.locator(".ps-counter").first()).toContainText(lang === "en" ? "18 / 16,000" : "۱۸", { timeout: 1000 });
-    }).toPass();
+    await dlg.locator("#ps-instructions").fill("Write tests first.");
+    await expect(dlg.locator(".ps-counter").first()).toContainText(lang === "en" ? "18 / 16,000" : "۱۸");
     await expect(dlg.locator("#ps-main_model, #ps-thread_model")).toHaveCount(0);  // CON-121: no model of the project
     await expect(dlg.locator("#ps-auto")).toBeChecked();
     await expect(dlg.locator(".ps-status")).toHaveText(lang === "en" ? "Unsaved changes" : "تغییرات ذخیره‌نشده");
@@ -4246,6 +4244,37 @@ for (const lang of ["en", "fa"] as const) {
     }
   });
 }
+
+// CON-168: the usage is read from transcripts and may come late: it never draws the page again under the hands of who types.
+test("CON-168 typing goes on while the project's usage comes, and the Usage tab shows it when it is there", async ({ page }) => {
+  let send = () => {};
+  await page.route("**/console/api/projects/usage?*", async route => { await new Promise<void>(done => { send = done; }); await route.fallback(); });
+  const dlg = page.locator("dialog.ps-dialog");
+  const open = async () => {
+    await page.locator("#projects .project-item").first().hover();
+    const asked = page.waitForRequest("**/console/api/projects/usage?*");
+    await page.locator("#projects .project-gear").first().click();
+    await asked;
+  };
+  await page.addInitScript(() => { localStorage.setItem("dalan.lang", "en"); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/console/#projects");
+  await open();
+  await dlg.locator("#ps-instructions").focus();
+  await page.keyboard.type("Not ");
+  send();
+  await page.waitForFunction("!!ps.usage");
+  await page.keyboard.type("lost");
+  await expect(dlg.locator("#ps-instructions")).toHaveValue("Not lost");
+  await dlg.locator(".ps-close").click();
+  await dlg.locator(".ps-unsaved button").nth(1).click();  // Discard
+  await expect(dlg).toHaveCount(0);
+  await open();
+  await dlg.locator("#ps-tab-usage").click();
+  await expect(dlg.locator(".ps-usage-table")).toHaveCount(0);
+  send();
+  await expect(dlg.locator(".ps-usage-table tbody tr")).toHaveCount(3);
+});
 
 // CON-176: the Projects list as the approved design: a Pinned group over All projects, the threads line whole, and the gear
 // (the project's settings) only on hover or focus where there is a mouse.
