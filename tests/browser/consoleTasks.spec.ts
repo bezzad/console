@@ -566,6 +566,7 @@ for (const lang of ["en", "fa"] as const) {
     await expect(page.locator("#task-now")).toContainText("Which colour?");
     await expect(page.locator("#task-title")).toHaveJSProperty("readOnly", true);
     await expect(page.locator("#task-text")).toHaveJSProperty("readOnly", true);
+    await expect(page.locator("#btn-task-mic")).toBeDisabled();
     await expect(status(page, "doing")).toHaveAttribute("aria-checked", "true");
     await status(page, "done").click({ force: true });
     for (const gone of ["#btn-rewrite", "#btn-run", "#btn-task-remove", "#btn-task-attach"]) await expect(page.locator(gone)).toBeHidden();
@@ -587,6 +588,28 @@ for (const lang of ["en", "fa"] as const) {
     expect(said.length).toBe(1);
     expect(said[0]).toContain(w.failed);
     expect(fake.posts).toEqual([]);
+  });
+
+  test(`CON-586 CON-593 a run that starts while the owner speaks ends the dictation (${lang})`, async ({ page }) => {
+    const one: any = task(1, "One", { text: "" }), fake = await open(page, [one], { lang, path: `#tasks/${id(1)}`, mic: true });
+    const mic = page.locator("#btn-task-mic"), box = page.locator("#task-text");
+    const say = (...words: string[]) => page.evaluate(open => (window as any).say({ t: "words", done: [], open }), words.map((text, i) => ({ text, start: i, end: i + 0.3 })));
+    await mic.click();
+    await expect.poll(() => page.evaluate(() => (window as any).workers.flatMap((x: any) => x.sent).filter((m: any) => m.t === "pcm").length)).toBeGreaterThan(0);
+    await say("سلام");
+    await expect.poll(() => one.text).toBe("سلام");
+    Object.assign(one, { state: "running", status: "doing", rev: one.rev + 1, runs: [run("running")] });
+    one.can_run = canRun(one);
+    await expect(page.locator("#task-now")).toBeVisible();
+    await expect(mic).toBeDisabled();
+    await expect(mic).toHaveAttribute("aria-pressed", "false");
+    await say("سلام", "دنیا");
+    await expect(box).toHaveValue("سلام");
+    expect(one.text).toBe("سلام");
+    Object.assign(one, { state: "failed", why: "stopped", status: "todo", rev: one.rev + 1, runs: [run("failed", { why: "stopped" })] });
+    one.can_run = canRun(one);
+    await expect(mic).toBeEnabled();
+    expect(new Set(fake.posts.map(([what]) => what))).toEqual(new Set(["edit"]));
   });
 
   test(`CON-598 words typed when a run starts wait for its end (${lang})`, async ({ page }) => {

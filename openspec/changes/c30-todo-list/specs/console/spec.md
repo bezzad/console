@@ -187,12 +187,17 @@ A run SHALL send the task once to the existing main session of its project: its 
 - **THEN** the main session gets the title once, and is told that there is no description
 
 ### Requirement: CON-586 A task at work is locked
-While a run of a task is queued, running or has a question, the server SHALL refuse every change of its title, description, status, files and project, a rewrite, another run and its removal, with 409 `locked`. The page SHALL show them read-only, say why, and have the way to the chat. Before and after it the owner SHALL change all of them, also on a done task.
+While a run of a task is queued, running or has a question, the server SHALL refuse every change of its title, description, status, files and project, a rewrite, another run and its removal, with 409 `locked`. The page SHALL show them read-only, turn the microphone off, say why, and have the way to the chat. Before and after it the owner SHALL change all of them, also on a done task.
 
 #### Scenario: Every door
 - **GIVEN** a task that is queued, running or has a question
 - **WHEN** each changing endpoint is called with the right `rev`
 - **THEN** each answers 409 `locked`, and the task is the same as before
+
+#### Scenario: A run starts while the owner speaks
+- **GIVEN** a task whose description the owner dictates
+- **WHEN** a run of it starts
+- **THEN** the microphone stops and is off, the words so far stay, and no later word comes into the description
 
 #### Scenario: Done
 - **GIVEN** a task that a run made done

@@ -325,6 +325,7 @@ const Tasks = (() => {
     $("#task-head").textContent = t(fresh ? "newTask" : "taskOne");
     $("#task-page").hidden = !fresh && !x; fill($("#task-load"), [!x && loadError], () => !fresh && !x && loadError ? loadFailed() : null);
     set(title, d.title ?? x?.title ?? ""); set(text, d.text ?? x?.text ?? ""); title.readOnly = text.readOnly = off; grow();
+    const ends = off && !place.mic.disabled; place.mic.disabled = off; if (ends) Voice.leave(place);  // no spoken word comes into a locked description
     drawStatus(x ? statusOf(x) : d.status || "todo", off); drawSaved();
     const now = $("#task-now"), last = x && newest(x); now.hidden = !work;
     fill(now, work && x, () => work ? [runCard(x, last), threadCards(last, x), h("p", { class: "note" }, t("taskLocks"))] : null);
