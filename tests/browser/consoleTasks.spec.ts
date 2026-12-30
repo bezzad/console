@@ -441,12 +441,16 @@ for (const lang of ["en", "fa"] as const) {
   test(`CON-580 CON-581 the ready prompt is edited, and names a file the AI did not read (${lang})`, async ({ page }) => {
     const file = { id: "f".repeat(16), n: 2, name: "plan.pdf", size: 9, kind: "file", mime: "application/pdf", link: "api/file?id=" + "f".repeat(16) }, one = task(1, "Draft", { rewritten: true });
     one.entries[0].files = [file];
-    one.prompt = { text: "Follow [[file:2]].", at: 1764700100, use: true, covers: [one.entries[0].id], unread: [2] } as any;
+    one.entries.push({ ...one.entries[0], id: "e" + "9".repeat(16), text: "One more thing", files: [] });
+    one.prompt = { text: "Follow [[file:2]].", at: 1764700100, use: true, covers: one.entries.map(e => e.id), unread: [2] } as any;
     const fake = await open(page, [one], { lang, width: 320, path: `#tasks/${id(1)}` }), prompt = page.locator(".task-prompt");
     await expect(prompt.locator(".att-ref")).toContainText(lang === "fa" ? "پیوست ۲" : "File 2");
     await expect(prompt).not.toContainText("[[file");
     await expect(prompt.locator(".tp-unread")).toContainText(lang === "fa" ? "۲" : "2");
     await expect(prompt.locator(".task-att.file")).toContainText("plan.pdf");
+    const notes = page.locator(".task-swap > span");  // the count of the notes is one whole line between its two buttons
+    await expect(notes).toContainText(lang === "fa" ? "۲" : "2");
+    expect(await notes.evaluate(n => n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().height < 24)).toBe(true);
     expect(await faults(page, "#view-task")).toEqual([]);
     await page.locator("#task-prompt-edit").click();
     const text = page.locator("#task-prompt-text");

@@ -2613,8 +2613,9 @@ span.task-att > .att-n { position: absolute; inset-block-start: var(--console-sp
 .tp-edit { display: grid; gap: var(--space-s); padding: 0 var(--space-m) var(--space-m); }
 .tp-edit textarea { inline-size: 100%; min-block-size: var(--console-size-240); max-block-size: 50dvh; padding: var(--console-space-sm); font-size: var(--console-text-16); line-height: 1.7; resize: vertical; unicode-bidi: plaintext; }
 .task-swap { display: flex; align-items: center; gap: var(--space-s); padding-inline: var(--console-space-xs); color: var(--muted); font-size: var(--console-text-13); line-height: 1.5; }
-.task-swap > span { flex: 1; min-inline-size: 0; }
+.task-swap > span { flex: 1; min-inline-size: 0; white-space: nowrap; }
 .task-swap > .button { flex: none; }
+@media (max-width: 20.5em) { .task-swap { gap: var(--console-size-5); padding-inline: 0; } }
 .messages.rewriting > :is(.msg.user, .time-sep, .task-prompt, .task-swap) { opacity: .5; }
 .task-busy { display: flex; align-items: center; gap: var(--space-s); color: var(--muted); font-size: var(--console-text-13); }
 .task-busy > span:nth-child(2) { flex: 1; min-inline-size: 0; }
