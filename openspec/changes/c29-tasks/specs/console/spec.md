@@ -67,13 +67,21 @@ Each task SHALL have a revision `rev` that grows with every change. A change tha
 - **THEN** one succeeds, and the other gets 409 with the title that won
 
 ### Requirement: CON-580 A rewrite only writes
-"Rewrite with AI" SHALL be one text-only run (CON-510) that gets the task's visible text and its files: photos as pictures, text files up to `task_rewrite_file_kb` (200), and of any other file its name, type and size. It SHALL make one prompt. It SHALL never run the task, use a tool, or make a session, a thread or a run. While it runs the task SHALL take no change and no run; the owner SHALL be able to cancel it. A failure, a cancel, `task_rewrite_timeout` (180 s) or a restart SHALL leave the task as it was.
+"Rewrite with AI" SHALL be one text-only run (CON-510) that gets the task's visible text and its files, and makes one prompt. It SHALL never run the task, use a tool, or make a session, a thread or a run. While it runs the task SHALL take no change and no run; the owner SHALL be able to cancel it. When it does not finish the task SHALL stay as it was.
 
 #### Scenario: Everything is read
 - **GIVEN** a task with two entries, a photo and `notes.txt`
 - **WHEN** the owner presses Rewrite with AI
 - **THEN** one engine run without tools gets both texts, the photo and the words of `notes.txt`
 - **AND** the project's main session hears nothing, and the list of sessions is the same
+
+#### Scenario: What it reads of a file
+- **WHEN** a task has a photo, a text file of at most `task_rewrite_file_kb` (200) and a film
+- **THEN** the engine gets the photo as a picture, the words of the text file, and only the name, type and size of the film
+
+#### Scenario: Not finished
+- **WHEN** it fails, is cancelled, takes longer than `task_rewrite_timeout` (180 s), or the console restarts
+- **THEN** the task has its text and files as before, and no prompt
 
 #### Scenario: Limit
 - **WHEN** the engine answers that the account is full
