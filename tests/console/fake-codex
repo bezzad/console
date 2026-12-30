@@ -59,6 +59,26 @@ def play(text, sid=None):
     return turn
 
 
+def lead(text, sid, log):
+    """CON-585..CON-589: a main session that follows a script: plays/main-<session>.json, a list of turns. A message of the console
+    ([Console task], [Console thread]) or the owner's "answer ..." takes the first turn whose "on" (a regex) is in it, else the
+    main session says "noted". A turn: "say" (RUN is the run id it last heard), "wait" (seconds; an interrupt ends it), "error"."""
+    path = os.path.join(os.path.dirname(os.environ[log]), "plays", "main-%s" % sid)
+    if not os.path.exists(path + ".json") or not re.search(r"(?m)^(\[Console (task|thread)\]|answer )", text):
+        return None
+    if run := re.findall(r"\br[0-9a-f]{16}\b", text):
+        open(path + ".run", "w").write(run[-1])
+    turns = json.load(open(path + ".json"))
+    turn = next((t for t in turns if re.search(t["on"], text)), None)
+    if turn:
+        turns.remove(turn)
+        json.dump(turns, open(path + ".json", "w"))
+    turn = dict(turn or {}, say=(turn or {}).get("say", "noted"))
+    if "RUN" in turn["say"]:
+        turn["say"] = turn["say"].replace("RUN", open(path + ".run").read())
+    return turn
+
+
 if sys.argv[1:3] in (["features", "list"], ["debug", "models"]) or any(a.startswith("model_catalog_json=") for a in sys.argv):  # CON-510: text only
     os.execv(sys.executable, [sys.executable, os.environ["FAKE_TEXT"], "codex", *sys.argv[1:]])
 home = os.environ.get("CODEX_HOME", "")
@@ -247,6 +267,14 @@ except OSError:
 if (os.path.basename(home) if "/codex/" in home + "/" and home else "pc") in refused:
     print(json.dumps({"type": "turn.failed", "error": {"message": "unexpected status 401 Unauthorized: your sign-in has expired"}}), flush=True)
     sys.exit(1)
+if (turn := lead(prompt, thread, "FAKE_CODEX_LOG")) is not None:  # CON-585..CON-589
+    time.sleep(turn.get("wait", 0))
+    if turn.get("error"):
+        print(json.dumps({"type": "turn.failed", "error": {"message": turn["error"]}}), flush=True)
+        sys.exit(1)
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": turn["say"]}}), flush=True)
+    print(json.dumps({"type": "turn.completed"}), flush=True)
+    sys.exit(0)
 if (turn := play(prompt, thread)) is not None:  # CON-478..482
     if n := turn.get("create"):
         print(json.dumps({"type": "item.completed", "item": {"id": "i0", "type": "command_execution", "command": "/bin/bash -lc 'gh pr create --fill'",

@@ -2887,7 +2887,7 @@ for (const lang of ["en", "fa"] as const) {
   });
 }
 
-// CON-154: projects first: Projects, Chat, Terminal, Settings; Back (button or a swipe from the back edge) walks the stack
+// CON-154: projects first: Projects, Chat, Tasks, Terminal, Settings; Back (button or a swipe from the back edge) walks the stack
 for (const lang of ["en", "fa"] as const) {
   test(`CON-154 projects-first navigation with a back stack and an edge swipe (${lang})`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2902,8 +2902,8 @@ for (const lang of ["en", "fa"] as const) {
     await page.addInitScript((l) => localStorage.setItem("dalan.lang", l), lang);
     await page.goto("/console/#projects");
     const tabs = page.locator("nav.tabs > button");
-    await expect(tabs).toHaveCount(4);
-    expect(await tabs.evaluateAll(bs => bs.map(b => (b as HTMLElement).dataset.view))).toEqual(["projects", "chat", "term", "settings"]);
+    await expect(tabs).toHaveCount(5);
+    expect(await tabs.evaluateAll(bs => bs.map(b => (b as HTMLElement).dataset.view))).toEqual(["projects", "chat", "tasks", "term", "settings"]);
     await expect(page.locator('.tabs [data-view="projects"]')).toHaveAttribute("aria-current", "page");
     await expect(page.locator(".top [data-icon=cog], #btn-settings")).toHaveCount(0);  // Settings lives in the navigation
     // a project opens its main session; Back goes to the projects again
