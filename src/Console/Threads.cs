@@ -1360,7 +1360,7 @@ static partial class Threads
     {
         if (string.IsNullOrEmpty(project)) return null;
         var set = Store.Doc.O("project_mains").Str(project);
-        if (set.Length > 0 && Sessions.Transcript(set) != null && !Sessions.Archived().Contains(set)) return set;
+        if (set.Length > 0 && (Sessions.Transcript(set) ?? Sessions.Rollout(set)) != null && !Sessions.Archived().Contains(set)) return set;  // or a Codex session
         var threads = BySid();
         HashSet<string> parents;
         lock (Gate) parents = Doc.Select(kv => kv.Value.Str("parent")).ToHashSet();

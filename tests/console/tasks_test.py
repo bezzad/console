@@ -422,7 +422,7 @@ class Tasks(GatewayTest):
     # Rule: CON-581
     def test_the_own_text_comes_back_word_for_word(self):
         self.start(on("marked-later", hand("Part", "part")), on(done("Part"), end()))
-        t = self.add("marked-own  two spaces\n\nlast line fake-rewrite<<marked-better>>", [self.upload("a.txt", b"a")], project="work")
+        t = self.add("marked-own  two spaces\n\nlast line fake-rewrite<<marked-better>>", [self.upload("a.txt", b"a")], project="work", title="Its name")  # a title of the text's own is sent too
         own = t["entries"]
         t = self.rewrite(t)
         self.no(409, "covered", "entry/edit", task=t["id"], rev=t["rev"], entry=own[0]["id"], text="x", files=[])
@@ -438,7 +438,8 @@ class Tasks(GatewayTest):
         self.wait(t, "done")
         [sent] = self.sent("marked-later")
         self.assertLess(sent.index("marked-mine"), sent.index("marked-later"))
-        self.assertNotIn("marked-own", sent)
+        for old in ("marked-own", "last line", "marked-better"):
+            self.assertNotIn(old, sent)
         self.assertIn("a.txt", sent)
 
     # ---- the runs
