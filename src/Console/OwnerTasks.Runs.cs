@@ -198,10 +198,12 @@ static partial class OwnerTasks
         var sid = Sessions.Latest(run.Str("sid"));
         var chat = Chat.Lead(sid);  // before the threads: what it handed out is there when it does not hand out any more
         var threads = Threads.OfRun(id);
+        // CON-588: a done that was said while a thread still works does not count: more work may follow, and what is said after it does
+        if (ear.Word == "done" && threads.Any(x => x.Works && x.Last != "done")) (ear.Word, ear.Text) = ("", "");
         var ask = AskOf(run, sid, chat.Ask, threads);
         var paused = chat.Limited || Resume.PausedUntil(sid) != null;
         var facts = new Facts(chat.Handing, ear.Word, threads.Count, threads.All(x => x.Last == "done" && !x.Works), threads.All(x => x.Last == "cancelled"), ask != null,
-            threads.Any(x => x.Works), chat.Busy, paused, ear.Restarted, ear.Stopped, ear.Error, !chat.Open && Sessions.Transcript(sid) == null, run.Bool("asked_end"));
+            threads.Any(x => x.Works), chat.Busy, paused, ear.Restarted, ear.Stopped, ear.Error, !chat.Open && (Sessions.Transcript(sid) ?? Sessions.Rollout(sid)) == null, run.Bool("asked_end"));
         if (facts.Handing || facts.Works || facts.Busy || facts.Paused || facts.Asks) ear.Quiet = 0;
         else if (ear.Quiet == 0) ear.Quiet = Sessions.Now;
         else facts = facts with { Quiet = Sessions.Now - ear.Quiet >= cfg.ResumeTick };

@@ -113,7 +113,7 @@ open ──run──▶ queued ──sent──▶ running ◀──▶ question
 **The end**, judged after each turn of the main session and each change of a linked thread, off the chat's lock:
 
 1. The main session or a linked thread asks, or waits for a permission: `question`. Its next turn or the answer: `running`.
-2. `done` from the main session, at least one linked thread, and the last task of each is `done`: `done`.
+2. `done` from the main session, at least one linked thread, and the last task of each is `done`: `done`. A `done` that is said while a linked thread is at work is dropped, so only one said after it counts.
 3. `done` otherwise: ask once with the reason (`asked_end`; a `[Console task] ` message with the run id, never with the task's words again); the second time: `failed`, `unclear`.
 4. `failed` from the main session: `failed`, `reported`.
 5. A linked thread works, waits for a place, a limit or CI, or the main session answers, or is limited: still `running`.
@@ -176,7 +176,7 @@ The box that is not sent is kept in `localStorage` as `ac.task.draft.<task or ne
 | CON-585 | server: text, file, thread, unrelated thread |
 | CON-586 | server: each endpoint in each locked state; page: read-only |
 | CON-587 | server: question of the main session and of a thread |
-| CON-588 | server: done, too early, no thread, other marker |
+| CON-588 | server: done, too early, while a thread works, no thread, other marker |
 | CON-589 | server: kill, stop, failed thread, engine error, run again |
 | CON-590 | server: result after restart; page: links |
 | CON-591 | server: archive, remove, chats stay |

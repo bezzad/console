@@ -163,12 +163,17 @@ A task SHALL be `running` from the moment its message is sent until the run is o
 - **AND** after the owner's answer in that chat it goes on
 
 ### Requirement: CON-588 Done means done
-A task SHALL be `done` only when its main session says this run is done, at least one linked thread was made, and the last task of every linked thread is done by the console's own rules (CON-478). Words without the marker, a marker of another run or another session, or a done thread alone SHALL not make it done. When the main session says done too early, or ends with nothing at work and no word about the run, the console SHALL ask it once, then end the run as `failed` with `unclear`.
+A task SHALL be `done` only when its main session says this run is done, at least one thread is linked, and the last task of every linked thread is done (CON-478). Words without the marker, the marker of another run or session, a done thread alone, or a done said while a linked thread works SHALL not count. When done is said too early, or nothing works and there is no word about the run, the console SHALL ask once, then end the run as `failed` with `unclear`.
 
 #### Scenario: All of it
 - **GIVEN** a run with one done thread
 - **WHEN** the main session says the run is done
 - **THEN** the task is `done` with a check
+
+#### Scenario: Said while a thread works
+- **GIVEN** a main session that hands out a first part and says done in the same answer
+- **WHEN** the first thread is done and the main session hands out a second part
+- **THEN** the task is still `running`, and is `done` only when the main session says so after the second thread
 
 #### Scenario: Too early
 - **GIVEN** a run whose thread failed, or that has no thread

@@ -158,7 +158,7 @@ export function tasks(lang: Lang) {
     task(TASK.asks, "question", fa ? "دکمه‌ی خرید سریع" : "Quick buy button", "shop", [entry(5, fa ? "یک دکمه‌ی خرید سریع در فهرست کالاها." : "A quick buy button in the product list.", 3000)], 300, { ask, runs: [run("question", { project: "shop", sid: SHOP_MAIN, ask })] }),
     task(TASK.done, "done", fa ? "رفع خطای کد تخفیف" : "Fix the discount code", "shop", [entry(6, fa ? "با کد تخفیف، جمع سبد خرید اشتباه می‌شود." : "With a discount code the cart total is wrong.", DAY)], DAY - HOUR, { runs: [run("done", { project: "shop", sid: SHOP_MAIN, ended: NOW - DAY + HOUR,
       threads: [{ id: "t4", title: fa ? "رفع خطای کد تخفیف" : "Fix the discount code", sid: CHAT, state: "done" }], result: { at: NOW - DAY + HOUR, seconds: 780, prs: [{ url: "https://github.com/demo/shop/pull/12", state: "merged" }],
-        text: fa ? "تخفیف حالا قبل از مالیات کم می‌شود و یک تست تازه دارد. هر ۲۴ تست پاس شدند." : "The discount now comes off before the tax, with a new test. All 24 tests pass." } })] }),
+        text: fa ? "تخفیف حالا قبل از مالیات کم می‌شود و یک تست جدید دارد. هر ۲۴ تست پاس شدند." : "The discount now comes off before the tax, with a new test. All 24 tests pass." } })] }),
     task(TASK.broke, "failed", fa ? "ترجمه‌ی راهنما به انگلیسی" : "Translate the guide", "docs", [entry(7, fa ? "راهنمای کاربران را به انگلیسی ترجمه کن." : "Translate the users' guide.", 2 * DAY)], 2 * HOUR, { why: "interrupted", runs: [run("failed", { project: "docs", why: "interrupted", ended: NOW - 2 * HOUR })] }),
   ];
 }

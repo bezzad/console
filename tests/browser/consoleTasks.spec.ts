@@ -510,6 +510,29 @@ for (const lang of ["en", "fa"] as const) {
     expect(await fits(page)).toBe(true);
   });
 
+  // As CON-49 for the chat: the browser cannot open a real keyboard here, so the test gives the height it leaves.
+  test(`CON-593 CON-595 a long text with a photo stays above the phone keyboard (${lang})`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "only a phone has this keyboard");
+    await open(page, [task(1, "Draft")], { lang, width: 320, path: `#tasks/${id(1)}` });
+    await expect(page.locator("#btn-run")).toBeVisible();
+    await page.locator("#task-file").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.locator("#task-attach .tile:not(.busy)")).toBeVisible();
+    const box = page.locator("#task-input"), seen = 420;
+    await box.focus();
+    await box.fill("a long line of a long task\n".repeat(40));
+    await page.evaluate(h => (window as any).fitKeyboard(h, 0, visualViewport!.width), seen);
+    await expect(page.locator("nav.tabs")).toBeHidden();
+    for (const part of ["#task-input", "#btn-task-send", "#btn-task-attach"]) {
+      await expect.poll(async () => { const b = (await page.locator(part).boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(seen + 1);
+      expect((await page.locator(part).boundingBox())!.y).toBeGreaterThanOrEqual(0);
+    }
+    expect(await fits(page)).toBe(true);
+    await box.blur();
+    await page.evaluate(() => (window as any).fitKeyboard());
+    await expect(page.locator("nav.tabs")).toBeVisible();
+    await expect(box).toHaveValue(/a long task/);
+  });
+
   test(`CON-592 the gallery shows the tasks' parts (${lang})`, async ({ page }) => {
     await open(page, [], { lang, width: 320, path: "#gallery" });
     await expect(page.locator("#gallery-tasks .task-item")).toHaveCount(6);
