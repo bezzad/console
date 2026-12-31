@@ -635,19 +635,22 @@ static partial class Sessions
     }
 
     /// <summary>CON-130: one turn of a transcript: its time, its tokens (each answer once) and the cost Claude Code wrote.</summary>
-    sealed class Turn(IReadOnlyDictionary<string, double>? before = null, bool cut = false)
+    sealed class Turn(IReadOnlyDictionary<string, double>? before = null, bool cut = false, bool after = false)
     {
         // CON-602: a page knows a total only as far as it read: `before` has the totals before it (NaN: not found), and `cut`
-        // says that the first turn began earlier than what was read, so its tokens, time and cost are not known
+        // says that the first turn began earlier than what was read, so its tokens, time and cost are not known. `after`: the turn before
+        // has its line on an older page, and a late cost is its own
         double start, last;
         long tokens;
         double cost;
         string stop = "";
         readonly HashSet<string> ids = [];
         readonly Dictionary<string, double> costs = before == null ? new() : new(before);  // cost-state: a running total per process (startTime)
-        JsonObject? done;  // the line of the turn before, for a cost written after the next message
+        JsonObject? done = after ? new() : null;  // the line of the turn before, for a cost written after the next message
 
         public void Start(double at) { start = at; last = 0; tokens = 0; cost = 0; stop = ""; ids.Clear(); }
+
+        public static bool Counts(JsonObject o) => o.Str("type") == "assistant" && o.O("message") is var m && m["usage"] is JsonObject && !m.Str("model").StartsWith('<');
 
         public void Answer(JsonObject o)
         {

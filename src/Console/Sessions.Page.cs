@@ -338,16 +338,35 @@ static partial class Sessions
         long from = -1, last = end;
         int said = 0, shown = 0, clear = -1;  // clear: the oldest row that may be the clear, until an older row says so
         bool turn = false, more = false, cleared = false, top = true;  // turn: the first turn's start was read; more: something to show is before it
+        bool late = false, answered = false;  // late: a cost before the page's first answer: of the turn before, if one was answered
         void Cleared()  // CON-272: the chat begins here
         {
             rows.RemoveRange(clear + 1, rows.Count - clear - 1);
             from = Math.Max(from, rows[clear].At);
             (clear, turn, cleared) = (-1, true, true);
         }
+        // the end of a turn, and its cost, may be written after the page's end
+        var after = new List<Row>();
+        var ahead = new Meter();
+        var ended = true;
+        if (end < length)
+        {
+            var next = false;
+            foreach (var (at, line) in LinesFrom(path, end, ahead))
+            {
+                var row = rowOf(at, line);
+                if (ahead.Read > read || (row != null && (next ? Turn.Counts(row.O) : !row.Starts && row.Items.Count > 0))) { ended = false; break; }
+                if (row == null) continue;
+                foreach (var i in row.Items) i[Place] = row.At;
+                after.Add(row);
+                if (row.Cost) owed.Add(Turn.CostKey(row.O));
+                next |= row.Starts;
+            }
+        }
         foreach (var (at, line) in LinesBack(path, end, meter))
         {
             if (from < 0 && meter.Read > read && last < end) from = last;
-            if (from >= 0 && ((turn && owed.Count == 0 && clear < 0) || meter.Read > 2 * read)) { top = false; break; }
+            if (from >= 0 && ((turn && owed.Count == 0 && clear < 0 && (!late || answered)) || meter.Read > 2 * read)) { top = false; break; }
             last = at;
             if (rowOf(at, line) is not { } row) continue;
             if (row.When > 0)
@@ -358,6 +377,7 @@ static partial class Sessions
             if (turn)  // only what the page still has to know
             {
                 more |= row.Items.Count > 0;
+                answered |= Turn.Counts(row.O);
                 if (MayClear(row, clearAt)) clear = -1;  // the clear is older than this page
                 if (row.Cost && Turn.CostKey(row.O) is var known && owed.Remove(known)) totals[known] = row.O.Num("totalCostUSD");
                 continue;
@@ -372,7 +392,11 @@ static partial class Sessions
                 shown += row.Items.Count;
                 if (said >= messages || shown >= most) from = row.At;
             }
-            if (from >= 0 && row.Starts) turn = true;
+            if (from >= 0 && row.Starts)
+            {
+                turn = true;
+                late = rows.AsEnumerable().Reverse().TakeWhile(r => !Turn.Counts(r.O)).Any(r => r.Cost);
+            }
         }
         if (clear >= 0) Cleared();  // the file's start; or the limit, and then never something from before a clear
         else if (from < 0) from = 0;
@@ -382,30 +406,14 @@ static partial class Sessions
         rows.Reverse();
         var place = rows.Count > 0 ? rows[0].At : 0;
 
-        // the end of a turn, and its cost, may be written after the page's end
-        var ended = true;
-        if (end < length)
-        {
-            var ahead = new Meter();
-            var next = false;
-            foreach (var (at, line) in LinesFrom(path, end, ahead))
-            {
-                var row = rowOf(at, line);
-                if (ahead.Read > read || (row != null && (next ? row.O.O("message")["usage"] is JsonObject : !row.Starts && row.Items.Count > 0))) { ended = false; break; }
-                if (row == null) continue;
-                foreach (var i in row.Items) i[Place] = row.At;
-                rows.Add(row);
-                next |= row.Starts;
-            }
-            meter.Read += ahead.Read;
-        }
-        var items = Assemble(rows, cleared ? clearAt : 0, new Turn(totals, cutTurn), ended);
+        rows.AddRange(after);
+        var items = Assemble(rows, cleared ? clearAt : 0, new Turn(totals, cutTurn, late && (answered || !top)), ended);
         foreach (var i in items)
         {
             if (i.ContainsKey(Place)) place = i.Long(Place); else i[Place] = place;  // a ✓ line belongs to the row before it
         }
         if (items.FindIndex(i => i.Long(Place) >= end) is var stop and >= 0) items.RemoveRange(stop, items.Count - stop);
-        all.Read += meter.Read;
+        all.Read += meter.Read + ahead.Read;
         return new(items, from, end, start);
     }
 }
