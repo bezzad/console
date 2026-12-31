@@ -1,0 +1,158 @@
+"""c31, CON-600 to CON-602 and CON-605 on the server: a chat opens with the end of its transcript, page by page. The real
+program, a fake engine and made-up transcripts in temp folders only."""
+import json
+import re
+import shutil
+import time
+import unittest
+import urllib.parse
+import uuid
+
+from gateway_test import TMP, GatewayTest, until
+
+HOME = "/api/history?"
+STEP = "x" * 700
+
+
+def iso(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at))
+
+
+def said(kind, text, at, **more):
+    message = {"role": kind, "content": text if kind == "user" else [{"type": "text", "text": text}]}
+    if kind == "assistant":
+        message |= {"id": f"m{at}", "model": "claude-opus-5-5", "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": 90}}
+    return {"type": kind, "timestamp": iso(at), "message": message, **more}
+
+
+def step(n, at):
+    return [{"type": "assistant", "timestamp": iso(at), "message": {"id": f"s{n}", "content": [{"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": f"echo {n}"}}]}},
+            {"type": "user", "timestamp": iso(at), "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": f"{n} {STEP}"}]}}]
+
+
+def turns(first, last, steps=0):
+    """Rows of the turns first..last: a question, its steps, an answer."""
+    for n in range(first, last):
+        yield said("user", f"question {n}", 1_790_000_000 + n * 60)
+        for k in range(steps):
+            yield from step(f"{n}.{k}", 1_790_000_001 + n * 60)
+        yield said("assistant", f"answer {n}", 1_790_000_009 + n * 60)
+
+
+class History(GatewayTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.w = cls.world("history")
+        cls.w.start(on=False)
+
+    def write(self, rows, cwd=None, sid=None, w=None):
+        w, sid = w or self.w, sid or str(uuid.uuid4())
+        cwd = str(cwd or w.work)
+        folder = w.home / "projects" / cwd.replace("/", "-")
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / f"{sid}.jsonl", "a") as f:
+            for r in rows:
+                f.write(json.dumps({"cwd": cwd, "sessionId": sid, **r}, ensure_ascii=False) + "\n")
+        return sid
+
+    def history(self, sid, w=None, **q):
+        status, got = (w or self.w).page(HOME + urllib.parse.urlencode({"sid": sid, **q}))
+        self.assertEqual(status, 200, got)
+        return got
+
+    def words(self, items):
+        return [i["text"] for i in items if i["kind"] in ("user", "assistant")]
+
+    # Rules: CON-600, CON-601
+    def test_a_long_chat_opens_with_its_end_and_goes_back_page_by_page(self):
+        sid = self.write(turns(0, 200))
+        page = self.history(sid)
+        words = self.words(page["items"])
+        self.assertLessEqual(len(words), 21, "only the newest messages")
+        self.assertEqual(words[-2:], ["question 199", "answer 199"])
+        self.assertTrue(page.get("older"))
+        self.write(turns(200, 205), sid=sid)  # the chat goes on meanwhile
+        seen = set()
+        while page.get("older"):
+            self.assertNotIn(page["older"], seen)
+            seen.add(page["older"])
+            page = self.history(sid, before=page["older"])
+            words = self.words(page["items"]) + words
+        self.assertEqual(words, [x for n in range(200) for x in (f"question {n}", f"answer {n}")])
+        self.assertGreaterEqual(len(seen), 15)
+
+    # Rule: CON-600
+    def test_one_turn_with_a_thousand_steps_stays_small(self):
+        sid = self.write([*turns(0, 3), said("user", "do it all", 1_790_001_000), *(r for k in range(1000) for r in step(k, 1_790_001_001))])
+        page = self.history(sid)
+        self.assertLessEqual(len(page["items"]), 210)
+        self.assertEqual((page["items"][-1]["kind"], page["items"][-1]["id"]), ("result", "t999"))
+        ids, older = [i["id"] for i in page["items"] if i["kind"] == "tool"], page.get("older")
+        while older:
+            page = self.history(sid, before=older)
+            ids, older = [i["id"] for i in page["items"] if i["kind"] == "tool"] + ids, page.get("older")
+        self.assertEqual(ids, [f"t{k}" for k in range(1000)])
+
+    # Rule: CON-601
+    def test_only_an_allowed_session_and_its_own_cursor_get_in(self):
+        mine, other, outside = self.write(turns(0, 60)), self.write(turns(0, 60)), self.write(turns(0, 60), cwd="/somewhere/else")
+        older, foreign = self.history(mine).get("older"), self.history(other).get("older")
+        self.assertTrue(older and foreign)
+        ask = lambda sid, before: self.w.page(HOME + urllib.parse.urlencode({"sid": sid, "before": before}))
+        for before in (older, foreign, "x"):
+            status, got = ask(outside, before)
+            self.assertEqual((status, "items" in got), (403, False), before)
+        for before in ("x", "1", "../../etc/passwd", older + "0" * 40, older.replace("_", "."), foreign, foreign.replace(other, outside), older.replace(mine, str(uuid.uuid4()))):
+            status, got = ask(mine, before)
+            self.assertEqual((status, "items" in got), (400, False), before)
+        q = HOME + urllib.parse.urlencode({"sid": mine, "before": older})
+        self.assertIn(self.w.ask(q, port=self.w.port)[0], (401, 403))  # nobody without the cookie
+        middle = re.sub(r"_(\d+)_", lambda m: f"_{int(m[1]) + 1}_", older, count=1)
+        self.assertNotEqual(middle, older)
+        self.assertEqual(ask(mine, middle)[0], 409)  # not the start of a line: another file than it was
+
+    # Rule: CON-602
+    def test_opening_a_big_transcript_reads_only_its_end(self):
+        took, read = {}, {}
+        for name, count, steps in (("1 MB", 13, 60), ("200 MB", 2500, 60)):
+            w = self.world("open_" + name.split()[0])
+            sid = self.write(turns(0, count, steps), w=w)
+            size = next((w.home / "projects").rglob(f"{sid}.jsonl")).stat().st_size
+            w.start(on=False)
+            chars = lambda: int(re.search(r"rchar: (\d+)", open(f"/proc/{w.run.pid}/io").read())[1])
+            before = [chars()]
+
+            def quiet():
+                time.sleep(0.5)
+                before.append(chars())
+                return before[-1] - before[-2] < 10_000
+            self.assertTrue(until(60, quiet), "the console never came to rest")
+            start = time.monotonic()
+            page = self.history(sid, w=w)
+            took[name], read[name] = time.monotonic() - start, chars() - before[-1]
+            print(f"\nopening a transcript of {size / 1e6:.0f} MB: {took[name] * 1000:.0f} ms, {read[name] / 1e6:.1f} MB read, {len(page['items'])} items", flush=True)
+            self.assertEqual(self.words(page["items"])[-1], f"answer {count - 1}")
+            w.end()
+        self.assertLess(read["200 MB"], 8_000_000)
+
+    # Rule: CON-605
+    def test_hello_says_how_many_kept_events_follow(self):
+        c = self.w.chat(cwd=str(self.w.work), project="work", engine="claude", account="a1")
+        for n in range(3):
+            c.send(t="send", id=f"back{n}-{uuid.uuid4().hex[:8]}", text=f"plain {n}")
+            c.until(lambda e: e.get("t") == "done")
+        sid = next(e["sid"] for e in reversed(c.seen) if e.get("sid"))
+        again = self.w.chat(sid=sid)
+        hello = again.until(lambda e: e.get("t") == "hello")
+        self.assertGreater(hello["last"], 6)
+        self.assertGreater(hello.get("back", 0), 6)
+        for _ in range(hello["back"]):
+            got = again.until(lambda e: True)
+            self.assertLessEqual(got.get("n", 10 ** 9), hello["last"], got)
+
+
+if __name__ == "__main__":
+    try:
+        unittest.main(verbosity=2)
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)

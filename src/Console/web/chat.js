@@ -543,6 +543,7 @@ async function loadThreads() {
     if (S.sid !== sid) return;
     Object.assign(S, { mainSid: r.main !== sid ? r.main : null, mainTitle: r.main_title || "", threads: r.threads || [], capacity: r.capacity || null });
   } catch { return; }
+  if (S.older) redrawRefs();
   drawThreads();
 }
 /* ---- CON-259: a stopped thread with nothing left to do leaves the threads panel: its pull requests are all merged or closed,
@@ -845,22 +846,34 @@ function reportedTitles(text) {
 /** The cards under one message: titles handed by an answer (a new thread or one named before), or a result. */
 function threadRefs(titles, result, el, text) {
   if (!titles.length) return null;
+  const box = h("div", { class: "thread-refs" }); Object.assign(box, { _titles: titles, _result: result, _text: text, _at: el?.dataset.at });
+  drawRefs(box);
+  if (el) el.after(box); else add("", "thread-refs-only").replaceWith(box);
+  fillRefs();
+  return box;
+}
+function drawRefs(box) {
+  const { _titles: titles, _result: result, _text: text } = box;
   S.seen ||= new Set();
+  // CON-603: named on a page that is not loaded: the thread is older than what the list shows
+  const before = (title) => S.older && box._at && (S.threads || []).some((x) => x.title === title && x.created && x.created < box._at - 60);
   const groups = [];
   for (const title of titles) {
-    const kind = result ? "result" : S.seen.has(title) ? "followup" : "delegation";
+    const kind = result ? "result" : S.seen.has(title) || before(title) ? "followup" : "delegation";
     S.seen.add(title);
     if (groups.at(-1)?.kind === kind) groups.at(-1).titles.push(title); else groups.push({ kind, titles: [title] });
   }
   // the arrow starts where its message sits: an answer by its text's direction, the console's report (a user-side
   // bubble, always on the left of the left-to-right scroller) from the left
   const dir = result ? "ltr" : textDir(text) || document.documentElement.dir || "ltr";
-  const box = h("div", { class: "thread-refs" }, ...groups.map((g) => h("section", { class: "thread-ref-group " + g.kind, dir, "data-kind": g.kind, "aria-label": t("threadRefs") },
+  box.replaceChildren(...groups.map((g) => h("section", { class: "thread-ref-group " + g.kind, dir, "data-kind": g.kind, "aria-label": t("threadRefs") },
     threadArrow(g.kind), h("div", { class: "thread-ref-list" }, ...g.titles.map((title) =>
       button({ class: "thread-ref", "data-title": title, hidden: true, onclick: (e) => { e.stopPropagation(); openThreadRef(e.currentTarget); } }))))));
-  if (el) el.after(box); else add("", "thread-refs-only").replaceWith(box);
-  fillRefs();
-  return box;
+}
+/** CON-603: a new thread or one named before: said again when an older page or the threads came. */
+function redrawRefs() {
+  S.seen = new Set();
+  $$("#messages .thread-refs").filter((box) => box._titles).forEach(drawRefs);
 }
 /** Each card shows its thread's live state; a title with no thread (yet) stays hidden. */
 function fillRefs() {
@@ -1332,7 +1345,8 @@ function clearEvent(ev) {
     S.clearEl ||= add("", "note compact clearing");
     S.clearEl.replaceChildren(icon("sweep", 13), " " + t("clearing"));
   } else if (ev.state === "done") {
-    Object.assign(S, { clearing: false, clearEl: null, compactEl: null, stream: null, tools: {}, perms: {}, lastAt: 0 });
+    opens++;  // what an opening or an older page still brings is from before the clear
+    Object.assign(S, { clearing: false, ...emptyList(), spent: S.spent });
     $("#messages").replaceChildren();
     addSummary(ev.summary || {});
     chatScroll.toEnd();
@@ -1485,9 +1499,11 @@ setInterval(usageTick, 20000);
 document.addEventListener("visibilitychange", usageTick);
 
 /* ---- messages ---- */
+let drawAt = null;  // CON-603: while an older page is drawn: the first line of what is there already
 function add(html, cls) {
   const box = $("#messages"); $(".empty", box)?.remove();
-  const el = document.createElement("div"); el.className = cls; el.innerHTML = html; box.append(el);
+  const el = document.createElement("div"); el.className = cls; el.innerHTML = html;
+  if (drawAt) drawAt.before(el); else box.append(el);
   msgHead(el);
   return el;
 }
@@ -1545,9 +1561,10 @@ function addTool(ev) {
   const ask = ev.name === ASK;
   S.tools[ev.id] = add(`<details class="tool${ask ? " ask" : ""}"${ask ? " open" : ""}><summary><span>${ask ? "❓" : TOOL_ICON[ev.name] || "🔧"}</span><span class="name">${esc(ask ? t("askTool") : ev.name)}</span>
     <span class="sum"${ask ? ' dir="auto"' : ""}>${esc(ev.summary)}</span><span class="st">…</span></summary>${ask ? askTool(ev.input) : `<pre class="in">${esc(toolDetail(ev.name, ev.input))}</pre>`}</details>`, "msg");
+  const got = S.results?.[ev.id]; if (got) { delete S.results[ev.id]; addResult(got); }
 }
 function addResult(ev) {
-  const el = S.tools[ev.id]; if (!el) return;
+  const el = S.tools[ev.id]; if (!el) { (S.results ||= {})[ev.id] = ev; return; }  // CON-603: its call is on an older page
   const d = $(".tool", el); d.classList.toggle("err", ev.error);
   $(".st", el).textContent = ev.error ? "✗" : "✓";
   if (d.classList.contains("ask")) d.insertAdjacentHTML("beforeend", `<div class="ask-out">${askResult(ev.text || "", ev.error)}</div>`);
@@ -1660,14 +1677,30 @@ function compactLine(ev) {
   if (ev.state === "failed") { el.className = "note compact bad"; el.replaceChildren("⚠ " + t("compactFailed")); return; }
   el.replaceChildren(icon("database", 13), " " + t("compacted") + " ", h("bdi", { dir: "ltr" }, `${tokens(ev.pre || 0)} → ${tokens(ev.post || 0)}`), ` ${t("compactTokens")} (${how})`);
 }
+/** CON-605: the events missed while the line was away follow its hello; they are drawn in one step when the last one is here. */
 function onEvent(ev) {
+  if (S.missed && ev.t !== "hello") {
+    S.missed.list.push(ev);
+    if (--S.missed.left <= 0) takeMissed();
+    return;
+  }
+  takeEvent(ev);
+}
+function takeMissed() {
+  const list = S.missed?.list; if (!list) return;
+  S.missed = null;
+  chatScroll.missed(() => list.forEach(takeEvent));
+}
+function takeEvent(ev) {
   if (ev.n && ev.n <= S.lastSeq) return;
   if (ev.n) S.lastSeq = ev.n;
   switch (ev.t) {
     case "hello":
       if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0;
       S.run = ev.run; S.fresh = false;
+      S.missed = null;
       if (ev.lost > S.lastSeq && S.sid) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
+      if (ev.back && ev.last > S.lastSeq) S.missed = { left: ev.back, list: [] };
       break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
     case "state": {
@@ -1764,6 +1797,7 @@ function connectChat(q, fresh) {
   w.onopen = () => { S.why = ""; chatBar(); flush(); retryNow(); };  // CON-304: the connection is back
   w.onclose = () => {
     if (S.ws !== w) return;
+    takeMissed();
     S.ws = null; lineBroke = Date.now(); chatBar();
     if (!S.closing) setTimeout(() => { if (!S.ws && S.cwd) connectChat(chatQuery(), false); }, 1500);
   };
@@ -1821,9 +1855,9 @@ function goHome(view) {
   Speech.drop();  // CON-547
   closePane(); leaveHeld();
   S.limited = false; clearTimeout(S.limitTimer);
-  stopSwitch();
+  stopSwitch(); opens++;
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", tools: {}, perms: {}, prs: [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", ...emptyList(), prs: [], clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   apiChatState({ api: false });
   $("#messages").innerHTML = ""; chatScroll.reset(); store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
@@ -1832,8 +1866,92 @@ function goHome(view) {
 $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
 const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine, api: S.apiChat, api_name: S.apiName, api_open: S.apiOpen, api_status: S.apiStatus }, chatScroll.save());
-/** place: where the reader was (CON-441), when the same chat is drawn again. */
+let opens = 0;  // CON-604: only the newest opening draws
+/** What belongs to the list as it is drawn now. older: the cursor of the page before it. */
+const emptyList = () => ({ tools: {}, results: {}, loose: [], perms: {}, stream: null, compactEl: null, clearEl: null, lastAt: 0, spent: null, seen: new Set(), older: null, olderLine: null, olderBad: false, missed: null, loading: false });
+/** Items of the history, first to last: at the end of the list, or above it (drawAt). */
+function drawItems(items) {
+  for (const it of items) {
+    if (it.kind === "user") {
+      const report = !S.apiChat && String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
+      const el = addUser(it.text, it.images, report ? "console" : undefined, it.files); stamp(el, it.at);
+      if (report) threadRefs(reportedTitles(it.text), true, el, "");
+    }
+    else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
+      const text = S.apiChat ? it.text : unmark(it.text), el = text || it.files?.length ? add(md(text), "msg assistant") : null;
+      if (el) el._raw = text;
+      if (el && it.files?.length) el.append(fileBlock(it.files));  // CON-382
+      stamp(el, it.at);
+      if (el?.isConnected) drawReactions(el);  // CON-285
+      if (!S.apiChat) {
+        const emoji = reactionIn(it.text), before = el?.isConnected ? el : drawAt;
+        if (emoji && !aiReact(emoji, before)) S.loose.push({ emoji, before });  // CON-286
+        threadRefs(handedTitles(it.text), false, el, text);
+      }
+    }
+    else if (it.kind === "files") { const el = add("", "msg assistant"); el.append(fileBlock(it.files)); stamp(el, it.at); }  // CON-382: a thread's file
+    else if (it.kind === "tool") addTool(it);
+    else if (it.kind === "result") addResult(it);
+    else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
+    else if (it.kind === "done") { spend(it); add(doneLine(it), "note turn-line"); }  // CON-130: the same line as a live turn
+    else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: movedName(it) }));  // CON-101
+    else if (it.kind === "moved") note(movedText(it));  // CON-420
+    else if (it.kind === "notice") chatNotice(it);
+    else if (it.kind === "summary") addSummary(it);  // CON-274
+  }
+}
+const historyPage = (sid, more) => api("/api/history?" + new URLSearchParams({ sid, ...more }));
+/* ---- CON-603: the messages before the list: the next older page comes by itself near the top (chatScroll says when) and goes in
+   above; one quiet line on top while there is more. ---- */
+function setOlder(cursor) {
+  S.older = cursor || null;
+  if (!S.older) { S.olderLine?.remove(); S.olderLine = null; return; }
+  if (!S.olderLine) $("#messages").prepend(S.olderLine = h("div", { class: "note older" }));
+  S.olderLine.replaceChildren(t("olderLoading"));
+}
+async function loadOlder(again) {
+  if (!S.older || S.loading || S.olderBusy === opens || (S.olderBad && !again)) return;
+  const mine = S.olderBusy = opens, here = () => mine === opens;
+  S.olderBad = false; S.olderLine.replaceChildren(t("olderLoading"));
+  try {
+    const page = await historyPage(S.histSid, { before: S.older });
+    await chatScroll.still(here);
+    if (!here()) return;
+    S.olderBusy = null;
+    drawOlder(page);
+  } catch (e) {
+    if (!here()) return;
+    S.olderBusy = null;
+    if (e.code === "changed") { reloadChat(); return; }
+    S.olderBad = true; S.olderLine.replaceChildren(t("olderFailed"), button({ class: "small", onclick: () => loadOlder(true) }, t("tryAgain")));
+  }
+}
+chatScroll.onTop = () => loadOlder();
+function drawOlder(page) {
+  chatScroll.above(() => {
+    const { lastAt, compactEl } = S, next = S.olderLine.nextElementSibling;
+    Object.assign(S, { lastAt: 0, compactEl: null });
+    drawAt = next;
+    try { drawItems(page.items); } finally { drawAt = null; }
+    if (next) joinPages(next, S.lastAt);
+    Object.assign(S, { lastAt: Math.max(lastAt, S.lastAt), compactEl });
+    setOlder(page.older);
+    S.loose = S.loose.filter(({ emoji, before }) => !aiReact(emoji, before));
+    redrawRefs(); fillRefs();
+  });
+}
+/** Where two pages meet: a day that goes on has no second line, and a turn that goes on no second heading. */
+function joinPages(first, lastAt) {
+  const after = (is) => { let el = first; while (el && !is(el)) el = el.nextElementSibling; return el; };
+  const said = after((el) => el.dataset.at), sep = said && (said._head || said).previousElementSibling;
+  if (lastAt && sep?.matches(".time-sep") && dayOf(+said.dataset.at) === dayOf(lastAt)) sep.remove();
+  const turn = after(msgRole); if (!turn?._head) return;
+  turn._head.remove(); turn._head = null; msgHead(turn);
+  if (turn._head && turn.dataset.at) turn._head.querySelector("time").textContent = hourOf(+turn.dataset.at);
+}
+/** place: where the reader was (CON-441), when the same chat is drawn again. The list stays until the new one is here (CON-604). */
 async function openSession(s, place) {
+  const mine = ++opens, kept = !!s.id && s.id === S.sid && !!$("#messages").childElementCount;
   closeSessionPanels(); leaveHeld();
   if (s.id !== S.sid) { closePane(); Speech.drop(); }  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
@@ -1846,57 +1964,49 @@ async function openSession(s, place) {
   // CON-353: only an unsent draft carries its pick into a new session.
   const draft = !s.id && !S.cwd;
   if (!s.id && !draft) S.engine = prefs.get("engine", "claude");
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, tools: {}, perms: {}, prs: s.prs || [], stream: null, compactEl: null, clearEl: null, clearing: false, queued: null, lastSeq: 0, lastAt: 0, busy: false, ctx: null, spent: null, reactions: {},
+  if (!kept) Object.assign(S, { threads: [], mainSid: null, mainTitle: "", lastSeq: 0, ...emptyList() });
+  Object.assign(S, { realModel: null, missed: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, prs: s.prs || [], clearing: false, queued: null, busy: false, ctx: null, ...(kept ? {} : { reactions: {} }),
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   S.apiName = "";
   apiChatState({ api: false, ...s });
-  $("#messages").innerHTML = "";
+  if (!kept) $("#messages").replaceChildren();
   if (!place) chatScroll.reset();
   S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
   show("chat");
   renderPicks();
   if (s.id) {
+    S.loading = true;  // CON-217: no empty state while the history comes
     try {
-      S.loading = true;  // CON-217: no empty state while the history comes
-      const hist = await api("/api/history?" + new URLSearchParams({ sid: s.id, sent: unanswered() })).finally(() => { S.loading = false; });
-      if (hist.session) apiChatState(hist.session);
-      S.reactions = hist.reactions || {};  // CON-285
-      for (const it of hist.items) {
-        if (it.kind === "user") {
-          const report = !S.apiChat && String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
-          const el = addUser(it.text, it.images, report ? "console" : undefined, it.files); stamp(el, it.at);
-          if (report) threadRefs(reportedTitles(it.text), true, el, "");
-        }
-        else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
-          const text = S.apiChat ? it.text : unmark(it.text), el = text || it.files?.length ? add(md(text), "msg assistant") : null;
-          if (el) el._raw = text;
-          if (el && it.files?.length) el.append(fileBlock(it.files));  // CON-382
-          stamp(el, it.at);
-          if (el?.isConnected) drawReactions(el);  // CON-285
-          if (!S.apiChat) {
-            aiReact(reactionIn(it.text), el?.isConnected ? el : null);  // CON-286
-            threadRefs(handedTitles(it.text), false, el, text);
-          }
-        }
-        else if (it.kind === "files") { const el = add("", "msg assistant"); el.append(fileBlock(it.files)); stamp(el, it.at); }  // CON-382: a thread's file
-        else if (it.kind === "tool") addTool(it);
-        else if (it.kind === "result") addResult(it);
-        else if (it.kind === "compact") compactLine({ ...it, state: "done" });  // CON-99
-        else if (it.kind === "done") { spend(it); add(doneLine(it), "note turn-line"); }  // CON-130: the same line as a live turn
-        else if (it.kind === "carried") note("↪ " + t("carriedTo", { name: movedName(it) }));  // CON-101
-        else if (it.kind === "moved") note(movedText(it));  // CON-420
-        else if (it.kind === "notice") chatNotice(it);
-        else if (it.kind === "summary") addSummary(it);  // CON-274
+      const hist = await historyPage(s.id, { sent: unanswered() });
+      // CON-604: the place held is on an older page: that one too, before anything changes
+      while (place?.at && hist.older && mine === opens && !(Math.min(...hist.items.map((it) => it.at || Infinity)) < place.at)) {
+        const page = await historyPage(s.id, { before: hist.older });
+        Object.assign(hist, { items: [...page.items, ...hist.items], older: page.older });
       }
+      if (mine !== opens) return;
+      if (hist.session) apiChatState(hist.session);
+      $("#messages").replaceChildren();
+      // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
+      Object.assign(S, emptyList(), { reactions: hist.reactions || {}, histSid: s.id, lastSeq: hist.seq || 0, ...(hist.seq != null ? { run: hist.run } : {}) });  // CON-285
+      S.older = hist.older || null;  // the thread cards ask for it
+      drawItems(hist.items);
+      setOlder(hist.older);
       if (place) chatScroll.restore(place); else chatScroll.toEnd();  // CON-191: no "Session continues" line, as the approved design (m235 C8)
       const taken = hist.taken || [];
       resumeParked(s, taken);  // CON-317
       if (S.lost && taken.includes(S.lost.id)) acked({ id: S.lost.id, ok: true });  // CON-492
       putBack(s, taken);
-      // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
-      if (hist.seq != null) Object.assign(S, { lastSeq: hist.seq, run: hist.run });
-    } catch (e) { note("⚠ " + e.message, true); }
+    } catch (e) {
+      if (mine !== opens) return;
+      S.loading = false;
+      if (kept) {  // what is there stays, and the line's next hello asks again
+        toast(e.message, "error"); chatBar(); drawThreads(); resumeHeld();
+        setTimeout(() => { if (mine === opens && !S.ws) connectChat(chatQuery(), false); }, 1500);
+        return;
+      }
+      note("⚠ " + e.message, true);
+    }
   } else putBack(s, []);
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
   if (s.id && !S.apiChat && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
@@ -2277,12 +2387,13 @@ function drawReactions(el, mine = msgRole(el) === "assistant" ? mineOn(el) : [])
     ...mine.map((e) => button({ class: "react-chip mine", "aria-pressed": "true", title: t("removeReaction", { e }), "aria-label": t("removeReaction", { e }), onclick: () => react(el, e, false) }, e))];
   if (chips.length) el.append(h("div", { class: "reactions" }, ...chips));
 }
-/** CON-286: Claude reacted: the chip goes under the owner's last message before this answer (or the last one, live). */
+/** CON-286: Claude reacted: the chip goes under the owner's last message before this answer (or the last one, live); true when it is there. */
 function aiReact(emoji, before) {
-  if (!emoji) return;
+  if (!emoji) return true;
   const users = $$("#messages .msg.user:not(.console-note)").filter((u) => !before || (u.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING));
-  const u = users.pop(); if (!u) return;
+  const u = users.pop(); if (!u) return false;
   u._aiReact = emoji; drawReactions(u);
+  return true;
 }
 
 async function upload(file, box = chatBox) {

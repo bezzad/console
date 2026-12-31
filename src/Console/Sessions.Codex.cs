@@ -133,12 +133,13 @@ static partial class Sessions
 
     /// <summary>{id, cwd, title, …, model, originator} of a rollout, like Info of a transcript; null when it is not a chat
     /// (a sub-agent).</summary>
-    static JsonObject CodexInfo(string path, FileInfo st)
+    static JsonObject CodexInfo(string path, FileInfo st, bool quick = false)
     {
         string cwd = "", first = "", last = "", model = "", origin = "", source = "";
         double created = 0;
         foreach (var line in File.ReadLines(path, Encoding.UTF8))
         {
+            if (quick && cwd.Length > 0 && first.Length > 0 && model.Length > 0) break;  // CON-602: its head says enough to open it
             if (J.Obj(line) is not { } o) continue;
             var p = o.O("payload");
             switch (o.Str("type"))
@@ -168,33 +169,33 @@ static partial class Sessions
     }
 
     /// <summary>The visible conversation of a rollout: the owner's words, Codex's answers, its tool calls and their output.</summary>
-    static List<JsonObject> CodexItems(string path)
+    static List<JsonObject> CodexItems(string path) =>
+        LinesFrom(path, 0).Select(l => CodexRow(l.At, l.Line)).OfType<Row>().SelectMany(r => r.Items).ToList();
+
+    static Row? CodexRow(long place, string line)
     {
-        var items = new List<JsonObject>();
-        foreach (var line in File.ReadLines(path, Encoding.UTF8))
+        if (J.Obj(line) is not { } o || o.Str("type") != "response_item") return null;
+        var p = o.O("payload");
+        var at = When(o.Str("timestamp"));
+        JsonObject? it = null;
+        switch (p.Str("type"))
         {
-            if (J.Obj(line) is not { } o || o.Str("type") != "response_item") continue;
-            var p = o.O("payload");
-            var at = When(o.Str("timestamp"));
-            switch (p.Str("type"))
-            {
-                case "message" when p.Str("role") == "user":
-                    if (OwnWords(Said(p)) is { Length: > 0 } u) items.Add(new JsonObject { ["kind"] = "user", ["text"] = u, ["at"] = at > 0 ? at : null });
-                    break;
-                case "message" when p.Str("role") == "assistant":
-                    if (Said(p).Trim() is { Length: > 0 } a) items.Add(new JsonObject { ["kind"] = "assistant", ["text"] = a, ["at"] = at > 0 ? at : null });
-                    break;
-                case "function_call" or "custom_tool_call" or "local_shell_call":
-                    var input = p.Str("arguments") is { Length: > 0 } args ? args : p.Str("input");
-                    items.Add(new JsonObject { ["kind"] = "tool", ["id"] = p.Str("call_id"), ["name"] = p.Str("name") is { Length: > 0 } n ? n : "shell", ["summary"] = Cut(input, 300), ["input"] = new JsonObject() });
-                    break;
-                case "function_call_output" or "custom_tool_call_output":
-                    var output = p["output"] is JsonValue v ? v.Text() : p.O("output").Str("content");
-                    items.Add(new JsonObject { ["kind"] = "result", ["id"] = p.Str("call_id"), ["error"] = false, ["text"] = Cut(output, 1500) });
-                    break;
-            }
+            case "message" when p.Str("role") == "user":
+                if (OwnWords(Said(p)) is { Length: > 0 } u) it = new JsonObject { ["kind"] = "user", ["text"] = u, ["at"] = at > 0 ? at : null };
+                break;
+            case "message" when p.Str("role") == "assistant":
+                if (Said(p).Trim() is { Length: > 0 } a) it = new JsonObject { ["kind"] = "assistant", ["text"] = a, ["at"] = at > 0 ? at : null };
+                break;
+            case "function_call" or "custom_tool_call" or "local_shell_call":
+                var input = p.Str("arguments") is { Length: > 0 } args ? args : p.Str("input");
+                it = new JsonObject { ["kind"] = "tool", ["id"] = p.Str("call_id"), ["name"] = p.Str("name") is { Length: > 0 } n ? n : "shell", ["summary"] = Cut(input, 300), ["input"] = new JsonObject() };
+                break;
+            case "function_call_output" or "custom_tool_call_output":
+                var output = p["output"] is JsonValue v ? v.Text() : p.O("output").Str("content");
+                it = new JsonObject { ["kind"] = "result", ["id"] = p.Str("call_id"), ["error"] = false, ["text"] = Cut(output, 1500) };
+                break;
         }
-        return items;
+        return it == null ? null : new Row(place, o, at, [it], it.Str("kind") == "user");
     }
 
     /// <summary>A Codex session as plain text (the owner's words and Codex's answers), at most `max` characters (its end).</summary>

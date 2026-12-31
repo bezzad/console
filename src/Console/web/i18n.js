@@ -269,7 +269,7 @@ const TEXTS = {
     projectDetails: "جزئیات پروژه",
     appName: "کنسول", theme: "پوسته", settings: "تنظیمات", terminal: "ترمینال", sessions: "سشن‌ها",
     ok: "تأیید", cancel: "انصراف", save: "ذخیره", add: "افزودن", remove: "حذف", delete: "حذف", refresh: "به‌روزرسانی", start: "شروع",
-    saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…",
+    saved: "ذخیره شد.", removed: "حذف شد.", refreshing: "در حال به‌روزرسانی…", reading: "در حال خواندن…", olderLoading: "در حال خواندن پیام‌های قدیمی‌تر…", olderFailed: "پیام‌های قدیمی‌تر خوانده نشدند.",
     // Claude tab
     copy: "کپی", copied: "کپی شد.", copyFailed: "کپی نشد.",
     chatTab: "گفت‌وگو", newChat: "گفت‌وگوی جدید", generalChat: "گفت‌وگوی عمومی", generalHint: "این گفت‌وگو مستقل از پروژه‌های شما باقی می‌ماند.", roomToThink: "فضایی برای فکرکردن", waitingOnYou: "منتظر پاسخ شما", activeElsewhere: "در جای دیگری فعال است", archiveChat: "بایگانی این گفت‌وگوی عمومی",
@@ -820,7 +820,7 @@ const TEXTS = {
     projectDetails: "Project details",
     appName: "Console", theme: "Theme", settings: "Settings", terminal: "Terminal", sessions: "Sessions",
     ok: "OK", cancel: "Cancel", save: "Save", add: "Add", remove: "Remove", delete: "Delete", refresh: "Refresh", start: "Start",
-    saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…",
+    saved: "Saved.", removed: "Removed.", refreshing: "Refreshing…", reading: "Reading…", olderLoading: "Loading older messages…", olderFailed: "Older messages did not load.",
     copy: "Copy", copied: "Copied.", copyFailed: "Could not copy.",
     chatTab: "Chat", newChat: "New chat", generalChat: "General chat", generalHint: "This conversation stays separate from your projects.", roomToThink: "A little room to think", waitingOnYou: "Waiting on you", activeElsewhere: "Active elsewhere", archiveChat: "Archive this general chat",
     askAnything: "Ask Console anything…", projectPh: "Message to {name} project…", threadPh: "Message this thread…",

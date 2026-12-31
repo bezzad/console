@@ -401,6 +401,7 @@ dialog.threads-sheet:not([open]) { display: none; }
 .msg-head.assistant .msg-mark { border-radius: var(--radius-m); border: var(--console-border) solid color-mix(in srgb, var(--brand) 35%, transparent); background: var(--brand-soft); color: var(--brand); font-weight: 700; font-size: var(--console-text-12); }
 .messages > .msg-head + .msg { margin-block-start: calc(-1 * var(--console-space-xs)); }
 @media (max-width: 47.5em) { .messages { --msg-indent: 0rem; } }
+.messages > .note.older { display: flex; align-items: center; justify-content: center; gap: var(--space-s); min-height: var(--control-s); }  /* CON-603: one height, loading or failed */
 .messages > .note.compact .icon { vertical-align: -.125em; }  /* CON-221: the line icon of the compact line, as text */
 .msg.assistant p { margin: 0 0 .6em; }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 .6em; padding-inline-start: 1.4em; }

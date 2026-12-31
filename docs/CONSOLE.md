@@ -730,6 +730,9 @@ Defaults:
 | `send_wait` | 10 s | How long the page waits for the console to take a message before it sends it again once; the text stays in the box until then (CON-113) |
 | `sends_kept` | 500 | How many of the last message ids the console keeps, so a message that is sent again is taken once (CON-113) |
 | `time_gap` | 10 min | Not used by the chat page since CON-186 (the day line shows only where a day starts) |
+| `history_messages` | 20 | Messages of you and the assistant in one page of a chat; older pages load when you scroll up (CON-600) |
+| `history_items` | 200 | The most messages, tool steps, results and notices in one page (CON-600) |
+| `history_read_mb` | 16 | The most megabytes of a transcript the console reads for one page (CON-602) |
 | `compact_auto`, `compact_min_tokens` | true, 40000 | The console compacts big idle chats while the cache is warm (CON-100) |
 | `compact_idle`, `compact_cache` | 1500 s, 3600 s | Idle time before a compact; how long the prompt cache lives |
 | `compact_before_switch` | true | Compact on the old account before a manual switch |
@@ -891,7 +894,7 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | POST `/api/tasks/archive`, `/remove` | Archive a done task; remove one that is not at work (CON-591) |
 | POST `/api/projects/main` | `{sid}`: this session becomes its project's one main session (CON-152); `/api/state` lists `project_mains`, `/api/sessions` marks `main` |
 | POST `/api/threads/control` | `{sid, title, action, priority, account}`: stop, continue, cancel, close or priority of a thread, as the main session's control line, or `account` (switch its account and continue, CON-327); the main session is told (CON-145) |
-| GET `/api/history` | A session's visible conversation; for a running session also `seq` and `run`, the event it ends at (CON-77). `sent=<ids>`: `taken` says which of these message ids the console took (CON-317) |
+| GET `/api/history` | The last page of a session's visible conversation, read from the end of its transcript (CON-600, CON-602). `older`: the cursor of the page before it, missing at the chat's start; `before=<cursor>` gives that page (CON-601; 400 for a bad cursor, 409 with `code: "changed"` when the transcript is not the same any more). For a running session also `seq` and `run`, the event it ends at (CON-77). `sent=<ids>`: `taken` says which of these message ids the console took (CON-317) |
 | POST `/api/accounts/suspend`, `/api/codex-accounts/suspend` | `{name, suspended}`: a suspended account keeps its sign-in, gets no new work and its usage is not read (CON-497); a suspended default moves to another account. Answers as `/api/state` |
 | GET `/api/usage` | Account limits and usage; `at` is when they were read, `stale` with `why` when only the last good read is known (CON-319); `at` moves only after a whole read (CON-495) |
 | POST `/api/usage/refresh` | Every Claude and Codex account read again now, at once, each within its timeout (CON-320): `{claude, codex}` in the shapes of the two reads |

@@ -239,17 +239,27 @@ static partial class Api
             }
             case "/api/history":
             {
-                var s = Sessions.Find(cfg, r.Q1("sid"));
+                var s = Sessions.Find(cfg, r.Q1("sid"), quick: true);
                 if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
+                var id = s.Str("id");
+                var before = r.Q1("before") is { Length: > 0 } cursor ? cursor : null;  // CON-601: an older page
                 // CON-77: a running session: the event the transcript ends at (read first: a repeat, never a gap)
                 Chat? open;
-                lock (Chat.All) Chat.All.TryGetValue(s.Str("id"), out open);
-                var mark = open?.Mark();
-                var items = Sessions.History(s.Str("id"));
-                open?.WithUnrecorded(items);  // CON-317: a message Claude Code has not written yet
-                Files.Annotate(s.Str("id"), items);  // CON-382
-                var reply = new JsonObject { ["session"] = s, ["items"] = items, ["reactions"] = Reactions.ForSession(s.Str("id")),
-                    ["taken"] = J.Arr(r.Q1("sent").Split(',', StringSplitOptions.RemoveEmptyEntries).Where(Sends.Taken)) };  // CON-317
+                lock (Chat.All) Chat.All.TryGetValue(id, out open);
+                var mark = before == null ? open?.Mark() : null;
+                Sessions.HistoryPage? page;
+                try { page = Sessions.Page(id, before, cfg.HistoryMessages, cfg.HistoryItems, cfg.HistoryRead); }
+                catch (ArgumentException e) { r.Error(400, e.Message); return; }
+                if (page == null) { r.Reply(409, new JsonObject { ["error"] = "the transcript changed: open the chat again", ["code"] = "changed" }); return; }
+                open?.WithUnrecorded(page, before == null);  // CON-317: a message Claude Code has not written yet
+                Files.Annotate(id, page.Items, page.Holds);  // CON-382
+                var reply = new JsonObject { ["session"] = s, ["items"] = page.Items };
+                if (page.Older != null) reply["older"] = page.Older;
+                if (before == null)
+                {
+                    reply["reactions"] = Reactions.ForSession(id);
+                    reply["taken"] = J.Arr(r.Q1("sent").Split(',', StringSplitOptions.RemoveEmptyEntries).Where(Sends.Taken));  // CON-317
+                }
                 if (mark is (long seq, string run))
                 {
                     reply["seq"] = seq;

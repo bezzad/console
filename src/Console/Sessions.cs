@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -24,8 +25,8 @@ static partial class Sessions
     const int HeadBytes = 96 * 1024, TailBytes = 64 * 1024;
     public const int Recent = 120;  // seconds: a transcript written this recently counts as active
     static readonly object CacheGate = new();
-    static readonly Dictionary<string, (DateTime, long, JsonObject)> Cache = new();
-    static readonly Dictionary<string, (long, string, string)> NamesSeen = new();
+    static readonly ConcurrentDictionary<string, (DateTime, long, JsonObject)> Cache = new();
+    static readonly ConcurrentDictionary<string, (long, string, string)> NamesSeen = new();
 
     public static double Unix(DateTime utc) => (utc - DateTime.UnixEpoch).TotalSeconds;
     public static double Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
@@ -73,95 +74,96 @@ static partial class Sessions
 
     /// <summary>(custom title, ai title) Claude Code wrote in the transcript: the last custom title (a /rename) and the
     /// first ai title (CON-136: a title is set once); read once, then only what was added.</summary>
-    static (string, string) Names(string path, long size)
+    static (long, string, string) Names(string path, long size)
     {
         var (done, custom, ai) = NamesSeen.GetValueOrDefault(path, (0L, "", ""));
         if (size < done) (done, custom, ai) = (0, "", "");
         if (size > done)
         {
-            byte[] chunk;
-            using (var f = File.OpenRead(path))
+            foreach (var (at, text, whole) in RawLines(path, done))
             {
-                f.Seek(done, SeekOrigin.Begin);
-                chunk = new byte[size - done];
-                f.ReadAtLeast(chunk, chunk.Length, false);
+                if (!whole) break;  // the rest is read next time
+                done = at + text.Length + 1;
+                if (text.Span.IndexOf("Title\":"u8) < 0) continue;
+                foreach (Match m in NameRe().Matches(Encoding.UTF8.GetString(text.Span)))
+                {
+                    var v = J.Parse("\"" + m.Groups[2].Value + "\"").Text();
+                    if (m.Groups[1].Value == "customTitle") custom = v; else if (ai.Length == 0) ai = v;
+                }
             }
-            var cut = Array.LastIndexOf(chunk, (byte)'\n') + 1;  // whole lines only: the rest is read next time
-            foreach (Match m in NameRe().Matches(Encoding.UTF8.GetString(chunk, 0, cut)))
-            {
-                var v = J.Parse("\"" + m.Groups[2].Value + "\"").Text();
-                if (m.Groups[1].Value == "customTitle") custom = v; else if (ai.Length == 0) ai = v;
-            }
-            NamesSeen[path] = (done + cut, custom, ai);
+            NamesSeen[path] = (done, custom, ai);
         }
-        return (custom, ai);
+        return (done, custom, ai);
     }
 
     static double When(string stamp) =>
         stamp.Length >= 19 && DateTime.TryParseExact(stamp[..19], "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? Unix(t) : 0;
 
-    /// <summary>{id, cwd, title, named, first, last, created, last_activity, size} of a transcript, cached by time and size.</summary>
-    static JsonObject Info(string path)
+    /// <summary>{id, cwd, title, named, first, last, created, last_activity, size} of a transcript, cached by time and size.
+    /// quick (CON-602): at once from its head and tail; a name not read yet is missing, and nothing waits for the lock.</summary>
+    static JsonObject Info(string path, bool quick = false)
     {
         var st = new FileInfo(path);
+        if (Cache.TryGetValue(path, out var hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
+        if (quick) return ReadInfo(path, st, true);
         lock (CacheGate)
         {
-            if (Cache.TryGetValue(path, out var hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
-            if (IsRollout(path))  // CON-296: a Codex session
-            {
-                var r = CodexInfo(path, st);
-                Cache[path] = (st.LastWriteTimeUtc, st.Length, r);
-                return r;
-            }
-            string cwd = "", first = "", title = "", lastPrompt = "", model = "", entry = "";
-            double created = 0;
-            string head, tail;
-            using (var f = File.OpenRead(path))
-            {
-                var hb = new byte[Math.Min(HeadBytes, st.Length)];
-                f.ReadAtLeast(hb, hb.Length, false);
-                head = Encoding.UTF8.GetString(hb);
-                f.Seek(Math.Max(0, st.Length - TailBytes), SeekOrigin.Begin);
-                var tb = new byte[st.Length - f.Position];
-                f.ReadAtLeast(tb, tb.Length, false);
-                tail = Encoding.UTF8.GetString(tb);
-            }
-            foreach (var o in Lines(head))
-            {
-                if (cwd.Length == 0) cwd = o.Str("cwd");
-                if (entry.Length == 0) entry = o.Str("entrypoint");  // CON-128
-                if (created == 0) created = When(o.Str("timestamp"));
-                if (first.Length == 0 && o.Str("type") == "user" && !o.Bool("isMeta") && !o.Bool("isSidechain"))
-                {
-                    var t = TextOf(o.O("message")["content"]);
-                    if (t.Length > 0 && !t.StartsWith('<')) first = t;
-                }
-                if (cwd.Length > 0 && first.Length > 0 && created > 0 && entry.Length > 0) break;
-            }
-            foreach (var o in Lines(tail))
-            {
-                var type = o.Str("type");  // CON-136: a compact's "summary" line never names the session
-                if (type == "last-prompt" && o.Str("lastPrompt").Length > 0) lastPrompt = o.Str("lastPrompt");
-                if (cwd.Length == 0) cwd = o.Str("cwd");
-                if (entry.Length == 0) entry = o.Str("entrypoint");
-                if (type == "assistant" && o.O("message").Str("model") is { Length: > 0 } m && m != "<synthetic>") model = m;  // the last answer's model
-            }
-            var (custom, ai) = Names(path, st.Length);
-            title = custom.Length > 0 ? custom : ai;
-            var id = Path.GetFileNameWithoutExtension(path);
-            first = Files.HideWorkingPaths(first);
-            lastPrompt = Files.HideWorkingPaths(lastPrompt);
-            var shown = FirstOf(title, first, lastPrompt, id[..8]);
-            var res = new JsonObject
-            {
-                ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000), ["custom"] = custom,
-                ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc), ["stamped"] = created > 0,
-                ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model, ["entrypoint"] = entry,
-            };
+            if (Cache.TryGetValue(path, out hit) && hit.Item1 == st.LastWriteTimeUtc && hit.Item2 == st.Length) return hit.Item3;
+            var res = ReadInfo(path, st, false);
             Cache[path] = (st.LastWriteTimeUtc, st.Length, res);
             return res;
         }
+    }
+
+    static JsonObject ReadInfo(string path, FileInfo st, bool quick)
+    {
+        if (IsRollout(path)) return CodexInfo(path, st, quick);  // CON-296: a Codex session
+        string cwd = "", first = "", title = "", lastPrompt = "", model = "", entry = "";
+        double created = 0;
+        string head, tail;
+        using (var f = File.OpenRead(path))
+        {
+            var hb = new byte[Math.Min(HeadBytes, st.Length)];
+            f.ReadAtLeast(hb, hb.Length, false);
+            head = Encoding.UTF8.GetString(hb);
+            f.Seek(Math.Max(0, st.Length - TailBytes), SeekOrigin.Begin);
+            var tb = new byte[st.Length - f.Position];
+            f.ReadAtLeast(tb, tb.Length, false);
+            tail = Encoding.UTF8.GetString(tb);
+        }
+        foreach (var o in Lines(head))
+        {
+            if (cwd.Length == 0) cwd = o.Str("cwd");
+            if (entry.Length == 0) entry = o.Str("entrypoint");  // CON-128
+            if (created == 0) created = When(o.Str("timestamp"));
+            if (first.Length == 0 && o.Str("type") == "user" && !o.Bool("isMeta") && !o.Bool("isSidechain"))
+            {
+                var t = TextOf(o.O("message")["content"]);
+                if (t.Length > 0 && !t.StartsWith('<')) first = t;
+            }
+            if (cwd.Length > 0 && first.Length > 0 && created > 0 && entry.Length > 0) break;
+        }
+        foreach (var o in Lines(tail))
+        {
+            var type = o.Str("type");  // CON-136: a compact's "summary" line never names the session
+            if (type == "last-prompt" && o.Str("lastPrompt").Length > 0) lastPrompt = o.Str("lastPrompt");
+            if (cwd.Length == 0) cwd = o.Str("cwd");
+            if (entry.Length == 0) entry = o.Str("entrypoint");
+            if (type == "assistant" && o.O("message").Str("model") is { Length: > 0 } m && m != "<synthetic>") model = m;  // the last answer's model
+        }
+        var (_, custom, ai) = quick ? NamesSeen.GetValueOrDefault(path, (0L, "", "")) : Names(path, st.Length);
+        title = custom.Length > 0 ? custom : ai;
+        var id = Path.GetFileNameWithoutExtension(path);
+        first = Files.HideWorkingPaths(first);
+        lastPrompt = Files.HideWorkingPaths(lastPrompt);
+        var shown = FirstOf(title, first, lastPrompt, id[..8]);
+        return new JsonObject
+        {
+            ["id"] = id, ["cwd"] = cwd, ["title"] = Cut(shown, 120), ["named"] = title.Length > 0, ["first"] = Cut(first, 3000), ["custom"] = custom,
+            ["last"] = Cut(lastPrompt, 200), ["created"] = created > 0 ? created : Unix(st.LastWriteTimeUtc), ["stamped"] = created > 0,
+            ["last_activity"] = Unix(st.LastWriteTimeUtc), ["size"] = st.Length, ["model"] = model, ["entrypoint"] = entry,
+        };
     }
 
     static string Cut(string s, int n) => s.Length > n ? s[..n] : s;
@@ -254,7 +256,7 @@ static partial class Sessions
     /// <summary>CON-136, CON-137: a session's one title. A carried chain is one session: the newest /rename of any of its
     /// ids, else its first id's title (Claude Code's first, else the console's, asked for once from its first message).
     /// A compact, a carry, an account switch or a new id never names it again.</summary>
-    static void Named(Cfg cfg, JsonObject i, bool ask)
+    static void Named(Cfg cfg, JsonObject i, bool ask, bool quick = false)
     {
         var id = i.Str("id");
         var custom = i.Str("custom");
@@ -262,10 +264,10 @@ static partial class Sessions
         for (var (at, n) = (ParentOf(id), 0); at != null && n < 10 && at != id; at = ParentOf(at), n++)
         {
             root = at;
-            if (custom.Length == 0 && FileOf(at) is { } pp) custom = Info(pp).Str("custom");
+            if (custom.Length == 0 && FileOf(at) is { } pp) custom = Info(pp, quick).Str("custom");
         }
         if (custom.Length > 0) { i["title"] = Cut(custom, 120); i["named"] = true; return; }
-        var r = root == id ? i : FileOf(root) is { } rp ? Info(rp) : i;
+        var r = root == id ? i : FileOf(root) is { } rp ? Info(rp, quick) : i;
         if (r.Bool("named")) { i["title"] = r.Str("title"); i["named"] = true; return; }
         var t = Titles.Get(root);
         if (t.Length > 0) { i["title"] = t; i["named"] = true; return; }
@@ -380,7 +382,7 @@ static partial class Sessions
         if (busy.Length > 0) return busy;
         var p = FileOf(sid)!;  // CON-296: a Codex session's rollout too
         File.Delete(p);
-        lock (CacheGate) Cache.Remove(p);
+        Cache.TryRemove(p, out _);
         foreach (var d in new[] { p[..^".jsonl".Length], Path.Combine(Paths.Claude, "file-history", sid) })
             if (Directory.Exists(d) && new DirectoryInfo(d).LinkTarget == null) Directory.Delete(d, true);
         if (Archived().Contains(sid)) SetArchived(sid, false);
@@ -393,15 +395,16 @@ static partial class Sessions
         sid == null || !Sid().IsMatch(sid) || !Directory.Exists(Paths.Projects) ? null
             : Directory.EnumerateDirectories(Paths.Projects).Select(d => Path.Combine(d, sid + ".jsonl")).FirstOrDefault(File.Exists);
 
-    public static JsonObject? Find(Cfg cfg, string? sid)
+    /// <summary>quick (CON-602): never waits for a transcript to be read through; the title may be its first message.</summary>
+    public static JsonObject? Find(Cfg cfg, string? sid, bool quick = false)
     {
         var p = FileOf(sid);  // CON-296: or a Codex session
         if (p == null) return null;
-        var i = (JsonObject)Info(p).DeepClone();
+        var i = (JsonObject)Info(p, quick).DeepClone();
         i["allowed"] = i.Str("cwd").Length > 0 && Policy.Inside(i.Str("cwd"), cfg.Allowed());
         i["project"] = cfg.ProjectOf(i.Str("cwd"), Store.Doc.O("session_projects").Str(sid!))?.Name;
         Chat.DescribeApi(i, sid);
-        Named(cfg, i, false);
+        Named(cfg, i, false, quick);
         i.Remove("first"); i.Remove("originator"); i.Remove("subagent");
         return i;
     }
@@ -598,107 +601,8 @@ static partial class Sessions
                 current.AddRange(CodexItems(path));
             return current;
         }
-        var p = Transcript(sid);
-        var items = new List<JsonObject>();
-        if (p == null) return Rollout(sid) is { } rp ? CodexItems(rp) : items;  // CON-296
-        var no = -1;
-        var turn = new Turn();
-        var clearAt = Store.Doc.O("session_clears").Num(sid);  // CON-272
-        JsonObject? summary = null;
-        foreach (var line in File.ReadLines(p, Encoding.UTF8))
-        {
-            no++;
-            if (J.Obj(line) is not { } o || o.Bool("isSidechain") || o.Bool("isMeta")) continue;
-            if (o.Bool("isCompactSummary"))  // CON-99: never a message; CON-274: the cleared chat's lists come from it
-            {
-                if (summary != null && summary["filled"] == null)
-                {
-                    var lists = SummaryItem(TextOf(o.O("message")["content"]), summary.Num("at"));
-                    foreach (var k in new[] { "open", "decisions", "questions" }) summary[k] = lists[k]!.DeepClone();
-                    summary["filled"] = true;
-                }
-                continue;
-            }
-            var type = o.Str("type");
-            if (type == "cost-state") { turn.Cost(o); continue; }  // CON-130
-            var content = o.O("message")["content"];
-            var from = items.Count;
-            if (type == "system" && o.Str("subtype") == "compact_boundary" && summary == null && clearAt > 0 && When(o.Str("timestamp")) >= clearAt - 2)
-            {
-                items.Clear();  // CON-272: the clear: the chat starts again with its summary
-                turn = new Turn();
-                items.Add(summary = SummaryItem("", When(o.Str("timestamp"))));
-                continue;
-            }
-            if (type == "system" && o.Str("subtype") == "compact_boundary")  // CON-99
-            {
-                var m = o.O("compactMetadata");
-                items.Add(new JsonObject { ["kind"] = "compact", ["trigger"] = m.Str("trigger"), ["pre"] = m.Long("preTokens"), ["post"] = m.Long("postTokens") });
-            }
-            else if (type == "user" || QueuedPrompt(o) != null)  // CON-317: a message sent while Claude works is kept as a queued_command
-            {
-                if (type != "user") content = QueuedPrompt(o);
-                if (content is JsonValue cv)
-                {
-                    if (!cv.Text().StartsWith('<') && !IsErrorReport(cv.Text())) items.Add(new JsonObject { ["kind"] = "user", ["text"] = cv.Text() });
-                }
-                JsonObject? said = null;
-                var blocks = (content as JsonArray ?? []).ToList();
-                for (var bi = 0; bi < blocks.Count; bi++)
-                {
-                    if (blocks[bi] is not JsonObject b) continue;
-                    if (b.Str("type") == "text" && !b.Str("text").StartsWith('<')) items.Add(said = new JsonObject { ["kind"] = "user", ["text"] = b.Str("text") });
-                    else if (b.Str("type") == "image")  // CON-54: the photo stays in the transcript; the page gets its link
-                    {
-                        if (said == null) items.Add(said = new JsonObject { ["kind"] = "user", ["text"] = "" });
-                        if (said["images"] is not JsonArray imgs) said["images"] = imgs = [];
-                        imgs.Add((JsonNode)JsonValue.Create($"api/image?sid={sid}&ref={no}.{bi}"));
-                    }
-                    else if (b.Str("type") == "tool_result")
-                        items.Add(new JsonObject
-                        {
-                            ["kind"] = "result", ["id"] = b.Str("tool_use_id"), ["error"] = b.Bool("is_error"),
-                            ["text"] = Cut(b["content"] is JsonValue s ? s.Text() : TextOf(b["content"]), 1500),
-                        });
-                }
-            }
-            else if (IsNotice(o))  // CON-138: a red note, never Claude's answer
-            {
-                if (TextOf(content).Trim() is { Length: > 0 } nt)
-                {
-                    var hit = When(o.Str("timestamp"));
-                    var limit = o.Str("error") == "rate_limit" || LimitText().IsMatch(nt);
-                    items.Add(new JsonObject
-                    {
-                        ["kind"] = "notice", ["text"] = nt, ["limit"] = limit, ["at"] = hit,
-                        ["reset"] = limit ? NoticeReset(nt, hit, Usage.ResetAt(o.O("rate_limit_info"))) : null,
-                    });
-                }
-            }
-            else if (type == "assistant")
-            {
-                foreach (var b in (content as JsonArray ?? []).OfType<JsonObject>())
-                {
-                    if (b.Str("type") == "text" && b.Str("text").Length > 0) items.Add(new JsonObject { ["kind"] = "assistant", ["text"] = b.Str("text") });
-                    else if (b.Str("type") == "tool_use")
-                        items.Add(new JsonObject
-                        {
-                            ["kind"] = "tool", ["id"] = b.Str("id"), ["name"] = b.Str("name"), ["summary"] = ShortInput(b["input"]),
-                            ["input"] = Audit.Scrub(b["input"]),
-                        });
-                }
-            }
-            if (When(o.Str("timestamp")) is > 0d and var at)  // CON-114: when it was said
-                foreach (var it in items.Skip(from).Where(i => i.Str("kind") is "user" or "assistant")) it["at"] = at;
-            if (type == "user" && items.Skip(from).Any(i => i.Str("kind") == "user"))  // CON-130: a new turn: the one before is over
-            {
-                turn.End(items, from, true);
-                turn.Start(When(o.Str("timestamp")));
-            }
-            else if (type == "assistant") turn.Answer(o);
-        }
-        turn.End(items, items.Count, false);
-        summary?.Remove("filled");
+        if (Transcript(sid) is not { } p) return Rollout(sid) is { } rp ? CodexItems(rp) : [];  // CON-296
+        var items = Assemble(LinesFrom(p, 0).Select(l => RowOf(sid, l.At, l.Line)).OfType<Row>(), Store.Doc.O("session_clears").Num(sid), new Turn(), true);
         // CON-313: the turns this Claude session had on Codex live in Codex's rollout: shown in it, in time order
         if (Store.Doc.O("codex_threads").Str(sid) is { Length: > 0 } th && th != sid && ThreadRollout(th) is { } rollout)
             return InTimeOrder(items, CodexItems(rollout));
@@ -707,20 +611,22 @@ static partial class Sessions
 
     /// <summary>CON-313: two conversations as one, turn by turn (a turn starts at the owner's message) by the time of
     /// each turn; a turn with no time keeps the one before it, and on a tie the first conversation comes first.</summary>
-    internal static List<JsonObject> InTimeOrder(List<JsonObject> a, List<JsonObject> b)
+    internal static List<JsonObject> InTimeOrder(List<JsonObject> a, List<JsonObject> b) => InTimeOrder(Turns(a), Turns(b));
+
+    static List<(double At, List<JsonObject> Items)> Turns(List<JsonObject> list)
     {
-        static List<(double At, List<JsonObject> Items)> Turns(List<JsonObject> list)
+        var parts = new List<List<JsonObject>>();
+        foreach (var it in list)
         {
-            var parts = new List<List<JsonObject>>();
-            foreach (var it in list)
-            {
-                if (parts.Count == 0 || it.Str("kind") == "user") parts.Add([]);
-                parts[^1].Add(it);
-            }
-            double last = 0;
-            return parts.Select(p => (last = Math.Max(last, p.Select(n => n.Num("at")).FirstOrDefault(t => t > 0)), p)).ToList();
+            if (parts.Count == 0 || it.Str("kind") == "user") parts.Add([]);
+            parts[^1].Add(it);
         }
-        var (x, y) = (Turns(a), Turns(b));
+        double last = 0;
+        return parts.Select(p => (last = Math.Max(last, p.Select(n => n.Num("at")).FirstOrDefault(t => t > 0)), p)).ToList();
+    }
+
+    static List<JsonObject> InTimeOrder(List<(double At, List<JsonObject> Items)> x, List<(double At, List<JsonObject> Items)> y)
+    {
         var all = new List<JsonObject>();
         int i = 0, j = 0;
         while (i < x.Count || j < y.Count)
@@ -729,17 +635,22 @@ static partial class Sessions
     }
 
     /// <summary>CON-130: one turn of a transcript: its time, its tokens (each answer once) and the cost Claude Code wrote.</summary>
-    sealed class Turn
+    sealed class Turn(IReadOnlyDictionary<string, double>? before = null, bool cut = false, bool after = false)
     {
+        // CON-602: a page knows a total only as far as it read: `before` has the totals before it (NaN: not found), and `cut`
+        // says that the first turn began earlier than what was read, so its tokens, time and cost are not known. `after`: the turn before
+        // has its line on an older page, and a late cost is its own
         double start, last;
         long tokens;
         double cost;
         string stop = "";
         readonly HashSet<string> ids = [];
-        readonly Dictionary<string, double> costs = new();  // cost-state: a running total per process (startTime)
-        JsonObject? done;  // the line of the turn before, for a cost written after the next message
+        readonly Dictionary<string, double> costs = before == null ? new() : new(before);  // cost-state: a running total per process (startTime)
+        JsonObject? done = after ? new() : null;  // the line of the turn before, for a cost written after the next message
 
         public void Start(double at) { start = at; last = 0; tokens = 0; cost = 0; stop = ""; ids.Clear(); }
+
+        public static bool Counts(JsonObject o) => o.Str("type") == "assistant" && o.O("message") is var m && m["usage"] is JsonObject && !m.Str("model").StartsWith('<');
 
         public void Answer(JsonObject o)
         {
@@ -755,23 +666,29 @@ static partial class Sessions
         public void Cost(JsonObject o)
         {
             if (o["totalCostUSD"] is not JsonValue v || !v.TryGetValue(out double total)) return;
-            var key = o["startTime"]?.ToJsonString() ?? "";
+            var key = CostKey(o);
             var add = total - costs.GetValueOrDefault(key);
             costs[key] = total;
-            if (add <= 0) return;
-            if (tokens == 0 && done != null) done["cost"] = Math.Round(done.Num("cost") + add, 6);
-            else cost += add;
+            if (!(add > 0)) return;
+            if (tokens != 0 || done == null) cost += add;
+            else if (done.ContainsKey("tokens")) done["cost"] = Math.Round(done.Num("cost") + add, 6);
         }
+
+        public static string CostKey(JsonObject o) => o["startTime"]?.ToJsonString() ?? "";
+
+        /// <summary>CON-272: the chat was cleared: the turn before is gone, the process and its total go on.</summary>
+        public void Clear() { Start(0); (done, cut) = (null, false); }
 
         /// <summary>The turn's line, put at `at` (before the next message). The last turn only when its answer ended.</summary>
         public void End(List<JsonObject> items, int at, bool next)
         {
             if (tokens > 0 && (next || stop is not ("" or "tool_use")))
             {
-                done = new JsonObject { ["kind"] = "done", ["tokens"] = tokens, ["ms"] = start > 0 && last > start ? (long)((last - start) * 1000) : null,
+                done = cut ? new JsonObject { ["kind"] = "done", ["at"] = last > 0 ? last : null } : new JsonObject { ["kind"] = "done", ["tokens"] = tokens, ["ms"] = start > 0 && last > start ? (long)((last - start) * 1000) : null,
                     ["cost"] = cost > 0 ? Math.Round(cost, 6) : null, ["at"] = last > 0 ? last : null };
                 items.Insert(at, done);
             }
+            cut = false;
             Start(0);
         }
     }
@@ -809,13 +726,13 @@ static partial class Sessions
 
     public const string CarryTag = "<console-carry>";
 
-    /// <summary>CON-54: the photo at "line.block" of the session's transcript, or null.</summary>
+    /// <summary>CON-54: the photo at "bBYTE.block" of the session's transcript (or "line.block", as an older page asks), or null.</summary>
     public static (string Mime, byte[] Data)? Image(string sid, string where)
     {
-        var parts = where.Split('.');
-        if (parts.Length != 2 || !int.TryParse(parts[0], out var line) || !int.TryParse(parts[1], out var block) || line < 0 || block < 0) return null;
+        var parts = where.TrimStart('b').Split('.');
+        if (parts.Length != 2 || !long.TryParse(parts[0], NumberStyles.None, null, out var at) || !int.TryParse(parts[1], NumberStyles.None, null, out var block)) return null;
         if (Transcript(sid) is not { } p) return null;
-        var row = File.ReadLines(p, Encoding.UTF8).Skip(line).FirstOrDefault();
+        var row = where.StartsWith('b') ? LineAt(p, at) : at > int.MaxValue ? null : File.ReadLines(p, Encoding.UTF8).Skip((int)at).FirstOrDefault();
         if (row == null || J.Obj(row) is not { } o || (o.Str("type") == "user" ? o.O("message")["content"] : QueuedPrompt(o)) is not JsonArray a || block >= a.Count) return null;
         if (a[block] is not JsonObject b || b.Str("type") != "image" || b.O("source").Str("type") != "base64") return null;
         try

@@ -18,4 +18,7 @@
     <!-- CON-487: made by scripts/build.sh; a build without it has no list. -->
     <EmbeddedResource Include="obj/changelog.json" LogicalName="web/changelog.json" Condition="Exists('obj/changelog.json')" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Console.Tests" />
+  </ItemGroup>
 </Project>
