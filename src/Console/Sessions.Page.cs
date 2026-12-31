@@ -373,6 +373,7 @@ static partial class Sessions
             {
                 owed.RemoveWhere(k => double.TryParse(k, CultureInfo.InvariantCulture, out var ms) && ms > row.When * 1000);  // older than the process: its total was 0
                 if (clear >= 0 && row.When < clearAt - 2) Cleared();
+                if (row.When < clearAt - 2) late = false;  // CON-272: no turn from before the clear is shown
             }
             if (turn)  // only what the page still has to know
             {
