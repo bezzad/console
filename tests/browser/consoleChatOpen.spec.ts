@@ -226,7 +226,8 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
       return { text: el.textContent!.slice(0, 12), y: el.getBoundingClientRect().top };
     });
     const onOlder = async () => Number(/M(\d+)\. /.exec((await read()).text)?.[1] ?? 99) < 78;
-    for (let i = 0; i < 40 && !await onOlder(); i++) await hand(page, touch, -500);
+    // the hand rests between two moves: an older page goes in only while nothing moves (CON-441)
+    for (let i = 0; i < 40 && !await onOlder(); i++) { await hand(page, touch, -500); await page.waitForTimeout(300); }
     await rested(page); await page.waitForTimeout(300);
     expect(await onOlder(), "the reader is on an older page").toBe(true);
     const was = await read();
