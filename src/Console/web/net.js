@@ -237,7 +237,7 @@ async function checkPage() {
   try {
     const b = (await api("/api/build")).build;
     if (!b || !BUILD || b === BUILD) return;
-    if (boxes.every((box) => !box.input.value.trim() && !box.files.length)) location.reload();  // CON-466: never over a file in the box
+    if (boxes.every((box) => box.idle ? box.idle() : !box.input.value.trim() && !box.files.length)) location.reload();  // CON-466: never over a file in the box; idle: a task's description that is saved (CON-598)
     else banner(t("newVersion"), "info", () => location.reload());  // CON-38: a typed draft is kept; the button reloads
   } catch {}
 }

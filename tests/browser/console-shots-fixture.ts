@@ -137,32 +137,31 @@ export function network(lang: Lang) {
 }
 
 /** The owner's tasks: one of each state, as `GET /api/task` gives them; `taskRow` makes a row of `GET /api/tasks`. */
-export const TASK = { ready: "w00000000000000a1", loose: "w00000000000000a2", works: "w00000000000000a3", asks: "w00000000000000a4", done: "w00000000000000a5", broke: "w00000000000000a6" };
+export const TASK = { ready: "w00000000000000a1", loose: "w00000000000000a2", works: "w00000000000000a3", asks: "w00000000000000a4", done: "w00000000000000a5", broke: "w00000000000000a6", call: "w00000000000000a7" };
 export function tasks(lang: Lang) {
   const fa = lang === "fa", [home, images, form] = titles(lang);
   const file = (n: number, name: string, kind: string, mime: string) => ({ id: String(n).padStart(16, "f"), n, name, size: 48_200, kind, mime, link: "api/file?id=" + String(n).padStart(16, "f") });
-  const entry = (n: number, text: string, ago: number, more: object = {}) => ({ id: "e" + String(n).padStart(16, "0"), text, voice: false, at: NOW - ago, files: [], ...more });
   const run = (state: string, more: object = {}) => ({ id: "r00000000000000b1", state, project: "mysite", sid: MAIN, at: NOW - 900, started: NOW - 880, ended: 0, why: "", ask: null, result: null, threads: [], ...more });
-  const task = (id: string, state: string, title: string, project: string | null, entries: object[], ago: number, more: object = {}) => ({ id, rev: 4, title, project, state, why: "", wait: null, ask: null, created: NOW - ago - HOUR, updated: NOW - ago,
-    archived: false, rewritten: false, rewriting: false, rewrite_error: "", can_run: state === "open" || state === "failed" ? { ok: !!project, why: project ? "" : "no_project" } : { ok: false, why: "locked" }, entries, prompt: null as object | null, runs: [] as object[], ...more });
-  const wish = [entry(1, fa ? "دکمه‌ی پرداخت در گوشی زیر نوار پایین می‌رود. در عکس معلوم است." : "On a phone the Pay button goes under the bottom bar. The photo shows it.", 2 * HOUR, { files: [file(1, "checkout.png", "image", "image/png")] }),
-    entry(2, fa ? "بعدش قیمت کل هم کنار دکمه دیده شود." : "Then show the total beside the button too.", HOUR, { voice: true })];
+  const task = (id: string, status: string, state: string, title: string, project: string | null, text: string, ago: number, more: object = {}) => ({ id, rev: 4, title, project, status, state, why: "", wait: null, ask: null, created: NOW - ago - HOUR, updated: NOW - ago,
+    archived: false, rewriting: false, rewrite_error: "", can_run: status === "done" ? { ok: false, why: "done" } : state === "open" || state === "failed" ? { ok: !!project, why: project ? "" : "no_project" } : { ok: false, why: "locked" },
+    text, files: [] as ReturnType<typeof file>[], previous: false, runs: [] as object[], ...more });
   const threads = [{ id: "t1", title: home, sid: "thread-t1", state: "done" }, { id: "t2", title: images, sid: "thread-t2", state: "working" }, { id: "t3", title: form, sid: "thread-t3", state: "working" }];
   const ask = { text: fa ? "رنگ دکمه سبز باشد یا آبی؟" : "Shall the button be green or blue?", where: "main", sid: SHOP_MAIN, title: "" };
   return [
-    task(TASK.ready, "open", fa ? "دکمه‌ی پرداخت در گوشی" : "Pay button on phones", "shop", wish, HOUR, { rewritten: true, prompt: { at: NOW - 1800, use: true, covers: wish.map(e => e.id), unread: [], text: fa
-      ? "## هدف\nدکمه‌ی پرداخت در صفحه‌ی گوشی همیشه دیده شود ([[file:1]]).\n\n## کارها\n1. دکمه بالای نوار پایین بماند.\n2. قیمت کل کنار دکمه نشان داده شود.\n\n## پایان کار\nتست در عرض ۳۲۰ و ۳۹۰ پاس شود."
-      : "## Goal\nThe Pay button is always in sight on a phone ([[file:1]]).\n\n## Steps\n1. Keep the button above the bottom bar.\n2. Show the total beside the button.\n\n## Done when\nThe tests at 320 and 390 pass." } }),
-    task(TASK.loose, "open", fa ? "ایده برای خبرنامه‌ی ماهانه" : "Idea for a monthly newsletter", null, [entry(3, fa ? "ایده برای خبرنامه‌ی ماهانه: سه خبر کوتاه و یک تخفیف" : "Idea for a monthly newsletter: three short news items and one discount", 5 * HOUR)], 5 * HOUR),
-    task(TASK.works, "running", fa ? "آماده کردن سایت برای فصل جدید" : "Get the site ready for the new season", "mysite", [entry(4, fa ? "صفحه‌ی اصلی جدید، عکس‌های سبک‌تر و فرم تماس بدون خطا." : "A new home page, lighter images and a contact form that works.", 1000)], 600, { runs: [run("running", { threads })] }),
-    task(TASK.asks, "question", fa ? "دکمه‌ی خرید سریع" : "Quick buy button", "shop", [entry(5, fa ? "یک دکمه‌ی خرید سریع در فهرست کالاها." : "A quick buy button in the product list.", 3000)], 300, { ask, runs: [run("question", { project: "shop", sid: SHOP_MAIN, ask })] }),
-    task(TASK.done, "done", fa ? "رفع خطای کد تخفیف" : "Fix the discount code", "shop", [entry(6, fa ? "با کد تخفیف، جمع سبد خرید اشتباه می‌شود." : "With a discount code the cart total is wrong.", DAY)], DAY - HOUR, { runs: [run("done", { project: "shop", sid: SHOP_MAIN, ended: NOW - DAY + HOUR,
+    task(TASK.ready, "doing", "open", fa ? "دکمه‌ی پرداخت در گوشی" : "Pay button on phones", "shop", fa
+      ? "دکمه‌ی پرداخت در گوشی زیر نوار پایین می‌رود. در عکس معلوم است.\n\nبعدش قیمت کل هم کنار دکمه دیده شود."
+      : "On a phone the Pay button goes under the bottom bar. The photo shows it.\n\nThen show the total beside the button too.", HOUR, { files: [file(1, "checkout.png", "image", "image/png"), file(2, "prices.pdf", "file", "application/pdf")], previous: true }),
+    task(TASK.loose, "todo", "open", fa ? "ایده برای خبرنامه‌ی ماهانه" : "Idea for a monthly newsletter", null, fa ? "سه خبر کوتاه و یک تخفیف" : "Three short news items and one discount", 2 * HOUR),
+    task(TASK.call, "todo", "open", fa ? "تماس با شرکت پست" : "Call the delivery company", null, "", 3 * HOUR),
+    task(TASK.works, "doing", "running", fa ? "آماده کردن سایت برای فصل جدید" : "Get the site ready for the new season", "mysite", fa ? "صفحه‌ی اصلی جدید، عکس‌های سبک‌تر و فرم تماس بدون خطا." : "A new home page, lighter images and a contact form that works.", 4 * HOUR, { runs: [run("running", { threads })] }),
+    task(TASK.asks, "doing", "question", fa ? "دکمه‌ی خرید سریع" : "Quick buy button", "shop", fa ? "یک دکمه‌ی خرید سریع در فهرست کالاها." : "A quick buy button in the product list.", 5 * HOUR, { ask, runs: [run("question", { project: "shop", sid: SHOP_MAIN, ask })] }),
+    task(TASK.done, "done", "done", fa ? "رفع خطای کد تخفیف" : "Fix the discount code", "shop", fa ? "با کد تخفیف، جمع سبد خرید اشتباه می‌شود." : "With a discount code the cart total is wrong.", DAY - HOUR, { runs: [run("done", { project: "shop", sid: SHOP_MAIN, ended: NOW - DAY + HOUR,
       threads: [{ id: "t4", title: fa ? "رفع خطای کد تخفیف" : "Fix the discount code", sid: CHAT, state: "done" }], result: { at: NOW - DAY + HOUR, seconds: 780, prs: [{ url: "https://github.com/demo/shop/pull/12", state: "merged" }],
         text: fa ? "تخفیف حالا قبل از مالیات کم می‌شود و یک تست جدید دارد. هر ۲۴ تست پاس شدند." : "The discount now comes off before the tax, with a new test. All 24 tests pass." } })] }),
-    task(TASK.broke, "failed", fa ? "ترجمه‌ی راهنما به انگلیسی" : "Translate the guide", "docs", [entry(7, fa ? "راهنمای کاربران را به انگلیسی ترجمه کن." : "Translate the users' guide.", 2 * DAY)], 2 * HOUR, { why: "interrupted", runs: [run("failed", { project: "docs", why: "interrupted", ended: NOW - 2 * HOUR })] }),
+    task(TASK.broke, "todo", "failed", fa ? "ترجمه‌ی راهنما به انگلیسی" : "Translate the guide", "docs", fa ? "راهنمای کاربران را به انگلیسی ترجمه کن." : "Translate the users' guide.", 2 * DAY, { why: "interrupted", runs: [run("failed", { project: "docs", why: "interrupted", ended: NOW - 2 * HOUR })] }),
   ];
 }
-export const taskRow = ({ entries, prompt, runs, ...rest }: ReturnType<typeof tasks>[number]) => ({ ...rest, entry_count: entries.length, file_count: entries.flatMap((e: any) => e.files).length, search: rest.title.toLowerCase() });
+export const taskRow = ({ text, files, previous, runs, ...rest }: ReturnType<typeof tasks>[number]) => ({ ...rest, file_count: files.length, search: (rest.title + "\n" + text).toLowerCase() });
 /** The photo in a task: a made-up phone page. */
 export const PHOTO = '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="520"><rect width="390" height="520" fill="#f4f1ea"/><rect x="24" y="28" width="180" height="22" rx="6" fill="#3a3a46"/><rect x="24" y="80" width="342" height="170" rx="16" fill="#d9b26a"/><rect x="24" y="276" width="260" height="16" rx="6" fill="#b9b3a6"/><rect x="24" y="306" width="200" height="16" rx="6" fill="#cfc9bb"/><rect x="24" y="440" width="342" height="54" rx="14" fill="#2f7d5b"/><rect y="470" width="390" height="50" fill="#ffffff"/></svg>';
 

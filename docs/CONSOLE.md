@@ -195,27 +195,28 @@ A new session starts on Medium (CON-419). The level goes to Claude as `--effort`
 
 A new thread gets an effort for its task (CON-401). Change it inside the thread without changing the main chat.
 
-### Tasks (CON-574 to CON-595)
+### Tasks (CON-574 to CON-598)
 
-A list of work you keep now and give to a project later.
+A plain todo list: a title, a description if you want one, and a status.
 
-1. **New task**: write it, say it, or add photos and files; **+** adds it. More notes can come any time. No AI runs. The
-   title comes from the text until you write one.
-2. **Rewrite with AI** (optional) makes one clear prompt of all notes and files. You can edit it. Your own text stays:
-   **Your original text** shows it, **Restore** brings it back. It only writes and never runs the task.
-3. **Choose a project**, when you want. Without a project the lightning button is off and says why. The project needs a main
-   session: open it once from Projects.
-4. **Run** (the lightning button) asks first, then sends the task to the project's main session, which gives the work to its
-   threads. A project does one task at a time; the others wait in line and start by themselves. **Take it out** takes a queued
-   one back.
+- **New task**: write the title and press **Add**. The description is optional; you can also say it with the microphone.
+- **The circle** marks a task done, or to do again. A press on the title opens the task.
+- **In a task** you change the title, the status (To do, In progress, Done) and the description at any time, also when it is done. It
+  saves by itself and says **Saved**. Without a connection your words stay on the device and are sent later. When another
+  device changed the same description, the page shows both and you choose.
+- **Archive** puts a done task away; **Delete** asks first.
 
-While a task is queued, running or has a question, and for ever after it is done, the console refuses every change of it. It is
-done only when the main session says so and every thread of the run is done: a done that comes while a thread still works does
-not count. Then the task has a check, its result, its threads and their pull requests, and stays in the list until you press
-**Archive**. A run that failed, was stopped or was cut by a restart says **Did not finish**: the text and files stay, and it
-runs again only when you press Run again. A task never starts a second run by itself.
+Optional, lower on the page:
 
-A question shows on the task, with a button to the chat where you answer it. The files of a task stay as long as the task.
+- **Files** and photos. They stay as long as the task.
+- **Project**, and **Run**: it asks first, then sends the title, the description and the files to the project's main session,
+  which gives the work to its threads. The project needs a main session: open it once from Projects. A project does one task at a
+  time; the others wait in line, and **Take it out** takes one back.
+- **Rewrite with AI** writes the description again, clearer. **Previous text** brings yours back. It never runs the task.
+
+A run sets the status itself: In progress, then Done when the main session says so and every thread of the run is done. Until then
+the task cannot be changed, and the page says why and has a button to the chat; a question is answered there. A run that failed, was
+stopped or was cut by a restart says **Did not finish**, and runs again only when you press Run again.
 
 ### Threads (CON-122 to CON-126)
 
@@ -883,11 +884,11 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/api/folders` | `?path=` (empty = the home folder): the subfolders' names, each with `git`, and `why` when it cannot be listed (CON-490) |
 | GET `/api/sessions` | Recent sessions |
 | GET `/api/threads` | `?sid=`: the main session of a session (itself, or its thread's) and its threads: id, title, task, session, state, last reply, priority, tasks (state, priority, what it waits for), why each one waits (`route`: `wait`, `by`, `accounts`, `refused`, `reset`), `capacity` (`max`, `limit`, `room`, `why`, `running`, `resting`, `queued`, `requests`, `reset`) and `thread_max` (CON-124, CON-147, CON-564, CON-565) |
-| GET `/api/tasks`, `/api/task?id=` | The owner's tasks: the list (title, project, state, `can_run` with why not), and one task with its entries, prompt and runs (CON-574 to CON-592) |
-| POST `/api/tasks/entry`, `/entry/edit`, `/entry/remove`, `/edit`, `/prompt` | Change a task: `{task, rev, …}`; `entry` without `task` makes one. An older `rev` is 409 `changed`, a task at work or done 409 `locked` (CON-579, CON-586) |
+| GET `/api/tasks`, `/api/task?id=` | The owner's tasks: the list (title, project, status, the state of its run, `can_run` with why not), and one task with its text, files and runs (CON-574 to CON-598) |
+| POST `/api/tasks/add`, `/edit`, `/undo` | `{new, title, text, files, project?, status?}` makes a task, one for one `new`; `{task, rev, …}` changes what it names (`status`: `todo`, `doing`, `done`); `undo` brings the earlier text back. An older `rev` is 409 `changed`, a task at work 409 `locked` (CON-576, CON-579, CON-586, CON-596) |
 | POST `/api/tasks/rewrite`, `/rewrite/cancel` | Rewrite with AI, text only (CON-580) |
 | POST `/api/tasks/run`, `/withdraw` | `{task, rev, project, press, confirm: true}`: one run for one `press`; take a queued run out of the line (CON-582 to CON-584) |
-| POST `/api/tasks/archive`, `/remove` | Archive a done task; remove a draft, a failed or an archived one (CON-591) |
+| POST `/api/tasks/archive`, `/remove` | Archive a done task; remove one that is not at work (CON-591) |
 | POST `/api/projects/main` | `{sid}`: this session becomes its project's one main session (CON-152); `/api/state` lists `project_mains`, `/api/sessions` marks `main` |
 | POST `/api/threads/control` | `{sid, title, action, priority, account}`: stop, continue, cancel, close or priority of a thread, as the main session's control line, or `account` (switch its account and continue, CON-327); the main session is told (CON-145) |
 | GET `/api/history` | A session's visible conversation; for a running session also `seq` and `run`, the event it ends at (CON-77). `sent=<ids>`: `taken` says which of these message ids the console took (CON-317) |

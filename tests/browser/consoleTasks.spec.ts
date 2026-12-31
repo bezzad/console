@@ -1,6 +1,7 @@
-// Rules: CON-154, CON-574, CON-576, CON-578, CON-580, CON-581, CON-582, CON-583, CON-585, CON-586, CON-587, CON-590, CON-591, CON-592, CON-593, CON-595
-// c29: the owner's tasks on the page. The names of the parts and the calls are the contract in openspec/changes/c29-tasks/design.md.
-// The console here is a fake one: it keeps the tasks in this test and notes every call. Both languages.
+// Rules: CON-154, CON-574, CON-575, CON-576, CON-578, CON-580, CON-581, CON-582, CON-583, CON-585, CON-586, CON-587, CON-590, CON-591, CON-592, CON-593, CON-595, CON-596, CON-597, CON-598
+// c29, c30: the owner's tasks on the page, as a person uses them. The names of the parts and the calls are the contract in
+// openspec/changes/c30-todo-list/design.md. The console here is a fake one: it keeps the tasks in this test, looks at `rev`
+// like the real one, and notes every call. Both languages.
 import { expect, test, type Page } from "@playwright/test";
 import { projects } from "./session-fixture";
 
@@ -9,35 +10,40 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const MAIN = "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee", THREAD = "aaaaaaa1-bbbb-cccc-dddd-eeeeeeeeeeee";
 const id = (n: number) => "w" + String(n).padStart(16, "0");
 const W = {
-  en: { tasks: "Tasks", isNew: "New task", needs: "Needs you", open: "To do", running: "Running", done: "Done", asks: "Has a question", works: "Running", queued: "Queued", failed: "Did not finish", ended: "Done",
-    write: "Write the task…", more: "Add to this task…", rewrite: "Rewrite with AI", run: "Run in", again: "Run again", sure: "Run this task?", own: "Your original text", restore: "Restore", out: "Take it out", link: "Link a project first", none: "Keep your next tasks here" },
-  fa: { tasks: "کارها", isNew: "کار جدید", needs: "نیاز به شما", open: "پیش‌رو", running: "در اجرا", done: "تمام‌شده", asks: "سؤال دارد", works: "در حال اجرا", queued: "در صف", failed: "ناتمام ماند", ended: "تمام شد",
-    write: "کار را بنویسید…", more: "به این کار اضافه کنید…", rewrite: "بازنویسی با هوش مصنوعی", run: "اجرا در", again: "اجرای دوباره", sure: "این کار اجرا شود؟", own: "متن اصلی", restore: "برگرداندن", out: "بیرون آوردن از صف", link: "اول یک پروژه وصل کنید", none: "کارهای بعدی را اینجا نگه دارید" },
+  en: { tasks: "Tasks", isNew: "New task", todo: "To do", doing: "In progress", done: "Done", asks: "Has a question", works: "Running", queued: "Queued", failed: "Did not finish", ended: "Done", add: "Add", title: "Title", text: "Description", need: "Write a title first",
+    saved: "Saved", unsaved: "Not saved yet", rewrite: "Rewrite with AI", undo: "Previous text", run: "Run in", again: "Run again", sure: "Run this task?", link: "Link a project first", none: "Keep your next tasks here" },
+  fa: { tasks: "کارها", isNew: "کار جدید", todo: "پیش‌رو", doing: "در حال انجام", done: "تمام‌شده", asks: "سؤال دارد", works: "در حال اجرا", queued: "در صف", failed: "ناتمام ماند", ended: "تمام شد", add: "افزودن", title: "عنوان", text: "توضیح", need: "اول عنوان را بنویسید",
+    saved: "ذخیره شد", unsaved: "هنوز ذخیره نشده", rewrite: "بازنویسی با هوش مصنوعی", undo: "متن قبلی", run: "اجرا در", again: "اجرای دوباره", sure: "این کار اجرا شود؟", link: "اول یک پروژه وصل کنید", none: "کارهای بعدی را اینجا نگه دارید" },
 };
 
 const run = (state: string, more: object = {}) => ({ id: "r" + "0".repeat(16), state, project: "Dalan", sid: MAIN, at: 1764700000, started: 1764700010, ended: 0, why: "", ask: null, result: null, threads: [], ...more });
+const AT_WORK = ["queued", "running", "question"];
+/** Why a task cannot run, as the console says it. */
+const canRun = (t: any) => { const why = AT_WORK.includes(t.state) ? "locked" : t.status === "done" || t.archived ? "done" : t.rewriting ? "rewriting" : t.project ? "" : "no_project"; return { ok: !why, why }; };
 /** A task as `GET /api/task` gives it. */
 function task(n: number, title: string, more: any = {}) {
-  const state = more.state ?? "open", project = more.project === undefined ? "Dalan" : more.project;
-  const why = state !== "open" && state !== "failed" ? "locked" : project ? "" : "no_project";
-  return { id: id(n), rev: 3, title, project, state, why: "", wait: null, ask: null, created: 1764700000 + n, updated: 1764700000 + n, archived: false, rewritten: false, rewriting: false, rewrite_error: "",
-    can_run: { ok: !why, why }, entries: [{ id: "e" + String(n).padStart(16, "0"), text: `The words of ${title}`, voice: false, at: 1764700000, files: [] }], prompt: null,
-    runs: state === "open" ? [] : [run(state)], ...more };
+  const state = more.state ?? "open", t = { id: id(n), rev: 3, title, project: "Dalan", status: AT_WORK.includes(state) ? "doing" : state === "done" ? "done" : "todo", state, why: "", wait: null, ask: null, created: 1764700000 + n, updated: 1764700000 + n,
+    archived: false, rewriting: false, rewrite_error: "", text: `The words of ${title}`, files: [] as any[], previous: false, runs: state === "open" ? [] : [run(state)], ...more };
+  return { ...t, can_run: canRun(t) };
 }
+const file = (n: number, name: string) => ({ id: String(n).padStart(16, "a"), n, name, size: PNG.length, kind: name.endsWith(".png") ? "image" : "file", mime: name.endsWith(".png") ? "image/png" : "text/plain", link: "api/file?id=" + String(n).padStart(16, "a") });
 const RESULT = { text: "The login works and has a test.", at: 1764700600, seconds: 590, prs: [{ url: "https://github.com/o/r/pull/12", state: "merged" }] };
 const DONE = { state: "done", runs: [run("done", { ended: 1764700600, result: RESULT, threads: [{ id: "t1", title: "Fix login", sid: THREAD, state: "done" }] })] };
 const ASK = { text: "Which colour?", where: "main", sid: MAIN, title: "" };
 const ALL = () => [
-  task(1, "Draft"), task(2, "Loose", { project: null }), task(3, "Waits", { state: "queued", wait: { why: "tasks", ahead: 1 } }), task(4, "Works", { state: "running" }),
-  task(5, "Asks", { state: "question", ask: ASK }), task(6, "Broke", { state: "failed", why: "interrupted" }), task(7, "Ready", DONE), task(8, "Old one", { ...DONE, archived: true }),
+  task(1, "Plain", { project: null }), task(2, "Doing", { status: "doing" }), task(3, "Waits", { state: "queued", wait: { why: "tasks", ahead: 1 } }), task(4, "Works", { state: "running", files: [file(1, "a.png"), file(2, "b.txt")] }),
+  task(5, "Asks", { state: "question", ask: ASK }), task(6, "Broke", { state: "failed", why: "interrupted" }), task(7, "Ready", DONE), task(8, "Old one", { status: "done", archived: true }), task(9, "Ticked", { status: "done" }),
 ];
 
 type Fake = { tasks: any[]; posts: [string, any][]; fail: number; refuse?: string };
 /** The page with these tasks. Every POST is noted in `posts`; while `fail` is over 0 a POST is lost (the line drops). */
-async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390, theme = "light", path = "#tasks", mic = false } = {}) {
+async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390, theme = "light", path = "#tasks", mic = false, draft = null as [string, object] | null } = {}) {
   const fake: Fake = { tasks, posts: [], fail: 0 };
   await page.setViewportSize({ width, height: width < 600 ? 844 : 800 });
-  await page.addInitScript(([l, mode]) => { localStorage.setItem("dalan.lang", l); localStorage.setItem("dalan.theme", mode); }, [lang, theme]);
+  await page.addInitScript(([l, mode, kept]) => {
+    localStorage.setItem("dalan.lang", l as string); localStorage.setItem("dalan.theme", mode as string);
+    if (kept && !sessionStorage.getItem("once")) { sessionStorage.setItem("once", "1"); localStorage.setItem("ac.task.draft." + (kept as any)[0], JSON.stringify((kept as any)[1])); }
+  }, [lang, theme, draft] as const);
   if (mic) await page.addInitScript(fakeMic);
   await page.route("**/console/api/state", async route => {
     const st = await (await route.fetch()).json();
@@ -55,15 +61,13 @@ async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390
   });
   await page.route(/\/console\/api\/tasks(\/[a-z/]+)?(\?.*)?$/, async route => {
     const what = /\/tasks\/([a-z/]+)/.exec(route.request().url())?.[1];
-    if (!what) return route.fulfill({ json: { refresh: 1, max: 500, tasks: fake.tasks.map(({ entries, prompt, runs, ...t }) => ({ ...t, entry_count: entries.length, file_count: entries.flatMap((e: any) => e.files).length, search: [t.title, ...entries.map((e: any) => e.text)].join("\n").toLowerCase() })) } });
+    if (!what) return route.fulfill({ json: { refresh: 1, max: 500, tasks: fake.tasks.map(({ text, files, previous, runs, ...t }) => ({ ...t, file_count: files.length, search: (t.title + "\n" + text).toLowerCase() })) } });
     const body = route.request().postDataJSON();
     fake.posts.push([what, body]);
     if (fake.fail > 0) { fake.fail--; return route.abort("failed"); }
-    if (fake.refuse) {  // another device was first
-      const code = fake.refuse, now = fake.tasks.find(x => x.id === body.task);
-      fake.refuse = undefined; now.rev++;
-      return route.fulfill({ status: 409, json: { error: code, code, task: now } });
-    }
+    const now = fake.tasks.find(x => x.id === body.task), code = fake.refuse ?? (now && body.rev !== undefined && body.rev !== now.rev ? "changed" : "");
+    fake.refuse = undefined;
+    if (code) return route.fulfill({ status: 409, json: { error: code, code, task: now } });
     return route.fulfill({ json: answer(fake, what, body) });
   });
   await page.goto("/console/" + path);
@@ -71,22 +75,25 @@ async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390
 }
 /** What the real console does with a call, as far as the page can see it. */
 function answer(fake: Fake, what: string, body: any) {
-  let t = fake.tasks.find(x => x.id === body.task);
-  if (what === "entry") {
-    if (!t) fake.tasks.push(t = task(90, body.text.split("\n")[0], { project: body.project || null, entries: [] }));
-    if (!t.entries.some((e: any) => e.id === body.entry)) t.entries.push({ id: body.entry, text: body.text, voice: !!body.voice, at: 1764700000, files: body.files.map((f: string, i: number) => ({ id: f, n: i + 1, name: `file${i + 1}.png`, size: PNG.length, kind: "image", mime: "image/png", link: "api/file?id=" + f })) });
+  let t = fake.tasks.find(x => x.id === body.task || (body.new && x.made === body.new));
+  // the console keeps a description of blanks as none, and a title as one line without control characters
+  if (body.text !== undefined && !body.text.trim()) body = { ...body, text: "" };
+  if (body.title !== undefined) body = { ...body, title: body.title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim() };
+  const files = (ids: string[], old: any[] = []) => ids.map((f, i) => old.find(x => x.id === f) ?? { ...file(old.length + i + 1, `file${old.length + i + 1}.png`), id: f });
+  if (what === "add" && !t) fake.tasks.push(t = { ...task(90 + fake.tasks.length, body.title, { project: body.project || null, status: body.status ?? "todo", text: body.text, files: files(body.files) }), made: body.new });
+  if (what === "edit") {
+    if (body.text !== undefined && body.text !== t.text) t.text = body.text;
+    if (body.files) t.files = files(body.files, t.files);
+    Object.assign(t, body.title !== undefined && { title: body.title }, body.project !== undefined && { project: body.project || null }, body.status && { status: body.status, state: "open" }, body.status && body.status !== "done" && { archived: false });
   }
-  if (what === "entry/edit") Object.assign(t.entries.find((e: any) => e.id === body.entry), { text: body.text });
-  if (what === "entry/remove") t.entries = t.entries.filter((e: any) => e.id !== body.entry);
-  if (what === "edit") { Object.assign(t, body.title !== undefined && { title: body.title }, body.project !== undefined && { project: body.project || null }); t.can_run = { ok: !!t.project, why: t.project ? "" : "no_project" }; }
-  if (what === "rewrite") Object.assign(t, { rewriting: true, can_run: { ok: false, why: "rewriting" } });
-  if (what === "rewrite/cancel") Object.assign(t, { rewriting: false, can_run: { ok: true, why: "" } });
-  if (what === "prompt") { Object.assign(t.prompt, body.text !== undefined && { text: body.text }, body.use !== undefined && { use: body.use }); t.rewritten = t.prompt.use; }
-  if (what === "run") Object.assign(t, { state: "queued", wait: { why: "main_busy", ahead: 0 }, can_run: { ok: false, why: "locked" }, runs: [run("queued")] });
-  if (what === "withdraw") Object.assign(t, { state: "open", wait: null, can_run: { ok: true, why: "" } });
+  if (what === "undo") [t.text, t.other] = [t.other, t.text];
+  if (what === "rewrite") t.rewriting = true;
+  if (what === "rewrite/cancel") t.rewriting = false;
+  if (what === "run") Object.assign(t, { state: "queued", status: "doing", wait: { why: "main_busy", ahead: 0 }, runs: [run("queued")] });
+  if (what === "withdraw") Object.assign(t, { state: "open", status: "todo", wait: null });
   if (what === "archive") t.archived = true;
   if (what === "remove") { fake.tasks = fake.tasks.filter(x => x !== t); return { ok: true }; }
-  t.rev++;
+  t.rev++; t.can_run = canRun(t);
   return { task: t };
 }
 /** A microphone that always sounds and a recogniser whose words the test says (as in consoleSpeech.spec.ts). */
@@ -103,10 +110,12 @@ function fakeMic() {
   w.say = (m: any) => { const own = w.workers.at(-1); own.onmessage({ data: { n: own.sent.filter((x: any) => x.t === "start").at(-1)?.n, ...m } }); };
 }
 
-const row = (page: Page, n: number) => page.locator(`#tasks .task-item[data-task="${id(n)}"]`);
+const row = (page: Page, n: number | string) => page.locator(`#tasks .task-item[data-task="${typeof n === "number" ? id(n) : n}"]`);
+const check = (page: Page, n: number | string) => row(page, n).locator(".task-check");
+const status = (page: Page, name: string) => page.locator(`#task-status [data-status="${name}"]`);
+const shown = (page: Page) => page.locator("#tasks .task-item").evaluateAll(xs => xs.map(x => (x as HTMLElement).dataset.task));
 const of = (fake: Fake, what: string) => fake.posts.filter(([name]) => name === what).map(([, body]) => body);
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
-const sends = (page: Page) => page.locator("#task-composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
 /** The controls of a part that have no name, or a field that makes a phone zoom. */
 const faults = (page: Page, part: string) => page.locator(part).evaluate(root => [...root.querySelectorAll<HTMLElement>("button, input:not([type=file]), textarea, a")]
   .filter(el => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== "hidden").flatMap(el => {
@@ -116,6 +125,80 @@ const faults = (page: Page, part: string) => page.locator(part).evaluate(root =>
 
 for (const lang of ["en", "fa"] as const) {
   const w = W[lang];
+
+  // The owner's own words: add a task, tick it, open it, change its status, go back, load the page again.
+  for (const width of [390, 1280]) test(`CON-575 CON-592 CON-593 CON-596 a person keeps a todo list (${lang}, ${width})`, async ({ page }) => {
+    const fake = await open(page, [], { lang, width }), phone = width === 390, title = page.locator("#task-title"), text = page.locator("#task-text");
+    const back = async () => { if (phone) await page.locator("#btn-task-back").click(); await expect(page.locator("#view-tasks")).toBeVisible(); };
+    // only a title
+    await page.locator("#btn-new-task").click();
+    await expect(title).toBeFocused();
+    await expect(page.locator("#btn-task-add")).toHaveText(w.add);
+    await page.keyboard.type("Buy milk");
+    await page.locator("#btn-task-add").click();
+    await expect(page.locator("#tasks .task-item")).toHaveCount(1);
+    expect(of(fake, "add")).toMatchObject([{ title: "Buy milk", text: "", files: [] }]);
+    // a title and a description
+    await page.locator("#btn-new-task").click();
+    await expect(title).toHaveValue("");
+    await title.fill("Fix the login");
+    await text.fill("It fails on a phone.\nAdd a test.");
+    await page.locator("#btn-task-add").click();
+    await expect(page.locator("#tasks .task-item")).toHaveCount(2);
+    const [login, milk] = [fake.tasks[1].id, fake.tasks[0].id];
+    expect(await shown(page)).toEqual([login, milk]);  // the newest is first
+    await expect(page.locator("#tasks").getByText("Fix the login", { exact: true })).toHaveCount(1);
+    await expect(row(page, login)).not.toContainText("It fails on a phone");
+    // the circle ticks and stays in the list
+    if (phone) await expect(page.locator("#view-task")).toBeHidden();
+    const url = page.url();
+    await expect(check(page, milk)).toHaveRole("checkbox");
+    await expect(check(page, milk)).toHaveAccessibleName(/Buy milk/);
+    await check(page, milk).click();
+    await expect(check(page, milk)).toHaveAttribute("aria-checked", "true");
+    await expect.poll(() => fake.tasks[0].status).toBe("done");
+    expect(page.url()).toBe(url);
+    await expect(page.locator("#view-tasks")).toBeVisible();
+    if (phone) await expect(page.locator("#view-task")).toBeHidden();
+    await check(page, milk).click();
+    await expect(check(page, milk)).toHaveAttribute("aria-checked", "false");
+    await expect.poll(() => fake.tasks[0].status).toBe("todo");
+    // open one: the title once, the description, and each status
+    await row(page, login).locator(".task-open").click();
+    await expect(page).toHaveURL(new RegExp(`#tasks/${login}$`));
+    await expect(title).toHaveValue("Fix the login");
+    await expect(text).toHaveValue("It fails on a phone.\nAdd a test.");
+    await expect(page.locator("#view-task").getByText("Fix the login")).toHaveCount(0);  // only in its field
+    await expect(status(page, "todo")).toHaveAttribute("aria-checked", "true");
+    expect(await page.locator("#task-status [data-status]").allTextContents()).toEqual([w.todo, w.doing, w.done]);
+    for (const [name, ticked] of [["doing", "false"], ["done", "true"], ["todo", "false"], ["done", "true"], ["doing", "false"]]) {
+      await status(page, name).click();
+      await expect(status(page, name)).toHaveAttribute("aria-checked", "true");
+      await expect(page.locator('#task-status [aria-checked="true"]')).toHaveCount(1);
+      await expect.poll(() => fake.tasks[1].status).toBe(name);
+      await back();
+      await expect(check(page, login)).toHaveAttribute("aria-checked", ticked);
+      if (phone) await row(page, login).locator(".task-open").click();
+      await expect(status(page, name)).toHaveAttribute("aria-checked", "true");
+    }
+    // a done task can be edited
+    await status(page, "done").click();
+    await text.fill("It fails on a phone.");
+    await text.blur();
+    await expect(page.locator("#task-saved")).toHaveText(w.saved);
+    await expect.poll(() => [fake.tasks[1].status, fake.tasks[1].text]).toEqual(["done", "It fails on a phone."]);
+    // everything is there after a reload
+    await page.reload();
+    await expect(title).toHaveValue("Fix the login");
+    await expect(text).toHaveValue("It fails on a phone.");
+    await expect(status(page, "done")).toHaveAttribute("aria-checked", "true");
+    await back();
+    await expect.poll(() => shown(page)).toEqual([milk, login]);  // the done one is last now
+    await expect(check(page, login)).toHaveAttribute("aria-checked", "true");
+    await expect(row(page, milk)).toHaveText("Buy milk");  // a plain task is its title and nothing else
+    expect(fake.posts.filter(([what]) => !["add", "edit"].includes(what))).toEqual([]);
+    expect(await fits(page)).toBe(true);
+  });
 
   for (const width of [320, 1280]) test(`CON-154 CON-574 Tasks is the middle one of five places, with its own addresses (${lang}, ${width})`, async ({ page }) => {
     await open(page, ALL(), { lang, width, path: "#projects" });
@@ -142,116 +225,232 @@ for (const lang of ["en", "fa"] as const) {
     await expect(tab).toHaveAttribute("aria-current", "page");
   });
 
-  for (const [width, theme] of [[320, "light"], [1280, "dark"]] as const) test(`CON-592 CON-595 the list says what each task needs (${lang}, ${width})`, async ({ page }) => {
-    await open(page, ALL(), { lang, width, theme });
-    const want: [string, string, [number, string][]][] = [["needs", w.needs, [[6, w.failed], [5, w.asks]]], ["running", w.running, [[4, w.works], [3, w.queued]]], ["open", w.open, [[2, ""], [1, ""]]], ["done", w.done, [[7, w.ended]]]];
-    await expect(page.locator("#tasks .task-group")).toHaveCount(4);
-    expect(await page.locator("#tasks .task-group").evaluateAll(gs => gs.map(g => (g as HTMLElement).dataset.group))).toEqual(want.map(g => g[0]));
-    for (const [group, title, rows] of want) {
-      const part = page.locator(`#tasks .task-group[data-group="${group}"]`);
-      await expect(part).toContainText(title);
-      expect(await part.locator(".task-item").evaluateAll(xs => xs.map(x => (x as HTMLElement).dataset.task))).toEqual(rows.map(([n]) => id(n)));
-      for (const [n, word] of rows) if (word) {
-        await expect(row(page, n).locator(".task-state")).toContainText(word);
-        await expect(row(page, n).locator(".task-state svg")).toBeVisible();
-      }
+  for (const [width, theme] of [[320, "light"], [1280, "dark"]] as const) test(`CON-592 CON-595 the list is a todo list (${lang}, ${width})`, async ({ page }) => {
+    const fake = await open(page, ALL(), { lang, width, theme });
+    const order = [6, 5, 4, 3, 2, 1, 9, 7].map(id);
+    await expect.poll(() => shown(page)).toEqual(order);
+    await expect(page.locator('#tasks .task-group[data-group="done"] .task-item')).toHaveCount(2);
+    for (const [n, word] of [[2, w.doing], [3, w.queued], [4, w.works], [5, w.asks], [6, w.failed]] as [number, string][]) {
+      await expect(row(page, n).locator(".task-state")).toContainText(word);
+      await expect(row(page, n).locator(".task-state svg")).toBeVisible();
     }
-    const looks = await Promise.all([3, 4, 5, 6, 7].map(n => row(page, n).locator(".task-state svg").innerHTML()));
-    expect(new Set(looks).size).toBe(5);  // not only a colour
-    await expect(page.locator("#tasks .task-check")).toHaveCount(1);
-    await expect(row(page, 7).locator(".task-check")).toBeVisible();
-    await expect(row(page, 1)).toContainText("Dalan");
-    await expect(page.locator("#tasks .task-bolt")).toHaveCount(3);  // the drafts and the one that did not finish
-    await expect(row(page, 2).locator(".task-bolt")).toHaveAttribute("aria-disabled", "true");
-    await expect(row(page, 2).locator(".task-bolt")).toHaveAccessibleDescription(w.link);
-    await expect(row(page, 8)).toHaveCount(0);
+    const looks = await Promise.all([3, 4, 5, 6].map(n => row(page, n).locator(".task-state svg").innerHTML()));
+    expect(new Set(looks).size).toBe(4);  // not only a colour
+    await expect(row(page, 1).locator(".task-state")).toHaveCount(0);
+    await expect(row(page, 1)).toHaveText("Plain");
+    await expect(row(page, 4)).toContainText("Dalan");
+    await expect(row(page, 4)).toContainText(lang === "fa" ? "۲" : "2");  // its files
+    const ticks = await page.locator("#tasks .task-check").evaluateAll(xs => xs.map(x => { const r = x.getBoundingClientRect(); return [x.getAttribute("aria-checked"), Math.min(r.width, r.height) >= 40]; }));
+    expect(ticks).toEqual(order.map((_, i) => [String(i > 5), true]));
+    expect(await row(page, 9).locator(".sess-title").evaluate(x => getComputedStyle(x).color)).not.toBe(await row(page, 1).locator(".sess-title").evaluate(x => getComputedStyle(x).color));
+    // a task at work cannot be ticked, and says why
+    await expect(check(page, 4)).toHaveAttribute("aria-disabled", "true");
+    await check(page, 4).click({ force: true });
+    await expect(page.locator(".toast")).toBeVisible();
+    expect(fake.posts).toEqual([]);
     expect(await faults(page, "#view-tasks")).toEqual([]);
     expect(await fits(page)).toBe(true);
     expect(await page.locator("#task-filters .button-label").evaluateAll(xs => xs.filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.textContent))).toEqual([]);
     // filters and search
-    const filter = (name: string) => page.locator(`#task-filters .segment[data-filter="${name}"]`), shown = () => page.locator("#tasks .task-item").evaluateAll(xs => xs.map(x => (x as HTMLElement).dataset.task));
-    await filter("archived").click();
-    await expect(filter("archived")).toHaveAttribute("aria-pressed", "true");
-    await expect.poll(shown).toEqual([id(8)]);
-    await filter("running").click();
-    await expect.poll(async () => (await shown()).sort()).toEqual([id(3), id(4), id(5)]);
+    const filter = (name: string) => page.locator(`#task-filters .segment[data-filter="${name}"]`);
+    for (const [name, want] of [["todo", [6, 1]], ["doing", [5, 4, 3, 2]], ["done", [9, 7]], ["archived", [8]]] as [string, number[]][]) {
+      await filter(name).click();
+      await expect(filter(name)).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(() => shown(page)).toEqual(want.map(id));
+    }
     await filter("all").click();
     await page.locator("#task-search").fill("WORDS of broke");
-    await expect.poll(shown).toEqual([id(6)]);
+    await expect.poll(() => shown(page)).toEqual([id(6)]);
+  });
+
+  test(`CON-592 CON-596 a tick is at once, keeps its place, and goes back when it is refused (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One"), task(2, "Two"), task(3, "Three")], { lang });
+    await expect(page.locator('#task-filters [data-filter="archived"]')).toHaveCount(0);  // nothing is archived
+    await check(page, 3).focus();
+    await page.keyboard.press("Space");
+    await expect(check(page, 3)).toHaveAttribute("aria-checked", "true");
+    await expect(check(page, 3)).toBeFocused();
+    expect(await shown(page)).toEqual([3, 2, 1].map(id));  // where the finger is, no other task comes
+    await page.waitForTimeout(1500);  // a reading of the list
+    expect(await shown(page)).toEqual([3, 2, 1].map(id));
+    await expect(page).toHaveURL(/#tasks$/);
+    // another device was first: once more on top of it
+    fake.tasks[1].rev++;
+    await check(page, 2).click();
+    await expect.poll(() => fake.tasks[1].status).toBe("done");
+    // no answer: the circle goes back
+    fake.fail = 9;
+    await check(page, 1).click();
+    await expect(page.locator(".toast")).toBeVisible();
+    await expect(check(page, 1)).toHaveAttribute("aria-checked", "false");
+    expect(fake.tasks[0].status).toBe("todo");
   });
 
   test(`CON-592 an empty list says what a task is (${lang})`, async ({ page }) => {
     await open(page, [], { lang, width: 320 });
     await expect(page.locator("#view-tasks .tasks-none")).toContainText(w.none);
     await page.locator("#btn-new-task").click();
-    await expect(page.locator("#task-input")).toBeFocused();
-    await expect(page.locator("#task-input")).toHaveAttribute("placeholder", w.write);
+    await expect(page.locator("#task-title")).toBeFocused();
+    await expect(page.getByLabel(w.title, { exact: true })).toBeVisible();
+    await expect(page.getByLabel(w.text, { exact: true })).toBeVisible();
+    for (const gone of ["#btn-run", "#btn-rewrite", "#btn-task-remove"]) await expect(page.locator(gone)).toBeHidden();
   });
 
-  test(`CON-593 CON-576 a task is written with the chat's box, and exists from its first entry (${lang})`, async ({ page }) => {
-    const fake = await open(page, [], { lang });
-    await expect(page.locator("#btn-new-task")).toBeVisible();
-    await page.locator("#btn-new-task").click();
-    const box = page.locator("#task-input"), tile = page.locator("#task-attach .tile");
+  test(`CON-575 CON-576 CON-593 a new task needs a title, keeps its words, and is added once (${lang})`, async ({ page }) => {
+    const fake = await open(page, [], { lang, path: "#tasks/new" }), title = page.locator("#task-title"), text = page.locator("#task-text"), add = page.locator("#btn-task-add");
+    if (await page.locator("#btn-new-task").isVisible()) await page.locator("#btn-new-task").click();
+    await text.fill("only words");
+    await add.click();
+    await expect(page.locator("#task-need")).toHaveText(w.need);
+    await expect(title).toBeFocused();
     expect(fake.posts).toEqual([]);
-    // the chat's box without what an AI turn needs
-    await expect(page.locator("#task-composer #btn-task-attach, #task-composer #btn-task-mic, #task-composer #btn-task-send")).toHaveCount(3);
-    await expect(page.locator("#task-composer").locator(".model-chip, .ctx-btn, [id*=effort], [id*=clear], [id*=stop]")).toHaveCount(0);
-    const low = (await box.boundingBox())!.height;
-    await box.fill("Fix the login\none\ntwo\nthree");
-    expect((await box.boundingBox())!.height).toBeGreaterThan(low);
+    await title.fill("Fix the login");
+    await expect(page.locator("#task-need")).toBeHidden();
     await page.locator("#task-file").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: PNG });
-    await expect(tile.locator("img")).toBeVisible();
-    await page.evaluate(bytes => {
-      const data = new DataTransfer(); data.items.add(new File([new Uint8Array(bytes)], "image.png", { type: "image/png" }));
-      document.querySelector("#task-input")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, [...PNG]);
-    await expect(tile).toHaveCount(2);
-    await expect(tile.locator(".pct")).toHaveCount(0);
-    // the line drops: nothing is lost, and the same entry goes again
-    fake.fail = 1;
-    await sends(page);
-    await expect.poll(() => of(fake, "entry").length).toBeGreaterThanOrEqual(1);
-    await expect.poll(() => fake.fail).toBe(0);
-    if (!fake.tasks.length) {
-      await expect(box).toHaveValue("Fix the login\none\ntwo\nthree");
-      await expect(tile).toHaveCount(2);
-      await sends(page);
-    }
-    await expect(box).toHaveValue("");
-    await expect(tile).toHaveCount(0);
-    const sent = of(fake, "entry");
-    expect(new Set(sent.map(b => b.entry + b.new)).size).toBe(1);
-    expect(sent[0].entry).toMatch(/^e[0-9a-f]{16}$/);
-    expect([sent[0].text, sent[0].files.length, sent[0].task]).toEqual(["Fix the login\none\ntwo\nthree", 2, undefined]);
-    await expect(page).toHaveURL(new RegExp(`#tasks/${id(90)}$`));
-    await expect(page.locator(".task-entry")).toHaveCount(1);
-    await expect(page.locator(".task-entry .files img")).toHaveCount(2);
-    await expect(box).toHaveAttribute("placeholder", w.more);
-    // the next one is an entry of the same task
-    await box.fill("and its test");
-    await sends(page);
-    await expect(page.locator(".task-entry")).toHaveCount(2);
-    expect(of(fake, "entry").at(-1).task).toBe(id(90));
-    expect(of(fake, "run").length + of(fake, "rewrite").length).toBe(0);
-  });
-
-  test(`CON-593 what is not sent stays on the device, per task (${lang})`, async ({ page }) => {
-    const fake = await open(page, [task(1, "One"), task(2, "Two")], { lang, path: `#tasks/${id(1)}` });
-    await expect(page.locator("#task-input")).toBeVisible();
-    await page.locator("#task-input").fill("half a thought");
-    await page.goto(`/console/#tasks/${id(2)}`);
-    await expect(page.locator("#task-title")).toHaveValue("Two");
-    await expect(page.locator("#task-input")).toHaveValue("");
-    await page.goto(`/console/#tasks/${id(1)}`);
+    await expect(page.locator("#task-attach .tile img")).toBeVisible();
+    await expect(page.locator("#task-attach .tile .pct")).toHaveCount(0);
+    // it stays on the device until it is added
+    await page.locator("#btn-task-back").click();
     await page.reload();
-    await expect(page.locator("#task-input")).toHaveValue("half a thought");
-    expect(fake.posts).toEqual([]);
+    await page.locator("#btn-new-task").click();
+    await expect(title).toHaveValue("Fix the login");
+    await expect(text).toHaveValue("only words");
+    await expect(page.locator("#task-attach .tile")).toHaveCount(1);
+    // the line drops: nothing is lost, and the same task goes again
+    fake.fail = 1;
+    await add.click();
+    await expect.poll(() => of(fake, "add").length).toBe(1);
+    await expect(title).toHaveValue("Fix the login");
+    await expect(text).toHaveValue("only words");
+    await add.click();
+    await expect(page.locator("#tasks .task-item")).toHaveCount(1);
+    const sent = of(fake, "add");
+    expect(new Set(sent.map(b => b.new)).size).toBe(1);
+    expect([sent[1].title, sent[1].text, sent[1].files.length]).toEqual(["Fix the login", "only words", 1]);
+    await page.locator("#btn-new-task").click();
+    await expect(title).toHaveValue("");
+    await expect(text).toHaveValue("");
+    await expect(page.locator("#task-attach .tile")).toHaveCount(0);
   });
 
-  test(`CON-593 dictated words appear live in the task's box and become an entry (${lang})`, async ({ page }) => {
-    const fake = await open(page, [task(1, "One")], { lang, path: `#tasks/${id(1)}`, mic: true });
-    const mic = page.locator("#btn-task-mic"), box = page.locator("#task-input");
+  test(`CON-598 an edit saves by itself, also after a reload and without a connection (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One"), task(2, "Two")], { lang, path: `#tasks/${id(1)}` }), text = page.locator("#task-text"), title = page.locator("#task-title"), saved = page.locator("#task-saved");
+    await expect(text).toHaveValue("The words of One");
+    await expect(saved).toHaveText(w.saved);
+    fake.fail = 1000;
+    await text.fill("half a thought");
+    await expect(saved).toHaveText(w.unsaved);
+    await page.reload();
+    await expect(text).toHaveValue("half a thought");
+    expect(fake.tasks[0].text).toBe("The words of One");
+    await page.goto(`/console/#tasks/${id(2)}`);
+    await expect(text).toHaveValue("The words of Two");  // of its own task only
+    await page.goto(`/console/#tasks/${id(1)}`);
+    await expect(text).toHaveValue("half a thought");
+    fake.fail = 0;  // the console answers again; nobody presses anything
+    await expect.poll(() => fake.tasks[0].text).toBe("half a thought");
+    await expect(saved).toHaveText(w.saved);
+    // typed and left at once
+    await text.fill("the whole thought");
+    await title.fill("One more");
+    await page.reload();
+    await expect(text).toHaveValue("the whole thought");
+    await expect(title).toHaveValue("One more");
+    await expect.poll(() => [fake.tasks[0].title, fake.tasks[0].text]).toEqual(["One more", "the whole thought"]);
+    // an empty title is never saved; the old one comes back
+    await title.fill("  ");
+    await title.blur();
+    await expect(title).toHaveValue("One more");
+    expect(fake.tasks[0].title).toBe("One more");
+    await text.fill("");  // a description may be empty
+    await text.blur();
+    await expect.poll(() => fake.tasks[0].text).toBe("");
+  });
+
+  test(`CON-575 CON-598 words the console tidies are saved once, and never ask about another device (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One")], { lang, path: `#tasks/${id(1)}` }), text = page.locator("#task-text"), title = page.locator("#task-title"), saved = page.locator("#task-saved");
+    await expect(text).toHaveValue("The words of One");
+    await text.fill("\n");  // cleared, with one empty line left
+    await text.blur();
+    await expect.poll(() => fake.tasks[0].text).toBe("");
+    await expect(saved).toHaveText(w.saved);
+    await expect(page.locator("#task-conflict")).toBeHidden();
+    await title.fill("A pasted\ttitle");
+    await title.blur();
+    await expect.poll(() => fake.tasks[0].title).toBe("A pasted title");
+    await expect(saved).toHaveText(w.saved);
+    const sent = of(fake, "edit").length;
+    await page.waitForTimeout(2500);  // two more reads of the list
+    expect(of(fake, "edit").length).toBe(sent);
+  });
+
+  test(`CON-579 CON-598 a description that another device changed is never overwritten (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One")], { lang, path: `#tasks/${id(1)}` }), text = page.locator("#task-text"), ask = page.locator("#task-conflict");
+    const other = (words: string) => Object.assign(fake.tasks[0], { text: words, rev: fake.tasks[0].rev + 1, updated: fake.tasks[0].updated + 1 });
+    await expect(text).toHaveValue("The words of One");
+    other("from the computer");
+    await expect(text).toHaveValue("from the computer");  // nothing was typed here, so it just shows
+    fake.fail = 1000;
+    await text.fill("from the phone");
+    other("again from the computer");
+    fake.fail = 0;
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText("again from the computer");
+    await expect(text).toHaveValue("from the phone");
+    await page.waitForTimeout(1500);
+    expect(fake.tasks[0].text).toBe("again from the computer");
+    expect(await faults(page, "#view-task")).toEqual([]);
+    await page.locator("#task-mine").click();
+    await expect.poll(() => fake.tasks[0].text).toBe("from the phone");
+    await expect(ask).toBeHidden();
+    fake.fail = 1000;
+    await text.fill("mine");
+    other("theirs");
+    fake.fail = 0;
+    await page.locator("#task-other").click();
+    await expect(text).toHaveValue("theirs");
+    await expect(ask).toBeHidden();
+    expect(fake.tasks[0].text).toBe("theirs");
+    // a title is one short line: the last one wins, on top of the new `rev`
+    fake.tasks[0].rev++;
+    await page.locator("#task-title").fill("A better title");
+    await page.locator("#task-title").press("Enter");
+    await expect.poll(() => fake.tasks[0].title).toBe("A better title");
+    expect(fake.tasks[0].text).toBe("theirs");
+  });
+
+  test(`CON-597 CON-598 a long older task and an unsent note of the older page open with all their words (${lang})`, async ({ page }) => {
+    const words = Array.from({ length: 60 }, (_, i) => `note ${i}`).join("\n\n");
+    const fake = await open(page, [task(1, "Old", { text: words, files: [file(1, "a.png"), file(4, "plan.txt")] })], { lang, path: `#tasks/${id(1)}`, draft: [id(1), { text: "one more note", files: [], entry: "e" + "1".repeat(16) }] });
+    const text = page.locator("#task-text");
+    await expect(text).toHaveValue(words + "\n\none more note");
+    await expect.poll(() => fake.tasks[0].text).toBe(words + "\n\none more note");
+    expect(await text.evaluate(x => x.scrollHeight - x.clientHeight)).toBeLessThanOrEqual(2);  // it grows; the page scrolls, not the field
+    await expect(page.locator("#task-files .task-file")).toHaveCount(2);
+    await expect(page.locator("#task-files")).toContainText("plan.txt");
+    await expect(page.locator(".task-entry")).toHaveCount(0);
+  });
+
+  test(`CON-577 CON-593 files join a task and go after a question (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One", { files: [file(1, "plan.txt")] })], { lang, path: `#tasks/${id(1)}` });
+    const files = page.locator("#task-files .task-file");
+    await expect(files).toHaveCount(1);
+    await page.locator("#task-file").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: PNG });
+    await expect(files).toHaveCount(2);
+    await expect(page.locator("#task-attach .tile")).toHaveCount(0);
+    expect(of(fake, "edit").at(-1).files).toEqual([file(1, "").id, "f".repeat(15) + "1"]);
+    await files.first().locator(".task-file-drop").click();
+    const ask = page.locator("dialog[open]");
+    await expect(ask).toContainText("plan.txt");
+    expect(fake.tasks[0].files.length).toBe(2);
+    await ask.locator(".button.danger").click();
+    await expect(files).toHaveCount(1);
+    expect(fake.tasks[0].files.map((f: any) => f.id)).toEqual(["f".repeat(15) + "1"]);
+  });
+
+  test(`CON-593 dictated words appear live in the description (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One", { text: "" })], { lang, path: `#tasks/${id(1)}`, mic: true });
+    const mic = page.locator("#btn-task-mic"), box = page.locator("#task-text");
     const say = (done: object[], more: object[] = [], t = "words") => page.evaluate(m => (window as any).say(m), { t, done, open: more });
     const word = (text: string, start: number) => ({ text, start, end: start + 0.3 });
     await expect(box).toBeVisible();
@@ -265,9 +464,8 @@ for (const lang of ["en", "fa"] as const) {
     await mic.click();
     await say([word("سلام", 0.1), word("دنیا", 0.5)], [], "end");
     await expect(box).toHaveValue("hello سلام دنیا");
-    expect(fake.posts).toEqual([]);  // spoken is not sent
-    await sends(page);
-    await expect.poll(() => of(fake, "entry").map(b => [b.text, b.voice])).toEqual([["hello سلام دنیا", true]]);
+    await expect.poll(() => fake.tasks[0].text).toBe("hello سلام دنیا");
+    expect(new Set(fake.posts.map(([what]) => what))).toEqual(new Set(["edit"]));  // spoken starts nothing
   });
 
   test(`CON-578 CON-582 without a project Run is off and says why; linking one turns it on (${lang})`, async ({ page }) => {
@@ -320,72 +518,91 @@ for (const lang of ["en", "fa"] as const) {
     await expect(go).toBeVisible();
   });
 
-  test(`CON-580 CON-581 a rewrite takes the place of the text, and the own text comes back (${lang})`, async ({ page }) => {
-    const one = task(1, "Draft"), fake = await open(page, [one], { lang, path: `#tasks/${id(1)}` });
+  test(`CON-580 CON-581 a rewrite changes the description, and the text before it comes back (${lang})`, async ({ page }) => {
+    const one: any = task(1, "Draft"), fake = await open(page, [one], { lang, path: `#tasks/${id(1)}` }), text = page.locator("#task-text");
     await expect(page.locator("#btn-rewrite")).toContainText(w.rewrite);
+    await expect(page.locator("#btn-undo")).toBeHidden();
+    await text.fill("my own words");
     await page.locator("#btn-rewrite").click();
-    await expect.poll(() => of(fake, "rewrite")).toEqual([{ task: id(1), rev: 3 }]);
+    await expect.poll(() => of(fake, "rewrite").length).toBe(1);
+    expect(one.text).toBe("my own words");  // what was typed went first
     await expect(page.locator("#btn-rewrite-cancel")).toBeVisible();
+    await expect(text).toHaveJSProperty("readOnly", true);
+    await expect(status(page, "done")).toHaveAttribute("aria-disabled", "true");
     await expect(page.locator("#btn-run")).toHaveAttribute("aria-disabled", "true");
-    Object.assign(one, { rev: 5, rewriting: false, rewritten: true, can_run: { ok: true, why: "" }, prompt: { text: "A clear prompt.", at: 1764700100, use: true, covers: [one.entries[0].id], unread: [] } });
-    const prompt = page.locator(".task-prompt");
-    await expect(prompt).toContainText("A clear prompt.");  // by the page's own refresh
-    await expect(page.locator(".task-entry", { hasText: "The words of Draft" })).toBeHidden();
-    await expect(page.locator("#task-original")).toContainText(w.own);
-    await page.locator("#task-original").click();
-    await expect(page.getByText("The words of Draft").filter({ visible: true }).first()).toBeVisible();
-    if (await page.locator("dialog[open]").count()) await page.keyboard.press("Escape");
-    await expect(page.locator("#task-restore")).toContainText(w.restore);
-    await page.locator("#task-restore").click();
-    await expect.poll(() => of(fake, "prompt")).toEqual([{ task: id(1), rev: 5, use: false }]);
-    await expect(page.locator(".task-entry", { hasText: "The words of Draft" })).toBeVisible();
+    Object.assign(one, { rev: one.rev + 1, updated: one.updated + 1, rewriting: false, text: "A clear text.", other: "my own words", previous: true });
+    one.can_run = canRun(one);
+    await expect(text).toHaveValue("A clear text.");  // by the page's own refresh
+    await expect(page.locator("#task-title")).toHaveValue("Draft");
+    await expect(page.locator("#btn-undo")).toContainText(w.undo);
+    await page.locator("#btn-undo").click();
+    await expect(text).toHaveValue("my own words");
+    await page.locator("#btn-undo").click();
+    await expect(text).toHaveValue("A clear text.");
     expect(of(fake, "run")).toEqual([]);
+    // stopped
+    await page.locator("#btn-rewrite").click();
+    await page.locator("#btn-rewrite-cancel").click();
+    await expect(text).toHaveJSProperty("readOnly", false);
+    await expect(text).toHaveValue("A clear text.");
   });
 
-  test(`CON-586 CON-590 CON-591 a done task is read-only, with its result and its chats, until the owner archives it (${lang})`, async ({ page }) => {
+  test(`CON-586 CON-590 CON-591 a done task shows its result and stays the owner's to change (${lang})`, async ({ page }) => {
     const fake = await open(page, [task(7, "Ready", DONE)], { lang, path: `#tasks/${id(7)}` });
     const card = page.locator('.task-run[data-state="done"]');
     await expect(card).toContainText(w.ended);
     await expect(card.locator(".task-result")).toContainText(RESULT.text);
-    await expect(page.locator("#task-title")).toHaveJSProperty("readOnly", true);
-    for (const gone of ["#task-composer", "#btn-rewrite", "#btn-run", "#btn-task-remove"]) await expect(page.locator(gone)).toBeHidden();
-    await page.locator("#task-project").click({ force: true });
-    await expect(page.locator("dialog.task-projects")).toHaveCount(0);
-    expect(fake.posts).toEqual([]);
+    await expect(status(page, "done")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("#task-title")).toHaveJSProperty("readOnly", false);
     await card.locator(`.task-go-thread[data-sid="${THREAD}"]`).click();
     await expect.poll(() => page.evaluate("S.sid")).toBe(THREAD);
     await page.goto(`/console/#tasks/${id(7)}`);
     await card.locator(".task-go-main").click();
     await expect.poll(() => page.evaluate("S.sid")).toBe(MAIN);
     await page.goto(`/console/#tasks/${id(7)}`);
+    await status(page, "todo").click();  // back from Done
+    await expect.poll(() => fake.tasks[0].status).toBe("todo");
+    await expect(card.locator(".task-result")).toContainText(RESULT.text);  // what was done is still there
+    await expect(page.locator("#btn-task-archive")).toBeHidden();
+    await status(page, "done").click();
     await page.locator("#btn-task-archive").click();
     await expect.poll(() => of(fake, "archive")).toEqual([{ task: id(7) }]);
-    // only now it can go, and that asks first
+    // deleting asks first
     await page.goto(`/console/#tasks/${id(7)}`);
     await page.locator("#btn-task-remove").click();
     await expect(page.locator("dialog[open]")).toBeVisible();
-    expect(of(fake, "remove")).toEqual([]);
     await page.keyboard.press("Escape");
     expect(of(fake, "remove")).toEqual([]);
+    await page.locator("#btn-task-remove").click();
+    await page.locator("dialog[open] .button.danger").click();
+    await expect.poll(() => fake.tasks.length).toBe(0);
+    await expect(page).toHaveURL(/#tasks$/);
   });
 
-  test(`CON-586 CON-587 a task at work is read-only and says what it waits for (${lang})`, async ({ page }) => {
+  test(`CON-586 CON-587 a task at work is read-only and says why (${lang})`, async ({ page }) => {
     const asks = task(5, "Asks", { state: "question", ask: ASK, runs: [run("question", { ask: ASK })] });
-    const works = task(4, "Works", { state: "running" }), fake = await open(page, [asks, works], { lang, path: `#tasks/${id(5)}` });
-    await expect(page.locator(".task-run")).toContainText(w.asks);
-    await expect(page.locator(".task-run")).toContainText("Which colour?");
-    await expect(page.locator("#task-composer")).toBeHidden();
-    await page.locator(".task-run .task-go-main").click();
+    const works: any = task(4, "Works", { state: "running" }), fake = await open(page, [asks, works], { lang, path: `#tasks/${id(5)}` });
+    await expect(page.locator("#task-now .task-run")).toContainText(w.asks);
+    await expect(page.locator("#task-now")).toContainText("Which colour?");
+    await expect(page.locator("#task-title")).toHaveJSProperty("readOnly", true);
+    await expect(page.locator("#task-text")).toHaveJSProperty("readOnly", true);
+    await expect(page.locator("#btn-task-mic")).toBeDisabled();
+    await expect(status(page, "doing")).toHaveAttribute("aria-checked", "true");
+    await status(page, "done").click({ force: true });
+    for (const gone of ["#btn-rewrite", "#btn-run", "#btn-task-remove", "#btn-task-attach"]) await expect(page.locator(gone)).toBeHidden();
+    await page.locator("#task-now .task-go-main").click();
     await expect.poll(() => page.evaluate("S.sid")).toBe(MAIN);
+    expect(fake.posts).toEqual([]);
     // a change is said once to a screen reader, and shown without a reload
     await page.goto(`/console/#tasks/${id(4)}`);
     await expect(page.locator("#task-live")).toHaveAttribute("role", "status");
-    await expect(page.locator(".task-run")).toContainText(w.works);
+    await expect(page.locator("#task-now .task-run")).toContainText(w.works);
     await page.evaluate(() => { const said: string[] = (window as any).said = []; new MutationObserver(() => { const x = document.querySelector("#task-live")!.textContent!.trim(); if (x) said.push(x); }).observe(document.querySelector("#task-live")!, { childList: true, characterData: true, subtree: true }); });
-    Object.assign(works, { state: "failed", why: "interrupted", can_run: { ok: true, why: "" }, runs: [run("failed", { why: "interrupted" })] });
+    Object.assign(works, { state: "failed", status: "todo", why: "interrupted", runs: [run("failed", { why: "interrupted" })] });
+    works.can_run = canRun(works);
     await expect(page.locator("#btn-run")).toContainText(w.again);
-    await expect(page.locator(".task-run")).toContainText(w.failed);
-    await expect(page.locator(".task-check")).toHaveCount(0);
+    await expect(page.locator("#task-runs .task-run")).toContainText(w.failed);
+    await expect(page.locator("#task-text")).toHaveJSProperty("readOnly", false);
     await page.waitForTimeout(2500);  // two more refreshes
     const said: string[] = await page.evaluate("said");
     expect(said.length).toBe(1);
@@ -393,87 +610,73 @@ for (const lang of ["en", "fa"] as const) {
     expect(fake.posts).toEqual([]);
   });
 
-  for (const [width, theme] of [[320, "dark"], [390, "light"], [1280, "light"]] as const) test(`CON-595 the page of a task fits, has names and mirrors (${lang}, ${width})`, async ({ page }) => {
+  test(`CON-586 CON-593 a run that starts while the owner speaks ends the dictation (${lang})`, async ({ page }) => {
+    const one: any = task(1, "One", { text: "" }), fake = await open(page, [one], { lang, path: `#tasks/${id(1)}`, mic: true });
+    const mic = page.locator("#btn-task-mic"), box = page.locator("#task-text");
+    const say = (...words: string[]) => page.evaluate(open => (window as any).say({ t: "words", done: [], open }), words.map((text, i) => ({ text, start: i, end: i + 0.3 })));
+    await mic.click();
+    await expect.poll(() => page.evaluate(() => (window as any).workers.flatMap((x: any) => x.sent).filter((m: any) => m.t === "pcm").length)).toBeGreaterThan(0);
+    await say("سلام");
+    await expect.poll(() => one.text).toBe("سلام");
+    Object.assign(one, { state: "running", status: "doing", rev: one.rev + 1, runs: [run("running")] });
+    one.can_run = canRun(one);
+    await expect(page.locator("#task-now")).toBeVisible();
+    await expect(mic).toBeDisabled();
+    await expect(mic).toHaveAttribute("aria-pressed", "false");
+    await say("سلام", "دنیا");
+    await expect(box).toHaveValue("سلام");
+    expect(one.text).toBe("سلام");
+    Object.assign(one, { state: "failed", why: "stopped", status: "todo", rev: one.rev + 1, runs: [run("failed", { why: "stopped" })] });
+    one.can_run = canRun(one);
+    await expect(mic).toBeEnabled();
+    expect(new Set(fake.posts.map(([what]) => what))).toEqual(new Set(["edit"]));
+  });
+
+  test(`CON-598 words typed when a run starts wait for its end (${lang})`, async ({ page }) => {
+    const one: any = task(1, "One"), fake = await open(page, [one], { lang, path: `#tasks/${id(1)}` }), text = page.locator("#task-text");
+    await expect(text).toHaveValue("The words of One");
+    fake.fail = 1000;
+    await text.fill("a late thought");
+    Object.assign(one, { state: "running", status: "doing", rev: one.rev + 1, runs: [run("running")] });
+    fake.fail = 0;
+    await expect(page.locator("#task-now")).toBeVisible();
+    await expect(text).toHaveValue("a late thought");
+    await expect(page.locator("#task-saved")).toHaveText(w.unsaved);
+    await page.waitForTimeout(1500);
+    expect(one.text).toBe("The words of One");
+    Object.assign(one, { state: "failed", why: "stopped", status: "todo", runs: [run("failed", { why: "stopped" })] });
+    await expect.poll(() => one.text).toBe("a late thought");
+  });
+
+  for (const [width, theme] of [[320, "dark"], [390, "light"], [1280, "light"]] as const) test(`CON-593 CON-595 the page of a task fits, has names and starts with its title, status and description (${lang}, ${width})`, async ({ page }) => {
     const long = "A very long title of a task that does not fit on a small phone ".repeat(2).trim().slice(0, 120);
-    await open(page, [task(1, long, { project: "EasyKala-Storefront-Checkout-And-Payments", entries: [{ id: "e" + "1".repeat(16), text: "x".repeat(300) + "\nلطفاً login را درست کن", voice: true, at: 1764700000, files: [] }] })], { lang, width, theme });
+    await open(page, [task(1, long, { project: "EasyKala-Storefront-Checkout-And-Payments", text: "x".repeat(300) + "\nلطفاً login را درست کن", previous: true, files: [file(1, "a.png"), file(2, "a-very-long-name-of-a-file-that-never-fits-on-a-phone.txt")] })], { lang, width, theme });
     // from the list with the keyboard
     await expect(row(page, 1).locator(".task-open")).toBeVisible();
     await row(page, 1).locator(".task-open").focus();
     await page.keyboard.press("Enter");
-    await expect(page.locator("#view-task")).toBeVisible();
+    await expect(page.locator("#task-text")).toBeVisible();
+    await expect(page.locator("#task-files .task-file")).toHaveCount(2);
     expect(await faults(page, "#view-task")).toEqual([]);
     expect(await fits(page)).toBe(true);
     const at = async (sel: string) => (await page.locator(sel).boundingBox())!;
-    const [clip, send, box] = [await at("#btn-task-attach"), await at("#btn-task-send"), await at("#task-composer")];
-    expect(lang === "fa" ? clip.x > send.x : clip.x < send.x).toBe(true);
-    expect(Math.abs(clip.y + clip.height / 2 - send.y - send.height / 2)).toBeLessThanOrEqual(1);
-    expect(box.y + box.height).toBeLessThanOrEqual(await page.evaluate(() => innerHeight) + 1);
-    await expect(page.locator(".task-entry")).toBeVisible();
-    await page.locator("#btn-run").focus();
-    expect(await page.locator("#btn-run").evaluate(b => { const s = getComputedStyle(b); return s.outlineStyle !== "none" || s.boxShadow !== "none"; })).toBe(true);
+    const [title, state, text] = [await at("#task-title"), await at("#task-status"), await at("#task-text")];
+    expect(title.y < state.y && state.y < text.y).toBe(true);
+    for (const low of ["#task-files", "#task-project", "#btn-rewrite", "#btn-run"]) expect((await at(low)).y, low).toBeGreaterThan(text.y + text.height - 1);
+    for (const b of [state, text]) expect(Math.abs(b.x - title.x) + Math.abs(b.width - title.width)).toBeLessThanOrEqual(2);  // one column
+    expect(text.y).toBeLessThan(await page.evaluate(() => innerHeight) / 2);  // seen at once
+    // the statuses are one group for the arrow keys
+    await status(page, "todo").focus();
+    await page.keyboard.press(lang === "fa" ? "ArrowLeft" : "ArrowRight");
+    await expect(status(page, "doing")).toHaveAttribute("aria-checked", "true");
+    await expect(status(page, "doing")).toBeFocused();
   });
 
-  test(`CON-576 CON-593 a note is changed in the box and removed after a question (${lang})`, async ({ page }) => {
-    const fake = await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` }), box = page.locator("#task-input"), entry = "e" + "1".padStart(16, "0");
-    const menu = page.locator('.msg-menu:not(.gallery-menu) [role="menuitem"]');
-    await expect(box).toBeVisible();
-    await box.fill("half a thought");
-    await page.locator(".task-entry .task-foot button").click();
-    await expect(menu).toHaveCount(3);
-    await menu.first().click();
-    await expect(box).toHaveValue("The words of Draft");
-    await expect(page.locator("#task-editing")).toBeVisible();
-    await box.fill("Better words");
-    await sends(page);
-    await expect(page.locator(".task-entry .task-text")).toHaveText("Better words");
-    expect(of(fake, "entry/edit")).toEqual([{ task: id(1), rev: 3, entry, text: "Better words", files: [] }]);
-    await expect(box).toHaveValue("half a thought");  // what was in the box before is back
-    await expect(page.locator("#task-editing")).toBeHidden();
-    await page.locator(".task-entry .task-foot button").click();
-    await menu.last().click();
-    await expect(page.locator("dialog[open]")).toBeVisible();
-    expect(of(fake, "entry/remove")).toEqual([]);
-    await page.locator("dialog[open] .button.danger").click();
-    await expect.poll(() => of(fake, "entry/remove")).toEqual([{ task: id(1), rev: 4, entry }]);
-    await expect(page.locator(".task-entry")).toHaveCount(0);
-  });
-
-  test(`CON-580 CON-581 the ready prompt is edited, and names a file the AI did not read (${lang})`, async ({ page }) => {
-    const file = { id: "f".repeat(16), n: 2, name: "plan.pdf", size: 9, kind: "file", mime: "application/pdf", link: "api/file?id=" + "f".repeat(16) }, one = task(1, "Draft", { rewritten: true });
-    one.entries[0].files = [file];
-    one.entries.push({ ...one.entries[0], id: "e" + "9".repeat(16), text: "One more thing", files: [] });
-    one.prompt = { text: "Follow [[file:2]].", at: 1764700100, use: true, covers: one.entries.map(e => e.id), unread: [2] } as any;
-    const fake = await open(page, [one], { lang, width: 320, path: `#tasks/${id(1)}` }), prompt = page.locator(".task-prompt");
-    await expect(prompt.locator(".att-ref")).toContainText(lang === "fa" ? "پیوست ۲" : "File 2");
-    await expect(prompt).not.toContainText("[[file");
-    await expect(prompt.locator(".tp-unread")).toContainText(lang === "fa" ? "۲" : "2");
-    await expect(prompt.locator(".task-att.file")).toContainText("plan.pdf");
-    const notes = page.locator(".task-swap > span");  // the count of the notes is one whole line between its two buttons
-    await expect(notes).toContainText(lang === "fa" ? "۲" : "2");
-    expect(await notes.evaluate(n => n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().height < 24)).toBe(true);
-    expect(await faults(page, "#view-task")).toEqual([]);
-    await page.locator("#task-prompt-edit").click();
-    const text = page.locator("#task-prompt-text");
-    await expect(text).toBeFocused();
-    await expect(text).toHaveValue("Follow [[file:2]].");
-    await text.fill("Follow [[file:2]] step by step.");
-    await page.waitForTimeout(1500);  // a refresh of the page does not take the words
-    await expect(text).toHaveValue("Follow [[file:2]] step by step.");
-    await page.locator("#task-prompt-save").click();
-    await expect.poll(() => of(fake, "prompt")).toEqual([{ task: id(1), rev: 3, text: "Follow [[file:2]] step by step." }]);
-    await expect(prompt).toContainText("step by step.");
-  });
-
-  test(`CON-576 CON-583 a change from another device and a lost answer lose nothing (${lang})`, async ({ page }) => {
-    const fake = await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` }), title = page.locator("#task-title"), sheet = page.locator("dialog.task-sheet");
-    await expect(title).toHaveValue("Draft");
-    fake.refuse = "changed";
-    await title.fill("A better title");
-    await title.press("Enter");
-    await expect.poll(() => of(fake, "edit").map(b => b.rev)).toEqual([3, 4]);  // once more, on top of the new one
-    await expect(title).toHaveValue("A better title");
-    // the line drops on Run: the sheet stays, says so, and the same press goes again
+  test(`CON-583 a lost answer of Run loses nothing, and the same press goes again (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` }), sheet = page.locator("dialog.task-sheet");
+    await expect(page.locator("#task-title")).toHaveValue("Draft");
     await page.locator("#btn-run").click();
+    await expect(sheet).toBeVisible();
     fake.fail = 9;
     await sheet.locator("#run-ok").click();
     await expect(sheet.locator('[role="alert"]')).toBeVisible({ timeout: 30_000 });
@@ -500,43 +703,47 @@ for (const lang of ["en", "fa"] as const) {
     await expect(page).toHaveURL(new RegExp(`#tasks/${id(4)}$`));
   });
 
-  test(`CON-154 CON-595 a phone on its side keeps the places, the steps and the box on the screen (${lang})`, async ({ page }) => {
+  test(`CON-154 CON-595 a phone on its side keeps the places, the title and the status on the screen (${lang})`, async ({ page }) => {
     await open(page, [task(1, "Draft")], { lang, path: `#tasks/${id(1)}` });
     await page.setViewportSize({ width: 740, height: 360 });
-    await expect(page.locator("#btn-run")).toBeVisible();
-    const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("nav.tabs > button, #btn-run, #btn-rewrite, #task-composer, #task-content")].filter(el => {
+    await expect(page.locator("#task-title")).toBeVisible();
+    const outside = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("nav.tabs > button, #task-title, #task-status")].filter(el => {
       const r = el.getBoundingClientRect(); return r.height < 31 || r.top < -1 || r.bottom > innerHeight + 1 || r.left < -1 || r.right > innerWidth + 1; }).map(el => el.id || el.dataset.view));
     expect(outside).toEqual([]);
+    await page.locator("#btn-run").scrollIntoViewIfNeeded();
+    await expect(page.locator("#btn-run")).toBeInViewport();
     expect(await fits(page)).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator("#btn-task-back").click();
+    await page.locator("#btn-new-task").click();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect(page.locator("#btn-task-add")).toBeInViewport({ ratio: 1 });  // the one main button is always there
   });
 
   // As CON-49 for the chat: the browser cannot open a real keyboard here, so the test gives the height it leaves.
-  test(`CON-593 CON-595 a long text with a photo stays above the phone keyboard (${lang})`, async ({ page, isMobile }) => {
-    test.skip(!isMobile, "only a phone has this keyboard");
-    await open(page, [task(1, "Draft")], { lang, width: 320, path: `#tasks/${id(1)}` });
-    await expect(page.locator("#btn-run")).toBeVisible();
-    await page.locator("#task-file").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: PNG });
-    await expect(page.locator("#task-attach .tile:not(.busy)")).toBeVisible();
-    const box = page.locator("#task-input"), seen = 420;
-    await box.focus();
-    await box.fill("a long line of a long task\n".repeat(40));
+  test(`CON-593 CON-595 Add and the line that is typed stay above the phone keyboard (${lang})`, async ({ page }) => {
+    await open(page, [], { lang, width: 320 });
+    await page.locator("#btn-new-task").click();
+    const text = page.locator("#task-text"), seen = 420;
+    await page.locator("#task-title").fill("Long");
+    await text.click();
+    await text.fill("a long line of a long task\n".repeat(40));
     await page.evaluate(h => (window as any).fitKeyboard(h, 0, visualViewport!.width), seen);
     await expect(page.locator("nav.tabs")).toBeHidden();
-    for (const part of ["#task-input", "#btn-task-send", "#btn-task-attach"]) {
-      await expect.poll(async () => { const b = (await page.locator(part).boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(seen + 1);
-      expect((await page.locator(part).boundingBox())!.y).toBeGreaterThanOrEqual(0);
-    }
+    await page.keyboard.type("the end");
+    await expect.poll(async () => { const b = (await page.locator("#btn-task-add").boundingBox())!; return b.y >= 0 && b.y + b.height <= seen + 1; }).toBe(true);
+    await expect.poll(async () => { const b = (await text.boundingBox())!, add = (await page.locator("#btn-task-add").boundingBox())!; return b.y + b.height <= add.y + 1; }).toBe(true);
     expect(await fits(page)).toBe(true);
-    await box.blur();
+    await text.blur();
     await page.evaluate(() => (window as any).fitKeyboard());
     await expect(page.locator("nav.tabs")).toBeVisible();
-    await expect(box).toHaveValue(/a long task/);
+    await expect(text).toHaveValue(/a long task[^]*the end$/);
   });
 
   test(`CON-592 the gallery shows the tasks' parts (${lang})`, async ({ page }) => {
     await open(page, [], { lang, width: 320, path: "#gallery" });
-    await expect(page.locator("#gallery-tasks .task-item")).toHaveCount(6);
-    await expect(page.locator("#gallery-tasks .task-prompt")).toBeVisible();
+    await expect(page.locator("#gallery-tasks .task-item")).toHaveCount(7);
+    await expect(page.locator("#gallery-tasks .task-check")).toHaveCount(7);
     await expect(page.locator("#gallery-tasks .task-run")).toHaveCount(4);
     expect(await fits(page)).toBe(true);
   });

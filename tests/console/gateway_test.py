@@ -813,10 +813,16 @@ class Requests(GatewayTest):
         second = w.post("fake-slow=3 wants-the-place")
         seen = set()
 
-        def both():
+        def look():
             threads = [t["state"] for t in w.page("/api/threads?sid=" + sid)[1].get("threads", [])]
-            seen.add((threads[0] if threads else "", w.read(first)["status"], w.read(second)["status"]))
-            return threads and threads[0] in ("done", "ended", "failed", "unknown") and w.read(second)["status"] in FINAL
+            return threads[0] if threads else "", w.read(first)["status"], w.read(second)["status"]
+
+        def both():
+            now = look()
+            if now != look():  # the place changed hands between two of the three reads: they are not of one moment
+                return False
+            seen.add(now)
+            return now[0] in ("done", "ended", "failed", "unknown") and now[2] in FINAL
 
         self.assertTrue(until(40, both), (seen, w.cli("audit", "40")))
         busy = [(t in ("starting", "working"), a == "running", b == "running") for t, a, b in seen]

@@ -3,8 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace Dalan.WebConsole;
 
-/// <summary>The rules of the owner's tasks that need no store and no engine: a title, a prompt's files, what the main session says about
-/// a run, and the state of a run (openspec/changes/c29-tasks/design.md §4).</summary>
+/// <summary>The rules of the owner's tasks that need no store and no engine: a description, what the main session says about
+/// a run, and the state of a run (design.md of the archived change c29-tasks, §4).</summary>
 public static partial class OwnerTaskRules
 {
     /// <summary>At most `max` characters, never half of one that needs two.</summary>
@@ -12,28 +12,16 @@ public static partial class OwnerTaskRules
 
     public static string OneLine(string s) => new string(s.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c).ToArray()).Trim();
 
-    /// <summary>CON-575: the title a task gets from its content: the first line with words, else the first file's name.</summary>
-    public static string TitleFrom(IEnumerable<string> texts, string file, int max)
+    /// <summary>CON-597: the description of a task that was kept as several notes: their words in order, one empty line between two. A title
+    /// the console made from the first line takes that line away, but only when it holds the whole line; `madeTitle` is "" when the owner wrote it.</summary>
+    public static string Description(IEnumerable<string> parts, string madeTitle)
     {
-        var line = texts.SelectMany(t => t.ReplaceLineEndings("\n").Split('\n')).Select(OneLine).FirstOrDefault(l => l.Length > 0) ?? OneLine(file);
-        return Cut(line, max).TrimEnd();
-    }
-
-    [GeneratedRegex(@"\[\[file:(\d+)\]\]")]
-    private static partial Regex FileRef();
-
-    /// <summary>CON-581: a prompt names every file of the task and no other: an unknown number goes, a missing one comes at the end.</summary>
-    public static string References(string text, IReadOnlyCollection<long> files)
-    {
-        var named = new HashSet<long>();
-        text = FileRef().Replace(text, m =>
-        {
-            if (!long.TryParse(m.Groups[1].Value, out var n) || !files.Contains(n)) return "";
-            named.Add(n);
-            return $"[[file:{n}]]";
-        }).Trim();
-        var missing = string.Join(' ', files.Where(n => !named.Contains(n)).Select(n => $"[[file:{n}]]"));
-        return missing.Length == 0 ? text : $"{text}\n\n{missing}".Trim();
+        var text = string.Join("\n\n", parts.Where(p => !string.IsNullOrWhiteSpace(p)));
+        if (madeTitle.Length == 0) return text;
+        var lines = text.Split('\n');
+        var first = Array.FindIndex(lines, l => !string.IsNullOrWhiteSpace(l));
+        if (first < 0 || lines[first].Trim() != madeTitle) return text;
+        return string.Join('\n', lines.Skip(first + 1).SkipWhile(string.IsNullOrWhiteSpace));
     }
 
     // ---- what the main session says about a run ----------------------------------------------------------------------------

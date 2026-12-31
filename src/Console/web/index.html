@@ -191,48 +191,61 @@
     <section id="view-task" class="view" hidden>
       <header class="chat-bar">
         <button id="btn-task-back" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="back"></button>
-        <span id="task-tile" class="chat-mark" aria-hidden="true"></span>
         <div class="chat-head">
-          <input id="task-title" class="chat-title" type="text" dir="auto" autocomplete="off" enterkeyhint="done" data-t-ph="taskTitlePh" data-t-label="taskTitle">
-          <div class="chat-sub"><button id="task-project" class="button task-proj" type="button"></button><span id="task-saved" class="task-saved" hidden></span></div>
+          <h2 id="task-head" class="chat-title"></h2>
+          <div class="chat-sub"><span id="task-saved" class="task-saved" hidden></span></div>
         </div>
         <div class="chat-actions">
           <button id="btn-task-archive" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveTask" hidden></button>
           <button id="btn-task-remove" class="button icon-btn" type="button" data-icon="trash" data-t-title="removeTask" hidden></button>
         </div>
       </header>
-      <div id="task-content" class="messages scroll"></div>
-      <div class="composer-zone">
-        <div id="task-now" hidden></div>
-        <div id="task-steps" class="task-steps" hidden>
-          <p id="task-why" class="task-why" hidden></p>
-          <button id="btn-rewrite" class="button rewrite" type="button"></button>
-          <button id="btn-run" class="button run" type="button" aria-describedby="task-why"></button>
-        </div>
-        <div id="task-editing" class="reply-bar" hidden></div>
-        <form id="task-composer" class="composer task-box">
-          <div id="task-attach" class="attach" hidden></div>
-          <p id="task-attach-say" class="sr-only" role="status"></p>
-          <textarea id="task-input" dir="auto" rows="1" enterkeyhint="send"></textarea>
-          <div class="composer-tools">
-            <div class="composer-start">
-              <input type="file" id="task-file" multiple hidden>
-              <input type="file" id="task-camera" accept="image/*" capture="environment" hidden>
-              <button type="button" id="btn-task-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
+      <form id="task-form" class="task-form scroll" novalidate>
+        <div id="task-load"></div>
+        <div id="task-page" class="task-page">
+          <div id="task-now" class="task-part" hidden></div>
+          <div class="task-part">
+            <label class="field-label" for="task-title" data-t="taskTitle"></label>
+            <input id="task-title" type="text" dir="auto" autocomplete="off" enterkeyhint="done" data-t-ph="taskTitlePh">
+            <p id="task-need" class="note bad" role="alert" hidden></p>
+          </div>
+          <div class="task-part">
+            <span id="task-status-name" class="field-label" data-t="taskStatus"></span>
+            <div id="task-status" class="segments" role="radiogroup" aria-labelledby="task-status-name"></div>
+          </div>
+          <div class="task-part">
+            <div class="task-line">
+              <label class="field-label" for="task-text" data-t="taskText"></label>
               <div class="anchor" id="task-mic-anchor" hidden>
                 <span id="task-speech-progress" class="speech-progress" role="progressbar" hidden></span>
                 <button type="button" id="btn-task-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"></button>
                 <div id="task-mic-menu" class="popover mic-menu" role="menu" hidden></div>
                 <p id="task-mic-note" class="popover mic-menu mic-note" role="status" hidden></p>
               </div>
-              <span class="task-listen" data-t="taskListening"></span>
             </div>
-            <div class="composer-end">
-              <button type="submit" id="btn-task-send" class="button send-btn send" data-icon="plus" data-t-title="taskAdd"></button>
-            </div>
+            <textarea id="task-text" dir="auto" rows="5" data-t-ph="taskTextPh"></textarea>
+            <div id="task-conflict" class="task-conflict" role="alert" hidden></div>
           </div>
-        </form>
-      </div>
+          <div class="task-part task-low">
+            <div class="task-line">
+              <span class="field-label" data-t="filesTitle"></span>
+              <input type="file" id="task-file" multiple hidden>
+              <input type="file" id="task-camera" accept="image/*" capture="environment" hidden>
+              <button type="button" id="btn-task-attach" class="button small" data-icon="clip"><span data-t="taskFileAdd"></span></button>
+            </div>
+            <div id="task-files" class="task-files"></div>
+            <div id="task-attach" class="attach" hidden></div>
+            <p id="task-attach-say" class="sr-only" role="status"></p>
+            <div class="task-line">
+              <span id="task-project-name" class="field-label" data-t="taskProject"></span>
+              <button id="task-project" class="button small task-proj" type="button" aria-describedby="task-project-name"></button>
+            </div>
+            <div id="task-steps" class="task-steps" hidden></div>
+          </div>
+          <div id="task-runs" class="task-part"></div>
+        </div>
+      </form>
+      <div id="task-foot" class="task-foot" hidden><button id="btn-task-add" class="button primary" type="submit" form="task-form"><span data-t="taskAdd"></span></button></div>
     </section>
 
     <section id="view-gallery" class="view gallery scroll" hidden><div class="page"></div></section>

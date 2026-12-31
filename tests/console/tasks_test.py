@@ -1,8 +1,11 @@
-"""c29, CON-574 to CON-595 on the server: the owner's tasks, their rewrite and their runs. The contract is
-openspec/changes/c29-tasks/design.md. The real program, fake engines, fake accounts and temp folders only."""
+"""c29 and c30, CON-574 to CON-598 on the server: the owner's tasks, their rewrite and their runs. The contract is
+the design.md of the change c30-todo-list. The real program, fake engines, fake accounts and temp folders only."""
 import base64
 import concurrent.futures
+import ctypes
+import ctypes.util
 import json
+import os
 import re
 import shutil
 import time
@@ -12,7 +15,24 @@ import uuid
 from gateway_test import TMP, GatewayTest, alive, listens, until
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-LOCKED = ("entry", "entry/edit", "entry/remove", "edit", "edit project", "prompt", "rewrite", "run")
+LOCKED = ({"title": "x"}, {"text": "x"}, {"files": []}, {"project": ""}, {"status": "todo"}, {"status": "doing"}, {"status": "done"})
+
+
+def aes(key, nonce, data, tag=None):
+    """AES-256-GCM of the console's store (Store.cs, Seal), by the OpenSSL that Python itself uses: (bytes, tag)."""
+    c, magic, n, out = ctypes.CDLL(ctypes.util.find_library("crypto")), b"DLC1", ctypes.c_int(), ctypes.create_string_buffer(len(data) + 16)
+    for f in ("EVP_CIPHER_CTX_new", "EVP_aes_256_gcm"):
+        getattr(c, f).restype = ctypes.c_void_p
+    x, on, mark = ctypes.c_void_p(c.EVP_CIPHER_CTX_new()), int(tag is None), ctypes.create_string_buffer(tag or b"", 16)
+    steps = [c.EVP_CipherInit_ex(x, ctypes.c_void_p(c.EVP_aes_256_gcm()), None, key, nonce, on)]
+    if tag:
+        steps.append(c.EVP_CIPHER_CTX_ctrl(x, 0x11, 16, mark))
+    steps += [c.EVP_CipherUpdate(x, None, ctypes.byref(n), magic, 4), c.EVP_CipherUpdate(x, out, ctypes.byref(n), data, len(data)), c.EVP_CipherFinal_ex(x, None, ctypes.byref(n))]
+    if not tag:
+        steps.append(c.EVP_CIPHER_CTX_ctrl(x, 0x10, 16, mark))
+    c.EVP_CIPHER_CTX_free(x)
+    assert all(x == 1 for x in steps), steps
+    return out.raw[:len(data)], mark.raw
 
 
 def hand(title, worker, **more):
@@ -62,16 +82,16 @@ class Tasks(GatewayTest):
         (self.w.home / f"plays/main-{sid or self.main}.json").write_text(json.dumps(turns))
 
     # ---- calls
-    def post(self, path, **body):
+    def post(self, path, /, **body):
         status, got = self.w.page(path, body)
         self.assertEqual(status, 200, (path, got))
         return got
 
-    def ok(self, what, **body):
+    def ok(self, what, /, **body):
         got = self.post("/api/tasks/" + what, **body)
         return got.get("task", got)
 
-    def no(self, status, code, what, **body):
+    def no(self, status, code, what, /, **body):  # a body may have a `status` too
         got = self.w.page("/api/tasks/" + what, body)
         self.assertEqual((got[0], got[1].get("code")), (status, code), (what, got))
         self.assertTrue(got[1]["error"])
@@ -81,9 +101,23 @@ class Tasks(GatewayTest):
         Tasks.n += 1
         return f"{kind}{Tasks.n:016x}"
 
-    def add(self, text, files=(), task=None, **more):
-        body = {"entry": self.key(), "text": text, "files": list(files), **({"task": task["id"]} if task else {"new": self.key("new-")}), **more}
-        return self.ok("entry", **body)
+    def add(self, text="", files=(), title="A task", **more):
+        return self.ok("add", **{"new": self.key("new-"), "title": title, "text": text, "files": list(files), **more})
+
+    def edit(self, task, **more):
+        return self.ok("edit", task=task["id"], rev=self.get(task)["rev"], **more)
+
+    def store(self, change=None):
+        """What is in the sealed store, read or changed behind the console's back: the console must be stopped to change it."""
+        file, key = self.w.console / "store", (self.w.console / "key").read_bytes()
+        raw = file.read_bytes()
+        doc = json.loads(aes(key, raw[4:16], raw[32:], raw[16:32])[0])
+        if change:
+            change(doc)
+            nonce = os.urandom(12)
+            data, tag = aes(key, nonce, json.dumps(doc).encode())
+            file.write_bytes(b"DLC1" + nonce + tag + data)
+        return doc
 
     def get(self, task):
         status, got = self.w.page("/api/task?id=" + (task if isinstance(task, str) else task["id"]))
@@ -176,60 +210,122 @@ class Tasks(GatewayTest):
 
     # ---- the tasks
     # Rule: CON-575
+    # Rule: CON-596
     def test_a_task_is_there_after_a_kill(self):
         self.start(main=False)
-        t = self.add("marked-one", title="My title", project="work")
-        t = self.add("marked-two", task=t)
+        t = self.add("marked-one\n\nmarked-two", title=" My title ", project="work")
+        self.assertEqual((t["title"], t["text"], t["status"], t["project"], t["state"], t["archived"], t["previous"], t["files"]), ("My title", "marked-one\n\nmarked-two", "todo", "work", "open", False, False, []))
+        t = self.edit(t, status="doing")
         self.post("/api/settings", thread_idle=900)  # another change of the store
         before = self.get(t)
         self.assertRegex(before["id"], r"^w[0-9a-f]{16}$")
-        self.assertEqual((before["title"], before["project"], before["state"], before["archived"], [e["text"] for e in before["entries"]]),
-                         ("My title", "work", "open", False, ["marked-one", "marked-two"]))
         self.again()
         self.assertEqual(self.get(t), before)
-        self.assertEqual([x["id"] for x in self.list()], [t["id"]])
+        self.assertEqual([(x["id"], x["status"]) for x in self.list()], [(t["id"], "doing")])
         self.assertNotIn(b"marked-one", b"".join(p.read_bytes() for p in self.w.console.rglob("*") if p.is_file()))  # sealed
 
     # Rule: CON-575
-    def test_a_title_comes_from_the_text_until_the_owner_writes_one(self):
+    def test_a_title_is_needed_and_is_never_copied(self):
         self.start(main=False)
-        t = self.add("Fix the login page\nand the rest of it")
-        self.assertEqual(t["title"], "Fix the login page")
-        t = self.ok("edit", task=t["id"], rev=t["rev"], title="Mine")
-        t = self.ok("entry/edit", task=t["id"], rev=t["rev"], entry=t["entries"][0]["id"], text="Another start", files=[])
-        self.assertEqual(t["title"], "Mine")
-        t = self.ok("edit", task=t["id"], rev=t["rev"], title="")
-        self.assertEqual(t["title"], "Another start")
-        self.assertEqual(self.add("", [self.upload("plan.txt", b"x")])["title"], "plan.txt")
+        t = self.add(title="Fix the login")
+        self.assertEqual((t["title"], t["text"]), ("Fix the login", ""))
+        for bad in ("", "  \n "):
+            self.no(400, "no_title", "add", new=self.key("new-"), title=bad, text="words", files=[])
+            self.no(400, "no_title", "edit", task=t["id"], rev=t["rev"], title=bad)
+        self.assertEqual([x["title"] for x in self.list()], ["Fix the login"])
+        t = self.edit(t, text="Fix the login\nand the rest")  # the owner's own words, also when they are the same
+        self.assertEqual((t["title"], t["text"]), ("Fix the login", "Fix the login\nand the rest"))
+        self.assertEqual(self.edit(t, text="")["text"], "")
 
     # Rule: CON-576
-    def test_content_is_only_kept(self):
+    # Rule: CON-596
+    def test_writing_and_every_status_start_nothing(self):
         self.start()
         sessions = len(self.w.sessions())
         t = self.add("marked-one", project="work")
-        t = self.add("marked-two", task=t, voice=True)
-        t = self.ok("entry/edit", task=t["id"], rev=t["rev"], entry=t["entries"][0]["id"], text="marked-three", files=[])
-        t = self.add("marked-four", task=t)
-        t = self.ok("entry/remove", task=t["id"], rev=t["rev"], entry=t["entries"][2]["id"])
-        self.assertEqual([(e["text"], e["voice"]) for e in t["entries"]], [("marked-three", False), ("marked-two", True)])
+        t = self.edit(t, text="marked-two", title="Other")
+        for status in ("doing", "done", "todo", "done", "doing", "todo"):  # both ways, as often as the owner likes
+            t = self.edit(t, status=status)
+            self.assertEqual((t["status"], [x["status"] for x in self.list()], t["state"]), (status, [status], "open"))
+        t = self.edit(self.edit(t, status="done"), text="marked-three", title="A done task is edited too")
+        self.assertEqual((t["status"], t["text"], t["title"]), ("done", "marked-three", "A done task is edited too"))
+        self.no(400, "bad", "edit", task=t["id"], rev=t["rev"], status="finished")
+        self.no(400, "bad", "edit", task=t["id"], rev=t["rev"])
         time.sleep(3)
         self.assertEqual((self.engines(), self.w.runs("marked-"), self.heard(), len(self.w.sessions())), ([], [], [], sessions))
-        self.no(400, "bad", "entry", entry=self.key(), new=self.key("new-"), text="  ", files=[])
 
     # Rule: CON-576
-    def test_the_same_send_twice_is_one_entry(self):
+    def test_the_same_add_twice_is_one_task(self):
         self.start(main=False)
-        body = {"new": "new-of-this-page", "entry": self.key(), "text": "once", "files": []}
+        body = {"new": "new-of-this-page", "title": "once", "text": "words", "files": []}
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
-            got = list(pool.map(lambda _: self.w.page("/api/tasks/entry", body), range(6)))
+            got = list(pool.map(lambda _: self.w.page("/api/tasks/add", body), range(6)))
         self.assertEqual([s for s, _ in got], [200] * 6, got)
         self.assertEqual(len({g["task"]["id"] for _, g in got}), 1)
-        self.assertEqual([[e["text"] for e in self.get(x["id"])["entries"]] for x in self.list()], [["once"]])
-        # two devices add at the same time: both stay
-        t = self.list()[0]
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            list(pool.map(lambda x: self.add(x, task=t), ("phone", "computer")))
-        self.assertEqual(sorted(e["text"] for e in self.get(t)["entries"]), ["computer", "once", "phone"])
+        self.assertEqual([(x["title"], self.get(x["id"])["text"]) for x in self.list()], [("once", "words")])
+
+    # Rule: CON-596
+    # Rule: CON-579
+    def test_two_devices_set_a_status_at_once(self):
+        self.start(main=False)
+        t = self.add()
+        for _ in range(5):
+            rev = self.get(t)["rev"]
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                got = list(pool.map(lambda x: (x, *self.w.page("/api/tasks/edit", {"task": t["id"], "rev": rev, "status": x})), ("done", "doing")))
+            self.assertEqual(sorted(s for _, s, _ in got), [200, 409], got)
+            won, lost = (next(g for g in got if g[1] == s) for s in (200, 409))
+            self.assertEqual((lost[2]["code"], lost[2]["task"]["status"], self.get(t)["status"]), ("changed", won[0], won[0]))
+
+    # Rule: CON-597
+    # Rule: CON-575
+    # Rule: CON-581
+    def test_an_older_task_opens_with_all_its_words(self):
+        """The store as v2.259.0 left it: tasks of notes, automatic titles and ready prompts."""
+        self.start(main=False)
+        files = [self.upload(n, n.encode()) for n in ("a.txt", "b.txt")]
+        ids = [self.add(files=files if n == 0 else ())["id"] for n in range(6)]
+        self.w.end()
+        long = "word " * 40 + "end"
+
+        def note(n, text, *files):
+            return {"id": f"e{n:016x}", "text": text, "voice": n == 2, "at": 1.0, "files": list(files)}
+
+        def old(doc):
+            self.assertEqual(doc["v"], 1)  # the store's version stays, so the version before starts on it
+            for t in doc["tasks"].values():
+                for new in set(t) - {"rev", "title", "titled", "project", "created", "updated", "archived", "next_n", "page", "entries", "runs"}:
+                    del t[new]
+            for id, title, titled, notes, prompt in (
+                    (ids[0], "Fix the login", False, [note(1, "Fix the login", {"id": files[0], "n": 1}), note(2, "and its test", {"id": files[1], "n": 2}), note(3, "  ")], None),
+                    (ids[1], long[:120].rstrip(), False, [note(4, long + "\nmore")], None),
+                    (ids[2], "Mine", True, [note(5, "Mine\ntwo  spaces\n\nlast"), note(6, "second")], None),
+                    (ids[3], "Own words", False, [note(7, "Own words\nof the owner"), note(8, "added later")], {"text": "A clear prompt", "at": 2.0, "use": True, "covers": [note(7, "")["id"]], "unread": []}),
+                    (ids[4], "Mine too", True, [note(9, "own")], {"text": "Not in use", "at": 2.0, "use": False, "covers": [note(9, "")["id"]], "unread": []}),
+                    (ids[5], "Empty", False, [], None)):
+                doc["tasks"][id].update(title=title, titled=titled, entries=notes)
+                if prompt:
+                    doc["tasks"][id]["prompt"] = prompt
+        before = self.store(old)["tasks"]
+        self.w.start(on=False)
+        want = [("Fix the login", "and its test", False), (long[:120].rstrip(), long + "\nmore", False), ("Mine", "Mine\ntwo  spaces\n\nlast\n\nsecond", False),
+                ("Own words", "A clear prompt\n\nadded later", True), ("Mine too", "own", True), ("Empty", "", False)]
+        self.assertEqual([(t["title"], t["text"], t["previous"]) for t in map(self.get, ids)], want)
+        self.assertEqual([x["status"] for x in self.list()], ["todo"] * 6)
+        self.assertEqual([(f["n"], f["name"]) for f in self.get(ids[0])["files"]], [(1, "a.txt"), (2, "b.txt")])
+        self.assertEqual(self.store()["tasks"], before)  # to look changes nothing
+        # the first change makes it one description, and nothing is lost or comes back twice
+        self.assertEqual([(t["title"], t["text"], t["previous"]) for t in (self.edit({"id": i}, status="done") for i in ids)], want)
+        t = self.edit({"id": ids[0]}, title="Another name")
+        self.assertEqual((t["text"], len(t["files"])), ("and its test", 2))
+        self.assertEqual(self.ok("undo", task=ids[3], rev=self.get(ids[3])["rev"])["text"], "of the owner")
+        self.assertEqual(self.ok("undo", task=ids[3], rev=self.get(ids[3])["rev"])["text"], "A clear prompt\n\nadded later")
+        self.assertEqual(self.ok("undo", task=ids[4], rev=self.get(ids[4])["rev"])["text"], "Not in use")
+        self.again()
+        self.assertEqual([self.get(i)["text"] for i in ids[:3]], [want[0][1], want[1][1], want[2][1]])
+        # and the version before still finds the words: it reads the text and the files of the notes
+        doc = self.store()
+        self.assertEqual((doc["v"], [e["text"] for e in doc["tasks"][ids[2]]["entries"]], [f["id"] for e in doc["tasks"][ids[0]]["entries"] for f in e["files"]]), (1, [want[2][1]], files))
 
     # Rule: CON-577
     # Rule: CON-381
@@ -237,7 +333,7 @@ class Tasks(GatewayTest):
         w = self.start(main=False)
         loose, plan, photo = self.upload("loose.txt", b"loose"), self.upload("plan.txt", b"marked-plan"), self.upload("p.png", PNG)
         t = self.add("with files", [plan, photo])
-        self.assertEqual([(f["n"], f["id"], f["name"], f["size"], f["kind"]) for f in t["entries"][0]["files"]],
+        self.assertEqual([(f["n"], f["id"], f["name"], f["size"], f["kind"]) for f in t["files"]],
                          [(1, plan, "plan.txt", 11, "file"), (2, photo, "p.png", len(PNG), "image")])
         w.end()
         for f in (loose, plan, photo):  # all are ten days old
@@ -249,8 +345,8 @@ class Tasks(GatewayTest):
         self.assertEqual(self.download(loose)[0], 404)
         self.assertEqual(self.download(plan), (200, "marked-plan"))
         # numbers never move: a removed file leaves a gap
-        t = self.ok("entry/edit", task=t["id"], rev=self.get(t)["rev"], entry=t["entries"][0]["id"], text="with files", files=[photo, self.upload("c.txt", b"c")])
-        self.assertEqual([(f["n"], f["name"]) for f in t["entries"][0]["files"]], [(2, "p.png"), (3, "c.txt")])
+        t = self.edit(t, files=[photo, self.upload("c.txt", b"c")])
+        self.assertEqual(([(f["n"], f["name"]) for f in t["files"]], t["text"]), ([(2, "p.png"), (3, "c.txt")], "with files"))
         self.assertEqual(self.download(plan)[0], 404)
         self.assertEqual(self.ok("remove", task=t["id"], rev=t["rev"]), {"ok": True})
         self.assertEqual(self.download(photo)[0], 404)
@@ -262,8 +358,9 @@ class Tasks(GatewayTest):
         first = self.add("first", [a, b])
         second = self.add("second", [c])
         for bad in (a, "0123456789abcdef", "../../etc/passwd"):
-            self.no(400, "bad_file", "entry", task=second["id"], entry=self.key(), text="x", files=[bad])
-        self.no(400, "too_many", "entry", task=first["id"], entry=self.key(), text="x", files=[self.upload("d.txt", b"d")])
+            self.no(400, "bad_file", "edit", task=second["id"], rev=second["rev"], text="x", files=[c, bad])
+            self.no(400, "bad_file", "add", new=self.key("new-"), title="x", text="", files=[bad])
+        self.no(400, "too_many", "edit", task=first["id"], rev=first["rev"], files=[a, b, self.upload("d.txt", b"d")])
         self.assertEqual((self.get(first), self.get(second)), (first, second))
 
     # Rule: CON-578
@@ -274,7 +371,7 @@ class Tasks(GatewayTest):
         t = self.add("a draft")
         self.assertEqual((t["project"], t["can_run"]), (None, {"ok": False, "why": "no_project"}))
         self.no(400, "no_such_project", "edit", task=t["id"], rev=t["rev"], project="nope")
-        self.no(400, "no_such_project", "entry", new=self.key("new-"), entry=self.key(), text="x", files=[], project="nope")
+        self.no(400, "no_such_project", "add", new=self.key("new-"), title="x", text="", files=[], project="nope")
         t = self.ok("edit", task=t["id"], rev=t["rev"], project="work")
         self.assertEqual((t["project"], t["can_run"]["ok"]), ("work", True))
         t = self.ok("edit", task=t["id"], rev=t["rev"], project="other")
@@ -283,7 +380,7 @@ class Tasks(GatewayTest):
         self.assertEqual(self.get(t)["project"], "renamed")
         w.cli("projects", "remove", "renamed")
         gone = self.wait(t, lambda t: t["can_run"]["why"] == "project_gone")
-        self.assertEqual([e["text"] for e in gone["entries"]], ["a draft"])
+        self.assertEqual(gone["text"], "a draft")
         t = self.ok("edit", task=t["id"], rev=gone["rev"], project="")
         self.assertEqual((t["project"], t["can_run"]["why"]), (None, "no_project"))
         self.assertEqual((self.engines(), len(self.list())), ([], 1))
@@ -300,26 +397,24 @@ class Tasks(GatewayTest):
             won, lost = (next(g for g in got if g[1] == s) for s in (200, 409))
             self.assertEqual((lost[2]["code"], lost[2]["task"]["title"], self.get(t)["title"]), ("changed", won[0], won[0]))
             self.assertGreater(self.get(t)["rev"], rev)
-        for what, more in (("entry/edit", {"entry": t["entries"][0]["id"], "text": "old", "files": []}), ("entry/remove", {"entry": t["entries"][0]["id"]}),
-                           ("edit", {"project": "work"}), ("rewrite", {}), ("remove", {})):
+        for what, more in (("edit", {"text": "old"}), ("edit", {"files": []}), ("edit", {"project": "work"}), ("edit", {"status": "done"}), ("undo", {}), ("rewrite", {}), ("remove", {})):
             self.no(409, "changed", what, task=t["id"], rev=t["rev"], **more)
-        self.assertEqual([e["text"] for e in self.get(t)["entries"]], ["text"])
+        self.assertEqual((self.get(t)["text"], self.get(t)["status"]), ("text", "todo"))
 
     # Rule: CON-579
     def test_too_much_is_refused_and_never_cut(self):
         self.start(main=False, tasks_max=2, task_title_max=10, task_text_max=100)
-        t = self.add("x" * 60)
-        self.no(400, "too_big", "entry", task=t["id"], entry=self.key(), text="y" * 41, files=[])
+        t = self.add("x" * 100, title="t" * 10)
+        self.no(400, "too_big", "edit", task=t["id"], rev=t["rev"], text="y" * 101)
         self.no(400, "too_big", "edit", task=t["id"], rev=t["rev"], title="t" * 11)
-        self.assertEqual(len(t["title"]), 10)  # only a title of the console's own is shortened
+        self.no(400, "too_big", "add", new=self.key("new-"), title="x", text="y" * 101, files=[])
         self.assertEqual(self.get(t), t)
         self.add("second")
-        self.no(400, "too_many", "entry", new=self.key("new-"), entry=self.key(), text="third", files=[])
+        self.no(400, "too_many", "add", new=self.key("new-"), title="third", text="", files=[])
         for bad in ({"tasks_max": 0}, {"task_text_max": 99}, {"task_rewrite_timeout": 4}, {"tasks_refresh": 0}):
             self.assertEqual(self.w.page("/api/settings", bad)[0], 400, bad)
         self.assertEqual(self.w.page("/api/task?id=w0000000000000000")[0], 404)
         self.no(404, "no_task", "edit", task="w0000000000000000", rev=1, title="x")
-        self.no(404, "no_entry", "entry/remove", task=t["id"], rev=t["rev"], entry="e" + "f" * 16)
 
     # Rule: CON-579
     # Rule: CON-594
@@ -327,7 +422,7 @@ class Tasks(GatewayTest):
         w = self.start(main=False)
         text = "marked-long " + "word " * 16000  # over the 64 KB of every other door
         t = self.add(text)
-        self.assertEqual(self.get(t)["entries"][0]["text"], text)
+        self.assertEqual(self.get(t)["text"], text)
 
         def refused(path, body, head):
             try:
@@ -336,11 +431,11 @@ class Tasks(GatewayTest):
                 return
             self.assertIn(status, (400, 401, 403), (path, said))
 
-        entry = {"task": t["id"], "entry": self.key(), "text": "x" * 19000, "files": []}
-        refused("/api/tasks/entry", entry, {})
-        refused("/api/tasks/entry", entry, {"Cookie": w.cookie})
+        change = {"task": t["id"], "rev": t["rev"], "text": "x" * 100001}
+        refused("/api/tasks/edit", change, {})
+        refused("/api/tasks/edit", change, {"Cookie": w.cookie})
         refused("/api/settings", {"thread_idle": 901, "x": text}, {"Cookie": w.cookie, "X-CSRF": w.csrf})
-        self.no(400, "too_big", "entry", **{**entry, "text": "x" * 700000})
+        self.no(400, "too_big", "edit", **{**change, "text": "x" * 700000})
         self.assertEqual(self.get(t), t)
 
     # ---- the rewrite
@@ -350,22 +445,20 @@ class Tasks(GatewayTest):
         w = self.start(on(".", hand("Never", "never")))
         sessions = len(w.sessions())
         photo, notes, film = self.upload("shot.png", PNG), self.upload("notes.txt", b"marked-notes"), self.upload("film.bin", b"\0\1marked-binary")
-        t = self.add("marked-first", [photo, notes], project="work")
-        t = self.add("marked-second fake-rewrite<<Better [[file:1]] and [[file:9]]>>", [film], task=t)
+        t = self.add("marked-first fake-rewrite<<Better words>>", [photo, notes, film], title="marked-title", project="work", status="doing")
         got = self.rewrite(t)
-        text = got["prompt"]["text"]
-        self.assertTrue(text.startswith("Better [[file:1]]"), text)
-        self.assertEqual([len(re.findall(rf"\[\[file:{n}\]\]", text)) for n in (1, 2, 3, 9)], [1, 1, 1, 0], text)
-        self.assertEqual((got["prompt"]["use"], got["prompt"]["covers"], got["prompt"]["unread"]), (True, [e["id"] for e in t["entries"]], [3]))
-        self.assertEqual((got["entries"], got["state"], got["runs"], got["rewritten"], got["rewrite_error"]), (t["entries"], "open", [], True, ""))
+        self.assertEqual((got["title"], got["text"], got["previous"], got["files"]), ("marked-title", "Better words", True, t["files"]))
+        self.assertEqual((got["state"], got["status"], got["runs"], got["rewrite_error"]), ("open", "doing", [], ""))
         runs = w.runs("marked-first")
         self.assertEqual(len(runs), 1)
         call = json.dumps(runs[0]["call"])
         self.assertEqual((runs[0]["call"]["tools"], runs[0]["images"]), ([], ["image/png"]))
-        for word in ("marked-second", "marked-notes", "film.bin"):
+        for word in ("marked-title", "marked-notes", "film.bin"):
             self.assertIn(word, call)
         self.assertNotIn("marked-binary", call)
         self.assertEqual((self.engines(), self.heard(), self.threads(), len(w.sessions())), ([], [], {}, sessions))
+        only = self.add(title="only a title")
+        self.no(409, "empty", "rewrite", task=only["id"], rev=only["rev"])
 
     # Rule: CON-580
     def test_a_rewrite_by_codex_leaves_no_session(self):
@@ -373,7 +466,7 @@ class Tasks(GatewayTest):
         self.post("/api/settings", task_rewrite_model="gpt-6-luna")
         sessions = len(w.sessions())
         got = self.rewrite(self.add("marked-codex fake-rewrite<<Better>>", [self.upload("shot.png", PNG)]))
-        self.assertEqual((got["rewrite_error"], (got["prompt"] or {}).get("text")), ("", "Better\n\n[[file:1]]"))
+        self.assertEqual((got["rewrite_error"], got["text"], len(got["files"])), ("", "Better", 1))
         [run] = w.runs("marked-codex")
         self.assertIn("--ephemeral", run["argv"])
         self.assertEqual(sum(x.startswith("--image=") for x in run["argv"]), 1)
@@ -386,13 +479,13 @@ class Tasks(GatewayTest):
         self.assertTrue(self.ok("rewrite", task=t["id"], rev=t["rev"])["rewriting"])
         self.assertTrue(until(20, lambda: w.runs("marked-slow")), w.notes()[-2:])
         now = self.get(t)
-        for what, more in (("entry", {"entry": self.key(), "text": "x", "files": []}), ("edit", {"title": "x"}), ("rewrite", {}), ("run", self.run_body(t)), ("remove", {})):
+        for what, more in (("edit", {"text": "x"}), ("edit", {"title": "x"}), ("edit", {"status": "done"}), ("undo", {}), ("rewrite", {}), ("run", self.run_body(t)), ("remove", {})):
             self.no(409, "rewriting", what, **{"task": t["id"], "rev": now["rev"], **more})
         self.assertEqual(now["can_run"], {"ok": False, "why": "rewriting"})
         self.assertFalse(self.ok("rewrite/cancel", task=t["id"])["rewriting"])
         self.assertTrue(until(10, lambda: not alive(w.runs("marked-slow")[0]["pid"])))
         after = self.get(t)
-        self.assertEqual((after["entries"], after["prompt"], after["state"], after["rewrite_error"]), (t["entries"], None, "open", ""))
+        self.assertEqual((after["text"], after["previous"], after["state"], after["rewrite_error"]), (t["text"], False, "open", ""))
         self.ok("edit", task=t["id"], rev=after["rev"], title="free again")
 
     # Rule: CON-580
@@ -401,7 +494,7 @@ class Tasks(GatewayTest):
         for text, why in (("marked-a fake-limit", "limit"), ("marked-b fake-broken", "failed"), ("marked-c fake-slow=60", "timeout"), ("marked-d fake-empty", "failed")):
             t = self.add(text)
             got = self.rewrite(t)
-            self.assertEqual((got["rewrite_error"], got["prompt"], got["entries"], got["state"]), (why, None, t["entries"], "open"))
+            self.assertEqual((got["rewrite_error"], got["previous"], got["text"], got["state"]), (why, False, t["text"], "open"))
             self.assertEqual(self.ok("edit", task=t["id"], rev=got["rev"], title="x")["rewrite_error"], "")
         t = self.add("marked-kill fake-slow=60")
         self.ok("rewrite", task=t["id"], rev=t["rev"])
@@ -409,7 +502,7 @@ class Tasks(GatewayTest):
         self.again()
         time.sleep(2)
         got = self.get(t)
-        self.assertEqual((got["rewriting"], got["prompt"], got["entries"], len(w.runs("marked-kill"))), (False, None, t["entries"], 1))
+        self.assertEqual((got["rewriting"], got["previous"], got["text"], len(w.runs("marked-kill"))), (False, False, t["text"], 1))
 
     # Rule: CON-580
     def test_no_rewrite_by_an_engine_that_keeps_a_tool(self):
@@ -417,30 +510,32 @@ class Tasks(GatewayTest):
         for engine in ("claude", "codex"):
             (w.home / f"bad-{engine}").touch()
         got = self.rewrite(self.add("marked-tool"))
-        self.assertEqual((got["rewrite_error"], got["prompt"], w.runs("marked-tool")), ("text_only", None, []))
+        self.assertEqual((got["rewrite_error"], got["text"], w.runs("marked-tool")), ("text_only", "marked-tool", []))
 
     # Rule: CON-581
     def test_the_own_text_comes_back_word_for_word(self):
-        self.start(on("marked-later", hand("Part", "part")), on(done("Part"), end()))
-        t = self.add("marked-own  two spaces\n\nlast line fake-rewrite<<marked-better>>", [self.upload("a.txt", b"a")], project="work", title="Its name")  # a title of the text's own is sent too
-        own = t["entries"]
-        t = self.rewrite(t)
-        self.no(409, "covered", "entry/edit", task=t["id"], rev=t["rev"], entry=own[0]["id"], text="x", files=[])
-        t = self.ok("prompt", task=t["id"], rev=t["rev"], use=False)
-        self.assertEqual((t["entries"], t["prompt"]["use"], t["rewritten"]), (own, False, False))
-        t = self.ok("prompt", task=t["id"], rev=t["rev"], use=True)
-        t = self.ok("prompt", task=t["id"], rev=t["rev"], text="marked-mine [[file:1]]")
-        self.assertEqual((t["prompt"]["text"], t["entries"]), ("marked-mine [[file:1]]", own))
-        t = self.add("marked-later", task=t)
+        self.start(main=False)
+        own = "marked-own  two spaces\n\nlast line fake-rewrite<<Better fake-rewrite<<x>>"
+        t = self.add(own, [self.upload("a.txt", b"a")])
+
+        def undo():
+            return self.ok("undo", task=t["id"], rev=self.get(t)["rev"])["text"]
+
+        self.no(409, "no_previous", "undo", task=t["id"], rev=t["rev"])
+        first = self.rewrite(t)["text"]
+        self.assertEqual(first, "Better fake-rewrite<<x")
+        self.edit(t, status="doing")  # not a change of the text
+        self.rewrite(t)  # again, and the owner changed nothing: the own text is still the one to go back to
         self.again()
-        self.assertEqual(self.get(t)["prompt"], t["prompt"])
-        self.go(t)
-        self.wait(t, "done")
-        [sent] = self.sent("marked-later")
-        self.assertLess(sent.index("marked-mine"), sent.index("marked-later"))
-        for old in ("marked-own", "last line", "marked-better"):
-            self.assertNotIn(old, sent)
-        self.assertIn("a.txt", sent)
+        self.assertEqual(undo(), own)
+        self.assertEqual(self.get(t)["files"], t["files"])
+        self.assertNotEqual(undo(), own)
+        self.assertEqual(undo(), own)
+        # a rewrite that the owner then changed is kept too
+        t = self.add("marked-a fake-rewrite<<AI text>>")
+        self.rewrite(t)
+        self.edit(t, text="AI text, and mine")
+        self.assertEqual([undo(), undo()], ["marked-a fake-rewrite<<AI text>>", "AI text, and mine"])
 
     # ---- the runs
     # Rule: CON-582
@@ -460,9 +555,9 @@ class Tasks(GatewayTest):
             self.no(400, "not_confirmed", "run", **self.run_body(t, **bad))
         self.no(400, "bad", "run", **self.run_body(t, press=""))
         self.no(409, "changed", "run", **self.run_body(t, rev=t["rev"] - 1))
-        empty = self.ok("entry/remove", task=t["id"], rev=t["rev"], entry=t["entries"][0]["id"])
-        self.assertEqual(empty["can_run"], {"ok": False, "why": "empty"})
-        self.no(409, "empty", "run", **self.run_body(t))
+        self.assertEqual(self.edit(t, status="done")["can_run"], {"ok": False, "why": "done"})
+        self.no(409, "done", "run", **self.run_body(t))
+        self.assertEqual(self.edit(t, status="todo")["can_run"], {"ok": True, "why": ""})
         time.sleep(2)
         self.assertEqual((self.get(t)["runs"], self.engines(), self.heard(), len(w.sessions())), ([], [], [], 1))
 
@@ -496,7 +591,7 @@ class Tasks(GatewayTest):
         self.assertEqual(self.get(second)["wait"], {"why": "tasks", "ahead": 1})
         run = self.get(third)["runs"][0]["id"]
         out = self.ok("withdraw", task=third["id"], run=run)
-        self.assertEqual((out["state"], out["can_run"]["ok"]), ("open", True))
+        self.assertEqual((out["state"], out["status"], out["can_run"]["ok"]), ("open", "todo", True))
         self.no(409, "not_queued", "withdraw", task=third["id"], run=run)
         self.no(409, "not_queued", "withdraw", task=first["id"], run=self.get(first)["runs"][0]["id"])
         self.ok("edit", task=third["id"], rev=out["rev"], title="editable")
@@ -512,14 +607,14 @@ class Tasks(GatewayTest):
     def test_a_kill_cuts_the_run_and_the_queue_goes_on(self):
         self.start(on("marked-cut", hand("Cut", "cut wait 120")), on("marked-next", hand("Next", "next")), on(done("Next"), end()), on("marked-cut", hand("Retry", "retry")),
                    on(done("Retry"), end(text="now it is")))
-        cut, after = self.add("marked-cut", project="work"), self.add("marked-next", project="work")
+        cut, after = self.add("marked-cut", project="work", status="doing"), self.add("marked-next", project="work")
         self.go(cut)
         self.wait(cut, lambda t: t["runs"][0]["threads"])
         self.go(after)
         self.again()
         got = self.wait(cut, "failed")
-        self.assertEqual((got["why"], len(got["runs"]), got["can_run"]["ok"], got["entries"]), ("interrupted", 1, True, cut["entries"]))
-        self.wait(after, "done")
+        self.assertEqual((got["why"], len(got["runs"]), got["can_run"]["ok"], got["text"], got["status"]), ("interrupted", 1, True, cut["text"], "doing"))
+        self.assertEqual(self.wait(after, "done")["status"], "done")
         time.sleep(3)
         self.assertEqual([len(self.sent(x)) for x in ("marked-cut", "marked-next")], [1, 1])  # nothing was sent again by itself
         # the owner runs it again: a new run
@@ -532,8 +627,7 @@ class Tasks(GatewayTest):
     # Rule: CON-585
     def test_the_main_session_gets_it_all_and_works_with_threads(self):
         self.start(on("marked-one", hand("Start", "start", run="") + "\n" + hand("Named", "named wait 6").split("\n")[1]), on(done("Named"), end()))
-        t = self.add("marked-one", [self.upload("plan.txt", b"marked-file")], project="work", title="The title")
-        t = self.add("marked-two", task=t)
+        t = self.add("marked-one\n\nmarked-two", [self.upload("plan.txt", b"marked-file")], project="work", title="The title")
         self.go(t)
         self.wait(t, lambda t: len(t["runs"][0]["threads"]) == 2)
         c = self.chat()
@@ -546,6 +640,7 @@ class Tasks(GatewayTest):
         [sent] = self.sent("marked-one")
         for part in ("The title", "marked-two", run["id"], "[[console:thread]]", "[[console:task]]", "File 1 (plan.txt)"):
             self.assertIn(part, sent)
+        self.assertEqual([sent.count(x) for x in ("The title", "marked-one", "marked-two", "plan.txt)")], [1] * 4)  # each once
         path = re.search(r"Attached file: (/\S+)", sent)
         self.assertTrue(path, sent)
         with open(path.group(1), "rb") as f:
@@ -554,6 +649,17 @@ class Tasks(GatewayTest):
         self.assertIn(run["id"], audit)
         for word in ("marked-one", "marked-two", "The title"):
             self.assertNotIn(word, audit)
+
+    # Rule: CON-585
+    def test_a_task_of_only_a_title_runs(self):
+        self.start(on("marked-only", hand("Part", "part")), on(done("Part"), end()))
+        t = self.add(title="marked-only a title", project="work")
+        self.assertTrue(t["can_run"]["ok"])
+        self.go(t)
+        self.assertEqual(self.wait(t, "done")["status"], "done")
+        [sent] = self.sent("marked-only")
+        self.assertEqual(sent.count("marked-only a title"), 1)
+        self.assertIn("no description", sent)
 
     # Rule: CON-585
     # Rule: CON-588
@@ -575,19 +681,18 @@ class Tasks(GatewayTest):
     def locked(self, task):
         """No door changes this task."""
         t = self.get(task)
-        entry = {"entry": t["entries"][0]["id"]}
-        for what, more in zip(LOCKED, ({"entry": self.key(), "text": "x", "files": []}, {**entry, "text": "x", "files": []}, entry, {"title": "x"}, {"project": ""},
-                                       {"text": "x"}, {}, self.run_body(t)), strict=True):
-            self.no(409, "locked", what.split()[0], **{"task": t["id"], "rev": t["rev"], **more})
+        self.assertEqual(t["status"], "doing")
+        for what, more in (*(("edit", x) for x in LOCKED), ("undo", {}), ("rewrite", {}), ("run", self.run_body(t)), ("remove", {})):
+            self.no(409, "locked", what, **{"task": t["id"], "rev": t["rev"], **more})
+        self.no(409, "not_done", "archive", task=t["id"])
         self.assertEqual(self.get(t)["can_run"], {"ok": False, "why": "locked"})
-        self.no(409, "not_archived" if t["state"] == "done" else "locked", "remove", task=t["id"], rev=t["rev"])
-        same = ("rev", "title", "project", "entries", "prompt", "archived")
+        same = ("rev", "title", "project", "text", "files", "status", "archived")
         self.assertEqual({k: self.get(t)[k] for k in same}, {k: t[k] for k in same})
 
     # Rule: CON-586
     # Rule: CON-587
     # Rule: CON-588
-    def test_a_task_at_work_and_a_done_one_are_locked(self):
+    def test_a_task_at_work_is_locked_and_a_done_one_is_free(self):
         self.start(on("marked-lock", hand("Part", "part wait 10")), on(done("Part"), end("question", "Which colour?")), on("^answer green", end()))
         t, later = self.add("marked-lock", project="work"), self.add("marked-queue", project="work")
         self.go(t)
@@ -602,10 +707,14 @@ class Tasks(GatewayTest):
         self.locked(t)
         self.say(self.chat(), "answer green")
         got = self.wait(t, "done")
-        self.assertIsNone(got["ask"])
-        self.locked(t)
+        self.assertEqual((got["ask"], got["status"]), (None, "done"))
+        # over: the owner changes all of it, and the result stays
+        got = self.edit(t, title="after it", text="marked-new")
+        self.assertEqual((got["status"], got["state"], got["title"], got["text"], got["runs"][0]["result"]["text"]), ("done", "done", "after it", "marked-new", "All of it is there"))
+        got = self.edit(t, status="todo")
+        self.assertEqual((got["status"], got["state"], got["can_run"]["ok"], got["runs"][0]["state"]), ("todo", "open", True, "done"))
         self.again()
-        self.locked(t)
+        self.assertEqual(self.get(t)["status"], "todo")
 
     # Rule: CON-587
     def test_a_question_or_a_permission_of_a_thread_is_the_tasks(self):
@@ -642,13 +751,14 @@ class Tasks(GatewayTest):
         self.assertEqual((run["state"], run["why"], run["result"]["text"], [x["state"] for x in run["threads"]]), ("done", "", "marked-result", ["done"]))
         self.assertGreater(run["ended"], run["started"])
         self.assertGreater(run["result"]["seconds"], 0)
-        self.no(409, "not_archived", "remove", task=t["id"], rev=got["rev"])
         self.again()
         self.assertEqual((self.get(t)["runs"], [(x["state"], x["archived"]) for x in self.list()]), (got["runs"], [("done", False)]))
-        # archived by hand: still there to read, and only now it can go; the chats stay
+        # archived by hand: still there to read, and back in the list with another status; it can go, and the chats stay
         self.assertTrue(self.ok("archive", task=t["id"])["archived"])
         self.assertEqual((self.get(t)["runs"], [x["archived"] for x in self.list()]), (got["runs"], [True]))
-        self.no(409, "locked", "edit", task=t["id"], rev=self.get(t)["rev"], title="x")
+        back = self.edit(t, status="doing")
+        self.assertEqual((back["archived"], back["status"], back["runs"]), (False, "doing", got["runs"]))
+        self.no(409, "not_done", "archive", task=t["id"])
         self.ok("remove", task=t["id"], rev=self.get(t)["rev"])
         self.assertEqual((self.list(), self.threads()["Part"]["state"]), ([], "done"))
         self.assertIn(self.main, [s["id"] for s in w.sessions()])
@@ -722,28 +832,29 @@ class Tasks(GatewayTest):
     # Rule: CON-591
     def test_what_is_not_done_is_not_archived_but_can_go(self):
         self.start(on("marked-run", hand("Part", "part wait 60")))
-        draft = self.add("a draft", [self.upload("d.txt", b"d")])
+        draft, ticked = self.add("a draft", [self.upload("d.txt", b"d")]), self.add("by hand", status="done")
         running = self.add("marked-run", project="work")
         self.go(running)
         self.wait(running, "running")
         for t in (draft, running):
             self.no(409, "not_done", "archive", task=t["id"])
-        self.ok("remove", task=draft["id"], rev=draft["rev"])
+        for t in (draft, ticked):
+            self.ok("remove", task=t["id"], rev=t["rev"])
         self.assertEqual([x["id"] for x in self.list()], [running["id"]])
-        self.assertEqual(self.download(draft["entries"][0]["files"][0]["id"])[0], 404)
+        self.assertEqual(self.download(draft["files"][0]["id"])[0], 404)
 
     # ---- who gets in
     # Rule: CON-594
     def test_every_door_is_locked(self):
         w = self.start(main=False)
         t = self.add("marked-secret", [self.upload("marked-name.txt", b"x")], title="marked-title")
-        posts = ["/api/tasks/" + x for x in ("entry", "entry/edit", "entry/remove", "edit", "rewrite", "rewrite/cancel", "prompt", "run", "withdraw", "archive", "remove")]
+        posts = ["/api/tasks/" + x for x in ("add", "edit", "undo", "rewrite", "rewrite/cancel", "run", "withdraw", "archive", "remove")]
         for path in posts:  # the door is there
             status, got = w.page(path, {"task": "w0000000000000000"})
             self.assertIn((status, got.get("code")), ((400, "bad"), (400, "not_confirmed"), (404, "no_task")), path)
         w.page("/api/gateway", {"on": True})
         self.assertTrue(until(10, lambda: listens(w.gate)))
-        body, full = json.dumps({"task": t["id"], "rev": t["rev"], "title": "in"}), {"Cookie": w.cookie, "X-CSRF": w.csrf, "Content-Type": "application/json"}
+        body, full = json.dumps({"task": t["id"], "rev": t["rev"], "new": "new-of-a-thief", "title": "in", "text": "", "files": [], "status": "done"}), {"Cookie": w.cookie, "X-CSRF": w.csrf, "Content-Type": "application/json"}
         for path in ["/api/tasks", "/api/task?id=" + t["id"], *posts]:
             method = "POST" if path in posts else "GET"
             tries = {"no cookie": ({k: v for k, v in full.items() if k != "Cookie"}, w.port), "foreign": ({**full, "Origin": "https://evil.example"}, w.port), "gateway": (full, w.gate)}
@@ -753,7 +864,7 @@ class Tasks(GatewayTest):
                 status, _, text = w.ask(path, method, body if method == "POST" else None, head, port)
                 self.assertIn(status, (401, 403, 404, 405), (path, name))
                 self.assertNotIn("marked-", text, (path, name))
-        self.assertEqual(self.get(t), t)
+        self.assertEqual((self.get(t), len(self.list())), (t, 1))
         audit = w.cli("audit", "5000")
         self.assertIn(t["id"], audit)
         for word in ("marked-secret", "marked-title"):
