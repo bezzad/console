@@ -187,6 +187,9 @@ const Tasks = (() => {
     if (!changed(d)) { store.del(KEY + key); return; }
     store.set(KEY + key, { ...d, sending: undefined, held: undefined, late: undefined, refused: undefined, files: d.files.filter((f) => f.id).map(({ id, name, kind, image, link }) => ({ id, name, kind, image, link })) });
   }
+  /** As the console keeps them: a description of blanks is none, a title is one line without control characters. */
+  const tidyText = (s) => s.trim() ? s : "";
+  const tidyTitle = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
   /** What the console has now is no change any more. `base` is the description the owner typed on, `sent` the one on its way. */
   function settle(x) {
     const d = drafts.get(x.id); if (!d) return;
@@ -195,8 +198,8 @@ const Tasks = (() => {
       Object.assign(d, { base: x.text, text: [x.text, x.text.includes(note) ? "" : note].filter(Boolean).join("\n\n"), title: undefined, before: undefined, edit: undefined, entry: undefined });
     }
     if (d.sent === x.text) d.base = x.text;
-    if (d.text === x.text) d.text = d.base = d.sent = undefined;
-    if (d.title?.trim() === x.title) d.title = undefined;
+    if (d.text !== undefined && tidyText(d.text) === x.text) d.text = d.base = d.sent = undefined;
+    if (d.title !== undefined && tidyTitle(d.title) === x.title) d.title = undefined;
     if (d.status === x.status) d.status = undefined;
     if (d.project === (x.project || "")) d.project = undefined;
     d.files = d.files.filter((f) => !x.files.some((y) => y.id === f.id));
@@ -214,9 +217,9 @@ const Tasks = (() => {
     let x = id === cur ? one : null;
     if (!x) { x = (await api("/api/task?id=" + encodeURIComponent(id))).task; settle(x); }
     for (let tries = 0; tries < 3 && !active(x) && !x.rewriting; tries++) {
-      const body = {}, name = d.title?.trim(), files = d.files.filter((f) => f.id && !f.failed);
+      const body = {}, name = tidyTitle(d.title || ""), files = d.files.filter((f) => f.id && !f.failed);
       if (name) body.title = name;  // an empty one is never saved
-      if (d.text !== undefined && !clash(x, d)) body.text = d.text;
+      if (d.text !== undefined && !clash(x, d)) body.text = tidyText(d.text);
       if (d.status) body.status = d.status;
       if (d.project !== undefined) body.project = d.project;
       if (files.length) body.files = [...x.files, ...files].map((f) => f.id);
