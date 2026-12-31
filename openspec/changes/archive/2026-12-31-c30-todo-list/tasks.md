@@ -19,7 +19,7 @@
 
 ## 4. Check
 
-- [ ] 4.1 All checks green, the whole diff and the pictures looked at.
+- [x] 4.1 All checks green, the whole diff and the pictures looked at.
 
 ## Workflow follow-up
 
