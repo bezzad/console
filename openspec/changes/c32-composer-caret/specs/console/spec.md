@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: CON-606 The caret lands where the message box is tapped
-A tap or a click in the chat's message box SHALL put the caret at the nearest place of the line under it, whatever the language of the page, of that line and of the lines before it: past a line's end at that line's end, also of a line the box wrapped by itself, and inside a line at that place. The console SHALL leave the caret and the selection to the browser and never set them after a tap. A drag that selects SHALL end the same way. The place of the words on the screen SHALL not change with a tap.
+A tap, a click or a selecting drag in the chat's message box SHALL end at the nearest place of the line under it, whatever the language of the page, of that line and of the lines before it; past a line's end that is the line's end. The console SHALL never set the caret or the selection after a tap, and a tap SHALL not move the words on the screen.
 
 #### Scenario: A Persian line after an English one
 - **GIVEN** a message of an English line and a Persian line, on a phone

@@ -99,10 +99,12 @@ for (const phone of [true, false]) test.describe(phone ? "phone" : "computer", (
       if (step === "scrolled") await box(page).evaluate((el) => { el.scrollTop = el.scrollHeight / 2; });
       if (step === "resized") await page.setViewportSize({ width: size.width, height: size.height - 120 });
       if (step === "set") await box(page).evaluate((el: any, v) => { el.value = v; el.oninput(); }, text + "\nسطر آخر");  // as dictation or a restored text does
+      const top = await box(page).evaluate((el) => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)))));  // a finger taps what is painted
       const r = (await box(page).boundingBox())!, seen = (await lines(page)).filter((l) => l.y > r.y + 24 && l.y < r.y + r.height - 24);
       expect(seen.length, step).toBeGreaterThan(2);
       const line = seen[Math.floor(seen.length / 2)];
       await press(page, line.far, line.y);
+      expect(await box(page).evaluate((el) => el.scrollTop), `${step}: a tap does not scroll`).toBe(top);
       expect(await caret(page), step).toEqual([line.end, line.end]);
     }
     const dir = () => box(page).evaluate((el) => getComputedStyle(el).direction);

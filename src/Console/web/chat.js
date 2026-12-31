@@ -2027,7 +2027,7 @@ const boxes = [chatBox];
    innerHeight full under the keyboard, so a long text pushed the box under it).
    CON-293: with the keyboard open it also never takes more than the room really left above it (the header, a photo tile,
    the reply bar and the tools stay), at least one line; past that it scrolls inside, and the caret's line stays in sight. */
-input.oninput = () => growBox(input);
+input.oninput = (e) => { if (e || !input.value) input.style.direction = ""; growBox(input); };  // typed or emptied: the box's own direction again (CON-606)
 function growBox(input) {
   const kb = document.body.classList.contains("kb"), seen = window.visualViewport?.height || innerHeight;
   input.style.minHeight = "";
@@ -2054,17 +2054,34 @@ function caretInSight(input) {
   const end = input.selectionEnd ?? input.value.length;
   if (input.scrollHeight <= input.clientHeight + 1) return;
   if (end >= input.value.length) { input.scrollTop = input.scrollHeight; return; }
-  const cs = getComputedStyle(input), copy = document.createElement("div"), mark = document.createElement("span");
-  for (const k of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "direction"]) copy.style[k] = cs[k];
-  const pad = parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd);
-  Object.assign(copy.style, { position: "absolute", visibility: "hidden", insetBlockStart: "0", insetInlineStart: "0", inlineSize: input.clientWidth - pad + "px",
-    whiteSpace: "pre-wrap", overflowWrap: "break-word" });
-  copy.textContent = input.value.slice(0, end); mark.textContent = "\u200b"; copy.append(mark); document.body.append(copy);
+  const cs = getComputedStyle(input), mark = h("span", {}, "\u200b"), copy = boxCopy(input, input.value.slice(0, end), mark);
   const y = mark.offsetTop + parseFloat(cs.paddingTop), lineH = parseFloat(cs.lineHeight) || mark.offsetHeight; copy.remove();
   const bottom = y + lineH + parseFloat(cs.paddingBottom);
   if (y - parseFloat(cs.paddingTop) < input.scrollTop) input.scrollTop = y - parseFloat(cs.paddingTop);
   else if (bottom > input.scrollTop + input.clientHeight) input.scrollTop = bottom - input.clientHeight;
 }
+/** A hidden copy of a message box's text area to measure in; the caller removes it. */
+function boxCopy(input, ...parts) {
+  const cs = getComputedStyle(input), copy = h("div", {}, ...parts);
+  for (const k of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "direction"]) copy.style[k] = cs[k];
+  const pad = parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd);
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", insetBlockStart: "0", insetInlineStart: "0", inlineSize: input.clientWidth - pad + "px",
+    whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  document.body.append(copy); return copy;
+}
+/* CON-606: with dir="auto" the box runs as its first letter and each line as its own. Where the two differ, WebKit (every iPhone
+   browser, Safari) answers a tap past the line's end with the line's start. So the box takes the direction of the line under the
+   finger just before the browser places the caret; the lines keep their own, so nothing moves. Other engines need none of it. */
+function lineDirection(input, y) {
+  const lines = input.value.split("\n").map((text) => h("div", { dir: "auto" }, text || "\u200b"));
+  lines.forEach((line) => { line.style.fontFamily = "inherit"; });
+  const copy = boxCopy(input, ...lines), at = y - input.getBoundingClientRect().top + input.scrollTop - parseFloat(getComputedStyle(input).paddingTop);
+  const line = lines.find((el) => el.offsetTop + el.offsetHeight > at) || lines.at(-1);
+  input.style.direction = line.textContent === "\u200b" ? "" : getComputedStyle(line).direction;
+  copy.remove();
+}
+if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent))
+  for (const kind of ["pointerdown", "pointermove"]) input.addEventListener(kind, (e) => { if (e.buttons) lineDirection(input, e.clientY); });
 const enterSends = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } };
 input.onkeydown = enterSends;
 /** One file of the message box, until it is sent or removed: a photo as a square tile with itself at once (CON-54), any
