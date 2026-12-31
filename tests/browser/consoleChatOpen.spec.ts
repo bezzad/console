@@ -142,6 +142,7 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     const chat = new Chat(60); chat.wait = (_, before) => before ? 900 : 0;
     await ready(page, { [SID]: chat }); await start(page);
     await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    await ev(page, { t: "state", busy: true });  // an answer runs: the start of the next one follows again (CON-441)
     for (let i = 0; i < 40 && chat.asked.length < 2; i++) await hand(page, touch, -500);
     await rested(page); await watch(page);
     await ev(page, { t: "user", n: 101, from: "console", text: "[Console thread] a report" });
@@ -219,16 +220,16 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     await ready(page, { [SID]: chat }); await start(page);
     await expect.poll(() => numbers(page)).toEqual(range(80, 100)); await onEnd(page);
     await ev(page, { t: "state", busy: true });
-    for (let i = 0; i < 60 && (await numbers(page))[0] > 60; i++) await hand(page, touch, -500);
-    for (let i = 0; i < 40 && (await list(page).evaluate((b) => b.scrollTop)) > 500; i++) await hand(page, touch, -200);
-    await rested(page); await page.waitForTimeout(300);
     const read = () => page.evaluate(() => {
       const top = document.querySelector("#messages")!.getBoundingClientRect().top;
       const el = [...document.querySelectorAll("#messages .msg.user, #messages .msg.assistant")].find((e) => e.getBoundingClientRect().top >= top)!;
       return { text: el.textContent!.slice(0, 12), y: el.getBoundingClientRect().top };
     });
+    const onOlder = async () => Number(/M(\d+)\. /.exec((await read()).text)?.[1] ?? 99) < 78;
+    for (let i = 0; i < 40 && !await onOlder(); i++) await hand(page, touch, -500);
+    await rested(page); await page.waitForTimeout(300);
+    expect(await onOlder(), "the reader is on an older page").toBe(true);
     const was = await read();
-    expect((await numbers(page))[0]).toBeLessThan(80);
     chat.more = { seq: 900, run: "r1" }; chat.wait = () => 200;
     const empty = page.evaluate(() => new Promise<boolean>((ok) => {  // the old list stays until the new one is there
       const box = document.querySelector("#messages")!, end = performance.now() + 1500;

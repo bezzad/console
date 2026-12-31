@@ -25,7 +25,7 @@ const chatScroll = (() => {
     const view = box.getBoundingClientRect(); let best = null;
     for (let el = box.lastElementChild; el; el = el.previousElementSibling) {
       const r = el.getBoundingClientRect();
-      if (!r.height || r.top >= view.bottom || el.matches(".older")) continue;  // CON-603: the line on top goes away
+      if (!r.height || r.top >= view.bottom || el.matches(".older, .msg-head, .time-sep")) continue;  // CON-603: these go away when an older page joins; a message stays
       if (r.top < view.top) return best || el;
       best = el;
     }

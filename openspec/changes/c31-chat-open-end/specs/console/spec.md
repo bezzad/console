@@ -50,7 +50,7 @@ Near the top of the list the next older page SHALL load by itself and go in abov
 - **THEN** the message at the top of the view keeps its place at each load, and at the start every message is there once and in order
 
 #### Scenario: A message arrives meanwhile
-- **WHEN** new messages arrive while an older page loads
+- **WHEN** new messages of a running answer arrive while an older page loads
 - **THEN** both are in their place and the line being read did not move
 
 #### Scenario: The load fails

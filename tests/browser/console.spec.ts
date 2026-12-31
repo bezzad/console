@@ -2983,6 +2983,7 @@ for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
     const openThread = async () => {
       await page.locator('#messages .thread-ref[data-thread="t1"]').click();
       await expect.poll(() => page.evaluate("S.sid")).toBe("thread-1");
+      await expect.poll(() => page.evaluate("S.loading")).toBe(false);  // CON-604: the list is drawn when its history is here
     };
     await openThread();
     await page.evaluate(() => (window as any).add((window as any).md("```bash\nnpm test --a-very-long-line-that-scrolls-sideways-inside-its-own-box-and-never-the-page\n```"), "msg assistant"));

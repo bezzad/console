@@ -1900,7 +1900,7 @@ function drawItems(items) {
     else if (it.kind === "summary") addSummary(it);  // CON-274
   }
 }
-const history = (sid, more) => api("/api/history?" + new URLSearchParams({ sid, ...more }));
+const historyPage = (sid, more) => api("/api/history?" + new URLSearchParams({ sid, ...more }));
 /* ---- CON-603: the messages before the list: the next older page comes by itself near the top (chatScroll says when) and goes in
    above; one quiet line on top while there is more. ---- */
 function setOlder(cursor) {
@@ -1914,7 +1914,7 @@ async function loadOlder(again) {
   const mine = S.olderBusy = opens, here = () => mine === opens;
   S.olderBad = false; S.olderLine.replaceChildren(t("olderLoading"));
   try {
-    const page = await history(S.histSid, { before: S.older });
+    const page = await historyPage(S.histSid, { before: S.older });
     await chatScroll.still(here);
     if (!here()) return;
     S.olderBusy = null;
@@ -1978,10 +1978,10 @@ async function openSession(s, place) {
   if (s.id) {
     S.loading = true;  // CON-217: no empty state while the history comes
     try {
-      const hist = await history(s.id, { sent: unanswered() });
+      const hist = await historyPage(s.id, { sent: unanswered() });
       // CON-604: the place held is on an older page: that one too, before anything changes
       while (place?.at && hist.older && mine === opens && !(Math.min(...hist.items.map((it) => it.at || Infinity)) < place.at)) {
-        const page = await history(s.id, { before: hist.older });
+        const page = await historyPage(s.id, { before: hist.older });
         Object.assign(hist, { items: [...page.items, ...hist.items], older: page.older });
       }
       if (mine !== opens) return;
