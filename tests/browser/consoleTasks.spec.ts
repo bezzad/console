@@ -76,6 +76,9 @@ async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390
 /** What the real console does with a call, as far as the page can see it. */
 function answer(fake: Fake, what: string, body: any) {
   let t = fake.tasks.find(x => x.id === body.task || (body.new && x.made === body.new));
+  // the console keeps a description of blanks as none, and a title as one line without control characters
+  if (body.text !== undefined && !body.text.trim()) body = { ...body, text: "" };
+  if (body.title !== undefined) body = { ...body, title: body.title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim() };
   const files = (ids: string[], old: any[] = []) => ids.map((f, i) => old.find(x => x.id === f) ?? { ...file(old.length + i + 1, `file${old.length + i + 1}.png`), id: f });
   if (what === "add" && !t) fake.tasks.push(t = { ...task(90 + fake.tasks.length, body.title, { project: body.project || null, status: body.status ?? "todo", text: body.text, files: files(body.files) }), made: body.new });
   if (what === "edit") {
@@ -362,6 +365,23 @@ for (const lang of ["en", "fa"] as const) {
     await text.fill("");  // a description may be empty
     await text.blur();
     await expect.poll(() => fake.tasks[0].text).toBe("");
+  });
+
+  test(`CON-575 CON-598 words the console tidies are saved once, and never ask about another device (${lang})`, async ({ page }) => {
+    const fake = await open(page, [task(1, "One")], { lang, path: `#tasks/${id(1)}` }), text = page.locator("#task-text"), title = page.locator("#task-title"), saved = page.locator("#task-saved");
+    await expect(text).toHaveValue("The words of One");
+    await text.fill("\n");  // cleared, with one empty line left
+    await text.blur();
+    await expect.poll(() => fake.tasks[0].text).toBe("");
+    await expect(saved).toHaveText(w.saved);
+    await expect(page.locator("#task-conflict")).toBeHidden();
+    await title.fill("A pasted\ttitle");
+    await title.blur();
+    await expect.poll(() => fake.tasks[0].title).toBe("A pasted title");
+    await expect(saved).toHaveText(w.saved);
+    const sent = of(fake, "edit").length;
+    await page.waitForTimeout(2500);  // two more reads of the list
+    expect(of(fake, "edit").length).toBe(sent);
   });
 
   test(`CON-579 CON-598 a description that another device changed is never overwritten (${lang})`, async ({ page }) => {
