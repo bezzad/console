@@ -1,4 +1,4 @@
-// Rules: CON-600, CON-601, CON-603, CON-604, CON-605
+// Rules: CON-137, CON-600, CON-601, CON-603, CON-604, CON-605
 // c31: a chat opens at its last message, older pages come in above on scrolling up, and nothing grows under the reader. The
 // history is a made-up chat behind the console's own answers: pages of 20 with a cursor, slow when a test asks for it.
 import { expect, test, type Page, type Route } from "@playwright/test";
@@ -50,6 +50,8 @@ const ev = (page: Page, e: object) => page.evaluate((x) => (window as any).onEve
 const numbers = (page: Page, name = "M") => page.evaluate((k) => [...document.querySelectorAll("#messages .msg.user, #messages .msg.assistant")]
   .map((e) => Number(new RegExp(`(?:^|\\s)${k}(\\d+)\\. `).exec(e.textContent!)?.[1] ?? -1)), name);
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
+/** The open chat's id, and the one that opens again after a reload. */
+const kept = (page: Page) => page.evaluate(() => [(window as any).eval("S").sid, JSON.parse(localStorage.getItem("ac.last") || "{}").id]);
 /** Scroll by px (up is negative) the way a hand does: with the wheel, or a finger on a phone. */
 async function hand(page: Page, touch: boolean, px: number) {
   const b = (await list(page).boundingBox())!, x = b.x + b.width / 2, steps = Math.max(1, Math.round(Math.abs(px) / 40));
@@ -182,6 +184,35 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     await page.waitForTimeout(1200);
     expect(await numbers(page, "B")).toEqual(range(40, 60));
     expect(await page.evaluate(() => { const s = (window as any).eval("S"); return [s.sid, s.title, JSON.parse(localStorage.getItem("ac.last") || "{}").id]; })).toEqual([OTHER, "A long chat 1", OTHER]);
+  });
+
+  // The chat was carried to a new session (CON-101) while this page was away: it still asks for the id it knew
+  test("CON-137 an old id opens the chat as it went on, and the page keeps the new id", async ({ page }) => {
+    const chat = new Chat(60); chat.more = { session: { id: OTHER } };
+    const joined: string[] = [];
+    page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname.endsWith("/sse/chat")) joined.push(u.searchParams.get("sid") || ""); });
+    await ready(page, { [SID]: chat, [OTHER]: chat });
+    await page.evaluate((key) => localStorage.setItem("ac.unsent", JSON.stringify({ key, text: "not sent yet", sent: "not sent yet", id: null, images: [] })), SID);
+    await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    await expect.poll(() => joined).toContain(OTHER);
+    expect(joined).not.toContain(SID);
+    expect(await kept(page)).toEqual([OTHER, OTHER]);
+    await expect(page.locator("#input")).toHaveValue("not sent yet");  // what waited for the old id is still this chat's
+  });
+
+  for (const first of ["state", "init"]) test(`CON-137 a chat that moves while it is open is opened by its new id the next time (${first} first)`, async ({ page }) => {
+    const chat = new Chat(60);
+    await ready(page, { [SID]: chat }); await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60));
+    await ev(page, { t: "carried", n: 101, from: SID, account: "pc", chars: 34000 });
+    const moved = [{ t: "state", n: 102, sid: OTHER, busy: true }, { t: "init", n: 103, sid: OTHER }];
+    for (const e of first === "state" ? moved : [{ ...moved[1], n: 102 }, { ...moved[0], n: 103 }]) await ev(page, e);
+    expect(await kept(page)).toEqual([OTHER, OTHER]);
+    expect(chat.asked).toEqual([""]);  // the list is already right: nothing is read or drawn again
+    // Codex to Claude moves with no line of its own: only the state has another id
+    await ev(page, { t: "state", n: 104, sid: SID, busy: true });
+    expect(await kept(page)).toEqual([SID, SID]);
   });
 
   for (const up of [false, true]) test(`CON-605 many missed events are one update at the end, ${up ? "scrolled up" : "at the end"}`, async ({ page }) => {

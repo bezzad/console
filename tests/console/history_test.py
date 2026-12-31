@@ -1,4 +1,4 @@
-"""c31, CON-600 to CON-602 and CON-605 on the server: a chat opens with the end of its transcript, page by page. The real
+"""c31, CON-600 to CON-602 and CON-605 on the server, and CON-137, one chat under several ids: a chat opens with the end of its transcript, page by page. The real
 program, a fake engine and made-up transcripts in temp folders only."""
 import json
 import re
@@ -12,6 +12,7 @@ from gateway_test import TMP, GatewayTest, until
 
 HOME = "/api/history?"
 STEP = "x" * 700
+CARRIED = "cccccccc-2222-3333-4444-555555555555"  # the fake Claude's id for a carried chat
 
 
 def iso(at):
@@ -134,6 +135,60 @@ class History(GatewayTest):
             self.assertEqual(self.words(page["items"])[-1], f"answer {count - 1}")
             w.end()
         self.assertLess(read["200 MB"], 8_000_000)
+
+    def carry(self, w, sid):
+        """The owner's chat goes on in a new session on another account (CON-101)."""
+        self.assertEqual(w.page("/api/accounts/add", {"name": "a2", "token": "sk-ant-oat01-" + "c" * 40})[0], 200)
+        self.assertEqual(w.page("/api/settings", {"switch_carry": "text"})[0], 200)
+        c = w.chat(sid=sid, account="a1")
+        c.until(lambda e: e.get("t") == "state")
+        c.send(t="account", name="a2")
+        c.until(lambda e: e.get("t") == "carried")
+        return c
+
+    # Rules: CON-137, CON-601, CON-313
+    def test_an_old_id_shows_the_chat_as_it_went_on(self):
+        w = self.world("went_on")
+        old = self.write(turns(0, 30), w=w)
+        w.start(on=False)
+        c = self.carry(w, old)
+        c.until(lambda e: e.get("t") == "init" and e.get("sid") == CARRIED)
+        c.until(lambda e: e.get("t") == "done")
+        self.write([said("user", "<console-carry>\nthe chat so far", 1_790_010_000), said("assistant", "I have the context.", 1_790_010_001)], sid=CARRIED, w=w)
+        c.send(t="config", engine="codex", model="default", effort="default", mode="default")
+        c.until(lambda e: e.get("t") == "state" and e.get("engine") == "codex")
+        for n, text in enumerate(("ادامه بده keep me", "چخبر")):
+            c.send(t="send", id=f"on{n}-{uuid.uuid4().hex[:8]}", text=text)
+            c.until(lambda e: e.get("t") == "done")
+        late = ["I have the context.", "ادامه بده keep me", "codex ok", "چخبر", "codex ok"]
+        whole = [x for n in range(30) for x in (f"question {n}", f"answer {n}")] + late
+        for when in ("while the chat is open", "after a restart of the console"):
+            with self.subTest(when):
+                page = self.history(old, w=w)  # the page still knows the id from before the move
+                self.assertEqual(self.words(page["items"])[-5:], late)
+                self.assertEqual(page["session"]["id"], CARRIED)
+                self.assertEqual(page["items"], self.history(CARRIED, w=w)["items"])
+                words = self.words(page["items"])
+                while page.get("older"):
+                    page = self.history(old, w=w, before=page["older"])
+                    words = self.words(page["items"]) + words
+                self.assertEqual(words, whole)  # every message once, in its order
+                self.assertEqual(w.page("/api/threads?sid=" + old)[1]["main"], CARRIED)
+            c.close()
+            w.end()
+            w.start(on=False)
+
+    # Rule: CON-137
+    def test_an_old_id_joins_the_chat_that_has_no_new_id_yet(self):
+        w = self.world("moving", FAKE_CARRY_WAIT="4")
+        old = self.write(turns(0, 3), w=w)
+        w.start(on=False)
+        self.carry(w, old)
+        self.assertEqual(self.words(self.history(old, w=w)["items"])[-1], "answer 2")
+        again = w.chat(sid=old, account="a1")  # the phone comes back in the middle of the move
+        again.until(lambda e: e.get("t") == "init" and e.get("sid") == CARRIED)  # the same chat, not a second one on the old session
+        runs = [x["argv"] for x in map(json.loads, (w.home / "fake.log").read_text().splitlines()) if "argv" in x]
+        self.assertEqual(len([a for a in runs if "--resume" in a and a[a.index("--resume") + 1] == old]), 1, "only the first opening resumed the old session")
 
     # Rule: CON-605
     def test_hello_says_how_many_kept_events_follow(self):
