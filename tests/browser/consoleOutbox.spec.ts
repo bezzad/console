@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 const sid = "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee";
 const project = "#projects .project-row[data-project=ArcaneBot]";
 type Message = { text: string; id: string };
-type World = { sends: Message[]; taken: Message[]; chats: { sid: string }[] };
+type World = { got: string[]; sends: Message[]; taken: Message[]; chats: { sid: string }[] };
 const world = async (p: Page): Promise<World> => (await p.request.get("/gate-control")).json();
 const change = (p: Page, data: object) => p.request.post("/gate-control", { data });
 const bubble = (p: Page, text: string) => p.locator("#messages .msg.user").filter({ hasText: text });
@@ -89,6 +89,19 @@ test("CON-61 open stream drops all sends, recovers without a second press @webki
   expect(new Set(sends.map(m => m.id)).size).toBe(1);
   await expect(bubble(page, "One press")).toHaveCount(1);
   await expect(page.locator("#input")).toHaveValue("");
+});
+
+test("CON-61 waking a quiet chat probes once and replaces only a silent stream @webkit", async ({ page }) => {
+  await start(page, { sendWait: 1 });
+  await page.evaluate("window.dispatchEvent(new Event('online'))");
+  await expect.poll(async () => (await world(page)).got.filter(t => t === "ping").length).toBe(1);
+  await page.waitForTimeout(1200);  // the probe was answered, no periodic check or reconnect
+  expect((await world(page)).chats).toHaveLength(1);
+  await change(page, { lose: true });
+  await page.evaluate("document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pageshow'))");
+  await expect.poll(async () => (await world(page)).chats.length).toBe(2);
+  expect((await world(page)).got.filter(t => t === "ping")).toHaveLength(2);
+  expect(await deliveries(page)).toEqual([]);
 });
 
 for (const event of ["online", "visibilitychange", "pageshow"]) test(`CON-61 a silent chat recovers on ${event} before the timeout @webkit`, async ({ page }) => {

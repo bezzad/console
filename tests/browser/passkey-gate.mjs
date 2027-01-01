@@ -98,6 +98,7 @@ export function gateAnswer(request, response, path, state) {
   if (path === "/console/api/stream") return read(request, body => {
     for (const m of JSON.parse(body).msgs ?? []) {
       w.got.push(m.t);
+      if (m.t === "ping" && !w.lose) event({ t: "pong" });
       if (m.t !== "send") continue;
       w.sends.push(m);
       if (w.lose) continue;
