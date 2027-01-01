@@ -45,7 +45,8 @@ test("CON-66 the page uses the shared tokens and changes only its own corners", 
   const bare = (sheet: string) => sheet.replace(/\/\*[\s\S]*?\*\//g, "");
   const names = (sheet: string) => [...bare(sheet).matchAll(/(?:^|[;{])\s*(--[\w-]+)\s*:/g)].map(match => match[1]!);
   const page = read("web/app.css"), canonical = new Set(names(read("ui/tokens.css")));
-  assert.match(page, /^@import url\("tokens.css"\);\n@import url\("controls.css"\);/);
+  const sheets = [...read("web/index.html").matchAll(/<link rel="stylesheet" href="static\/([\w/-]+\.css)\?v=\{\{V\}\}">/g)].map(match => match[1]);
+  assert.deepEqual(sheets, ["vendor/xterm.css", "tokens.css", "controls.css", "console-tokens.css", "console-controls.css", "app.css"]);
   assert.ok(canonical.has("--brand"));
   const own = new Set(["--field-radius", "--radius-s", "--radius-m", "--radius-l"]);
   assert.deepEqual(names(page).filter(name => canonical.has(name) && !own.has(name)), []);

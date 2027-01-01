@@ -2,6 +2,7 @@
 temp folders, a temp HOME; nothing real is touched. Run: tests/console/run."""
 import base64
 import faulthandler
+import gzip
 import hashlib
 import http.client
 import http.server
@@ -1420,6 +1421,57 @@ serve(d["inbounds"][0]["port"])
         _, _, page = self.req("GET", "/", self.gw())
         build = json.loads(self.req("GET", "/api/build", h)[2])["build"]
         self.assertIn(f'<meta name="build" content="{build}">'.encode(), page)
+
+    # Rule: CON-629 CON-38
+    def test_the_page_and_its_files_are_sent_compressed(self):
+        plain = packed = 0
+        h = {**self.gw(), "Accept-Encoding": "gzip, deflate, br"}
+        listed = json.loads(self.req("GET", "/static/files.json", self.gw())[2])["files"]
+        for path in ["/", *("/static/" + name for name in listed)]:
+            full = self.req("GET", path, self.gw())
+            status, r, body = self.req("GET", path, h)
+            self.assertEqual((status, full[1].getheader("Content-Encoding")), (200, None), path)
+            self.assertEqual(r.getheader("Vary"), "Accept-Encoding", path)
+            self.assertEqual(r.getheader("Cache-Control"), "no-store" if path == "/" else "no-cache", path)
+            if path.endswith(".woff2"):
+                self.assertIsNone(r.getheader("Content-Encoding"), path)
+                self.assertEqual(body, full[2], path)
+                continue
+            self.assertEqual(r.getheader("Content-Encoding"), "gzip", path)
+            self.assertEqual(gzip.decompress(body), full[2], path)
+            self.assertEqual(r.getheader("Content-Security-Policy"), full[1].getheader("Content-Security-Policy"), path)
+            if path != "/":
+                plain, packed = plain + len(full[2]), packed + len(body)
+        fonts = sum(f["size"] for name, f in listed.items() if name.endswith(".woff2"))
+        print(f"\nCON-629: the text files: {plain} bytes, compressed {packed}; the fonts: {fonts}; the page: {len(self.req('GET', '/', self.gw())[2])}, compressed {len(self.req('GET', '/', h)[2])}")
+        self.assertLess(packed * 3, plain)
+
+    # Rule: CON-629 CON-626
+    def test_the_list_names_the_files_of_the_build(self):
+        status, r, body = self.req("GET", "/static/files.json", self.gw())
+        self.assertEqual((status, r.getheader("Content-Type")), (200, "application/json; charset=utf-8"))
+        listed = json.loads(body)
+        page = self.req("GET", "/", self.gw())[2].decode()
+        self.assertIn(f'<meta name="build" content="{listed["build"]}">', page)
+        for name, want in listed["files"].items():
+            data = self.req("GET", "/static/" + name, self.gw())[2]
+            self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (want["size"], want["v"]), name)
+        asked = {m.split("?")[0] for m in re.findall(r'(?:src|href)="static/([^"]+)"', page)}
+        self.assertLessEqual(asked, set(listed["files"]))
+        self.assertLessEqual({"fonts/Vazirmatn.woff2", "speech-worker.js", "speech-mic.js", "vendor/jsQR.js"}, set(listed["files"]))
+        self.assertNotIn("sw.js", listed["files"])
+
+    # Rule: CON-629 CON-26 CON-85
+    def test_a_kept_file_gets_304_and_never_without_the_lock(self):
+        _, r, _ = self.req("GET", "/static/app.js", self.gw())
+        tag = r.getheader("ETag")
+        status, r, body = self.req("GET", "/static/app.js", {**self.gw(), "If-None-Match": tag, "Accept-Encoding": "gzip"})
+        self.assertEqual((status, body, r.getheader("ETag")), (304, b"", tag))
+        self.assertEqual(self.req("GET", "/static/app.css", {**self.gw(), "If-None-Match": tag})[0], 200)
+        for path in ("/static/app.js", "/static/files.json", "/static/nope.js", "/sw.js", "/"):
+            for bad in ({}, {"X-Console-Auth": "wrong"}):
+                status, r, body = self.req("GET", path, {**bad, "If-None-Match": tag, "Accept-Encoding": "gzip"})
+                self.assertEqual((status, r.getheader("ETag"), r.getheader("Set-Cookie")), (401, None, None), path)
 
     # Rule: CON-19
     def test_page_turns_the_shell_off_and_on_but_cannot_set_the_url(self):
