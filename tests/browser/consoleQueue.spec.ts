@@ -15,6 +15,14 @@ const events = (page: Page, list: Record<string, unknown>[]) => page.evaluate(`f
 const order = (page: Page, words: string[]) => page.evaluate((all) => [...document.querySelectorAll("#messages > *")]
   .map((el) => all.find((w) => el.textContent!.includes(w))).filter(Boolean), words);
 
+/** CI keeps these pictures: the chat in both themes. */
+async function shots(page: Page, name: string) {
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((v) => { document.documentElement.dataset.theme = v; }, theme);
+    await page.screenshot({ path: `test-results/session-card/queue-${name}-${theme}.png`, animations: "disabled" });
+  }
+}
+
 async function busyChat(page: Page, lang: "en" | "fa", width = 390) {
   await page.setViewportSize({ width, height: 844 });
   await page.clock.setFixedTime(new Date(FIXED_NOW * 1000));
@@ -26,6 +34,7 @@ async function busyChat(page: Page, lang: "en" | "fa", width = 390) {
   await page.locator("#projects .project-row").first().click();
   await expect(page.locator("#input")).toBeVisible();
   await events(page, [
+    { t: "state", busy: true },
     { t: "user", text: "Check the pull request", at: FIXED_NOW },
     { t: "tool", id: "b1", name: "Bash", summary: "gh pr diff 42", input: { command: "gh pr diff 42" } },
     { t: "user", text: "Also make the logo smaller", qid: "q1", queued: true, why: "answer", at: FIXED_NOW + 9 },
@@ -35,7 +44,7 @@ async function busyChat(page: Page, lang: "en" | "fa", width = 390) {
 
 for (const lang of ["en", "fa"] as const) {
   for (const width of [320, 390]) {
-    test(`CON-617 waiting messages stay at the bottom until the answer ends (${lang}, ${width}px)`, async ({ page }, info) => {
+    test(`CON-617 waiting messages stay at the bottom until the answer ends (${lang}, ${width}px)`, async ({ page }) => {
       await busyChat(page, lang, width);
       const held = page.locator("#messages .msg.user.held"), wait = held.locator(".msg-wait");
       await expect(wait).toHaveText([WORDS[lang].answer, WORDS[lang].answer]);
@@ -54,11 +63,12 @@ for (const lang of ["en", "fa"] as const) {
         expect(b.x).toBeGreaterThanOrEqual(box.x); expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-      await info.attach("waiting", { body: await page.screenshot(), contentType: "image/png" });
+      await shots(page, `waiting-${lang}-${width}`);
       // the answer ends: the first one goes, with its own heading; the other one still waits under it
       await events(page, [
         { t: "done", ms: 48000, at: FIXED_NOW + 60 },
         { t: "unqueued", qid: "q1", sent: true, at: FIXED_NOW + 60 },
+        { t: "state", busy: true },
         { t: "tool", id: "b3", name: "Bash", summary: "ls public/logo.svg", input: { command: "ls public/logo.svg" } },
       ]);
       await expect(held).toHaveCount(1);
@@ -67,7 +77,7 @@ for (const lang of ["en", "fa"] as const) {
       expect(await order(page, after)).toEqual(after);
       expect(await page.evaluate(() => [...document.querySelectorAll("#messages .msg.user")].find((x) => x.textContent!.includes("logo smaller"))!
         .previousElementSibling!.matches(".msg-head.user"))).toBe(true);
-      await info.attach("next", { body: await page.screenshot(), contentType: "image/png" });
+      await shots(page, `next-${lang}-${width}`);
     });
   }
 
