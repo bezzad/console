@@ -375,6 +375,7 @@ static partial class Threads
                     if (reply.Length > 0) task["checkpoint"] = Cut(reply, 2000);
                     if (!error && !asked && until == null) task["result"] = Cut(reply, 2000);
                     if (cuts == 0) { task.Remove("net_tries"); task.Remove("net_at"); }
+                    else if (TaskSpec.FromJson(task["spec"]).Tdd) task["phase"] = TaskGraph.Phase(task.Str("phase"), marks + "\n" + reply);
                     if (until == null && cuts == 0)
                     {
                         task.Remove("missed");
@@ -464,10 +465,12 @@ static partial class Threads
                 Report(cfg, parent, $"The thread \"{title}\" could not go on: {AccountGate.Words(was.Engine, was.Account, "signed_out")}. It goes on where it stopped on another account, and checks first what was already done.");
             return;
         }
+        var copies = files.Length > 0 ? $"\nThe owner has its files in this chat. Your copies, to read or to name in another thread's task:\n{files}" : "";  // CON-423
         if (state == "offline")  // CON-620: no failure, so nobody is told
         {
             Changed(id);
             Schedule(cfg);
+            if (copies.Length > 0) Report(cfg, parent, $"The thread \"{title}\" lost its network connection and goes on by itself." + copies);
             return;
         }
         if (ask.Length > 0)  // CON-480: once, in the same session
@@ -494,6 +497,6 @@ static partial class Threads
         if (retry && !escalated) return;  // CON-161: a nudge is between the console and the worker
         if (quiet && files.Length == 0) return;  // CON-482: the same wait, or the same doubt, is said once
         Report(cfg, parent, $"The thread \"{title}\" {result}" + (reply.Length > 0 && !retry ? $" Its last reply:\n{Cut(reply, 2000)}" : "")
-            + (files.Length > 0 ? $"\nThe owner has its files in this chat. Your copies, to read or to name in another thread's task:\n{files}" : ""));  // CON-423
+            + copies);
     }
 }
