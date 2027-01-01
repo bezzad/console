@@ -79,19 +79,20 @@ for (const phone of [true, false]) test.describe(phone ? "phone" : "computer", (
     });
   }
 
-  test("CON-606 a tap inside a line stays at its place, and nothing on the screen moves @webkit", async ({ page }) => {
+  test("CON-606 a tap inside a line stays at its place, and nothing on the screen moves @webkit", async ({ page, browserName }) => {
     await open(page, "en");
     for (const name of ["English, then long Persian", "Persian, then long English", "English, then lines without letters", "Persian, then lines without letters"]) {
       await write(page, TEXTS[name]);
       await page.evaluate(() => document.fonts.ready.then(() => {}));
-      const before = await box(page).screenshot();
+      const path = `test-results/session-card/caret-${browserName}-${phone ? "phone" : "computer"}-${name.replaceAll(" ", "-")}`;
+      const before = await box(page).screenshot({ path: path + "-before.png" });
       for (const line of await lines(page)) {
         await press(page, line.at.x, line.y);
         const [from, to] = await caret(page);
         expect(from).toBe(to);
         expect(Math.abs(from - line.at.offset), `${name}: ${from} for ${line.at.offset}`).toBeLessThanOrEqual(1);
         // Let transient touch feedback clear. The settled pixels must still match exactly, with no second tap.
-        await expect.poll(async () => (await box(page).screenshot()).equals(before), {
+        await expect.poll(async () => (await box(page).screenshot({ path: `${path}-after-${from}.png` })).equals(before), {
           message: `${name}, offset ${from}: the words stay where they are`,
         }).toBe(true);
       }

@@ -2027,7 +2027,7 @@ const boxes = [chatBox];
    innerHeight full under the keyboard, so a long text pushed the box under it).
    CON-293: with the keyboard open it also never takes more than the room really left above it (the header, a photo tile,
    the reply bar and the tools stay), at least one line; past that it scrolls inside, and the caret's line stays in sight. */
-input.oninput = (e) => { if (e || !input.value) input.style.direction = ""; growBox(input); };  // typed or emptied: the box's own direction again (CON-606)
+input.oninput = () => growBox(input);
 function growBox(input) {
   const kb = document.body.classList.contains("kb"), seen = window.visualViewport?.height || innerHeight;
   input.style.minHeight = "";
@@ -2069,9 +2069,9 @@ function boxCopy(input, ...parts) {
     whiteSpace: "pre-wrap", overflowWrap: "break-word" });
   document.body.append(copy); return copy;
 }
-/* CON-606: with dir="auto" the box runs as its first letter and each line as its own. Where the two differ, WebKit (every iPhone
-   browser, Safari) answers a tap past the line's end with the line's start. So the box takes the direction of the line under the
-   finger just before the browser places the caret; the lines keep their own, so nothing moves. Other engines need none of it. */
+/* CON-606: dir="auto" follows the first strong letter, while unicode-bidi: plaintext gives each paragraph its own direction.
+   When they disagree WebKit places a tap beyond the paragraph's end at its start. Match the paragraph for native hit testing
+   only. Leaving the override in place after the tap changes how WebKit paints wrapped text. */
 function lineDirection(input, y) {
   const lines = input.value.split("\n").map((text) => h("div", { dir: "auto" }, text || "\u200b"));
   lines.forEach((line) => { line.style.fontFamily = "inherit"; });
@@ -2080,8 +2080,15 @@ function lineDirection(input, y) {
   input.style.direction = line.textContent === "\u200b" ? "" : getComputedStyle(line).direction;
   copy.remove();
 }
-if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent))
-  for (const kind of ["pointerdown", "pointermove"]) input.addEventListener(kind, (e) => { if (e.buttons) lineDirection(input, e.clientY); });
+if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent)) {
+  const restore = () => { input.style.direction = ""; };
+  for (const kind of ["pointerdown", "pointermove"]) input.addEventListener(kind, (e) => {
+    if (e.buttons && input.value.includes("\n")) lineDirection(input, e.clientY);
+  });
+  // A touch's pointerup precedes the synthetic mouse press that places the caret. Wait for the click in that case.
+  window.addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") restore(); });
+  for (const kind of ["click", "pointercancel", "blur", "input"]) input.addEventListener(kind, restore);
+}
 const enterSends = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } };
 input.onkeydown = enterSends;
 /** One file of the message box, until it is sent or removed: a photo as a square tile with itself at once (CON-54), any
