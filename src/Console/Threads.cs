@@ -811,7 +811,7 @@ static partial class Threads
                     if (Accounts.Suspended(engine, account)) { res = $"The {engine} account \"{account}\" is suspended."; break; }  // CON-497
                     if (k == null || (run != null && run != k)) { res = $"\"{title}\" has no paused, stopped or failed task to continue."; break; }
                     Pin(id, new Pick(account, "", ""), engine);
-                    PickedByHand(id);
+                    PickedByHand(id, engine, account);
                     move = (t, engine, k);
                     res = $"\"{title}\" moved to the account \"{account}\" and goes on where it stopped.";
                     break;
@@ -827,7 +827,7 @@ static partial class Threads
                     JsonObject? k = null;
                     if (setup.Account is { Length: > 0 })
                     {
-                        PickedByHand(id);
+                        PickedByHand(id, engine, setup.Account);
                         var last = tasks.LastOrDefault();
                         k = Movable(t) ?? (last?.Str("state") == "failed" && !tasks.Any(x => x.Str("state") is "running" or "queued") ? last : null);
                     }
@@ -953,8 +953,18 @@ static partial class Threads
     }
 
     // ---- CON-224: a thread takes its main chat's account only when it starts or goes on ------------------------------
-    /// <summary>The owner picked this thread's account by hand: it keeps it, whatever its main chat runs on.</summary>
-    public static void PickedByHand(string id) => Save(id, t => t["account_hand"] = true);
+    /// <summary>The owner picked this thread's account by hand: it keeps it, whatever its main chat runs on. CON-360: its open
+    /// task is tied to it too, also one that was tied to another account or that automatic resume put back in the queue.</summary>
+    public static void PickedByHand(string id, string engine, string account)
+    {
+        lock (Gate)
+        {
+            Save(id, t => t["account_hand"] = true);
+            if (Get(id) is { } t && EngineOf(t) == engine && (Movable(t) != null
+                || TasksOf(t).Any(k => k.Str("state") == "queued" || (k.Str("state") == "running" && k.Str("pin_account").Length > 0))))
+                Pin(id, new Pick(account, "", ""), engine);
+        }
+    }
 
     internal static void Pin(string id, Pick setup, string engine)
     {

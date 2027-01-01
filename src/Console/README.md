@@ -27,6 +27,7 @@ console serve             # http://127.0.0.1:8792
 | `runtime/` | the 0600 `--settings` file of each running Claude (it holds the account's token), deleted when that Claude ends and at every start |
 | `locks/` | one lock file per open session |
 | (in `store`) `session_sources` | CON-128: {sid: "app:Name"} of a headless session the console saw running under another program |
+| (in `store`) `held` | CON-616: per main session on Codex, the messages that wait for the answer or the limit, with their files |
 | (in `store`) `sends` | CON-113: the ids of the last `sends_kept` messages the console took (`Sends.cs`) |
 | (in `store`) `model_catalog` | CON-551: {engine: {account: {at, tried, error, models}}}, the models each account's own program lists (`ModelCatalog.cs`) |
 | (in `store`) `account_out` | CON-558: {engine/account: {stamp, at}}, the sign-ins an engine refused: a short hash and the time, never a token (`AccountGate.cs`) |

@@ -180,6 +180,7 @@ sealed partial class Chat : Hub
     /// <summary>CON-335: only an active turn can go quiet. A long command keeps its place.</summary>
     public static void CheckSilence(Cfg cfg)
     {
+        ReopenHeld(cfg);
         List<Chat> workers;
         lock (Live) workers = Live.Where(c => c.ThreadId != null && c.Busy).ToList();
         foreach (var c in workers)
@@ -228,7 +229,14 @@ sealed partial class Chat : Hub
     readonly string newKey = "new:" + Guid.NewGuid().ToString("N");
     // CON-277: the owner's messages sent while the account is at its limit: held here, sent when it resets (or the chat moves
     // to another account); until then the owner may delete one, and Claude never gets it
-    readonly List<(string Id, string Text, List<string> Links)> held = new();
+    // CON-615: and those sent while Codex answers in a main chat, which takes one message per turn
+    readonly List<Waits> held = new();
+    string? heldAs;  // CON-616: the session id the store keeps them under
+
+    /// <summary>A message that waits. Stored: the store copy of each link ("" for none), as a photo's own link ends with the console.
+    /// Kept: it survives a restart (CON-616). Why: "answer" or "limit" (CON-617).</summary>
+    sealed record Waits(string Id, string Text, List<string> Links, List<string> Stored, bool Kept, string Why);
+    bool routingHeld;
     Timer? release;
 
     Chat(Cfg cfg, string cwd, string account, string codexAccount, string? sid, string who, string engine, string model, string effort, string mode, string? project)
@@ -252,6 +260,9 @@ sealed partial class Chat : Hub
 
     public bool HasPending { get { lock (Gate) return pending.Count > 0; } }
     bool HasHeld { get { lock (Gate) return held.Count > 0; } }
+
+    /// <summary>CON-615: a main chat on Codex: it takes one message per turn, so the owner's others wait here.</summary>
+    bool TakesOne => Engine == "codex" && ThreadId == null && !GatewayTurn;
 
     JsonObject SetupJson() => new() { ["engine"] = Engine, ["model"] = Model, ["effort"] = Effort, ["mode"] = Mode, ["project"] = Project };
 
@@ -909,7 +920,7 @@ sealed partial class Chat : Hub
             {
                 ["t"] = "permission", ["id"] = kv.Key, ["tool"] = kv.Value.Str("tool"), ["summary"] = Sessions.ShortInput(kv.Value["input"]),
                 ["input"] = Audit.Scrub(kv.Value["input"]),
-            }).Concat(remembers.Select(kv => RememberEvent(kv.Key, kv.Value))).Concat(held.Select(m => HeldEvent(m.Id, m.Text, m.Links))).ToList();
+            }).Concat(remembers.Select(kv => RememberEvent(kv.Key, kv.Value))).Concat(held.Select(HeldEvent)).ToList();
     }
 
     // ---- CON-34: a rule an engine proposes waits for the owner; only their answer saves it -------------------------------
@@ -1022,6 +1033,7 @@ sealed partial class Chat : Hub
         var key = Fork == null ? newKey : null;  // a Codex thread started before the id moves to it
         if (key != null && Store.Doc.O("codex_threads").Str(key) is { Length: > 0 } th)
             Store.Update(d => { var c = (JsonObject)d["codex_threads"]!; c.Remove(key); c[sid] = th; });
+        SaveHeld();  // CON-616: those sent before the chat had its id
     }
 
     void OnControl(JsonObject o)
@@ -1201,6 +1213,7 @@ sealed partial class Chat : Hub
                     if (ThreadId == null && Project != null && Sid is { } me && Threads.MainOf(cfg, Project) != me && !Threads.BySid().ContainsKey(me))
                         Threads.SetMain(Project, me, "opened");
                     notSent = "";
+                    if (!Busy && TakesOne && HasHeld) ReleaseHeld();  // CON-615: the ones before it go first
                     var ok = said == "/rename" || said.StartsWith("/rename ", StringComparison.Ordinal) ? Rename(said[7..]) : SuspendedWhy().Length == 0 && Hold(id, said, links, after) || Send(said, links);
                     // CON-112: only the owner's own message, once it is taken, brings an archived session back
                     if (ok && Sid is { } back && Sessions.Archived().Contains(back))
@@ -1241,7 +1254,7 @@ sealed partial class Chat : Hub
                 {
                     var qid = msg.Str("id");
                     var gone = qid.Length > 0 && held.RemoveAll(m => m.Id == qid) > 0;
-                    if (gone) Refused(qid, "");  // also when it comes again
+                    if (gone) { Refused(qid, ""); SaveHeld(); }  // also when it comes again
                     Audit.Write("prompt_unqueued", ("sid", Sid), ("id", qid), ("removed", gone));
                     Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = qid, ["removed"] = gone });
                     break;
@@ -1251,8 +1264,8 @@ sealed partial class Chat : Hub
                     var cn = msg.Str("name");
                     if (!CodexAccounts.Exists(cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"unknown Codex account {cn}" }); break; }
                     if (Accounts.Suspended("codex", cn)) { Emit(new JsonObject { ["t"] = "error", ["text"] = $"the Codex account {cn} is suspended: resume it first" }); break; }
-                    SwitchCodexAccount(cn);
                     stay = true;
+                    SwitchCodexAccount(cn);
                     break;
                 }
                 case "account":
@@ -1279,20 +1292,8 @@ sealed partial class Chat : Hub
         if (api && links.Count > 0) return NotSent("this chat is text only: it takes no photo or file");  // CON-510
         // CON-54: the page's photos, from memory; one that expired is said, not sent silently without it
         // CON-384: and its files (links into the store); each is bound to this chat and its path told to the agent
-        var photoLinks = links.Where(l => !Files.IsLink(l)).ToList();
-        var photos = photoLinks.Select(l => (Link: l, Photo: Images.Get(l))).ToList();
-        if (photos.Any(p => p.Photo == null)) return NotSent("a photo has expired: attach it again");
-        if (links.Count > cfg.UploadMaxFiles) return NotSent($"at most {cfg.UploadMaxFiles} files in one message (upload_max_files)");
-        var stored = new List<JsonObject>();
-        foreach (var l in links)
-        {
-            var fid = Files.IsLink(l) ? Files.IdOf(l) : Images.FileOf(l);
-            if (fid == null && !Files.IsLink(l)) continue;
-            if (Files.Get(fid) is not { } fm || !Files.IsChatUpload(fm, Sid, true))
-                return NotSent("a file is gone: attach it again");
-            stored.Add(fm);
-        }
-        var pics = photos.Select(p => p.Photo!.Value).ToList();
+        var (pics, stored, gone) = Attached(links);
+        if (gone.Length > 0) return NotSent(gone);
         if (text.Length == 0 && pics.Count == 0 && stored.Count == 0) return false;
         var agentText = stored.Count == 0 ? text : (text.Length > 0 ? text + "\n\n" : "") + string.Join("\n", stored.Select(Files.AttachedLine));
         if (!Busy && !receipt && nextSetup is { } next) Configure(next);  // CON-104: the setup picked while it was answering
@@ -1300,8 +1301,8 @@ sealed partial class Chat : Hub
         {
             if (from == null) return NotSent(off);
             var qid = "q" + Guid.NewGuid().ToString("N")[..12];  // the console's own message waits for another account
-            held.Add((qid, text, links));
-            Emit(HeldEvent(qid, text, links));
+            held.Add(new(qid, text, links, [], false, "limit"));
+            Emit(HeldEvent(held[^1]));
             return true;
         }
         var seen = from == "console" ? Files.HideWorkingPaths(text) : text;  // CON-423: a thread's report names working copies
@@ -1379,28 +1380,140 @@ sealed partial class Chat : Hub
         return false;
     }
 
+    /// <summary>The photos and the store files of a message's links; Gone says why it cannot go, or is "".</summary>
+    (List<(string Mime, byte[] Data)> Photos, List<JsonObject> Stored, string Gone) Attached(List<string> links)
+    {
+        var photos = links.Where(l => !Files.IsLink(l)).Select(Images.Get).ToList();
+        if (photos.Any(p => p == null)) return ([], [], "a photo has expired: attach it again");
+        if (links.Count > cfg.UploadMaxFiles) return ([], [], $"at most {cfg.UploadMaxFiles} files in one message (upload_max_files)");
+        var stored = new List<JsonObject>();
+        foreach (var l in links)
+        {
+            var fid = Files.IsLink(l) ? Files.IdOf(l) : Images.FileOf(l);
+            if (fid == null && !Files.IsLink(l)) continue;
+            if (Files.Get(fid) is not { } fm || !Files.IsChatUpload(fm, Sid, true)) return ([], [], "a file is gone: attach it again");
+            stored.Add(fm);
+        }
+        return (photos.Select(p => p!.Value).ToList(), stored, "");
+    }
+
     /// <summary>CON-277: the account is at its limit with a known reset: the owner's message waits for it instead of running
-    /// (and failing) now. True when it is held; it goes by itself once the limit resets (<see cref="ReleaseHeld"/>).</summary>
+    /// (and failing) now. CON-615: or Codex answers, and takes one message per turn. True when it is held; it goes by itself
+    /// once the limit resets, or after the answer (<see cref="ReleaseHeld"/>).</summary>
     bool Hold(string id, string text, List<string> links, bool wait = false)
     {
         var moving = wait || (nextAccount != null && nextBy == "limit");  // CON-420: it goes on the new account, after the compact
         DateTimeOffset at = default;
-        if ((text.Length == 0 && links.Count == 0) || (!moving && !(IsLimited && DateTimeOffset.TryParse(limitedUntil, out at)))) return false;
+        var limit = IsLimited && DateTimeOffset.TryParse(limitedUntil, out at);
+        var answering = Busy && TakesOne;
+        if ((text.Length == 0 && links.Count == 0) || (!moving && !limit && !answering)) return false;
+        List<string> stored = [];
+        if (TakesOne)
+        {
+            var (_, files, gone) = Attached(links);
+            if (gone.Length > 0) return false;  // said now, by Send
+            BindFiles(files.Select(m => m.Str("id")));
+            stored = links.Select(l => (Files.IsLink(l) ? Files.IdOf(l) : Images.FileOf(l)) ?? "").ToList();
+        }
         if (id.Length == 0) id = "q" + Guid.NewGuid().ToString("N")[..12];
-        held.Add((id, text, links));
-        Emit(HeldEvent(id, text, links));
-        Audit.Write("prompt_held", ("sid", Sid), ("id", id), ("until", moving ? "account switch" : limitedUntil));
-        if (!moving) Wake(at);
+        held.Add(new(id, text, links, stored, TakesOne, WaitsFor));
+        SaveHeld();
+        Emit(HeldEvent(held[^1]));
+        Audit.Write("prompt_held", ("sid", Sid), ("id", id), ("until", moving ? "account switch" : limit ? limitedUntil : "answer"));
+        if (!moving && limit) Wake(at);
         return true;
     }
 
-    static JsonObject HeldEvent(string id, string text, List<string> links)
+    static JsonObject HeldEvent(Waits m)
     {
-        var o = new JsonObject { ["t"] = "user", ["text"] = text, ["qid"] = id, ["queued"] = true };
-        var (images, files) = ShowLinks(links);
+        var o = new JsonObject { ["t"] = "user", ["text"] = m.Text, ["qid"] = m.Id, ["queued"] = true, ["why"] = m.Why };
+        var (images, files) = ShowLinks(m.Links.Select((l, i) => i < m.Stored.Count && m.Stored[i].Length > 0 ? "api/file?id=" + m.Stored[i] : l).ToList());
         if (images.Count > 0) o["images"] = images;
         if (files.Count > 0) o["files"] = files;
         return o;
+    }
+
+    // ---- CON-616: what waits for Codex survives a restart -------------------------------------------------------------
+    /// <summary>CON-617: what the held messages wait for now.</summary>
+    string WaitsFor => Busy && Engine == "codex" && !IsLimited && SuspendedWhy().Length == 0 ? "answer" : "limit";
+
+    /// <summary>CON-617: the pages hear it when the reason changed.</summary>
+    void TellWhy()
+    {
+        if (held.Count == 0) return;
+        var why = WaitsFor;
+        if (held.Any(m => m.Kept && m.Why != why)) SaveHeld();
+        for (var i = 0; i < held.Count; i++)
+        {
+            if (held[i].Why == why) continue;
+            held[i] = held[i] with { Why = why };
+            Emit(HeldEvent(held[i]));
+        }
+    }
+
+    /// <summary>The store's copy of the queue ("held": session id -> its messages) follows the list. A chat with no session id
+    /// yet saves when it gets one (<see cref="Adopt"/>).</summary>
+    void SaveHeld()
+    {
+        var kept = held.Where(m => m.Kept).ToList();
+        if ((Sid ?? heldAs) is not { } key || (kept.Count == 0 && heldAs == null)) return;
+        Store.Update(d =>
+        {
+            if (d["held"] is not JsonObject all) d["held"] = all = new JsonObject();
+            if (heldAs != null) all.Remove(heldAs);
+            if (kept.Count == 0) return;
+            all[key] = new JsonObject
+            {
+                ["until"] = LimitedUntil, ["model"] = limitedModel, ["account"] = CodexAccount,
+                ["messages"] = new JsonArray(kept.Select(m => (JsonNode?)new JsonObject
+                {
+                    ["id"] = m.Id, ["text"] = m.Text, ["links"] = J.Arr(m.Links), ["stored"] = J.Arr(m.Stored),
+                }).ToArray()),
+            };
+        });
+        heldAs = kept.Count == 0 ? null : key;
+    }
+
+    /// <summary>A session opens again: what waited in it before the console stopped goes now, or at the reset of its limit.</summary>
+    void RestoreHeld()
+    {
+        if (Sid is not { } sid || ThreadId != null || GatewayTurn || Store.Doc.O("held")[sid] is not JsonObject saved) return;
+        lock (Gate)
+        {
+            heldAs = sid;
+            if (!IsLimited && saved.Str("account") == CodexAccount && saved.Str("model") == Engine + "/" + Model
+                && DateTimeOffset.TryParse(saved.Str("until"), out var at) && at > DateTimeOffset.Now)
+                Limit(saved.Str("until"));
+            foreach (var m in saved.A("messages").OfType<JsonObject>().Where(m => !Sends.Taken(m.Str("id"))))  // it went, and the console stopped before it left the list
+            {
+                var stored = m.A("stored").Select(x => x.Text()).ToList();
+                held.Add(new(m.Str("id"), m.Str("text"), m.Strings("links"), stored, true, WaitsFor));
+                Emit(HeldEvent(held[^1]));
+            }
+            if (held.Count == 0) { SaveHeld(); return; }
+            Audit.Write("prompt_held_restored", ("sid", sid), ("count", held.Count));
+        }
+    }
+
+    /// <summary>The links of a message that waited: a photo whose memory copy is gone (an hour, a restart) comes from its store copy.</summary>
+    static List<string> FreshLinks(List<string> links, List<string> stored) => links.Select((l, i) =>
+        !Files.IsLink(l) && Images.Get(l) == null && i < stored.Count && Files.Get(stored[i]) is { } m
+            && Files.ReadPlain(m) is { } data && Images.Sniff(data) is { } mime ? Images.Keep(mime, data, stored[i]) : l).ToList();
+
+    static bool reopened;
+
+    /// <summary>Once after a start, when the old queue is in order (<see cref="Resume.Loop"/>): the chats whose messages wait open
+    /// by themselves. One that cannot open now keeps its messages until the owner opens it.</summary>
+    static void ReopenHeld(Cfg cfg)
+    {
+        if (reopened) return;
+        reopened = true;
+        foreach (var sid in Store.Doc.O("held").Select(kv => kv.Key).ToList())
+        {
+            if (Threads.ShuttingDown) return;
+            var (c, why) = Open(cfg, sid, AccountGate.ForNew(cfg, "claude"), AccountGate.ForNew(cfg, "codex"), null, "console", new JsonObject(), false, null);
+            if (c == null) Audit.Write("prompt_held_waits", ("sid", sid), ("why", why));
+        }
     }
 
     void Wake(DateTimeOffset at)
@@ -1410,25 +1523,37 @@ sealed partial class Chat : Hub
         release = new Timer(_ => ReleaseHeld(), null, (wait > TimeSpan.Zero ? wait : TimeSpan.Zero) + TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
     }
 
-    /// <summary>CON-277: the limit is over (its reset time came, or another account took the chat): the held messages go, in order.</summary>
+    /// <summary>CON-277, CON-615: the limit is over (its reset time came, or another account took the chat), or the answer ended: the
+    /// held messages go, in order.</summary>
     void ReleaseHeld()
     {
         lock (Gate)
         {
-            if (Closed || held.Count == 0 || SuspendedWhy().Length > 0) return;  // CON-498: they wait
+            if (Closed || Threads.ShuttingDown || held.Count == 0) return;
+            if (SuspendedWhy().Length > 0) { TellWhy(); return; }  // CON-498: they wait
             if (IsLimited && DateTimeOffset.TryParse(limitedUntil, out var at))
             {
                 Wake(at);  // a new limit came: wait for its reset (with no reset time known, they go now and the turn says why)
+                TellWhy();
                 return;
+            }
+            if (!Busy && TakesOne && !routingHeld)
+            {
+                // A move can itself call ReleaseHeld. Only the outer call should decide whether to move.
+                routingHeld = true;
+                try { MoveIfNear(); }
+                finally { routingHeld = false; }
             }
             foreach (var m in held.ToList())
             {
-                if (Busy && Engine == "codex") return;  // Codex takes one message per turn: the rest go after it
-                held.Remove(m);
-                var ok = Send(m.Text, m.Links, show: false);
+                if (Busy && Engine == "codex") break;  // Codex takes one message per turn: the rest go after it
+                if (!held.Remove(m)) continue;
+                var ok = Send(m.Text, FreshLinks(m.Links, m.Stored), show: false);
                 if (ok) Sends.Take(m.Id, cfg.SendsKept);
-                Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = m.Id, ["sent"] = ok });
+                if (m.Kept) SaveHeld();
+                Emit(new JsonObject { ["t"] = "unqueued", ["qid"] = m.Id, ["sent"] = ok, ["at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
             }
+            TellWhy();
         }
     }
 
@@ -1580,7 +1705,7 @@ sealed partial class Chat : Hub
     {
         var (before, sidBefore, tid) = (Account, Sid, ThreadId ?? Threads.OfSid(Sid));
         var hand = tid != null && by == "owner" && name != Account;
-        if (hand) Threads.PickedByHand(tid!);  // CON-224: a pick by hand is kept
+        if (hand) Threads.PickedByHand(tid!, "claude", name);  // CON-224: a pick by hand is kept
         // CON-360: a thread's paused or stopped task goes on through its queue, as from its card (CON-327): the switch is plain
         var goOn = hand && Engine == "claude" && !Busy && Threads.CanGoOn(tid!);
         SwitchAccountNow(name, goOn ? "thread_owner" : by);
@@ -1771,7 +1896,7 @@ sealed partial class Chat : Hub
     {
         var tid = ThreadId ?? Threads.OfSid(Sid);
         var hand = tid != null && by == "owner" && name != CodexAccount;
-        if (hand) Threads.PickedByHand(tid!);  // CON-224: a pick by hand is kept
+        if (hand) Threads.PickedByHand(tid!, "codex", name);  // CON-224: a pick by hand is kept
         string? moved = null;
         lock (Gate)
         {
@@ -1786,6 +1911,7 @@ sealed partial class Chat : Hub
             }
             Emit(State());
         }
+        if (by == "owner" && tid == null && TakesOne && HasHeld) ReleaseHeld();  // CON-277: the new account has room
         if (moved != null) Threads.ParentSwitched(moved, "codex", name);  // CON-326: a Codex chat's paused or stopped Codex threads
         if (hand && CodexAccount == name) Threads.OwnerSwitched(tid!, "codex", name);  // CON-360: only a real switch
     }
@@ -2151,8 +2277,10 @@ sealed partial class Chat : Hub
             if (codex != null) try { codex.Kill(true); } catch (InvalidOperationException) { }
             Stop();
             release?.Dispose();
-            if (held.Count > 0) Audit.Write("prompt_held_dropped", ("sid", Sid), ("count", held.Count), ("why", why));  // CON-277
+            var stays = why == "server stopped" || why.StartsWith("start failed:", StringComparison.Ordinal);  // CON-616: the store keeps them
+            if (held.Count(m => !stays || !m.Kept) is > 0 and var dropped) Audit.Write("prompt_held_dropped", ("sid", Sid), ("count", dropped), ("why", why));  // CON-277
             held.Clear();
+            if (!stays) SaveHeld();
         }
         lock (Live) Live.Remove(this);
         if (Sid != null)
@@ -2181,14 +2309,18 @@ sealed partial class Chat : Hub
         Audit.Write("chat_opened", ("sid", c.Sid ?? "(new)"), ("cwd", c.Cwd), ("project", c.Project), ("account", c.Account), ("who", who), ("fork_of", c.Fork ?? c.copyOf));
         // Start a project engine in Send, after the request can stop the chat and its children.
         if (request != null && !c.api) return (c, "");
-        if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(c.Sid)) { c.Emit(c.State(false)); return (c, ""); }
-        try { lock (c.Gate) if (!c.Running) c.Start(); }  // who joined it may have sent a message already
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+        if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(c.Sid)) c.Emit(c.State(false));
+        else
         {
-            c.apiCode = TextOnly.CodeOf(ex);
-            c.Close($"start failed: {ex.Message}");
-            return (null, $"cannot start claude: {ex.Message}");
+            try { lock (c.Gate) if (!c.Running) c.Start(); }  // who joined it may have sent a message already
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+            {
+                c.apiCode = TextOnly.CodeOf(ex);
+                c.Close($"start failed: {ex.Message}");
+                return (null, $"cannot start claude: {ex.Message}");
+            }
         }
+        if (c.HasHeld) c.ReleaseHeld();
         return (c, "");
     }
 
@@ -2277,6 +2409,8 @@ sealed partial class Chat : Hub
         // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
             c.Limit(until.Length > 0 ? until : c.Engine == "codex" ? null : Usage.FullResetOf(account));
+        // Restore before publishing the chat: a reconnect may immediately retry an unacknowledged message.
+        c.RestoreHeld();
         if (sid != null) lock (All) All[sid] = c;
         made = true;
         return (c, "");

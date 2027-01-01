@@ -3132,6 +3132,144 @@ serve(d["inbounds"][0]["port"])
         s.until(lambda e: e.get("t") == "unqueued" and e.get("qid") == "pm2")
         s.send({"t": "close"}); s.close(); time.sleep(0.3)
 
+    def codex_runs(self, *words):
+        """The first of `words` in each run of the fake Codex, in order (its answer to a run is one turn)."""
+        return [w for x in codex_log() if "prompt" in x and "--ephemeral" not in x["argv"] for w in words if w in x["prompt"]]
+
+    def busy_codex(self, text, **q):
+        """A new Codex chat that answers `text` for some seconds; (its stream, the session)."""
+        (TMP / "codex.log").write_text("")
+        s, _, _ = self.chat(**{"cwd": str(WORK), "account": "pc", "engine": "codex", "model": "default", "codex_account": "pc", **q})
+        s.until(lambda e: e.get("t") == "state")
+        self.post("/api/settings", {"main_engine": "claude"})  # CON-321: the Codex pick made Codex the one default
+        s.send({"t": "send", "id": "cq" + os.urandom(4).hex(), "text": text})
+        return s, s.until(lambda e: e.get("t") == "init" and e.get("sid"))[0]["sid"]
+
+    def queue_up(self, s, qid, text, **more):
+        """Send it while Codex answers: taken at once, shown as waiting for the answer; its event."""
+        s.send({"t": "send", "id": qid, "text": text, **more})
+        ack, seen = s.until(lambda e: e.get("t") == "ack" and e.get("id") == qid)
+        self.assertTrue(ack["ok"], seen)
+        shown = [e for e in seen if e.get("t") == "user" and e.get("qid") == qid]
+        self.assertEqual([(e["queued"], e.get("why")) for e in shown], [(True, "answer")], seen)
+        return shown[0]
+
+    # Rule: CON-615
+    def test_messages_sent_while_codex_answers_wait_and_go_one_at_a_time_in_order(self):
+        h, csrf = self.login()
+        png = b"\x89PNG\r\n\x1a\n" + os.urandom(60)
+        photo = json.loads(self.req("POST", "/api/upload?name=q.png", {**h, "X-CSRF": csrf}, png)[2])
+        paper = json.loads(self.req("POST", "/api/upload?name=q.txt", {**h, "X-CSRF": csrf}, b"queued words")[2])
+        s, sid = self.busy_codex("slow work keep me")
+        self.queue_up(s, "cqa1", "slow work, first in line")
+        shown = self.queue_up(s, "cqa2", "say second in line", images=[photo["image"], paper["link"]])
+        self.assertEqual((len(shown["images"]), [f["name"] for f in shown["files"]]), (1, ["q.txt"]))
+        self.queue_up(s, "cqa3", "say third in line")
+        # an id that comes again (its ack was lost) is not taken twice
+        s.send({"t": "send", "id": "cqa1", "text": "slow work, first in line"})
+        _, seen = s.until(lambda e: e.get("t") == "ack" and e.get("id") == "cqa1")
+        self.assertFalse([e for e in seen if e.get("t") == "user"], seen)
+        # a photo that is gone is refused now, not later
+        s.send({"t": "send", "id": "cqa4", "text": "no photo", "images": ["/api/image/gone"]})
+        no, _ = s.until(lambda e: e.get("t") == "ack" and e.get("id") == "cqa4")
+        self.assertFalse(no["ok"])
+        # a page that joins now sees them all, in order
+        s2, _, _ = self.chat(sid=sid, account="pc")
+        waits, want = [], ["cqa1", "cqa2", "cqa3"]
+        while set(waits) != set(want):
+            waits.append(s2.until(lambda e: e.get("t") == "user" and e.get("queued"))[0]["qid"])
+        self.assertEqual(waits, want)
+        s2.close()
+        # each goes after the answer before it
+        first, seen = s.until(lambda e: e.get("t") == "unqueued", timeout=30)
+        self.assertEqual((first["qid"], first["sent"], [e["t"] for e in seen if e["t"] == "done"]), ("cqa1", True, ["done"]))
+        time.sleep(1)
+        self.assertEqual(self.codex_runs("first in line", "second in line", "third in line"), ["first in line"])
+        for qid in ("cqa2", "cqa3"):
+            sent, seen = s.until(lambda e: e.get("t") == "unqueued", timeout=30)
+            self.assertEqual((sent["qid"], sent["sent"], [e["t"] for e in seen if e["t"] == "done"]), (qid, True, ["done"]))
+        s.until(lambda e: e.get("t") == "done")
+        self.assertEqual(self.codex_runs("first in line", "second in line", "third in line"), ["first in line", "second in line", "third in line"])
+        run = next(x for x in codex_log() if "second in line" in x.get("prompt", ""))
+        self.assertEqual([i["bytes"] for i in run["images"]], [png.hex()])
+        self.assertIn("Attached file: ", run["prompt"])
+        s.send({"t": "send", "id": "cqa2", "text": "say second in line"})  # it ran: still the same message
+        self.assertTrue(s.until(lambda e: e.get("t") == "ack" and e.get("id") == "cqa2")[0]["ok"])
+        time.sleep(0.5)
+        self.assertEqual(self.codex_runs("second in line"), ["second in line"])
+        s.send({"t": "close"}); s.close(); time.sleep(0.3)
+
+    # Rule: CON-615
+    def test_stop_ends_the_answer_and_the_next_waiting_message_goes(self):
+        s, _ = self.busy_codex("slow work keep me")
+        self.queue_up(s, "cqs1", "say after the stop")
+        t0 = time.time()
+        s.send({"t": "interrupt"})
+        sent, _ = s.until(lambda e: e.get("t") == "unqueued")
+        self.assertTrue(sent["sent"] and sent["qid"] == "cqs1" and time.time() - t0 < 3, sent)
+        s.until(lambda e: e.get("t") == "done")
+        self.assertEqual(self.codex_runs("after the stop"), ["after the stop"])
+        s.send({"t": "close"}); s.close(); time.sleep(0.3)
+
+    # Rule: CON-616
+    def test_messages_that_wait_for_codex_survive_a_restart_with_their_files(self):
+        h, csrf = self.login()
+        png = b"\x89PNG\r\n\x1a\n" + os.urandom(60)
+        photo = json.loads(self.req("POST", "/api/upload?name=r.png", {**h, "X-CSRF": csrf}, png)[2])
+        paper = json.loads(self.req("POST", "/api/upload?name=r.txt", {**h, "X-CSRF": csrf}, b"kept words")[2])
+        s, sid = self.busy_codex("slow work keep me")
+        self.queue_up(s, "cqr1", "say one over the restart", images=[photo["image"], paper["link"]])
+        self.queue_up(s, "cqr2", "say two over the restart")
+        s.close()
+        self.restart_server()
+        words = ("one over the restart", "two over the restart")
+        for _ in range(200):  # no page is open: they go by themselves
+            if len(self.codex_runs(*words)) == 2:
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.codex_runs(*words), list(words))
+        run = next(x for x in codex_log() if words[0] in x.get("prompt", ""))
+        self.assertEqual([i["bytes"] for i in run["images"]], [png.hex()])
+        self.assertIn("Attached file: ", run["prompt"])
+        self.assertIn(sid, run["argv"])  # the same session goes on
+        time.sleep(1)
+        s, _, _ = self.chat(sid=sid, account="pc")
+        s.until(lambda e: e.get("t") == "state")
+        s.send({"t": "send", "id": "cqr1", "text": "say one over the restart"})  # its ack was lost with the console
+        ack, _ = s.until(lambda e: e.get("t") == "ack" and e.get("id") == "cqr1")
+        self.assertTrue(ack["ok"])
+        s.send({"t": "close"}); s.close(); time.sleep(0.3)
+        self.restart_server()  # nothing is left to send
+        time.sleep(2)
+        self.assertEqual(self.codex_runs(*words), list(words))
+
+    # Rule: CON-617
+    def test_a_message_that_waited_for_the_answer_says_when_it_waits_for_a_limit(self):
+        self.post("/api/codex-accounts/add", {"name": "cqlim", "way": "key", "key": "sk-proj-" + "l" * 30})
+        s = None
+        try:
+            s, sid = self.busy_codex("keep me", codex_account="cqlim")
+            s.until(lambda e: e.get("t") == "done")
+            (TMP / "plays").mkdir(exist_ok=True)
+            (TMP / "plays" / f"main-{sid}.json").write_text(json.dumps([{"on": "answer the wall", "wait": 3, "error": "You've hit your usage limit."}]))
+            reset = int(time.time()) + 12
+            self.quota("cqlim", {"result": {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 100, "resetsAt": reset}}}})
+            s.send({"t": "send", "id": "cql0", "text": "answer the wall"})
+            s.until(lambda e: e.get("t") == "ack" and e.get("id") == "cql0")
+            self.queue_up(s, "cql1", "say after the wall")
+            again, seen = s.until(lambda e: e.get("t") == "user" and e.get("qid") == "cql1")
+            self.assertEqual((again["queued"], again["why"]), (True, "limit"), seen)
+            self.assertTrue([e for e in seen if e.get("t") == "done"], seen)
+            self.assertEqual(self.codex_runs("after the wall"), [])
+            sent, _ = s.until(lambda e: e.get("t") == "unqueued", timeout=30)
+            self.assertTrue(sent["sent"] and time.time() >= reset, sent)
+            s.until(lambda e: e.get("t") == "done")
+            self.assertEqual(self.codex_runs("after the wall"), ["after the wall"])
+        finally:
+            if s:
+                s.send({"t": "close"}); s.close(); time.sleep(0.3)
+            self.post("/api/codex-accounts/remove", {"name": "cqlim"})
+
     # Rule: CON-351
     def test_a_free_model_never_waits_for_a_limit(self):
         h, csrf = self.login()
@@ -4999,16 +5137,19 @@ serve(d["inbounds"][0]["port"])
         self.post("/api/codex-accounts/add", {"name": "quota8", "way": "key", "key": "sk-proj-" + "r" * 30})
         self.post("/api/codex-accounts/add", {"name": "quota9", "way": "key", "key": "sk-proj-" + "q" * 30})
         self.post("/api/settings", {"threads": True, "default_codex_account": "quota8", "thread_engine": "codex", "thread_model": "default"})
-        reset = int(time.time()) + 4 * 3600
-        self.quota("quota8", {"result": {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 100, "resetsAt": reset}}}})
+        # The task is tied to quota8, which keeps room (a full account gets no thread): the owner's pick wins over that tie. The
+        # automatic resume is off here, so only the switch starts it; the next test has both.
+        work = {"name": "work", "folders": [str(WORK)]}
+        self.post("/api/settings", {"projects": [{**work, "auto_resume": False}]})
         (TMP / "codex.log").write_text("")
         go_ons = lambda: [x for x in codex_log() if "Go on with your task" in str(x.get("prompt", ""))]
         s, h, _ = self.chat(sid=main, account="pc", engine="claude", model="default")
         w = None
         try:
             s.until(lambda e: e.get("t") == "state")
-            s.send({"t": "send", "id": "cq1", "text": "thread Codex wall|keep me worker quota wall"})
+            s.send({"t": "send", "id": "cq1", "text": self.say(self.hand("Codex wall", "keep me worker quota wall", account="quota8"))})
             t = self.wait_threads(main, h, lambda t: t.get("Codex wall", {}).get("state") == "limited", timeout=30)
+            self.assertEqual(t["Codex wall"]["account"], "quota8")
             self.assertEqual(go_ons(), [])
             w, _, _ = self.chat(sid=t["Codex wall"]["sid"], engine="codex", model="default", codex_account="quota8")
             w.until(lambda e: e.get("t") == "state")
@@ -5024,7 +5165,51 @@ serve(d["inbounds"][0]["port"])
             if w is not None:
                 w.send({"t": "close"}); w.close()
             s.send({"t": "close"}); s.close(); time.sleep(0.3)
-            self.post("/api/settings", {"default_codex_account": "pc", "thread_engine": "claude"})
+            self.post("/api/settings", {"projects": [work], "default_codex_account": "pc", "thread_engine": "claude"})
+            self.post("/api/codex-accounts/remove", {"name": "quota8"})
+            self.post("/api/codex-accounts/remove", {"name": "quota9"})
+
+    # Rule: CON-360
+    def test_a_switch_wins_over_an_automatic_resume_that_waits_in_the_queue(self):
+        main = "a5a5a5a5-1361-cccc-dddd-eeeeeeeeeeee"
+        transcript(main, WORK, "plan the codex work")
+        self.post("/api/projects/main", {"sid": main})
+        self.post("/api/codex-accounts/add", {"name": "quota8", "way": "key", "key": "sk-proj-" + "r" * 30})
+        self.post("/api/codex-accounts/add", {"name": "quota9", "way": "key", "key": "sk-proj-" + "q" * 30})
+        for name in ("quota8", "quota9"):  # known room: without it the automatic resume never queues the task (CON-226)
+            self.quota(name, {"result": {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 0, "resetsAt": int(time.time()) + 18000}}}})
+        self.post("/api/settings", {"threads": True, "thread_max": 1, "default_codex_account": "quota8", "thread_model": "default",
+                                    "resume_tick": 1, "resume_delay": 0, "resume_backoff": 1, "resume_tries": 5})
+        (TMP / "codex.log").write_text("")
+        go_ons = lambda: [x for x in codex_log() if "Go on with your task" in str(x.get("prompt", ""))]
+        s, h, _ = self.chat(sid=main, account="pc", engine="claude", model="default")
+        w = None
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "id": "cq2", "text": self.say(self.hand("Codex wall", "keep me worker quota wall", engine="codex", account="quota8"),
+                                                               self.hand("Holds the place", "worker hp9 wait 60", engine="claude"))})
+            # quota8 has room, so the automatic resume queues the task again; the other thread holds the only place
+            t = self.wait_threads(main, h, lambda t: t.get("Codex wall", {}).get("sid") and t["Codex wall"]["state"] == "queued"
+                                  and t["Holds the place"]["state"] == "working")
+            self.assertEqual(go_ons(), [])
+            w, _, _ = self.chat(sid=t["Codex wall"]["sid"], engine="codex", model="default", codex_account="quota8")
+            w.until(lambda e: e.get("t") == "state")
+            w.send({"t": "codex_account", "name": "quota9"})
+            w.until(lambda e: e.get("t") == "state" and e.get("codex_account") == "quota9")
+            self.post("/api/threads/control", {"sid": main, "title": "Holds the place", "action": "cancel"})
+            end = time.time() + 30
+            while not go_ons() and time.time() < end:
+                time.sleep(0.2)
+            self.assertTrue(go_ons(), codex_log())
+            self.assertEqual(go_ons()[0]["home"], str(CONSOLE / "codex" / "quota9"))
+        finally:
+            for title in ("Codex wall", "Holds the place"):
+                self.post("/api/threads/control", {"sid": main, "title": title, "action": "cancel"})
+            if w is not None:
+                w.send({"t": "close"}); w.close()
+            s.send({"t": "close"}); s.close(); time.sleep(0.3)
+            self.post("/api/settings", {"thread_max": 3, "default_codex_account": "pc", "resume_tick": 60, "resume_delay": 60,
+                                        "resume_backoff": 60, "resume_tries": 5})
             self.post("/api/codex-accounts/remove", {"name": "quota8"})
             self.post("/api/codex-accounts/remove", {"name": "quota9"})
 
@@ -5349,7 +5534,7 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=main, account="rs1", engine="claude", model="default")
         try:
             s.until(lambda e: e.get("t") == "state")
-            wall = self.limited_thread(main, h, s, self.hand("Wall", "worker w4 hit the wall"))["Wall"]
+            wall = self.limited_thread(main, h, s, self.hand("Wall", "worker w4 hit the wall", account="rs1"))["Wall"]
             transcript(wall["sid"], WORK, "worker w4")  # what Claude Code keeps on disk: the session opens again after the restart
         finally:
             s.close()
@@ -5444,12 +5629,12 @@ serve(d["inbounds"][0]["port"])
             self.resume_end(s, main)
 
     # -- CON-446: a limit in a turn after the thread's task was done ---------------------------------------------------------
-    def limited_after_done(self, main, h, s, n, *more, title="Wall", worker="fu"):
+    def limited_after_done(self, main, h, s, n, *more, title="Wall", worker="fu", **setup):
         """`title` ends its task; then the owner has the pull request n shown in its chat, the PR watch wakes it and that turn hits the limit."""
         self.assertEqual(cli("prs", "interval", "1")[0], 0)
         self.addCleanup(cli, "prs", "interval", "60")
         self.pr(n, checks=[("build", None)], title="hit the wall")
-        s.send({"t": "send", "id": f"fu{n}", "text": self.say("Go.", self.hand(title, f"worker {worker}{n}"), *more)})
+        s.send({"t": "send", "id": f"fu{n}", "text": self.say("Go.", self.hand(title, f"worker {worker}{n}", **setup), *more)})
         sid = self.wait_threads(main, h, lambda t: t.get(title, {}).get("state") == "done")[title]["sid"]
         w, _, _ = self.chat(sid=sid, account="rs1", engine="claude", model="default")
         w.until(lambda e: e.get("t") == "state" and not e.get("busy"))
@@ -5504,7 +5689,7 @@ serve(d["inbounds"][0]["port"])
         s, h, _ = self.chat(sid=main, account="rs1", engine="claude", model="default")
         try:
             s.until(lambda e: e.get("t") == "state")
-            wall = self.limited_after_done(main, h, s, 42)
+            wall = self.limited_after_done(main, h, s, 42, account="rs1")
             transcript(wall["sid"], WORK, "worker fu42")
         finally:
             s.close()
