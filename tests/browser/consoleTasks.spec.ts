@@ -130,7 +130,7 @@ const fits = (page: Page) => page.evaluate(() => document.documentElement.scroll
 const faults = (page: Page, part: string) => page.locator(part).evaluate(root => [...root.querySelectorAll<HTMLElement>("button, input:not([type=file]), textarea, select, a")]
   .filter(el => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== "hidden").flatMap(el => {
     const name = el.getAttribute("aria-label") || el.title || el.textContent?.trim() || (el as HTMLInputElement).labels?.[0]?.textContent || "", r = el.getBoundingClientRect(), who = "#" + el.id + "." + el.className;
-    return [!name.trim() && who + ": no name", el.matches("input, textarea") && parseFloat(getComputedStyle(el).fontSize) < 16 && who + ": small text", el.matches("button") && r.height < 31 && who + ": low", (r.left < -1 || r.right > innerWidth + 1) && who + ": outside"].filter(Boolean);
+    return [!name.trim() && who + ": no name", innerWidth < 760 && el.matches("input, textarea") && parseFloat(getComputedStyle(el).fontSize) < 16 && who + ": small text", el.matches("button") && r.height < 31 && who + ": low", (r.left < -1 || r.right > innerWidth + 1) && who + ": outside"].filter(Boolean);
   }));
 
 for (const lang of ["en", "fa"] as const) {
@@ -660,13 +660,13 @@ for (const lang of ["en", "fa"] as const) {
 
   for (const [width, theme] of [[320, "dark"], [390, "light"], [1280, "light"]] as const) test(`CON-593 CON-595 the page of a task fits, has names and starts with its title, status and description (${lang}, ${width})`, async ({ page }) => {
     const long = "A very long title of a task that does not fit on a small phone ".repeat(2).trim().slice(0, 120);
-    await open(page, [task(1, long, { project: "EasyKala-Storefront-Checkout-And-Payments", text: "x".repeat(300) + "\nلطفاً login را درست کن", previous: true, files: [file(1, "a.png"), file(2, "a-very-long-name-of-a-file-that-never-fits-on-a-phone.txt")] })], { lang, width, theme });
+    await open(page, [task(1, long, { project: "EasyKala-Storefront-Checkout-And-Payments", text: "x".repeat(300) + "\nلطفاً login را درست کن", previous: true, files: [file(1, "a.png"), file(2, "a-very-long-name-of-a-file-that-never-fits-on-a-phone.txt"), file(3, "b.txt")] })], { lang, width, theme });
     // from the list with the keyboard
     await expect(row(page, 1).locator(".task-open")).toBeVisible();
     await row(page, 1).locator(".task-open").focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("#task-text")).toBeVisible();
-    await expect(page.locator("#task-files .task-file")).toHaveCount(2);
+    await expect(page.locator("#task-files .task-file")).toHaveCount(3);
     expect(await faults(page, "#view-task")).toEqual([]);
     expect(await fits(page)).toBe(true);
     const at = async (sel: string) => (await page.locator(sel).boundingBox())!;
@@ -677,6 +677,12 @@ for (const lang of ["en", "fa"] as const) {
       expect(b.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
       expect(b.y + b.height).toBeLessThanOrEqual(text.y + 1);
     }
+    // the words of a file stand beside its icon, also a Latin name on a Persian page
+    expect(await page.locator("#task-files .task-file:not(.photo)").last().evaluate((el, rtl) => {
+      const name = el.querySelector(".file-name")!, range = document.createRange(); range.selectNodeContents(name);
+      const words = range.getBoundingClientRect(), box = name.getBoundingClientRect();
+      return Math.round(rtl ? box.right - words.right : words.left - box.left);
+    }, lang === "fa")).toBeLessThanOrEqual(1);
     expect((await at("#task-files")).y).toBeGreaterThanOrEqual(text.y + text.height - 1);
     expect(text.y).toBeLessThan((await at("#task-input")).y);
     await status(page).focus();

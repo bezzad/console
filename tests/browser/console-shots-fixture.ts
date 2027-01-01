@@ -137,7 +137,7 @@ export function network(lang: Lang) {
 }
 
 /** The owner's tasks: one of each state, as `GET /api/task` gives them; `taskRow` makes a row of `GET /api/tasks`. */
-export const TASK = { ready: "w00000000000000a1", loose: "w00000000000000a2", works: "w00000000000000a3", asks: "w00000000000000a4", done: "w00000000000000a5", broke: "w00000000000000a6", call: "w00000000000000a7" };
+export const TASK = { ready: "w00000000000000a1", loose: "w00000000000000a2", works: "w00000000000000a3", asks: "w00000000000000a4", done: "w00000000000000a5", broke: "w00000000000000a6", call: "w00000000000000a7", old: "w00000000000000a8" };
 export function tasks(lang: Lang) {
   const fa = lang === "fa", [home, images, form] = titles(lang);
   const file = (n: number, name: string, kind: string, mime: string) => ({ id: String(n).padStart(16, "f"), n, name, size: 48_200, kind, mime, link: "api/file?id=" + String(n).padStart(16, "f") });
@@ -164,6 +164,7 @@ export function tasks(lang: Lang) {
       threads: [{ id: "t4", title: fa ? "رفع خطای کد تخفیف" : "Fix the discount code", sid: CHAT, state: "done" }], result: { at: NOW - DAY + HOUR, seconds: 780, prs: [{ url: "https://github.com/demo/shop/pull/12", state: "merged" }],
         text: fa ? "تخفیف حالا قبل از مالیات کم می‌شود و یک تست جدید دارد. هر ۲۴ تست پاس شدند." : "The discount now comes off before the tax, with a new test. All 24 tests pass." } })] }),
     task(TASK.broke, "todo", "failed", fa ? "ترجمه‌ی راهنما به انگلیسی" : "Translate the guide", "docs", fa ? "راهنمای کاربران را به انگلیسی ترجمه کن." : "Translate the users' guide.", 2 * DAY, { why: "interrupted", runs: [run("failed", { project: "docs", why: "interrupted", ended: NOW - 2 * HOUR })] }),
+    task(TASK.old, "done", "open", fa ? "به‌روزرسانی قیمت‌ها" : "Update the prices", "shop", "", 9 * DAY, { archived: true }),
   ];
 }
 export const taskRow = ({ text, files, previous, runs, ...rest }: ReturnType<typeof tasks>[number]) => ({ ...rest, file_count: files.length, search: (rest.title + "\n" + text).toLowerCase() });
