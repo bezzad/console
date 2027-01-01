@@ -33,7 +33,7 @@ Run SHALL be off until the task is linked to an existing project that has a main
 - **WHEN** a run is asked for without `confirm`
 - **THEN** it is refused with 400 and nothing is sent
 
-#### Scenario: Manual status
+#### Scenario: Done
 - **GIVEN** a linked task with a main session and no work in progress
 - **WHEN** the owner marks it Done and confirms Run
 - **THEN** the run starts with the task still marked Done, while an archived task cannot run
@@ -85,7 +85,7 @@ A done task SHALL stay in the list until the owner archives it. Nothing SHALL ar
 - **WHEN** a task is done and the console restarts
 - **THEN** it is in the list, not archived
 
-#### Scenario: Archive from the list
+#### Scenario: Not done
 - **WHEN** the owner selects Archive on an idle task in progress
 - **THEN** it appears under Archive with its history intact
 
@@ -135,9 +135,25 @@ The task list and details SHALL use one console composer at the bottom above nav
 - **WHEN** the owner adds twenty titles in sequence
 - **THEN** twenty separate tasks appear exactly once, with focus in the composer on the list after each add
 
-#### Scenario: New task with files
-- **WHEN** the owner attaches photos and files, speaks a title and adds it
-- **THEN** the title appears live, a blank title cannot be sent and the files belong only to that task
+#### Scenario: Title only
+- **WHEN** the owner types a title in the list and presses +
+- **THEN** one task appears with that title and an empty description
+
+#### Scenario: New task
+- **WHEN** the owner attaches photos and files and adds a title
+- **THEN** the files belong only to that task and the list stays open for the next title
+
+#### Scenario: No title
+- **WHEN** the owner enters only spaces
+- **THEN** the add button is disabled and no task is sent
+
+#### Scenario: Not added yet
+- **WHEN** the owner leaves the list with a title and uploaded files and comes back
+- **THEN** the title and files are still in the composer
+
+#### Scenario: Dictate
+- **WHEN** the owner presses the microphone and speaks a title
+- **THEN** the words appear live in the list composer
 
 #### Scenario: No connection
 - **WHEN** an add loses its reply and the owner retries
