@@ -69,7 +69,7 @@ test("CON-304 CON-54 a pasted photo survives more than five failures and goes up
 
 const zipName = "bot icons.zip";
 type FilePaste = {
-  source?: "items" | "both" | "photo" | "filesType" | "unreadableItem";
+  source?: "items" | "both" | "mixed" | "photo" | "filesType" | "unreadableItem";
   text?: string;
   uri?: string;
 };
@@ -81,7 +81,14 @@ async function pasteIntoChat(page: Page, paste: FilePaste) {
     const data = new DataTransfer();
     if (text) data.setData("text/plain", text);
     if (uri) data.setData("text/uri-list", uri);
-    if (source === "items" || source === "both") data.items.add(new File(["PK"], zipName, { type: "application/zip" }));
+    if (source === "items" || source === "both" || source === "mixed") {
+      data.items.add(new File(["PK"], zipName, { type: "application/zip" }));
+    }
+    if (source === "mixed") {
+      const first = data.files[0];
+      data.items.add(new File(["PK"], "second.zip", { type: "application/zip" }));
+      Object.defineProperty(data, "files", { value: [first] });
+    }
     if (source === "photo") data.items.add(new File([new Uint8Array(bytes)], "image.png", { type: "image/png" }));
     if (source === "items") Object.defineProperty(data, "files", { value: [] });
     if (source === "filesType") Object.defineProperty(data, "types", { value: ["Files", "text/plain"] });
@@ -92,8 +99,9 @@ async function pasteIntoChat(page: Page, paste: FilePaste) {
 }
 
 test.describe("CON-384 composer paste @webkit", () => {
-  const cases: { title: string; paste: FilePaste; attachment?: "zip" | "photo"; kept?: string }[] = [
+  const cases: { title: string; paste: FilePaste; attachment?: "zip" | "mixed" | "photo"; kept?: string }[] = [
     { title: "ZIP available only in items", paste: { source: "items" }, attachment: "zip" },
+    { title: "one shared ZIP and one item-only ZIP", paste: { source: "mixed" }, attachment: "mixed" },
     { title: "ZIP in both lists with its name", paste: { source: "both", text: zipName }, attachment: "zip" },
     { title: "ZIP with its local address", paste: { source: "both", text: "file:///tmp/bot%20icons.zip" }, attachment: "zip" },
     { title: "ZIP with an actual message", paste: { source: "both", text: zipName + "\nPlease open this." }, attachment: "zip", kept: zipName + "\nPlease open this." },
@@ -115,6 +123,9 @@ test.describe("CON-384 composer paste @webkit", () => {
       if (attachment === "zip") {
         await expect(page.locator("#attach .file-chip")).toHaveText(zipName);
         expect(names).toEqual([zipName]);
+      } else if (attachment === "mixed") {
+        await expect(page.locator("#attach .file-chip")).toHaveText([zipName, "second.zip"]);
+        expect(names.sort()).toEqual([zipName, "second.zip"]);
       } else if (attachment === "photo") {
         await expect(tile(page).locator("button.photo img")).toBeVisible();
         expect(names).toEqual([expect.stringMatching(/^paste-.*[.]png$/)]);
