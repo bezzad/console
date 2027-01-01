@@ -4563,6 +4563,20 @@ The box SHALL take several files (📎, drop, paste, camera), at most `upload_ma
 - **WHEN** an 11th file is added, or `setup.exe`
 - **THEN** it is refused with a short reason
 
+#### Scenario: A pasted ZIP
+- **WHEN** the owner pastes a ZIP in the main chat, a thread or Tasks and the event provides it only in `clipboardData.items`
+- **THEN** it uploads through the existing file chip with the same limits and checks as 📎
+
+#### Scenario: File and text
+- **WHEN** a paste supplies files in `clipboardData.files` or `clipboardData.items` and the text is only an attached file's name or local address
+- **THEN** each file appears once, including a file supplied in both lists, and the repeated text is omitted
+- **AND** if the paste instead includes message text, the message text is kept
+
+#### Scenario: The paste event has no readable file
+- **WHEN** the paste event declares files but provides no file to upload
+- **THEN** one toast in the active language directs the user to attach with 📎
+- **AND** a name supplied as ordinary text with no file indicator pastes normally
+
 ### Requirement: CON-385 Downloads are safe
 `GET /api/file?id=` SHALL need the console login and a chat the owner may open, and send `nosniff` and a `Content-Disposition`. Only a PNG, JPEG, GIF, WebP or PDF (by first bytes) MAY be shown inline; anything else, SVG and HTML included, SHALL download as `application/octet-stream` with `Content-Security-Policy: sandbox`. Nothing SHALL go to another host (Rule 7).
 
