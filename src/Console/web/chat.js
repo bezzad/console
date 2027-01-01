@@ -1900,7 +1900,7 @@ function keepMain(thread) {
 }
 /** The kept list of this chat is on the page again, at once. */
 function takeMain(sid) {
-  const m = S.mainList; if (m?.sid !== sid) return null;
+  const m = S.mainList; if (!m || m.sid !== sid) return null;
   S.mainList = null;
   Object.assign(S, m.list, { threads: m.threads, behind: true });
   $("#messages").replaceChildren(m.nodes);
