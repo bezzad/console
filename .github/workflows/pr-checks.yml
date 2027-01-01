@@ -37,7 +37,8 @@ jobs:
         run: |
           git diff --name-only origin/main...HEAD | tee changed.txt
           bash scripts/ci-scope.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
-          echo "systems=$(jq -c . .github/systems.json)" >> "$GITHUB_OUTPUT"
+          # CI-10: the second build of a release must work too, so a change of the build also runs on the fallback images.
+          echo "systems=$(jq -c --argjson fallback "$(sed -n 's/^fallback=//p' "$GITHUB_OUTPUT")" '. + [.[] | select($fallback and .fallback != .os) | .os = .fallback]' .github/systems.json)" >> "$GITHUB_OUTPUT"
 
   # CI-07: no secret in any commit of the branch, nor of the history before it.
   secrets:
@@ -98,7 +99,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.systems) }}
-    name: console (${{ matrix.rid }})
+    name: console (${{ matrix.rid }}, ${{ matrix.os }})
     steps:
       - uses: actions/checkout@v7
         with:

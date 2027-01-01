@@ -33,8 +33,8 @@ for file in .github/workflows/*.yml; do
 done
 ! grep -rniE 'ssh |scp |dalanet\.ir|deploy_host' .github || fail "a workflow knows a server"
 
-scope() { printf '%s\n' "$@" | bash scripts/ci-scope.sh | tr '\n' ' '; }
-[ "$(bash scripts/ci-scope.sh < /dev/null | tr '\n' ' ')" = "program=true page=true " ] || fail "a run by hand does not run everything"
+scope() { printf '%s\n' "$@" | bash scripts/ci-scope.sh | grep -v '^fallback=' | tr '\n' ' '; }
+[ "$(bash scripts/ci-scope.sh < /dev/null | tr '\n' ' ')" = "program=true page=true fallback=true " ] || fail "a run by hand does not run everything"
 [ "$(scope docs/CONSOLE.md openspec/specs/console/spec.md README.md)" = "program=false page=false " ] || fail "documents"
 [ "$(scope src/Console/Api.cs)" = "program=true page=false " ] || fail "the program"
 [ "$(scope src/Console/web/app.js)" = "program=true page=true " ] || fail "the page"

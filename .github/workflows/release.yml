@@ -23,6 +23,7 @@ concurrency:
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  UPLOAD_RETRY_WAIT: "60" # seconds
 
 jobs:
   plan:
@@ -70,11 +71,25 @@ jobs:
         run: |
           bash scripts/build.sh console-out ${{ matrix.rid }} ${{ matrix.cross && '--no-run' || '' }}
           mkdir release && mv console-out/${{ matrix.from }} release/${{ matrix.file }}
-      - uses: actions/upload-artifact@v7
+      # CI-10: a network failure here needs no new build. The second upload fails the job when it fails too.
+      - id: upload
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: console-${{ matrix.rid }}
           path: release
           retention-days: 3
+      - name: Wait before the second upload
+        if: steps.upload.outcome == 'failure'
+        shell: bash
+        run: sleep "$UPLOAD_RETRY_WAIT"
+      - uses: actions/upload-artifact@v7
+        if: steps.upload.outcome == 'failure'
+        with:
+          name: console-${{ matrix.rid }}
+          path: release
+          retention-days: 3
+          overwrite: true
 
   # A system that failed or got no machine (GitHub's macOS machines queue now and then) is built once more, on its
   # fallback image.
