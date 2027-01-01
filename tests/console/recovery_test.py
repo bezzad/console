@@ -318,7 +318,7 @@ class Recovery(GatewayTest):
         self.main()
         (w.home / "codex-net").write_text("")
         self.hand("one", "worker one", engine="codex")
-        prompts = lambda: [x["prompt"] for x in self.log("codex.log") if "worker one" in x.get("prompt", "") and "The thread" not in x["prompt"] and "say " not in x["prompt"]]
+        prompts = lambda: [x["prompt"] for x in self.log("codex.log") if "worker one" in x.get("prompt", "") and "[Console thread]" in x["prompt"] and "The thread" not in x["prompt"]]
         self.assertTrue(until(20, prompts), self.threads())
         self.tunnel(False)
         self.state("retrying")
