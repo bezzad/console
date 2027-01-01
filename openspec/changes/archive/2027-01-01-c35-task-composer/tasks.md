@@ -13,4 +13,4 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Review the full diff and CI pictures and verify all related tests on the final revision.
+- [x] 3.1 Review the full diff and CI pictures and verify all related tests on the final revision.
