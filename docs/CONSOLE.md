@@ -197,26 +197,24 @@ A new thread gets an effort for its task (CON-401). Change it inside the thread 
 
 ### Tasks (CON-574 to CON-598)
 
-A plain todo list: a title, a description if you want one, and a status.
+Write a title in the box at the bottom of **Tasks** and press **+**. The box stays ready for the next task. You can dictate
+the title or attach photos and files before you add it. If the connection drops, retry from the same box.
 
-- **New task**: write the title and press **Add**. The description is optional; you can also say it with the microphone.
-- **The circle** marks a task done, or to do again. A press on the title opens the task.
-- **In a task** you change the title, the status (To do, In progress, Done) and the description at any time, also when it is done. It
-  saves by itself and says **Saved**. Without a connection your words stay on the device and are sent later. When another
-  device changed the same description, the page shows both and you choose.
-- **Archive** puts a done task away; **Delete** asks first.
+- Tap the circle to mark a task **Done** or return it to **To do**. Tap the title to open the task.
+- Choose **To do**, **In progress**, **Done**, **Cancelled** or **Archive** from the list or the task. Choose a status in the
+  archive to bring the task back. Changing the status never starts or stops work.
+- Tap the title, the description or its pencil to edit in the bottom box. Press **✓** to save or **×** to cancel.
+  Drafts stay on this device. If another device changed the same description, choose which text to keep.
+- Use the paperclip to add files. Tap a photo or file to download, share where available, or remove it.
+- **Rewrite with AI** asks before reading the description and files. It changes only the description. **Undo** brings
+  back your words. The button offers Rewrite again after Undo or after you change the description.
+- Pick a project for this task. Open **⋯** to run it or delete it. Both actions ask first.
 
-Optional, lower on the page:
-
-- **Files** and photos. They stay as long as the task.
-- **Project**, and **Run**: it asks first, then sends the title, the description and the files to the project's main session,
-  which gives the work to its threads. The project needs a main session: open it once from Projects. A project does one task at a
-  time; the others wait in line, and **Take it out** takes one back.
-- **Rewrite with AI** writes the description again, clearer. **Previous text** brings yours back. It never runs the task.
-
-A run sets the status itself: In progress, then Done when the main session says so and every thread of the run is done. Until then
-the task cannot be changed, and the page says why and has a button to the chat; a question is answered there. A run that failed, was
-stopped or was cut by a restart says **Did not finish**, and runs again only when you press Run again.
+**Run** sends the title, description and files to the project's main session, which gives the work to its threads.
+Open the project once from Projects to make that session. A project does one task at a time. **Take it out** removes a
+queued run. While work is active the task is locked. The page shows progress and opens the chat for questions.
+The result stays with the task. A run leaves your chosen status alone, even when it finishes. You can run again after a
+failure. Bring an archived task back before running it.
 
 ### Threads (CON-122 to CON-126)
 
@@ -887,11 +885,11 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 | GET `/api/folders` | `?path=` (empty = the home folder): the subfolders' names, each with `git`, and `why` when it cannot be listed (CON-490) |
 | GET `/api/sessions` | Recent sessions |
 | GET `/api/threads` | `?sid=`: the main session of a session (itself, or its thread's) and its threads: id, title, task, session, state, last reply, priority, tasks (state, priority, what it waits for), why each one waits (`route`: `wait`, `by`, `accounts`, `refused`, `reset`), `capacity` (`max`, `limit`, `room`, `why`, `running`, `resting`, `queued`, `requests`, `reset`) and `thread_max` (CON-124, CON-147, CON-564, CON-565) |
-| GET `/api/tasks`, `/api/task?id=` | The owner's tasks: the list (title, project, status, the state of its run, `can_run` with why not), and one task with its text, files and runs (CON-574 to CON-598) |
-| POST `/api/tasks/add`, `/edit`, `/undo` | `{new, title, text, files, project?, status?}` makes a task, one for one `new`; `{task, rev, …}` changes what it names (`status`: `todo`, `doing`, `done`); `undo` brings the earlier text back. An older `rev` is 409 `changed`, a task at work 409 `locked` (CON-576, CON-579, CON-586, CON-596) |
+| GET `/api/tasks`, `/api/task?id=` | The owner's tasks: the list (title, project, status, the state of its run, `can_run` with why not), and one task with its text, files, runs and whether Undo is available (`can_undo`) (CON-574 to CON-598) |
+| POST `/api/tasks/add`, `/edit`, `/undo` | `{new, title, text, files, project?, status?}` makes a task, one for one `new`; `{task, rev, …}` changes what it names (`status` can be `todo`, `doing`, `done` or `cancelled`). `undo` brings the earlier text back. An older `rev` is 409 `changed`, a task at work 409 `locked` (CON-576, CON-579, CON-586, CON-596) |
 | POST `/api/tasks/rewrite`, `/rewrite/cancel` | Rewrite with AI, text only (CON-580) |
 | POST `/api/tasks/run`, `/withdraw` | `{task, rev, project, press, confirm: true}`: one run for one `press`; take a queued run out of the line (CON-582 to CON-584) |
-| POST `/api/tasks/archive`, `/remove` | Archive a done task; remove one that is not at work (CON-591) |
+| POST `/api/tasks/archive`, `/remove` | Archive or remove an unlocked task with `{task, rev}`. Older pages can still archive with just `{task}` (CON-591) |
 | POST `/api/projects/main` | `{sid}`: this session becomes its project's one main session (CON-152); `/api/state` lists `project_mains`, `/api/sessions` marks `main` |
 | POST `/api/threads/control` | `{sid, title, action, priority, account}`: stop, continue, cancel, close or priority of a thread, as the main session's control line, or `account` (switch its account and continue, CON-327); the main session is told (CON-145) |
 | GET `/api/history` | The last page of a session's visible conversation, read from the end of its transcript (CON-600, CON-602). `older`: the cursor of the page before it, missing at the chat's start; `before=<cursor>` gives that page (CON-601; 400 for a bad cursor, 409 with `code: "changed"` when the transcript is not the same any more). For a running session also `seq` and `run`, the event it ends at (CON-77). `sent=<ids>`: `taken` says which of these message ids the console took (CON-317) |

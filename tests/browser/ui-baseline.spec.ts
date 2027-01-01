@@ -39,11 +39,11 @@ const cases: Example[] = [
   { name: "tasks-side", path: "/console/#tasks", ready: "#tasks .task-item", view: [740, 360] },
   { name: "tasks-ticked", path: "/console/#tasks", ready: "#tasks .task-item", view: [390, 844], open: `#tasks [data-task="${TASK.loose}"] .task-check` },
   { name: "tasks-none", path: "/console/#tasks", ready: ".tasks-none", view: [320, 740] },
-  { name: "task-new", path: "/console/#tasks", ready: "#tasks .task-item", view: [390, 844], open: "#btn-new-task" },
+  { name: "task-new", path: "/console/#tasks", ready: "#tasks .task-item", view: [390, 844], open: before ? "#btn-new-task" : "#task-input" },
   { name: "task", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [390, 844] },
   { name: "task-small", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [320, 740] },
   { name: "task-side", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [740, 360] },
-  { name: "task-low", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [320, 740], scroll: "#btn-run" },
+  { name: "task-low", path: "/console/#tasks/" + TASK.ready, ready: "#task-files .task-file", view: [320, 740], scroll: "#task-files" },
   { name: "task-question", path: "/console/#tasks/" + TASK.asks, ready: "#task-now .task-run", view: [390, 844] },
   { name: "task-done", path: "/console/#tasks/" + TASK.done, ready: ".task-result", view: [390, 844], scroll: "#task-runs" },
   { name: "gallery-tasks", path: "/console/#gallery", ready: "#view-gallery .card", scroll: "#gallery-tasks" },
@@ -63,7 +63,6 @@ for (const entry of cases) for (const [size, lang, theme] of variants) {
     test.skip(before && entry.name === "changes", "This page is new");  // CON-488
     test.skip(before && entry.name === "folder-picker", "This dialog is new");  // CON-491
     if (/^tasks?(-|$)/.test(entry.name)) {
-      test.skip(before, "This page is new");  // CON-592: another page, with other answers of the console
       if (size === "mobile" && entry.view) await page.setViewportSize({ width: entry.view[0], height: entry.view[1] });
       const all = entry.name === "tasks-none" ? [] : tasks(lang);
       await page.route("**/console/api/tasks", route => route.fulfill({ json: { refresh: 60, max: 500, tasks: all.map(taskRow) } }));

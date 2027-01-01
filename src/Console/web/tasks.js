@@ -1,20 +1,21 @@
 /* The owner's tasks (CON-574 to CON-598): a todo list, the page of one task, and the way to a run in its project. The console
-   keeps the tasks; this page draws them, reads them again while they show, and sends each change with the `rev` it saw. What is
-   typed is kept on this device first and leaves it only when the console has it (CON-598). */
+   keeps the tasks; this page draws them, reads them again while they show, and sends each change with the `rev` it saw.
+   One message box at the bottom writes all of it (CON-593): a new title on the list, the title or the description on a task.
+   What is typed is kept on this device first and leaves it only when the console has it (CON-598). */
 "use strict";
 const Tasks = (() => {
-  const form = $("#task-form"), title = $("#task-title"), text = $("#task-text"), need = $("#task-need"), live = $("#task-live");
+  const zone = $("#task-zone"), form = $("#task-composer"), input = $("#task-input"), live = $("#task-live"), scroll = $("#task-scroll");
   let list = null, refresh = 3, loadError = "";  // GET /api/tasks: null until it came
   let one = null, seen = "";                     // the open task, and its row of the list when it was read
-  let cur = null;                                // what the page shows: a task's id, "new", or null while no task shows
+  let cur = null;                                // what the message box writes: a task's id, "new" for the list, null while Tasks is not open
   let timer = 0, turn = 0, filter = "all", states = new Map(), listed = false;
-  const wants = new Map();                       // ticks on their way: a task's id and the status its circle shows
-  const kept = new Map();                        // tasks ticked while the list shows: the status that still says their place
+  const wants = new Map();                       // statuses on their way: a task's id and what the owner chose last
+  const kept = new Map();                        // tasks changed while the list shows: the status that still says their place
 
   /* ---- words ---- */
   const LOOK = { queued: ["clock", "taskQueued", ""], running: ["pulse", "taskRunning", "work"], question: ["chat-wait", "taskAsks", "wait"],
     failed: ["pr-fail", "taskFailed", "failed"], done: ["check", "taskEnded", "done"] };
-  const STATUS = [["todo", "fToDo"], ["doing", "fDoing"], ["done", "fDone"]];
+  const STATUS = [["todo", "fToDo"], ["doing", "fDoing"], ["done", "fDone"]], PICKS = [...STATUS, ["cancelled", "fCancelled"], ["archive", "fArchive"]];
   /** A text that may not be there: "" for a code this page does not know. */
   const known = (key, vars) => { const words = t(key, vars); return words === key ? "" : words; };
   /** Why something is not possible now, by the console's code. */
@@ -28,12 +29,16 @@ const Tasks = (() => {
   const named = (key, name) => { const [a, b = ""] = t(key, { p: "\0" }).split("\0"); return h("span", { class: "button-label" }, a, h("bdi", {}, name), b); };
 
   const active = (x) => ["queued", "running", "question"].includes(x.state);
+  const locked = (x) => active(x) || x.rewriting;
   /** The status the page shows: what the owner pressed last, also before the console has it. */
-  const statusOf = (x) => active(x) ? x.status : wants.get(x.id) ?? drafts.get(x.id)?.status ?? x.status;
+  const wanted = (x) => active(x) ? undefined : wants.get(x.id);
+  const statusOf = (x) => { const w = wanted(x); return w && w !== "archive" ? w : x.status; };
+  /** What the status picker shows: the archive is one of its choices, and the task keeps its status there (CON-591). */
+  const pickOf = (x) => wanted(x) ?? (x.archived ? "archive" : x.status);
 
   /* ---- the console ---- */
   /** A row of the list from a whole task; it has no `search`, so the old one stays until the list is read again. */
-  const rowOf = ({ text, files, previous, runs, ...x }, old) => ({ search: old?.search || "", file_count: files.length, ...x });
+  const rowOf = ({ text, files, previous, can_undo, runs, ...x }, old) => ({ search: old?.search || "", file_count: files.length, ...x });
   /** What the console answered goes into the list and the page. An answer still on its way is older, so it is dropped. */
   function took(x) {
     turn++; plan();
@@ -59,11 +64,11 @@ const Tasks = (() => {
   const fail = (e) => toast(wrong(e), "error");
   /** A call whose failure is only said. */
   const tryCall = async (what, body, ok) => { try { await call(what, body); if (ok) toast(t(ok)); return true; } catch (e) { fail(e); return false; } };
-  /** A short change goes again on top of a change from another device. */
-  async function put(id, more) {
+  const find = (id) => id === cur && one || list?.find((x) => x.id === id);
+  /** A change goes again on top of a change from another device, unless that one is `mine` to ask about. */
+  async function put(id, more, what = "edit", mine = () => false) {
     for (let again = false; ; again = true) {
-      const { rev } = id === cur && one || list.find((x) => x.id === id) || {};
-      try { return await call("edit", { task: id, rev, ...more }); } catch (e) { if (again || e.code !== "changed") throw e; }
+      try { return await call(what, { task: id, rev: find(id)?.rev, ...more }); } catch (e) { if (again || e.code !== "changed" || mine(e.data.task)) throw e; }
     }
   }
   const visible = () => !document.hidden && (listOn("tasks") || S.view === "task");
@@ -82,7 +87,9 @@ const Tasks = (() => {
       }
     } catch (e) { if (mine === turn && (!list || (cur !== "new" && cur && !one))) { loadError = wrong(e); drawList(); draw(); } }
     if (mine === turn) plan();
-    for (const id of drafts.keys()) if (id !== "new" && list?.some((x) => x.id === id)) save(id);
+    if (loadError || !list) return;
+    for (const id of drafts.keys()) if (id !== "new" && list.some((x) => x.id === id)) save(id);
+    addWaiting();
   }
   async function loadOne(mine) {
     const id = cur;
@@ -128,77 +135,92 @@ const Tasks = (() => {
   function drawList() {
     if (!listOn("tasks")) return;
     const none = !!list && !list.length, q = $("#task-search").value.trim().toLowerCase();
-    $("#view-tasks").classList.toggle("none", none); $("#btn-new-task").classList.toggle("primary", none);
+    $("#view-tasks").classList.toggle("none", none); $("#btn-task-search").hidden = none;
     drawFilters();
     if (!list) { fill($("#tasks"), loadError, () => loadError ? loadFailed() : null); return; }
     const rows = list.filter((x) => FILTERS[filter][1](x) && (!q || [x.search, x.title, x.project].join("\n").toLowerCase().includes(q))).sort((a, b) => b.created - a.created);
     const open = rows.filter((x) => placeOf(x) !== "done"), over = rows.filter((x) => placeOf(x) === "done");
-    fill($("#tasks"), [none, S.view === "task" && S.task, S.st?.projects, ...rows.map((x) => [x.id, x.title, statusOf(x), placeOf(x), x.state, x.rewriting, x.project, x.file_count])], () =>
+    fill($("#tasks"), [none, S.view === "task" && S.task, S.st?.projects, ...rows.map((x) => [x.id, x.title, statusOf(x), pickOf(x), placeOf(x), x.state, x.rewriting, x.project, x.file_count])], () =>
       none ? h("div", { class: "tasks-none" }, icon("tasks", 34), h("h1", {}, t("tasksNone")), h("p", { class: "note" }, t("tasksNoneHint")))
       : !rows.length ? h("p", { class: "empty" }, t("tasksNoMatch"))
       : [open.length && h("section", { class: "task-group", "data-group": "open", "aria-label": t("tasks") }, ...open.map((x) => row(x))),
         over.length && h("section", { class: "task-group", "data-group": "done", "aria-labelledby": "task-done-head" }, h("h3", { class: "list-label", id: "task-done-head" }, t("fDone")), ...over.map((x) => row(x)))]);
   }
   const loadFailed = () => h("div", { class: "empty" }, h("p", { class: "note bad" }, loadError), button({ class: "small", onclick: () => { loadError = ""; drawList(); draw(); load(); } }, t("tryAgain")));
-  /** One row: the circle ticks the task, the rest opens it. demo: the gallery's, inert. */
+  /** The native picker of a status; an archived task goes back to the list with any other choice (CON-596). */
+  const picks = () => PICKS.flatMap(([id, name]) => [id === "archive" && h("hr"), h("option", { value: id }, t(name))]).filter(Boolean);
+  function picker(x, demo) {
+    const el = h("select", { class: "task-status", "data-status": pickOf(x), "data-focus": "status-" + x.id, "aria-label": `${t("taskStatus")}: ${x.title}`, title: locked(x) ? t("taskLocks") : null, disabled: locked(x), onchange: demo ? null : () => setStatus(x.id, el.value) }, ...picks());
+    el.value = pickOf(x); return el;
+  }
+  /** One row: the circle ticks the task, its title opens it. demo: the gallery's, inert. */
   function row(x, demo) {
-    const on = !demo && S.view === "task" && S.task === x.id, status = statusOf(x), off = active(x) || x.rewriting;
-    const [ic, word, tone] = ["queued", "running", "question", "failed"].includes(x.state) ? LOOK[x.state] : status === "doing" ? ["half", "fDoing", "work"] : [];
+    const on = !demo && S.view === "task" && S.task === x.id, status = statusOf(x), off = locked(x);
+    const [ic, word, tone] = ["queued", "running", "question", "failed"].includes(x.state) ? LOOK[x.state] : [];
     const more = [word && h("span", { class: "task-state " + tone }, icon(ic, 14), t(word)), x.project && h("span", { class: "task-in" }, projectIcon(x.project, 14), h("bdi", {}, x.project)),
       x.file_count && h("span", {}, icon("clip", 14), L.num(x.file_count))].filter(Boolean);
     return h("div", { class: "task-item" + (on ? " on" : ""), "data-task": x.id, "data-status": status, "data-state": x.state },
       button({ class: "task-check", role: "checkbox", "aria-checked": String(status === "done"), "aria-label": x.title, title: t(off ? "taskLocks" : status === "done" ? "taskUntick" : "taskTick"), "aria-disabled": off ? "true" : null, "data-focus": "tick-" + x.id, onclick: demo ? null : () => tick(x.id) },
         h("span", { class: "task-ring" }, icon("check", 14))),
       button({ class: "task-open", "aria-current": on ? "true" : null, "data-focus": "open-" + x.id, onclick: demo ? null : () => go(x.id) },
-        h("span", { class: "sess-title", dir: "auto" }, x.title), more.length ? h("span", { class: "task-more" }, ...more) : null));
+        h("span", { class: "sess-title", dir: "auto" }, x.title), more.length ? h("span", { class: "task-more" }, ...more) : null),
+      picker(x, demo));
   }
   const go = (id) => { S.task = id; show("task"); };
-  /** CON-596: the circle turns at once and the row keeps its place. A press while one is on its way only says where it must end. */
-  async function tick(id) {
-    const find = () => list.find((x) => x.id === id), x = find(); if (!x) return;
-    if (active(x) || x.rewriting) { toast(reason(active(x) ? "locked" : "rewriting"), "info"); return; }
-    if (!kept.has(id)) kept.set(id, placeOf(x));
-    const going = wants.has(id), d = drafts.get(id);
-    wants.set(id, statusOf(x) === "done" ? "todo" : "done");
-    if (d) { d.status = undefined; keep(id); }
-    drawList(); draw();
+  const tick = (id) => { const x = find(id); if (x) setStatus(id, statusOf(x) === "done" ? "todo" : "done"); };
+  /** CON-596: the choice shows at once and its row keeps its place. A press while one is on its way only says where it must end. */
+  async function setStatus(id, to, place = true) {
+    const x = find(id); if (!x) return;
+    if (locked(x)) { toast(reason(active(x) ? "locked" : "rewriting"), "info"); return; }
+    if (!place) kept.delete(id); else if (!kept.has(id)) kept.set(id, placeOf(x));
+    const going = wants.has(id);
+    wants.set(id, to); drawList(); draw();
     if (going) return;
-    try { while (wants.has(id) && find() && find().status !== wants.get(id)) await put(id, { status: wants.get(id) }); } catch (e) { fail(e); }
+    try {
+      for (let now; (now = find(id)) && (now.archived ? "archive" : now.status) !== (to = wants.get(id));) await (to === "archive" ? put(id, {}, "archive") : put(id, { status: to }));
+      if (to === "archive") toast(t("archivedDone"));
+    } catch (e) { fail(e); }
     wants.delete(id); drawList(); draw();
   }
 
   /* ---- what is not saved yet (CON-598): it stays on this device, per task ---- */
   const drafts = new Map(), KEY = "task.draft.";
+  /** What is typed for one place. Of the list: `title` and the files of the next task. Of a task: `title` and `text` that are not
+      saved, `field`: the one in the message box, and files that wait to join it. */
   function draft(key = cur) {
     if (!key) return null;
     if (!drafts.has(key)) {
       const d = { files: [], ...store.get(KEY + key, {}) };
-      if (key === "new") { d.title ||= undefined; d.text ||= undefined; }
+      if (key !== "new") d.field = pending(d);
+      else if (!d.title) { d.title = d.text || undefined; d.text = undefined; }  // an older page had a field for each
       drafts.set(key, d);
     }
     return drafts.get(key);
   }
+  /** The words that wait for the check. An older page's note has no `base`: it joins the description by itself (settle). */
+  const pending = (d) => d.text !== undefined && d.base !== undefined && !d.auto ? "text" : d.title !== undefined ? "title" : undefined;
   try { for (const k of Object.keys(localStorage)) if (k.startsWith("ac." + KEY)) draft(k.slice(3 + KEY.length)); } catch { /* a browser that keeps nothing */ }  // also of a task that is not open
   const forget = (id) => { drafts.delete(id); store.del(KEY + id); };
-  const changed = (d) => ["title", "text", "status", "project"].some((k) => d[k] !== undefined) || d.files.length > 0;
+  const changed = (d) => ["title", "text", "status", "project"].some((k) => d[k] !== undefined) || d.files.length > 0 || !!d.waits?.length;
   /** On the device: the words, and the files that are up. */
   function keep(key = cur) {
     const d = drafts.get(key); if (!d) return;
     if (!changed(d)) { store.del(KEY + key); return; }
-    store.set(KEY + key, { ...d, sending: undefined, held: undefined, late: undefined, refused: undefined, files: d.files.filter((f) => f.id).map(({ id, name, kind, image, link }) => ({ id, name, kind, image, link })) });
+    store.set(KEY + key, { ...d, sending: undefined, held: undefined, refused: undefined, files: d.files.filter((f) => f.id).map(({ id, name, kind, image, link }) => ({ id, name, kind, image, link })) });
   }
   /** As the console keeps them: a description of blanks is none, a title is one line without control characters. */
   const tidyText = (s) => s.trim() ? s : "";
   const tidyTitle = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
-  /** What the console has now is no change any more. `base` is the description the owner typed on, `sent` the one on its way. */
+  /** What the console has now is no change any more. `base` is the description the owner typed on, `sent` the one on its way,
+      `auto` one that needs no check. */
   function settle(x) {
     const d = drafts.get(x.id); if (!d) return;
     if (d.text !== undefined && d.base === undefined) {  // the message box of an older page: its note comes after the description
       const note = [d.before?.text, d.text].filter((s) => s?.trim()).join("\n\n");
-      Object.assign(d, { base: x.text, text: [x.text, x.text.includes(note) ? "" : note].filter(Boolean).join("\n\n"), title: undefined, before: undefined, edit: undefined, entry: undefined });
+      Object.assign(d, { base: x.text, text: [x.text, x.text.includes(note) ? "" : note].filter(Boolean).join("\n\n"), auto: true, title: undefined, before: undefined, edit: undefined, entry: undefined });
     }
     if (d.sent === x.text) d.base = x.text;
-    if (d.text !== undefined && tidyText(d.text) === x.text) d.text = d.base = d.sent = undefined;
+    if (d.text !== undefined && tidyText(d.text) === x.text) d.text = d.base = d.sent = d.auto = undefined;
     if (d.title !== undefined && tidyTitle(d.title) === x.title) d.title = undefined;
     if (d.status === x.status) d.status = undefined;
     if (d.project === (x.project || "")) d.project = undefined;
@@ -207,112 +229,170 @@ const Tasks = (() => {
   }
   const clash = (x, d) => d.text !== undefined && d.base !== x.text;
   const saves = new Map();
-  /** One save of a task at a time. */
+  /** What needs no check goes by itself: new files, and what an older page left. One save of a task at a time. */
   function save(id = cur) {
-    if (!saves.has(id)) saves.set(id, send(id).catch(() => {}).finally(() => { saves.delete(id); drawSaved(); }));
+    if (!saves.has(id)) saves.set(id, send(id).catch(() => {}).finally(() => saves.delete(id)));
     return saves.get(id);
   }
   async function send(id) {
-    const d = drafts.get(id); if (!d || id === "new" || !changed(d)) return;
+    const d = drafts.get(id); if (!d || id === "new" || !(d.files.some((f) => f.id) || d.auto || d.status || d.project !== undefined || d.text !== undefined && d.base === undefined)) return;
     let x = id === cur ? one : null;
     if (!x) { x = (await api("/api/task?id=" + encodeURIComponent(id))).task; settle(x); }
-    for (let tries = 0; tries < 3 && !active(x) && !x.rewriting; tries++) {
-      const body = {}, name = tidyTitle(d.title || ""), files = d.files.filter((f) => f.id && !f.failed);
-      if (name) body.title = name;  // an empty one is never saved
-      if (d.text !== undefined && !clash(x, d)) body.text = tidyText(d.text);
+    for (let tries = 0; tries < 3 && !locked(x); tries++) {
+      const body = {}, files = d.files.filter((f) => f.id && !f.failed);
+      if (d.auto && !clash(x, d)) body.text = tidyText(d.text);
       if (d.status) body.status = d.status;
       if (d.project !== undefined) body.project = d.project;
       if (files.length) body.files = [...x.files, ...files].map((f) => f.id);
       const all = JSON.stringify(body);
       if (all === "{}" || all === d.refused) return;
       if (body.text !== undefined) { d.sent = body.text; keep(id); }
-      try { x = (await call("edit", { task: id, rev: x.rev, ...body })).task; d.late = false; if (!changed(d)) return; }  // typed or pressed meanwhile: once more
+      try { x = (await call("edit", { task: id, rev: x.rev, ...body })).task; }  // more came meanwhile: once more
       catch (e) {
-        if (e.code !== "changed") { if (!e.code) d.late = true; else if (!["locked", "rewriting", "no_task"].includes(e.code)) { d.refused = all; fail(e); } return; }
+        if (e.code !== "changed") { if (e.code && !["locked", "rewriting", "no_task"].includes(e.code)) { d.refused = all; fail(e); } return; }
         x = e.data.task;
       }
     }
   }
-  /** What is typed goes first, so a rewrite or a run never misses it. */
+  /** Rewrite and Run take what the console has, so nothing may wait here. */
   async function saved() {
-    if (title.value.trim() === "") dropTitle();
-    for (let n = 0; n < 3 && changed(draft()); n++) await save();
-    if (!changed(draft())) return true;
-    toast(t(clash(one, draft()) ? "taskChoose" : draft().files.some((f) => f.busy) ? "taskFilesGoing" : "taskSaveFirst"), "info"); return false;
+    const d = draft();
+    if (pending(d)) { toast(t(clash(one, d) ? "taskChoose" : "taskSaveFirst"), "info"); return false; }
+    if (d.files.some((f) => f.busy)) { toast(t("taskFilesGoing"), "info"); return false; }
+    if (changed(d)) await save();
+    if (!changed(d)) return true;
+    toast(t(d.files.some((f) => f.failed) ? "removeRefused" : "taskNoAnswer"), "error"); return false;
   }
-  /** A press or a word of the owner on the open task. */
-  function change(more) { Object.assign(draft(), more); keep(); if (cur !== "new") save(); draw(); }
 
-  /* ---- the fields (CON-593) ---- */
-  const box = { input: text, attach: $("#task-attach"), say: $("#task-attach-say"), get files() { return draft()?.files || []; }, set files(v) { const d = draft(); if (d) d.files = v; },
-    closed: () => !cur || text.readOnly, held: () => !!draft()?.held, release: () => { draft().held = false; draw(); renderAttach(box); }, idle: () => !cur || !changed(draft()),
+  /* ---- the message box (CON-593): the same one on the list and on a task ---- */
+  const box = { input, attach: $("#task-attach"), say: $("#task-attach-say"), get files() { return draft()?.files || []; }, set files(v) { const d = draft(); if (d) d.files = v; },
+    closed: () => !cur || cur !== "new" && (!one || locked(one)), held: () => !!draft()?.held, release: () => { draft().held = false; draw(); renderAttach(box); }, idle: () => !cur || !changed(draft()),
     changed() {
       const d = draft(); if (!d) return;
-      keep(); drawSaved();
+      keep(); drawBox();
       if (cur !== "new") { save(); return; }
       if (!d.held || d.files.some((f) => f.busy)) return;
       box.release(); add();  // a refused file stays, and Add says so
     } };
   boxes.push(box);
-  const place = { box: text, mic: $("#btn-task-mic"), menu: $("#task-mic-menu"), anchor: $("#task-mic-anchor"), ring: $("#task-speech-progress"), note: $("#task-mic-note"), form };
+  const place = { box: input, mic: $("#btn-task-mic"), menu: $("#task-mic-menu"), anchor: $("#task-mic-anchor"), ring: $("#task-speech-progress"), note: $("#task-mic-note"), form };
+  // on a task with no field chosen, spoken words are its description; this runs before the button's own click
+  place.anchor.addEventListener("click", (e) => { if (place.mic.contains(e.target) && place.menu.hidden && cur !== "new" && one && !draft().field) edit("text", false); }, true);
   Voice.wire(place);
   takesFiles(box, $("#btn-task-attach"), $("#task-file"), $("#task-camera"), $("#view-task"));
-  /** The description is as high as its text: the page scrolls, never the field. The line that is typed at its end stays in sight. */
-  function grow() {
-    if (!text.getClientRects().length) return;
-    const at = form.scrollTop;
-    text.style.height = "auto"; text.style.height = text.scrollHeight + text.offsetHeight - text.clientHeight + "px";
-    form.scrollTop = at;
-    if (document.activeElement !== text || text.selectionEnd < text.value.length) return;
-    const over = text.getBoundingClientRect().bottom - form.getBoundingClientRect().bottom;
-    if (over > 0) form.scrollTop += Math.ceil(over);
-  }
-  text.oninput = () => {  // also after a photo, a dictated word, or when the keyboard opens
-    grow();
-    const d = draft(), v = text.value; if (!d || (cur !== "new" && !one) || v === (d.text ?? one?.text ?? "")) return;
-    if (one && d.text === undefined) d.base = one.text;
-    if (one && v === one.text) d.text = d.base = d.sent = undefined; else d.text = one ? v : v || undefined;
-    keep(); drawSaved();
+  /** The words of the box: of the next task, or of the field that is open. */
+  const words = (d) => cur === "new" ? d.title ?? "" : d.field ? d[d.field] ?? one?.[d.field] ?? "" : "";
+  input.oninput = () => {  // also after a photo, a dictated word, or when the keyboard opens
+    if (input.getClientRects().length) growBox(input);
+    const d = draft(), v = input.value; if (!d || v === words(d)) return;
+    if (cur === "new") d.title = v || undefined;
+    else if (!one || !d.field) return;
+    else if (d.field === "title") d.title = v === one.title ? undefined : v;
+    else if (v === one.text) d.text = d.base = d.sent = undefined;
+    else { d.base ??= one.text; d.text = v; }
+    keep(); drawBox();
   };
-  title.oninput = () => {
-    const d = draft(); if (!d || (cur !== "new" && !one)) return;
-    d.title = one ? (title.value === one.title ? undefined : title.value) : title.value || undefined;
-    if (title.value.trim()) need.hidden = true;
-    keep(); drawSaved();
+  input.onkeydown = (e) => {  // a title is one line: Enter adds or saves it, on a phone too
+    if (cur !== "new" && draft()?.field === "text") enterSends(e);
+    else if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   };
-  const dropTitle = () => { if (!one) return; draft().title = undefined; keep(); draw(); title.value = one.title; };
-  title.onblur = () => { if (one && !title.value.trim()) dropTitle(); if (cur) save(); };
-  text.onblur = () => { if (cur) save(); };
-  title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (cur === "new") form.requestSubmit(); else title.blur(); } };
-  form.onsubmit = (e) => { e.preventDefault(); if (cur === "new") add(); };
-  /** CON-576: the page names the new task, so a press after a lost answer is the same one. */
+  const submit = $("#btn-task-add");
+  submit.addEventListener("mousedown", (e) => e.preventDefault());  // the box keeps the focus, so a phone's keyboard stays
+  form.onsubmit = (e) => { e.preventDefault(); if (submit.disabled) return; if (cur === "new") add(); else commit(); };
+
+  /** CON-576: each task has a name of this page's, so a press after a lost answer is the same one. The title stays in the box until
+      the console has it, and the box takes the next one meanwhile. */
   async function add() {
-    const d = draft("new"), name = (d.title || "").trim();
-    if (d.sending || d.held) return;
-    if (!name) { need.textContent = t("taskNo_no_title"); need.hidden = false; title.focus(); return; }
+    const d = draft("new"), typed = d.title, name = tidyTitle(typed || "");
+    if (d.sending || d.held || !name) return;
     if (d.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }
+    input.focus({ preventScroll: true });
     if (d.files.some((f) => f.busy)) { d.held = true; draw(); renderAttach(box); return; }
-    const again = d.tried, body = { title: name, text: d.text || "", files: d.files.map((f) => f.id), ...(d.project && { project: d.project }), ...(d.status && { status: d.status }) };
-    d.made ||= uploadId(); d.sending = d.tried = true; keep("new"); draw();
+    const files = d.files.slice(), again = d.tried;
+    const body = { new: d.made ||= uploadId(), title: name, text: d.text || "", files: files.map((f) => f.id), ...(d.project && { project: d.project }), ...(d.status && { status: d.status }) };
+    /** Takes this task out of the box; what was typed or attached after the press stays for the next one. */
+    const leave = () => {
+      if (d.title === typed) d.title = undefined;
+      d.files = d.files.filter((f) => !files.includes(f)); d.text = d.project = d.status = d.made = d.tried = undefined;
+    };
+    d.sending = d.tried = true; keep("new"); drawBox();
     try {
-      let { task } = await call("add", { new: d.made, ...body });
-      if (again) ({ task } = await call("edit", { task: task.id, rev: task.rev, ...body }));  // it may have the older words of a lost press
-      forget("new"); if (cur === "new") { cur = null; Voice.leave(place); }
-      toast(t("taskAdded"));
-      if (S.view !== "task" || S.task !== "new" && S.task) return;
-      if (desk()) go(task.id); else show("tasks");
-    } catch (e) { d.sending = false; if (e.code) d.tried = false; keep("new"); fail(e); draw(); }
+      await sendWaiting(d);
+      let { task } = await call("add", body);
+      if (again && (task.title !== name || task.text !== tidyText(body.text) || task.files.map((f) => f.id).join() !== body.files.join())) {  // it has the older words of a lost press
+        const { new: _, ...more } = body; ({ task } = await put(task.id, more));
+      }
+      leave();
+      live.textContent = `${name}: ${t("taskAdded")}`; $("#tasks").scrollTop = 0;
+      if (!$(`#tasks [data-task="${task.id}"]`)) toast(t("taskAdded"));  // a filter or a search hides it
+    } catch (e) {
+      if (e.code && !again) d.tried = undefined;
+      if (d.title !== typed) {  // the next title is there already: this one goes later, or comes back before it
+        leave();
+        if (!e.code) (d.waits ||= []).push(body); else giveBack(d, body, files);
+      }
+      fail(e);
+    }
+    d.sending = false; keep("new");
+    if (cur === "new") { draw(); renderAttach(box); }
   }
+  /** Titles whose answer was lost while the next one was typed: each is still one task, by its name. */
+  async function sendWaiting(d) {
+    while (d.waits?.length) {
+      try { await call("add", d.waits[0]); } catch (e) { if (!e.code) throw e; giveBack(d, d.waits[0], []); fail(e); }
+      d.waits.shift(); keep("new");
+    }
+  }
+  function giveBack(d, body, files) { d.title = [body.title, d.title].filter(Boolean).join("\n"); d.files = [...files, ...d.files]; }
+  async function addWaiting() {
+    const d = drafts.get("new"); if (!d?.waits?.length || d.sending) return;
+    d.sending = true; try { await sendWaiting(d); } catch { /* the next reading tries again */ }
+    d.sending = false; if (cur === "new") draw();
+  }
+
+  /** CON-593: the title or the description of this task comes into the box. */
+  function edit(field, focus = true) {
+    const d = draft(); if (!one || locked(one) || d.sending) return;
+    if (d.field !== field) { Voice.leave(place); d.field = field; draw(); input.oninput(); }
+    if (!focus) return;
+    input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length);
+  }
+  /** Out of the box: saved or cancelled. Other words that wait take its place, so none is forgotten. */
+  function close(id, field) {
+    const d = draft(id); d[field] = undefined; if (field === "text") d.base = d.sent = d.auto = undefined;
+    d.field = pending(d); keep(id);
+    if (id !== cur) return;
+    Voice.leave(place); draw(); input.oninput();
+    if (!d.field) $("#task-" + field).focus({ preventScroll: true });
+  }
+  /** The check: one field, and only these words. */
+  async function commit() {
+    const id = cur, d = draft(), field = d?.field; if (!field || !one || d.sending) return;
+    const typed = d[field], now = field === "title" ? tidyTitle(typed ?? one.title) : tidyText(typed ?? one.text);
+    if (typed !== undefined && now !== one[field]) {
+      if (field === "text" && clash(one, d)) { choose(); return; }
+      d.sending = true; if (field === "text") d.sent = now;
+      keep(id); drawBox();
+      try { await put(id, { [field]: now }, "edit", (x) => field === "text" && x.text !== now && x.text !== d.base); }
+      catch (e) { if (id === cur && one && clash(one, d)) choose(); else fail(e); return; }
+      finally { d.sending = false; keep(id); if (id === cur) draw(); }
+      if (d[field] !== undefined && d[field] !== typed) return;  // more was typed meanwhile
+    }
+    close(id, field);
+  }
+  const choose = () => { draw(); toast(t("taskChoose"), "info"); $("#task-conflict").scrollIntoView({ block: "nearest" }); };
 
   /* ---- the page of one task ---- */
   /** After show(): the parts of this place that are on the screen, read again. */
   function shown() {
-    const want = S.view === "task" ? S.task || "new" : null, on = listOn("tasks");
-    if (!on || !listed) kept.clear();  // a ticked row goes to its place when the list is opened again
+    if (S.view === "task" && S.task === "new") { S.task = null; if (!desk()) return show("tasks", "tab"); }  // an older address
+    const want = S.view === "task" ? S.task || "new" : S.view === "tasks" ? "new" : null, on = listOn("tasks"), home = $(S.view === "tasks" ? "#view-tasks" : "#view-task");
+    if (!on || !listed) kept.clear();  // a changed row goes to its place when the list is opened again
     listed = on;
+    if (want && zone.parentElement !== home) home.append(zone);  // one box: under the list on a phone, beside it on a computer
     if (cur !== want) {
       if (cur) { save(); Voice.leave(place); keep(); }
-      cur = want; one = null; seen = loadError = ""; need.hidden = true; form.scrollTop = 0;
+      cur = want; one = null; seen = loadError = ""; scroll.scrollTop = 0; popTask(false);
       if (cur) { draft().held = false; draw(); }  // its own words first: renderAttach reads the field
       renderAttach(box);
     }
@@ -320,71 +400,96 @@ const Tasks = (() => {
     drawList(); draw(); load();
   }
   function redraw() { if (visible()) { drawList(); draw(); } }
-  /** A field shows its words; the one the owner types in is left alone while it says the same. */
-  function set(el, v) { if (el.value !== v && !(el === document.activeElement && el.value.trim() === v)) el.value = v; }
   function draw() {
     if (!cur) return;
-    const x = one, d = draft(), fresh = cur === "new", work = !!x && active(x), off = !fresh && (!x || work || x.rewriting) || !!d.sending || !!d.held, project = d.project ?? x?.project ?? "";
-    $("#task-head").textContent = t(fresh ? "newTask" : "taskOne");
-    $("#task-page").hidden = !fresh && !x; fill($("#task-load"), [!x && loadError], () => !fresh && !x && loadError ? loadFailed() : null);
-    set(title, d.title ?? x?.title ?? ""); set(text, d.text ?? x?.text ?? ""); title.readOnly = text.readOnly = off; grow();
-    const ends = off && !place.mic.disabled; place.mic.disabled = off; if (ends) Voice.leave(place);  // no spoken word comes into a locked description
-    drawStatus(x ? statusOf(x) : d.status || "todo", off); drawSaved();
-    const now = $("#task-now"), last = x && newest(x); now.hidden = !work;
+    const x = one, d = draft(), fresh = cur === "new", work = !!x && active(x), off = !x || locked(x);
+    $("#view-task").classList.toggle("fresh", fresh); $("#task-acts").hidden = !x;
+    $("#task-page").hidden = !x; fill($("#task-load"), [!fresh && !x && loadError], () => !fresh && !x && loadError ? loadFailed() : null);
+    drawBox();
+    if (!x) return;
+    const title = $("#task-title"), text = $("#task-text");
+    if (title.textContent !== x.title) title.textContent = x.title;
+    title.disabled = text.disabled = off; title.title = off ? "" : t("taskEditTitle");
+    title.classList.toggle("on", d.field === "title"); text.classList.toggle("on", d.field === "text"); text.classList.toggle("empty", !x.text);
+    fill(text, [x.text], () => [h("span", { class: "task-words", dir: x.text ? "auto" : null }, x.text || t("taskNoText")), icon("edit", 18)]);
+    const status = $("#task-status"); fill(status, [], picks);
+    status.value = status.dataset.status = pickOf(x); status.disabled = off; status.title = off ? t("taskLocks") : "";
+    drawMenu(x, off);
+    const now = $("#task-now"), last = newest(x); now.hidden = !work;
     fill(now, work && x, () => work ? [runCard(x, last), threadCards(last, x), h("p", { class: "note" }, t("taskLocks"))] : null);
-    const other = $("#task-conflict"); other.hidden = !x || off || !clash(x, d);
+    const other = $("#task-conflict"); other.hidden = off || !clash(x, d);
     fill(other, other.hidden || x.text, () => other.hidden ? null : [h("p", {}, t("taskOther")), h("div", { class: "task-theirs", dir: "auto" }, x.text || "—"), h("div", { class: "actions" },
-      button({ class: "small", id: "task-other", onclick: () => { Object.assign(d, { text: undefined, base: undefined, sent: undefined }); keep(); draw(); } }, t("taskTheirs")),
-      button({ class: "small primary", id: "task-mine", onclick: () => { d.base = one.text; change({}); } }, t("taskMine")))]);
-    fill($("#task-files"), [x?.files, off], () => x?.files.map((f) => fileEl(f, off)));
-    $("#btn-task-attach").hidden = off;
+      button({ class: "small", id: "task-other", onclick: () => close(cur, "text") }, t("taskTheirs")),
+      button({ class: "small primary", id: "task-mine", onclick: () => { const d = draft(); d.base = one.text; keep(); draw(); if (d.auto) save(); else { d.field = "text"; commit(); } } }, t("taskMine")))]);
+    fill($("#task-files"), [x.files, off], () => {
+      const all = x.files.map((f) => [fileKind(f) === "image", fileEl(f, off)]), part = (pic) => all.filter(([p]) => p === pic).map(([, el]) => el);
+      return ["task-photos", "task-docs"].map((cls, i) => part(!i).length ? h("div", { class: cls }, ...part(!i)) : null);
+    });
     const pick = $("#task-project"); pick.disabled = off;
-    fill(pick, [project, S.st?.projects], () => [project ? projectIcon(project, 16) : null, h("span", { class: "button-label" }, project ? h("bdi", {}, project) : t("chooseProject")), icon("down", 14)]);
-    drawSteps(x, work);
-    const over = x ? x.runs.filter((r) => ["done", "failed"].includes(r.state)).sort((a, b) => b.at - a.at) : [], cards = over.map((r) => runCard({ ...x, state: r.state, why: r.why }, r));
+    fill(pick, [x.project, S.st?.projects], () => [x.project ? projectIcon(x.project, 16) : null, h("span", { class: "button-label" }, x.project ? h("bdi", {}, x.project) : t("chooseProject"))]);
+    drawRewrite(x, off);
+    const over = x.runs.filter((r) => ["done", "failed"].includes(r.state)).sort((a, b) => b.at - a.at), cards = over.map((r) => runCard({ ...x, state: r.state, why: r.why }, r));
     fill($("#task-runs"), [over, S.st?.projects?.length], () => [cards[0], cards.length > 1 && h("details", { class: "task-old" }, h("summary", {}, t("taskOldRuns", { n: L.num(cards.length - 1) })), ...cards.slice(1))]);
-    $("#btn-task-archive").hidden = !x || off || x.archived || x.status !== "done";
-    $("#btn-task-remove").hidden = !x || off;
-    const go = $("#btn-task-add"); $("#task-foot").hidden = !fresh; go.classList.toggle("waiting", !!d.sending); go.setAttribute("aria-busy", String(!!d.sending));
   }
-  /** The three statuses, one group for the arrow keys as any choice of one. */
-  function drawStatus(status, off) {
-    const pick = (id) => { if (!off && id !== status) { wants.delete(cur); kept.delete(cur); change({ status: id }); drawList(); } };
-    fill($("#task-status"), [status, off], () => STATUS.map(([id, name], i) => button({ class: "segment", role: "radio", "data-status": id, "data-focus": "status-" + id, "aria-checked": String(id === status), tabindex: id === status ? "0" : "-1", "aria-disabled": off ? "true" : null,
-      onclick: () => pick(id), onkeydown: (e) => {
-        const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rtl() ? -1 : 1, ArrowLeft: rtl() ? 1 : -1 }[e.key]; if (!step || off) return;
-        const to = STATUS[(i + step + STATUS.length) % STATUS.length][0]; e.preventDefault(); pick(to); $(`#task-status [data-status="${to}"]`).focus();
-      } }, t(name))));
+  /** The message box: its words, what they are for, and its one button: + on the list, a check on a task. */
+  function drawBox() {
+    const d = draft(), fresh = cur === "new", x = one, off = !fresh && (!x || locked(x)), field = fresh ? "" : d.field, v = words(d);
+    if (input.value !== v) { input.value = v; if (input.getClientRects().length) growBox(input); }
+    input.readOnly = off || !!d.held || !fresh && !field;
+    const name = !field ? "" : t(field === "title" ? "taskEditTitle" : x && !x.text ? "taskAddText" : "taskEditText");
+    input.placeholder = t(fresh ? "taskNewPh" : field === "title" ? "taskTitle" : field ? "taskWritePh" : x && locked(x) ? "taskLocks" : "taskEditPh");
+    input.setAttribute("aria-label", name || input.placeholder); input.enterKeyHint = field === "text" ? "enter" : "done";
+    $("#task-editing").hidden = !field; $("#task-editing-name").textContent = name;
+    const ends = (off || !!d.held) && !place.mic.disabled; place.mic.disabled = off || !!d.held; if (ends) Voice.leave(place);  // no spoken word comes into a locked task
+    $("#btn-task-attach").disabled = off;
+    fill(submit, [fresh], () => icon(fresh ? "plus" : "check"));
+    submit.title = t(fresh ? "taskAdd" : "save"); submit.setAttribute("aria-label", submit.title);
+    submit.disabled = off || (fresh || field === "title" ? !tidyTitle(v) : !field || !tidyText(v) && !x.text);
+    submit.classList.toggle("waiting", !!d.sending); submit.setAttribute("aria-busy", String(!!d.sending));
   }
-  function drawSaved() {
-    const el = $("#task-saved"), d = draft(); el.hidden = !one; if (!one) return;
-    const waits = changed(d) && (d.late || d.refused || active(one) || one.rewriting || clash(one, d));
-    el.textContent = t(waits ? "taskUnsaved" : changed(d) ? "taskSaving" : "taskSaved"); el.classList.toggle("warn", !!waits);
+  /** CON-580, CON-581: one button: Rewrite, and after it Undo until the description changes. */
+  function drawRewrite(x, off) {
+    const go = $("#btn-rewrite"), undo = !!x.can_undo, steps = $("#task-steps");
+    fill(go, [undo], () => icon(undo ? "undo" : "sparkle")); go.disabled = off;
+    go.title = t(undo ? "taskUndo" : "taskRewrite"); go.setAttribute("aria-label", go.title);
+    steps.hidden = !x.rewriting && !x.rewrite_error;
+    fill(steps, [x.rewriting, x.rewrite_error], () => x.rewriting
+      ? h("div", { class: "task-busy" }, h("span", { class: "task-mark running", "aria-hidden": "true" }), h("span", {}, t("taskReading")), button({ class: "small", id: "btn-rewrite-cancel", onclick: stopRewrite }, t("cancel")))
+      : x.rewrite_error ? h("p", { class: "note bad" }, rewriteWhy(x)) : null);
   }
-  /** Lower on the page: the AI's rewrite and the way back from it, and Run (CON-580 to CON-582). */
-  function drawSteps(x, work) {
-    const steps = $("#task-steps"); steps.hidden = !x || work;
-    if (steps.hidden) return;
-    const { ok, why } = x.can_run || {}, failed = x.runs.length && newest(x).state === "failed", run = x.status !== "done", off = ok ? null : "true";
-    fill(steps, [x.rewriting, x.rewrite_error, x.previous, ok, why, x.project, failed, run], () => x.rewriting
-      ? h("div", { class: "task-busy" }, h("span", { class: "task-mark running", "aria-hidden": "true" }), h("span", {}, t("taskReading")), button({ class: "small", id: "btn-rewrite-cancel", onclick: stopRewrite }, t("cancel")),
-        run ? button({ class: "small", id: "btn-run", "aria-disabled": "true", onclick: () => runSheet() }, icon("bolt", 16), t("run")) : null)
-      : [x.rewrite_error && h("p", { class: "note bad" }, rewriteWhy(x)),
-        h("div", { class: "task-acts" },
-          button({ class: "small", id: "btn-rewrite", onclick: rewrite }, icon("sparkle", 16), t("taskRewrite")),
-          x.previous ? button({ class: "small", id: "btn-undo", onclick: undo }, icon("undo", 16), t("taskUndo")) : null,
-          run ? button({ class: "small", id: "btn-run", "aria-disabled": off, "aria-describedby": off && "task-why", onclick: () => runSheet() }, icon("bolt", 16), failed ? t("runAgain") : x.project ? named("runIn", x.project) : t("run")) : null),
-        run && !ok && h("p", { class: "note", id: "task-why" }, reason(why))]);
+  /** ⋯: Run and Delete; both ask first. */
+  function drawMenu(x, off) {
+    const { ok, why } = x.can_run || {}, failed = x.runs.length && newest(x).state === "failed";
+    $("#btn-task-more").disabled = off; if (off) popTask(false);
+    fill($("#task-more"), [ok, why, x.project, failed], () => [
+      button({ class: "menu-row", role: "menuitem", id: "btn-run", "aria-disabled": ok ? null : "true", "aria-describedby": ok ? null : "task-why", onclick: () => { if (one.can_run?.ok) popTask(false, true); runSheet(); } }, icon("bolt", 18), failed ? t("runAgain") : x.project ? named("runIn", x.project) : t("run")),
+      ok ? null : h("p", { class: "note", id: "task-why" }, reason(why)),
+      button({ class: "menu-row danger-text", role: "menuitem", id: "btn-task-remove", onclick: () => { popTask(false, true); removeTask(); } }, icon("trash", 18), t("removeTask"))]);
   }
+  /** Opens or closes ⋯; back: the focus goes to its button, so a dialog opened from it gives it back there. */
+  function popTask(open, back) { setPopover($("#btn-task-more"), $("#task-more"), open); if (back) $("#btn-task-more").focus(); }
   const newest = (x) => [...x.runs].sort((a, b) => b.at - a.at)[0];
-  /** One file of the task: open it, or take it out, which asks first. */
-  function fileEl(f, off) {
-    const drop = async () => {
-      if (!await ask(t("taskFileAsk", { name: f.name }), t("remove"), true) || !one) return;
-      try { await put(one.id, { files: one.files.filter((y) => y.id !== f.id).map((y) => y.id) }); toast(t("taskFileGone")); } catch (e) { fail(e); }
-    };
-    return h("div", { class: "task-file" }, button({ class: "task-file-open", onclick: () => openFile(f) }, fileKind(f) === "image" ? h("img", { src: fileUrl(f, true), alt: "", loading: "lazy" }) : h("span", { class: "file-ico" }, fileIcon(f, 18)),
-      h("span", { class: "button-label" }, h("bdi", {}, f.name)), h("small", {}, fileSize(f.size))), off ? null : iconButton("x", t("taskFileDrop", { name: f.name }), drop, "task-file-drop"));
+  /** One file of the task, a photo of the grid or a row; it opens with Download, Share and Remove. */
+  const fileEl = (f, off) => fileKind(f) === "image"
+    ? button({ class: "task-file photo", "aria-label": f.name, title: f.name, "data-focus": "file-" + f.id, onclick: () => viewFile(f, off) }, h("img", { src: fileUrl(f, true), alt: "", loading: "lazy" }))
+    : button({ class: "task-file", "data-focus": "file-" + f.id, onclick: () => viewFile(f, off) }, h("span", { class: "file-ico" }, fileIcon(f)), h("span", { class: "file-body" }, h("bdi", { class: "file-name" }, f.name), fileMeta(f)));
+  function viewFile(f, off) {
+    const kind = fileKind(f);
+    if (kind === "image") viewImage(f); else if (kind === "pdf") viewPdf(f);
+    else dialog([h("div", { class: "file-head" }, h("span", { class: "file-ico" }, fileIcon(f)), h("div", { class: "file-body" }, h("bdi", { class: "file-name" }, f.name), fileMeta(f))), fileActions(f)], [{ value: "", label: t("close"), cls: "primary" }], "file-view task-file-view");
+    const view = $$("dialog.file-view").at(-1), id = one.id;
+    if (!off) $(".file-actions", view).append(button({ class: "small task-file-drop", onclick: () => { view.close(); dropOut(id, f); } }, icon("trash", 16), t("remove")));
+  }
+  /** Taking a file out asks first; files that came meanwhile stay. */
+  async function dropOut(id, f) {
+    if (!await ask(t("taskFileAsk", { name: f.name }), t("remove"), true)) return;
+    try {
+      for (let again = false; ; again = true) {
+        const x = id === cur && one || (await api("/api/task?id=" + encodeURIComponent(id))).task;
+        try { await call("edit", { task: id, rev: x.rev, files: x.files.filter((y) => y.id !== f.id).map((y) => y.id) }); break; } catch (e) { if (again || e.code !== "changed") throw e; }
+      }
+      toast(t("taskFileGone"));
+    } catch (e) { fail(e); }
   }
 
   /* ---- a run (CON-584 to CON-590) ---- */
@@ -431,7 +536,11 @@ const Tasks = (() => {
   }
 
   /* ---- the steps ---- */
-  async function rewrite() { if (await saved()) tryCall("rewrite", { task: one.id, rev: one.rev }); }
+  async function rewrite() {
+    if (!await saved()) return;
+    const id = one.id, n = one.files.length;
+    if (await ask([t("taskRewriteAsk"), t("taskRewriteWhat"), n ? count("taskRewriteCostFile", "taskRewriteCostFiles", n) : t("taskRewriteCost")], t("taskRewriteDo"))) tryCall("rewrite", { task: id, rev: find(id)?.rev });
+  }
   async function undo() { if (await saved()) tryCall("undo", { task: one.id, rev: one.rev }, "taskUndone"); }
   async function stopRewrite() { if (!await tryCall("rewrite/cancel", { task: one.id })) load(); }
   /** A dialog of this page: a title, Close, and its parts. The focus goes back to the control that opened it, also when it was drawn again. */
@@ -443,8 +552,8 @@ const Tasks = (() => {
     document.body.append(d); d.showModal(); return d;
   }
   function projectSheet() {
-    const mine = draft().project ?? one?.project ?? "", names = (S.st?.projects || []).filter((p) => !p.archived).map((p) => p.name);
-    const pick = (name) => { d.close(); if (mine !== name) change({ project: name }); };
+    const id = one.id, mine = one.project || "", names = (S.st?.projects || []).filter((p) => !p.archived).map((p) => p.name);
+    const pick = async (name) => { d.close(); if (mine !== name) try { await put(id, { project: name }); } catch (e) { fail(e); } };
     const d = sheet("task-projects", t("taskProject"), h("div", { class: "task-pick", role: "radiogroup", "aria-label": t("taskProject") }, ...[...names, ""].map((name) => {
       const on = mine === name;
       return button({ class: "selection-row", role: "radio", "aria-checked": String(on), "data-project": name, onclick: () => pick(name) }, name ? projectIcon(name, 18) : h("span", { class: "proj-icon" }, icon("x", 18)),
@@ -474,17 +583,31 @@ const Tasks = (() => {
     $("#run-cancel", d).focus();
   }
 
-  $("#btn-task-back").onclick = () => desk() ? listOff(false) : goBack();  // on a computer: only while the list is hidden
-  $("#btn-new-task").onclick = () => { go("new"); title.focus(); };
+  $("#btn-task-back").onclick = () => desk() && document.body.classList.contains("list-off") ? listOff(false) : goBack();
   $("#task-search").oninput = () => { kept.clear(); drawList(); };
+  $("#btn-task-search").onclick = () => {
+    const find = $("#task-find"), open = find.hidden, q = $("#task-search");
+    setPopover($("#btn-task-search"), find, open);
+    if (open) q.focus(); else if (q.value) { q.value = ""; q.oninput(); }
+  };
+  $("#task-title").onclick = () => edit("title");
+  $("#task-text").onclick = (e) => { const s = getSelection(); if (s.isCollapsed || !e.currentTarget.contains(s.anchorNode)) edit("text"); };  // not after selecting words of it
+  $("#btn-task-cancel").onclick = () => close(cur, draft().field);
+  $("#task-status").onchange = (e) => setStatus(cur, e.target.value, false);
   $("#task-project").onclick = () => projectSheet();
-  $("#btn-task-archive").onclick = async () => { if (await saved()) tryCall("archive", { task: one.id }, "archivedDone"); };
-  $("#btn-task-remove").onclick = async () => {
+  $("#btn-rewrite").onclick = () => one.can_undo ? undo() : rewrite();
+  $("#btn-task-more").onclick = (e) => { e.stopPropagation(); popTask($("#task-more").hidden); };
+  $("#task-more").onclick = (e) => e.stopPropagation();
+  document.addEventListener("click", () => popTask(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#task-more").hidden) popTask(false, true); });
+  async function removeTask() {
     const x = one; if (!await ask(t("taskRemoveAsk", { name: x.title }), t("delete"), true)) return;
     if (!await tryCall("remove", { task: x.id, rev: one?.id === x.id ? one.rev : x.rev }, "taskRemoved")) return;
     forget(x.id); if (list) list = list.filter((y) => y.id !== x.id);
     if (S.task === x.id && S.view === "task") { cur = null; show("tasks", "tab"); } else drawList();
-  };
+  }
+  // a toast stands above the box, never on it
+  if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty("--task-zone-h", zone.offsetHeight + "px")).observe(zone);
   codeCopy($("#task-runs"));
   document.addEventListener("visibilitychange", () => { if (visible()) load(); else if (cur) save(); });
 

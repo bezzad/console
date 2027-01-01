@@ -14,6 +14,7 @@ export default defineConfig({
   use: { ...base.use, baseURL: "http://mysite.localhost:4173", serviceWorkers: "block", timezoneId: "UTC" },
   projects: [
     { name: "phone", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, launchOptions } },
+    { name: "iphone", use: { ...devices["iPhone 13"], defaultBrowserType: "chromium", viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, launchOptions } },
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5, launchOptions } },
   ],
 });

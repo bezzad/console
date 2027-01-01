@@ -137,20 +137,25 @@ export function network(lang: Lang) {
 }
 
 /** The owner's tasks: one of each state, as `GET /api/task` gives them; `taskRow` makes a row of `GET /api/tasks`. */
-export const TASK = { ready: "w00000000000000a1", loose: "w00000000000000a2", works: "w00000000000000a3", asks: "w00000000000000a4", done: "w00000000000000a5", broke: "w00000000000000a6", call: "w00000000000000a7" };
+export const TASK = { ready: "w00000000000000a1", loose: "w00000000000000a2", works: "w00000000000000a3", asks: "w00000000000000a4", done: "w00000000000000a5", broke: "w00000000000000a6", call: "w00000000000000a7", old: "w00000000000000a8" };
 export function tasks(lang: Lang) {
   const fa = lang === "fa", [home, images, form] = titles(lang);
   const file = (n: number, name: string, kind: string, mime: string) => ({ id: String(n).padStart(16, "f"), n, name, size: 48_200, kind, mime, link: "api/file?id=" + String(n).padStart(16, "f") });
   const run = (state: string, more: object = {}) => ({ id: "r00000000000000b1", state, project: "mysite", sid: MAIN, at: NOW - 900, started: NOW - 880, ended: 0, why: "", ask: null, result: null, threads: [], ...more });
   const task = (id: string, status: string, state: string, title: string, project: string | null, text: string, ago: number, more: object = {}) => ({ id, rev: 4, title, project, status, state, why: "", wait: null, ask: null, created: NOW - ago - HOUR, updated: NOW - ago,
-    archived: false, rewriting: false, rewrite_error: "", can_run: status === "done" ? { ok: false, why: "done" } : state === "open" || state === "failed" ? { ok: !!project, why: project ? "" : "no_project" } : { ok: false, why: "locked" },
+    archived: false, rewriting: false, rewrite_error: "", can_run: ["open", "failed", "done"].includes(state) ? { ok: !!project, why: project ? "" : "no_project" } : { ok: false, why: "locked" },
     text, files: [] as ReturnType<typeof file>[], previous: false, runs: [] as object[], ...more });
   const threads = [{ id: "t1", title: home, sid: "thread-t1", state: "done" }, { id: "t2", title: images, sid: "thread-t2", state: "working" }, { id: "t3", title: form, sid: "thread-t3", state: "working" }];
   const ask = { text: fa ? "رنگ دکمه سبز باشد یا آبی؟" : "Shall the button be green or blue?", where: "main", sid: SHOP_MAIN, title: "" };
   return [
     task(TASK.ready, "doing", "open", fa ? "دکمه‌ی پرداخت در گوشی" : "Pay button on phones", "shop", fa
-      ? "دکمه‌ی پرداخت در گوشی زیر نوار پایین می‌رود. در عکس معلوم است.\n\nبعدش قیمت کل هم کنار دکمه دیده شود."
-      : "On a phone the Pay button goes under the bottom bar. The photo shows it.\n\nThen show the total beside the button too.", HOUR, { files: [file(1, "checkout.png", "image", "image/png"), file(2, "prices.pdf", "file", "application/pdf")], previous: true }),
+      ? "صفحه‌کلید گوشی دکمهٔ پرداخت را می‌پوشاند. دکمه بالای صفحه‌کلید بماند تا کاربر بتواند سفارش را تکمیل کند."
+      : "The keyboard hides the pay button on phones. Keep the button above the keyboard so people can always finish an order.", HOUR, { files: [
+        file(1, "checkout.png", "image", "image/png"), file(2, "order.png", "image", "image/png"), file(3, "design.png", "image", "image/png"),
+        { ...file(4, "notes.txt", "file", "text/plain"), size: 2048 },
+        { ...file(5, "Checkout flow and payment states, final review and remaining questions.pdf", "file", "application/pdf"), size: 2_500_000 },
+        { ...file(6, "orders-december.xlsx", "file", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), size: 87_040 },
+      ] }),
     task(TASK.loose, "todo", "open", fa ? "ایده برای خبرنامه‌ی ماهانه" : "Idea for a monthly newsletter", null, fa ? "سه خبر کوتاه و یک تخفیف" : "Three short news items and one discount", 2 * HOUR),
     task(TASK.call, "todo", "open", fa ? "تماس با شرکت پست" : "Call the delivery company", null, "", 3 * HOUR),
     task(TASK.works, "doing", "running", fa ? "آماده کردن سایت برای فصل جدید" : "Get the site ready for the new season", "mysite", fa ? "صفحه‌ی اصلی جدید، عکس‌های سبک‌تر و فرم تماس بدون خطا." : "A new home page, lighter images and a contact form that works.", 4 * HOUR, { runs: [run("running", { threads })] }),
@@ -159,6 +164,7 @@ export function tasks(lang: Lang) {
       threads: [{ id: "t4", title: fa ? "رفع خطای کد تخفیف" : "Fix the discount code", sid: CHAT, state: "done" }], result: { at: NOW - DAY + HOUR, seconds: 780, prs: [{ url: "https://github.com/demo/shop/pull/12", state: "merged" }],
         text: fa ? "تخفیف حالا قبل از مالیات کم می‌شود و یک تست جدید دارد. هر ۲۴ تست پاس شدند." : "The discount now comes off before the tax, with a new test. All 24 tests pass." } })] }),
     task(TASK.broke, "todo", "failed", fa ? "ترجمه‌ی راهنما به انگلیسی" : "Translate the guide", "docs", fa ? "راهنمای کاربران را به انگلیسی ترجمه کن." : "Translate the users' guide.", 2 * DAY, { why: "interrupted", runs: [run("failed", { project: "docs", why: "interrupted", ended: NOW - 2 * HOUR })] }),
+    task(TASK.old, "done", "open", fa ? "به‌روزرسانی قیمت‌ها" : "Update the prices", "shop", "", 9 * DAY, { archived: true }),
   ];
 }
 export const taskRow = ({ text, files, previous, runs, ...rest }: ReturnType<typeof tasks>[number]) => ({ ...rest, file_count: files.length, search: (rest.title + "\n" + text).toLowerCase() });
