@@ -1679,7 +1679,7 @@ async function signOut() {
   if (!await ask(t("signOutAsk"), t("signOut"), true)) return;
   let next = "./";
   try { next = (await api("/api/logout", {})).next || next; } catch (e) { toast(e.message, "error"); return; }
-  Speech.forget();
+  Speech.forget(); S.mainList = null;  // CON-624
   try { localStorage.clear(); sessionStorage.clear(); indexedDB.deleteDatabase("console-trip"); } catch {}
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();

@@ -261,10 +261,10 @@ static partial class Sessions
         var id = i.Str("id");
         var custom = i.Str("custom");
         var root = id;
-        for (var (at, n) = (ParentOf(id), 0); at != null && n < 10 && at != id; at = ParentOf(at), n++)
+        foreach (var at in Chain(id).Skip(1))
         {
             root = at;
-            if (custom.Length == 0 && FileOf(at) is { } pp) custom = Info(pp, quick).Str("custom");
+            if (custom.Length == 0 && FileOf(at) is { } pp) custom = quick ? NamesSeen.GetValueOrDefault(pp, (0L, "", "")).Item2 : Info(pp).Str("custom");  // CON-602: no file is read for it
         }
         if (custom.Length > 0) { i["title"] = Cut(custom, 120); i["named"] = true; return; }
         var r = root == id ? i : FileOf(root) is { } rp ? Info(rp, quick) : i;
@@ -302,18 +302,35 @@ static partial class Sessions
         return "";
     }
 
-    /// <summary>CON-137: the newest session sid was carried to (sid itself when none): a carried chain is one session.</summary>
+    /// <summary>CON-137: who was carried to whom, the other way round; made again only when the store changed.</summary>
+    sealed record Carried(JsonObject Of, ILookup<string, string> To);
+    static volatile Carried? carriedTo;
+
+    /// <summary>CON-137: the newest session sid was carried to (sid itself when none): a carried chain is one session, however
+    /// long. One with no transcript (never written, or removed by now) is not the newest, but does not end the chain.</summary>
     public static string Latest(string sid)
     {
         var parents = Store.Doc.O("session_parents");
-        for (var n = 0; n < 10; n++)
+        if (carriedTo is not { } c || c.Of != parents) carriedTo = c = new(parents, parents.ToLookup(kv => kv.Value.Text(), kv => kv.Key));
+        var next = c.To;
+        if (!next.Contains(sid)) return sid;
+        var seen = new HashSet<string> { sid };
+        return End(sid) ?? sid;
+
+        // from the far end back: most often the first look at a file is the answer
+        string? End(string at)
         {
-            var at = sid;
-            var child = parents.Where(kv => kv.Value.Text() == at).Select(kv => kv.Key).FirstOrDefault(c => Transcript(c) != null);
-            if (child == null) break;
-            sid = child;
+            foreach (var to in next[at]) if (seen.Add(to) && (End(to) ?? (FileOf(to) != null ? to : null)) is { } end) return end;
+            return null;
         }
-        return sid;
+    }
+
+    /// <summary>CON-101: the session and the ones it was carried from, the newest first; a loop ends it.</summary>
+    public static IEnumerable<string> Chain(string? sid)
+    {
+        var parents = Store.Doc.O("session_parents");
+        var seen = new HashSet<string>();
+        for (var at = sid; at is { Length: > 0 } && seen.Add(at); at = parents.Str(at)) yield return at;
     }
 
     /// <summary>{sid: "console" | "pc"}: open in this console, or a claude on the PC has it (its id on a command line,
@@ -534,11 +551,14 @@ static partial class Sessions
         var items = new List<JsonObject>();
         var seen = new HashSet<string>();
         string? child = null;
-        for (string? at = sid; at != null && seen.Add(at) && seen.Count <= 10; child = at, at = ParentOf(at))
+        foreach (var at in Chain(sid))
         {
+            if (items.Count >= limit) break;  // the rest would be cut off
+            seen.Add(at);
             var part = Items(at);
             if (child != null) part.Add(new JsonObject { ["kind"] = "carried", ["account"] = Store.Doc.O("session_accounts").Str(child), ["model"] = Known(ModelOf(child)) });
             items.InsertRange(0, part);
+            child = at;
         }
         foreach (var m in Store.Doc.A("main_moves").OfType<JsonObject>().Where(m => seen.Contains(m.Str("sid"))))  // CON-420: where the main session moved
         {

@@ -541,6 +541,7 @@ async function loadThreads() {
   try {
     const r = await api("/api/threads?sid=" + encodeURIComponent(sid));
     if (S.sid !== sid) return;
+    if (r.main !== sid && S.mainList?.threads.some((th) => th.sid === sid)) Object.assign(S.mainList, { sid: r.main, threads: r.threads || [] });  // CON-625: it may have moved (CON-137)
     Object.assign(S, { mainSid: r.main !== sid ? r.main : null, mainTitle: r.main_title || "", threads: r.threads || [], capacity: r.capacity || null });
   } catch { return; }
   if (S.older) redrawRefs();
@@ -1718,7 +1719,7 @@ function takeEvent(ev) {
       if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0;
       S.run = ev.run; S.fresh = false;
       S.missed = null;
-      if (ev.lost > S.lastSeq && (S.sid || S.movedFrom)) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
+      if ((S.behind || ev.lost > S.lastSeq) && (S.sid || S.movedFrom)) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen; CON-625
       if (ev.back && ev.last > S.lastSeq) S.missed = { left: ev.back, list: [] };
       break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
@@ -1885,8 +1886,26 @@ $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
 const reloadChat = () => openSession({ id: S.sid || S.movedFrom, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine, api: S.apiChat, api_name: S.apiName, api_open: S.apiOpen, api_status: S.apiStatus }, chatScroll.save());
 let opens = 0;  // CON-604: only the newest opening draws
-/** What belongs to the list as it is drawn now. older: the cursor of the page before it. */
-const emptyList = () => ({ tools: {}, results: {}, loose: [], perms: {}, stream: null, compactEl: null, clearEl: null, lastAt: 0, spent: null, seen: new Set(), older: null, olderLine: null, olderBad: false, missed: null, loading: false });
+/** What belongs to the list as it is drawn now. older: the cursor of the page before it. behind: kept messages, not read again yet (CON-625). */
+const emptyList = () => ({ tools: {}, results: {}, loose: [], perms: {}, stream: null, compactEl: null, clearEl: null, lastAt: 0, spent: null, seen: new Set(), older: null, olderLine: null, olderBad: false, missed: null, loading: false, behind: false });
+/* ---- CON-624: the main chat's list while one of its threads is open in its place: one list, only in this page's memory. ---- */
+function keepMain(thread) {
+  const box = $("#messages");
+  const sid = S.sid || S.movedFrom;
+  if (!sid || S.mainSid || !box.childElementCount || !(S.threads || []).some((th) => th.sid === thread)) return;
+  const nodes = new DocumentFragment(), list = {};
+  nodes.append(...box.childNodes);
+  for (const k of [...Object.keys(emptyList()), "reactions", "histSid", "lastSeq", "run"]) list[k] = S[k];
+  S.mainList = { sid, nodes, list, threads: S.threads, busy: S.busy };
+}
+/** The kept list of this chat is on the page again, at once. */
+function takeMain(sid) {
+  const m = S.mainList; if (m?.sid !== sid) return null;
+  S.mainList = null;
+  Object.assign(S, m.list, { threads: m.threads, behind: true });
+  $("#messages").replaceChildren(m.nodes);
+  return m;
+}
 /** Items of the history, first to last: at the end of the list, or above it (drawAt). */
 function drawItems(items) {
   for (const it of items) {
@@ -1969,7 +1988,7 @@ function joinPages(first, lastAt) {
 }
 /** place: where the reader was (CON-441), when the same chat is drawn again. The list stays until the new one is here (CON-604). */
 async function openSession(s, place) {
-  const mine = ++opens, kept = !!s.id && s.id === S.sid && !!$("#messages").childElementCount;
+  const mine = ++opens; let kept = !!s.id && s.id === S.sid && !!$("#messages").childElementCount, main = null;
   closeSessionPanels(); leaveHeld();
   if (s.id !== S.sid) { closePane(); Speech.drop(); }  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
@@ -1982,7 +2001,11 @@ async function openSession(s, place) {
   // CON-353: only an unsent draft carries its pick into a new session.
   const draft = !s.id && !S.cwd;
   if (!s.id && !draft) S.engine = prefs.get("engine", "claude");
-  if (!kept) Object.assign(S, { threads: [], mainSid: null, mainTitle: "", lastSeq: 0, ...emptyList() });
+  if (!kept) {
+    keepMain(s.id);
+    Object.assign(S, { threads: [], mainSid: null, mainTitle: "", lastSeq: 0, ...emptyList() });
+    main = takeMain(s.id); kept = !!main;
+  }
   Object.assign(S, { realModel: null, missed: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, movedFrom: null, cwd: s.cwd, project: s.project || null, title: s.title, prs: s.prs || [], clearing: false, queued: null, busy: false, ctx: null, ...(kept ? {} : { reactions: {} }),
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
@@ -1990,6 +2013,7 @@ async function openSession(s, place) {
   apiChatState({ api: false, ...s });
   if (!kept) $("#messages").replaceChildren();
   if (!place) chatScroll.reset();
+  if (main?.busy) chatScroll.turnStart();  // CON-441: its answer runs, or its end comes with the state
   S.reply = null; drawReply();  // CON-155: a reply belongs to its own chat
   show("chat");
   renderPicks();
@@ -1999,7 +2023,12 @@ async function openSession(s, place) {
       const hist = await historyPage(s.id, { sent: unanswered() });
       const id = hist.session?.id || s.id;  // CON-137: the chat may have moved while this page was away
       // CON-604: the place held is on an older page: that one too, before anything changes
-      while (place?.at && hist.older && mine === opens && !(Math.min(...hist.items.map((it) => it.at || Infinity)) < place.at)) {
+      for (;;) {
+        if (S.behind && mine === opens) {  // CON-625: the reader may be anywhere by now
+          await chatScroll.still(() => mine === opens && S.view === "chat");
+          if (mine === opens) place = S.view === "chat" ? chatScroll.save(true) : null;
+        }
+        if (!(place?.at && hist.older && mine === opens && !(Math.min(...hist.items.map((it) => it.at || Infinity)) < place.at))) break;
         const page = await historyPage(id, { before: hist.older });
         Object.assign(hist, { items: [...page.items, ...hist.items], older: page.older });
       }
@@ -2025,6 +2054,9 @@ async function openSession(s, place) {
     } catch (e) {
       if (mine !== opens) return;
       S.loading = false;
+      if (S.behind && e.status === 403) {  // CON-624: this chat is not for this page any more
+        kept = false; $("#messages").replaceChildren(); Object.assign(S, emptyList(), { lastSeq: 0 });
+      }
       if (kept) {  // what is there stays, and the line's next hello asks again
         toast(e.message, "error"); chatBar(); drawThreads(); resumeHeld();
         setTimeout(() => { if (mine === opens && !S.ws) connectChat(chatQuery(), false); }, 1500);

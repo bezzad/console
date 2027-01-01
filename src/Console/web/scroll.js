@@ -149,9 +149,9 @@ const chatScroll = (() => {
     /** The chat's view is shown (again): at the end, unless the reader holds a place in the answer that runs. */
     shown(again) { if (again || (held && turn)) settle(); else toEnd(); },
     /** The place held, for a chat that is drawn again from its transcript: the messages nearest to the top of the view,
-     * the nearest first (one may be missing from the transcript); null while it follows. */
-    save() {
-      if (!held || !turn) return null;
+     * the nearest first (one may be missing from the transcript); null while it follows. always: also when no answer runs. */
+    save(always) {
+      if (!held || !(turn || always)) return null;
       const view = box.getBoundingClientRect().top;
       const near = [...box.children].filter((x) => sign(x)).map((el) => ({ el, dy: el.getBoundingClientRect().top - view }))
         .sort((a, b) => Math.abs(a.dy) - Math.abs(b.dy)).slice(0, 5);
