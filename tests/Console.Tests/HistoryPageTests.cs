@@ -30,12 +30,14 @@ public sealed class HistoryPageTests : IDisposable
         Directory.CreateDirectory(Path.Combine(root, "projects", "work"));
         Directory.CreateDirectory(Path.Combine(root, "codex", "sessions", "2026", "12", "15"));
         Sessions.RolloutsChanged();
+        Store.Reset();  // each test has its own store and the key of it
     }
 
     public void Dispose()
     {
         foreach (var (name, value) in was) Environment.SetEnvironmentVariable(name, value);
         Sessions.RolloutsChanged();
+        Store.Reset();
         Directory.Delete(root, true);
     }
 
