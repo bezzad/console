@@ -199,7 +199,7 @@ test("CON-626 nothing private is kept, and no other page than the app's", async 
   await visited(page, { csrf: "csrf-value-9" });
   await page.goto("/console/#sessions");
   await sessions(page).click();
-  await expect(page.locator("#messages")).toContainText("the first answer");
+  await expect(page.locator("#messages")).toContainText("the first question");
   await change(page, { other: true });
   expect(await page.evaluate("keepPage()")).toBe(false);
   const all = await page.evaluate(async () => {
@@ -210,7 +210,7 @@ test("CON-626 nothing private is kept, and no other page than the app's", async 
   });
   expect(Object.keys(all).filter(path => path !== "/console/" && !path.startsWith("/console/static/"))).toEqual([]);
   expect(all["/console/"]).toContain('<meta name="build" content="a1">');
-  for (const [path, text] of Object.entries(all)) expect(/csrf-value-9|the first answer|aaaaaaa0-/.test(text), path).toBe(false);
+  for (const [path, text] of Object.entries(all)) expect(/csrf-value-9|the first question|Session one|aaaaaaa0-/.test(text), path).toBe(false);
   expect(all["/console/"]).not.toContain("ArcaneBot");
 });
 
