@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import threading
 import time
 import unittest
 
@@ -224,7 +225,31 @@ class Recovery(GatewayTest):
         time.sleep(3)
         self.assertEqual({n: len(self.heard("worker " + n)) for n in names}, {n: before[n] + 1 for n in names})
         for n in names:
-            self.assertEqual(sum(x.count(f'The thread "{n}" is done') for x in self.told(f'The thread "{n}" is done')), 1)
+            self.assertEqual(sum(x.count(f'The thread "{n}" is done') for x in self.told(f'The thread "{n}" is done')), 1,
+                             [x for x in w.cli("audit", "400").splitlines() if "told" in x or "chat_opened" in x or "session_locked" in x])
+
+    # Rule: CON-621
+    def test_all_who_open_one_session_at_once_get_it(self):
+        """Workers that end together tell a main session whose chat is closed: the second was refused, and its news was lost."""
+        w = self.start(connect=False)
+        self.main()
+        self.c.close()
+        for _ in range(3):
+            w.end()
+            w.start(on=False)
+            gate, got = threading.Barrier(12), []
+
+            def one():
+                gate.wait()
+                c = w.chat(sid=self.sid)
+                got.append(c.seen[-1])
+                c.close()
+            all_ = [threading.Thread(target=one) for _ in range(12)]
+            for t in all_:
+                t.start()
+            for t in all_:
+                t.join(60)
+            self.assertEqual([e["t"] for e in got], ["stream"] * 12, got)
 
     # Rule: CON-621
     def test_a_connection_that_comes_and_goes(self):

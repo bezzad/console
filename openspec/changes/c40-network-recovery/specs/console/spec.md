@@ -107,12 +107,18 @@ end SHALL be judged as before. After `resume_tries` cuts in a row with no loss o
 ### Requirement: CON-621 Cut work goes on once
 When the connection is back, the console SHALL send each cut task once to its own session, told to check what was already done,
 by the queue's own order and places. It SHALL be kept over a restart of the console. Work that was cancelled, stopped or closed meanwhile
-SHALL NOT go on.
+SHALL NOT go on. Work that ends at the same moment SHALL each be told to the main session, also when its chat is closed: all who
+open one session at once get the same chat.
 
 #### Scenario: Three workers and a restart
 - **GIVEN** three cut workers, `thread_max` 2, and a restart of the console in the outage
 - **WHEN** the connection is back
 - **THEN** each goes on once, at most two at a time, and the main session hears each end once
+
+#### Scenario: Two end together
+- **GIVEN** a main session whose chat is closed
+- **WHEN** two threads end at the same moment
+- **THEN** one chat of it opens, and it hears both
 
 #### Scenario: It comes and goes
 - **WHEN** the connection is lost again each time the task goes on

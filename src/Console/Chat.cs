@@ -2171,6 +2171,33 @@ sealed partial class Chat : Hub
     /// is one of its folders, else in its first folder); an old session keeps its own.</summary>
     public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread = null, ApiRequest? request = null)
     {
+        Chat? c;
+        string why;
+        bool made;
+        // CON-621: two that open one session at once get one chat; the second was refused before, and its message was lost
+        lock (sid == null || fork ? new object() : Opening)
+            (c, why) = Make(cfg, sid, account, codexAccount, cwd, who, setup, fork, project, thread, request, out made);
+        if (c == null || !made) return (c, why);
+        Audit.Write("chat_opened", ("sid", c.Sid ?? "(new)"), ("cwd", c.Cwd), ("project", c.Project), ("account", c.Account), ("who", who), ("fork_of", c.Fork ?? c.copyOf));
+        // Start a project engine in Send, after the request can stop the chat and its children.
+        if (request != null && !c.api) return (c, "");
+        if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(c.Sid)) { c.Emit(c.State(false)); return (c, ""); }
+        try { lock (c.Gate) if (!c.Running) c.Start(); }  // who joined it may have sent a message already
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+        {
+            c.apiCode = TextOnly.CodeOf(ex);
+            c.Close($"start failed: {ex.Message}");
+            return (null, $"cannot start claude: {ex.Message}");
+        }
+        return (c, "");
+    }
+
+    static readonly object Opening = new();
+
+    /// <summary>The open chat of this session, or a new one in the list (made), not started yet.</summary>
+    static (Chat?, string) Make(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread, ApiRequest? request, out bool made)
+    {
+        made = false;
         if (sid != null && !fork) sid = Sessions.Latest(sid);  // CON-137: a carried session opens its newest id
         if (sid != null && !fork && OpenOrMoving(sid) is { } open) return (open, "");
         string? source = null;
@@ -2247,21 +2274,11 @@ sealed partial class Chat : Hub
             (c.api, c.apiName, c.request, c.apiSystem, c.apiTitle) = (true, request?.Name ?? ApiOf(sid ?? source) ?? "", request, request?.System, request?.Title);
             if (source != null && c.Engine == "codex") (c.copyOf, c.Fork) = (source, null);  // Codex has no copy of a session: its words come along
         }
-        if (sid != null) lock (All) All[sid] = c;
         // CON-314: a main session opened again keeps its kept limit, so a switch to another account still goes on (CON-101)
         if (sid != null && c.ThreadId == null && Resume.PausedUntil(sid) is { } until)
             c.Limit(until.Length > 0 ? until : c.Engine == "codex" ? null : Usage.FullResetOf(account));
-        Audit.Write("chat_opened", ("sid", sid ?? "(new)"), ("cwd", cwd), ("project", project), ("account", account), ("who", who), ("fork_of", source));
-        // Start a project engine in Send, after the request can stop the chat and its children.
-        if (request != null && !c.api) return (c, "");
-        if (c.Engine != "claude" || Sessions.NeedsClaudeCarry(sid)) { c.Emit(c.State(false)); return (c, ""); }
-        try { lock (c.Gate) c.Start(); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
-        {
-            c.apiCode = TextOnly.CodeOf(ex);
-            c.Close($"start failed: {ex.Message}");
-            return (null, $"cannot start claude: {ex.Message}");
-        }
+        if (sid != null) lock (All) All[sid] = c;
+        made = true;
         return (c, "");
     }
 
