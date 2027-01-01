@@ -549,11 +549,16 @@ transcript's `entrypoint`; else, for a headless `claude -p`, the program the con
 it stays in Others. Opening any session shows after each finished turn the same line as a live one: ✓, its time, its
 tokens and its cost when Claude Code wrote one, then the hour.
 
-### How the page is served and updated (CON-38, CON-40, CON-53, CON-472, CON-473)
+### How the page is served and updated (CON-38, CON-40, CON-53, CON-472, CON-473, CON-626 to CON-629)
 
 The page is embedded in the program (nothing is read from disk or from another host), so a new page comes only with a new
-version of the program. An open page checks the build every minute and reloads, or shows a Reload banner when a draft is
-typed. Files are sent with `no-cache`. ⚙︎ Settings → Console has **Restart** and **Hard refresh** (removes the app's service
+version of the program. After one good visit the app opens from the device, also on a line that hangs or with no line: the
+service worker (`sw.js`) keeps the page with its files as one checked set of one build (Cache Storage,
+`console-shell-v4:<build>:<address>`), nothing private, and brings a newer build in the background for the next start. With no
+connection the page says "Waiting for the connection", asks again by itself and goes on. Each start still renews the cookie,
+and gets no data without a sign-in. `index.html` in the address always loads the page from the console. An open page checks the
+build every minute, brings the new one and reloads, or shows a Reload banner when a draft is
+typed. Files are sent with `no-cache`, an `ETag` and gzip. ⚙︎ Settings → Console has **Restart** and **Hard refresh** (removes the app's service
 worker and cache, then loads the page again). Under `console start`, also when `dalan` runs it, it has **Check for update**
 too: the console reads `manifest.json` and `manifest.sig` of the latest release of `github.com/bezzad/console`, checks the
 signature with the public keys inside the program, downloads this system's file from that same release, checks its SHA-256,
@@ -883,6 +888,7 @@ All need the gate of section 4; POSTs also need the cookie and `X-CSRF`.
 |---|---|
 | GET `/`, `/reauth` | The page (sets the cookie); `/reauth` refreshes the login for the shell |
 | GET `/static/*`, `/manifest.webmanifest`, `/sw.js` | Embedded files |
+| GET `/static/files.json` | The build and its files, each with its size and SHA-256, for the service worker (CON-629) |
 | GET `/api/state` | Settings, accounts, projects, shell on or off; `signed_in` for `claude` and `codex`: this computer's own sign-in, `null` when not known (CON-452); `signed_out` on an account whose sign-in the engine refused (CON-562) |
 | GET `/api/build` | The build id (the page reloads on a new build) |
 | GET `/api/folders` | `?path=` (empty = the home folder): the subfolders' names, each with `git`, and `why` when it cannot be listed (CON-490) |

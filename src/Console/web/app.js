@@ -11,7 +11,7 @@ function banner(text, kind, reload) {
 }
 
 async function loadState() {
-  S.st = await api("/api/state");
+  S.st = await firstState();
   if (!S.cwd) S.account = S.st.default_account || "pc";
   if (!S.cwd) S.codexAccount = S.st.default_codex_account || "pc";  // CON-64
   prefsMove();
@@ -19,6 +19,28 @@ async function loadState() {
   renderPicks();
   if (S.view === "settings") renderSettings();
   watchSignIn();  // CON-452
+}
+
+const LATE_MS = 3000;  // the page says that it waits
+/** CON-627: the console's state, asked until it comes: the page opens from the device, so the connection may come later. */
+async function firstState() {
+  const { backoff, backoff_max } = uploadCfg();
+  let fails = 0, hurry = null;
+  const again = () => { if (!document.hidden) hurry?.(); };  // the line or the owner is back; a call of before may hang
+  addEventListener("online", again); document.addEventListener("visibilitychange", again);
+  try {
+    for (;;) {
+      const stop = new AbortController(), limit = setTimeout(() => stop.abort(), ASK_MS);
+      const late = setTimeout(() => banner("⚠ " + t("connWait"), "error"), LATE_MS);
+      let now = false;
+      hurry = () => { now = true; stop.abort(); };
+      try { const st = await api("/api/state", null, false, stop.signal); banner(""); return st; }
+      catch (e) { banner("⚠ " + (e.name !== "Error" || /^HTTP 5/.test(e.message) ? t("connWait") : e.message), "error"); }
+      finally { clearTimeout(limit); clearTimeout(late); }
+      if (now) { fails = 0; continue; }
+      await new Promise((next) => { hurry = next; setTimeout(next, Math.min(backoff_max, backoff * 2 ** Math.min(fails++, 20)) * 1000); });
+    }
+  } finally { removeEventListener("online", again); document.removeEventListener("visibilitychange", again); }
 }
 
 /* ---- views ---- */
@@ -29,6 +51,7 @@ function place(hash = location.hash) {
 }
 const LISTS = ["projects", "sessions"];
 function show(view, how) {
+  if (!S.st) { history.replaceState(null, "", "#" + (view === "task" ? "tasks/" + S.task : view)); return; }  // CON-627: the start goes on there
   closeSessionPanels();
   const asked = view;
   if (LISTS.includes(view)) S.list = view;
@@ -119,6 +142,7 @@ addEventListener("touchend", (e) => {
 $("#set-back").onclick = () => setBack();
 /* CON-78: the address names the view and the settings page (#settings/models); the browser's back walks them */
 addEventListener("hashchange", () => {
+  if (!S.st) return;  // the start reads the address
   const { view, task } = place(), page = setPageOf();
   if (!VIEWS.includes(view)) return;
   if (view === "task" || view === "tasks") {
@@ -235,7 +259,9 @@ async function paneStart() {
   if (codexShown()) loadCodexUsage(false);
 }
 codeCopy($("#messages"));
+navigator.serviceWorker?.addEventListener("controllerchange", () => { if (S.st) keepPage(); });  // CON-626: the first visit, or a new sw.js
 (async function start() {
+  if (location.pathname.endsWith("/index.html")) history.replaceState(null, "", "./" + location.search + location.hash);  // CON-628: see consolePage()
   if (PANE) Object.assign($("#btn-main").dataset, { icon: "x", tTitle: "closeThread" });  // CON-153: the pane's Back closes it
   tabLabels(); applyMotion(); L.paint(); drawIcons();
   if (PANE) { await paneStart(); if (S.st) Speech.boot(); return; }
@@ -243,6 +269,7 @@ codeCopy($("#messages"));
   // The installed app opened again from a link (a bot's 🖥 key): the window already open takes the link's view
   if ("launchQueue" in window) launchQueue.setConsumer((p) => { const at = p.targetURL && place(new URL(p.targetURL).hash); if (at && VIEWS.includes(at.view)) { S.task = at.task; show(at.view); } });
   try { await loadState(); } catch (e) { banner("⚠ " + e.message, "error"); return; }
+  keepPage();  // CON-626: after the first answer, so it takes nothing from the start; it also renews the cookie (CON-628)
   updateResult();
   networkPoll();
   setInterval(networkPoll, 10000);

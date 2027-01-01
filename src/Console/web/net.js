@@ -40,12 +40,12 @@ const rel = (path) => path.replace(/^\//, "");
 const loginGone = (r, path) => r.status === 401 || (r.redirected && new URL(r.url).pathname !== new URL(rel(path).split("?")[0], location.href).pathname);
 const callError = (r, data) => Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status, detail: data.detail, program: data.program, code: data.code, data });  // CON-365, CON-431: a reason's detail and its program
 /** again: the second and last try, after a new sign-in cookie or csrf token. */
-async function api(path, body, again = false) {
+async function api(path, body, again = false, signal = undefined) {
   const r = await fetch(rel(path), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify(body) }
-    : { headers: { Accept: "application/json" } });
+    : { headers: { Accept: "application/json" }, signal });
   const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (loginGone(r, path)) {  // login expired (here or at the gateway)
-    if (!again && await stillSignedIn()) return api(path, body, true);
+    if (!again && await stillSignedIn()) return api(path, body, true, signal);
     throw r.redirected || r.headers.get("Dalan-Error") === "passkey_required" ? new Error(t("signInWait")) : callError(r, data);
   }
   if (r.status === 403 && body && !again && await freshCsrf() === "new") return api(path, body, true);
@@ -70,10 +70,10 @@ async function askSignIn() {
     if (r.redirected && new URL(r.url).pathname !== home.pathname) { await leave(new URL(r.url).pathname === PASSKEY); return false; }
     // CON-471: with no Dalan in front there is no page to go to; the console says how to log in
     if (r.status === 401 && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { await leave(false); return false; }
-    return r.ok && !!await freshCsrf(true);
+    return r.ok && !!await freshCsrf(true, stop.signal);
   } catch { return false; } finally { clearTimeout(limit); }
 }
-/** To the passkey page and back to this view (else the page loads itself again). Never a second load while one is on its way,
+/** To the passkey page and back to this view (else the page is loaded from the console itself, CON-628). Never a second load while one is on its way,
     and never from the background: a phone stops it half way. */
 async function leave(passkey) {
   S.mainList = null;  // CON-624
@@ -82,7 +82,7 @@ async function leave(passkey) {
   left = Date.now();
   if (!await packTrip()) { left = 0; return; }  // CON-466
   if (passkey) location.replace(PASSKEY + "?lang=" + L.lang + "&r=" + encodeURIComponent(new URL("./", location.href).pathname + location.hash));
-  else location.reload();
+  else consolePage();
 }
 addEventListener("pageshow", (e) => { if (e.persisted) { left = 0; checkPage(); } });
 
@@ -90,9 +90,9 @@ addEventListener("pageshow", (e) => { if (e.persisted) { left = 0; checkPage(); 
 function signedOut(on) { if (!!S.signedOut === on) return; S.signedOut = on; boxes.forEach((box) => renderAttach(box)); }
 /** CON-466: the csrf token as the console has it now: "new" (after a new sign-in), "same", or "" when it cannot be read.
     asked: the sign-in was just asked about, so it is not asked again. */
-async function freshCsrf(asked = false) {
+async function freshCsrf(asked = false, signal = undefined) {
   try {
-    const r = await fetch(rel("/api/state"), { headers: { Accept: "application/json" } });
+    const r = await fetch(rel("/api/state"), { headers: { Accept: "application/json" }, signal });
     if (loginGone(r, "/api/state")) return !asked && await stillSignedIn() ? "new" : "";
     const csrf = r.ok ? (await r.json()).csrf : null;
     if (!csrf) return "";
@@ -231,15 +231,33 @@ const pasteName = (x, i = 0) => x.name && x.name !== "image.png" ? x
    Checked every minute, when the page comes back to the front, and when a stream drops. A new build waits while
    something is typed in the message box, so no draft is lost. */
 const BUILD = document.querySelector('meta[name="build"]')?.content;
-let checking = 0;
+const KEEP_MS = 60000;  // CON-38: a new build that takes longer: the banner says it is there, and it still comes
+let checking = 0, brought = "";
+/** CON-626: the service worker brings the console's newest build, for the next start; true when that is kept (build: this one), or
+    when no service worker answers here, so the page comes from the console anyway. */
+function keepPage(build) {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker) return Promise.resolve(true);
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((done) => {
+    const late = setTimeout(() => done(false), KEEP_MS);
+    port1.onmessage = ({ data }) => { clearTimeout(late); port1.close(); done(build ? data === build : !!data); };
+    worker.postMessage({ t: "keep" }, [port2]);
+  });
+}
+/** CON-628: the page from the console itself: the service worker leaves index.html alone (app.js takes the name away again). */
+const consolePage = () => location.replace("index.html" + location.search + location.hash);
+/** The page of the build that runs now. */
+async function freshPage() { if (await keepPage()) location.reload(); else consolePage(); }
 async function checkPage() {
   if (Date.now() - checking < 5000) return;
   checking = Date.now();
   try {
     const b = (await api("/api/build")).build;
     if (!b || !BUILD || b === BUILD) return;
-    if (boxes.every((box) => box.idle ? box.idle() : !box.input.value.trim() && !box.files.length)) location.reload();  // CON-466: never over a file in the box; idle: a task's description that is saved (CON-598)
-    else banner(t("newVersion"), "info", () => location.reload());  // CON-38: a typed draft is kept; the button reloads
+    if (brought !== b && await keepPage(b)) brought = b;  // first the new build is here, then the page is loaded again
+    if (brought === b && boxes.every((box) => box.idle ? box.idle() : !box.input.value.trim() && !box.files.length)) location.reload();  // CON-466: never over a file in the box; idle: a task's description that is saved (CON-598)
+    else banner(t("newVersion"), "info", brought === b ? () => location.reload() : freshPage);  // CON-38: a typed draft is kept; the button reloads
   } catch {}
 }
 setInterval(checkPage, 60000);

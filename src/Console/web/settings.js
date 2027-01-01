@@ -1511,7 +1511,7 @@ async function checkUpdate() {
   const until = Date.now() + 180000;   // the launcher switches, then the new version opens the console again
   await new Promise((ok) => setTimeout(ok, 3000));
   while (Date.now() < until) {
-    try { if ((await fetch(rel("/api/build"), { cache: "no-store" })).ok) { location.reload(); return; } } catch {}
+    try { if ((await fetch(rel("/api/build"), { cache: "no-store" })).ok) { await freshPage(); return; } } catch {}
     await new Promise((ok) => setTimeout(ok, 1000));
   }
   updating = null; drawUpdate({ state: "idle" });
@@ -1543,7 +1543,7 @@ async function restartConsole() {
   const until = Date.now() + 90000;
   await new Promise((ok) => setTimeout(ok, 1500));
   while (Date.now() < until) {  // the launcher starts it again in a few seconds; then the page loads fresh
-    try { if ((await fetch(rel("/api/build"), { cache: "no-store" })).ok) { location.reload(); return; } } catch {}
+    try { if ((await fetch(rel("/api/build"), { cache: "no-store" })).ok) { await freshPage(); return; } } catch {}
     await new Promise((ok) => setTimeout(ok, 1000));
   }
   toast(t("restartSlow"), "error");
