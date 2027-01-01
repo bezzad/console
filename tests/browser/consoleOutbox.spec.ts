@@ -16,7 +16,7 @@ async function start(p: Page, options: object = {}) {
   await p.context().addCookies([{ name: "gate", value: `outbox${process.pid}-${++n}`, url: "http://localhost:4173" }]);
   await p.setViewportSize({ width: 390, height: 844 });
   await p.addInitScript(() => { localStorage.setItem("dalan.lang", "en"); localStorage.setItem("dalan.theme", "light"); });
-  await change(p, { echo: true, mains: { ArcaneBot: sid }, sendWait: 15, ...options });
+  await change(p, { echo: true, mains: { ArcaneBot: sid }, sendWait: 2, ...options });
   await p.goto("/console/#sessions");
   await expect(p.locator("#sessions")).toContainText("Session one");
   await p.locator('.tabs [data-view="projects"]').click();
@@ -105,7 +105,7 @@ test("CON-61 waking a quiet chat probes once and replaces only a silent stream @
 });
 
 for (const event of ["online", "visibilitychange", "pageshow"]) test(`CON-61 a silent chat recovers on ${event} before the timeout @webkit`, async ({ page }) => {
-  await start(page, { lose: true });
+  await start(page, { lose: true, sendWait: 15 });
   await press(page, "Wake up");
   await expect.poll(async () => (await world(page)).sends.length).toBe(1);
   await change(page, { lose: false });

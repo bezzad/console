@@ -77,7 +77,7 @@ export function gateAnswer(request, response, path, state) {
   if (!/^\/console\/(api|sse)\//.test(path)) return false;
   if (w.old) return json(response, { error: "session expired: reload the page", reload: true }, 401);
   if (!get && request.headers["x-csrf"] !== w.csrf) return json(response, { error: "bad csrf token" }, 403);
-  if (path === "/console/api/state") return json(response, { ...state, csrf: w.csrf, send_wait: w.sendWait ?? 3, project_mains: w.mains ?? state.project_mains,
+  if (path === "/console/api/state") return json(response, { ...state, csrf: w.csrf, send_wait: w.sendWait ?? 3, send_retry_max: 30, project_mains: w.mains ?? state.project_mains,
     upload: { chunk_kb: 256, tries: 5, backoff: 0.2, backoff_max: 0.5, wait: 90, max_files: 10, max_mb: 20 } });
   if (path === "/console/api/build" && w.sw) return json(response, { build: w.build });
   const asked = new URL(request.url, "http://x").searchParams;

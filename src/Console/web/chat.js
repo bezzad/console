@@ -1809,16 +1809,56 @@ async function readMains() {
 }
 function send(m) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(m)); else (S.outbox ||= []).push(m); }
 function flush() { const q = S.outbox || []; S.outbox = []; q.forEach(send); }
-function connectChat(q, fresh) {
+// CON-61: only check on wake. A stream can still look open after a phone changed networks.
+const sendWait = () => S.st.send_wait * 1000;
+const nextWait = (ms) => Math.min(ms * 2, (S.st.send_retry_max ?? uploadCfg().backoff_max) * 1000);
+function reconnectChat() {
+  const old = S.ws; S.ws = null; old?.close();
+  connectChat(chatQuery(), false);
+}
+function wakeChat() {
+  if (!S.cwd || S.closing || S.loading || document.hidden || loggedOff()) return;
+  const w = S.ws;
+  if (w?.probe || w?.readyState === 0) return;
+  if (S.pending?.key === unsentKey(S)) {
+    reconnectChat();
+    sendPending();
+    return;
+  }
+  if (!w) { connectChat(chatQuery(), false); return; }
+  w.send(JSON.stringify({ t: "ping" }));
+  w.probe = setTimeout(() => {
+    if (w === S.ws && !S.closing && !loggedOff()) reconnectChat();
+  }, sendWait());
+}
+addEventListener("online", wakeChat);
+addEventListener("pageshow", wakeChat);
+document.addEventListener("visibilitychange", wakeChat);
+
+function connectChat(q, fresh, delay = sendWait()) {
   S.fresh = fresh; S.closing = false;
   const w = socket("/ws/chat", q); S.ws = w;
-  w.onmessage = (e) => { if (S.ws === w) onEvent(JSON.parse(e.data)); };
-  w.onopen = () => { S.why = ""; chatBar(); flush(); retryNow(); };  // CON-304: the connection is back
+  const opening = setTimeout(() => { if (w === S.ws && !w.readyState) w.close(); }, delay);
+  w.onmessage = (e) => {
+    if (S.ws !== w) return;
+    const ev = JSON.parse(e.data);
+    if (ev.t === "pong") { clearTimeout(w.probe); w.probe = null; return; }
+    onEvent(ev);
+  };
+  w.onopen = () => {
+    if (S.ws !== w) return;
+    clearTimeout(opening); delay = sendWait();
+    S.why = ""; chatBar(); flush(); retryNow();
+  };
   w.onclose = () => {
+    clearTimeout(opening); clearTimeout(w.probe);
     if (S.ws !== w) return;
     takeMissed();
     S.ws = null; lineBroke = Date.now(); chatBar();
-    if (!S.closing) setTimeout(() => { if (!S.ws && S.cwd) connectChat(chatQuery(), false); }, 1500);
+    const mine = opens;
+    if (!S.closing) setTimeout(() => {
+      if (mine === opens && !S.ws && S.cwd && !S.closing && !loggedOff()) connectChat(chatQuery(), false, nextWait(delay));
+    }, delay);
   };
 }
 function lockBox(ev) {  // the session is busy on the PC: say so and offer what works
@@ -2656,10 +2696,9 @@ function sendPending() {
   p.timer = setTimeout(() => {
     if (S.pending !== p) return;
     if (p.tries >= 2 || S.closing) { giveUp(p); return; }
-    if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
-    connectChat(chatQuery(), false);  // a fresh stream; send() keeps the message until it is open
+    reconnectChat();
     sendPending();
-  }, (S.st?.send_wait || 10) * 1000);
+  }, sendWait());
   sendButton();
 }
 /** CON-492: not sent, as far as the page knows. It stays S.lost with its id: its ack may still come (a fresh stream brings what
