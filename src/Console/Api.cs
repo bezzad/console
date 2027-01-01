@@ -271,7 +271,7 @@ static partial class Api
             case "/api/task": OwnerTasks.Get(r); return;
             case "/api/threads":  // CON-124
             {
-                var s = Sessions.Find(cfg, Sessions.Latest(r.Q1("sid")));
+                var s = Sessions.Find(cfg, r.Q1("sid"));
                 if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
                 r.Reply(200, Threads.List(cfg, s.Str("id")));
                 return;

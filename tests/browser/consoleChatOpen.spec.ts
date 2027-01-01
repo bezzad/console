@@ -191,14 +191,20 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
   // The chat was carried to a new session (CON-101) while this page was away: it still asks for the id it knew
   test("CON-137 an old id opens the chat as it went on, and the page keeps the new id", async ({ page }) => {
     const chat = new Chat(60); chat.more = { session: { id: OTHER } };
-    const joined: string[] = [];
-    page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname.endsWith("/sse/chat")) joined.push(u.searchParams.get("sid") || ""); });
+    const joined: string[] = [], threads: string[] = [];
+    page.on("request", (r) => {
+      const u = new URL(r.url()), id = u.searchParams.get("sid") || "";
+      if (u.pathname.endsWith("/sse/chat")) joined.push(id);
+      if (u.pathname.endsWith("/api/threads")) threads.push(id);
+    });
     await ready(page, { [SID]: chat, [OTHER]: chat });
     await page.evaluate((key) => localStorage.setItem("ac.unsent", JSON.stringify({ key, text: "not sent yet", sent: "not sent yet", id: null, images: [] })), SID);
     await start(page);
     await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
     await expect.poll(() => joined).toContain(OTHER);
     expect(joined).not.toContain(SID);
+    await expect.poll(() => threads).toContain(OTHER);
+    expect(threads).not.toContain(SID);
     expect(await kept(page)).toEqual([OTHER, OTHER]);
     await expect(page.locator("#input")).toHaveValue("not sent yet");  // what waited for the old id is still this chat's
   });
