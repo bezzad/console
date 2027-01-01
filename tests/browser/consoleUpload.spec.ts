@@ -1,4 +1,4 @@
-// Rules: CON-54, CON-304, CON-465, CON-466
+// Rules: CON-54, CON-304, CON-384, CON-465, CON-466
 // m380: a file in the message box is never lost to the network. The connection here is a fake: each test says how the
 // console answers a piece. Backoffs are short, so nothing waits for real; a wait of 30 s stands for "only a wake-up helps".
 import { expect, test, type Page, type Route } from "@playwright/test";
@@ -65,6 +65,78 @@ test("CON-304 CON-54 a pasted photo survives more than five failures and goes up
   await expect(waitLine(page)).toHaveCount(0);
   await expect(page.locator("#attach-say")).toHaveText("");
   await calm(page);
+});
+
+const zipName = "bot icons.zip";
+type FilePaste = {
+  source?: "items" | "both" | "photo" | "filesType" | "unreadableItem";
+  text?: string;
+  uri?: string;
+};
+
+// A dispatched ClipboardEvent has no native insert. Apply its text only when the handler permits the default action.
+async function pasteIntoChat(page: Page, paste: FilePaste) {
+  await page.locator("#input").evaluate((el, { source, text, uri, zipName, bytes }) => {
+    const input = el as HTMLTextAreaElement;
+    const data = new DataTransfer();
+    if (text) data.setData("text/plain", text);
+    if (uri) data.setData("text/uri-list", uri);
+    if (source === "items" || source === "both") data.items.add(new File(["PK"], zipName, { type: "application/zip" }));
+    if (source === "photo") data.items.add(new File([new Uint8Array(bytes)], "image.png", { type: "image/png" }));
+    if (source === "items") Object.defineProperty(data, "files", { value: [] });
+    if (source === "filesType") Object.defineProperty(data, "types", { value: ["Files", "text/plain"] });
+    if (source === "unreadableItem") Object.defineProperty(data, "items", { value: [{ kind: "file", getAsFile: () => null }] });
+    const useDefault = input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    if (useDefault && text) input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+  }, { ...paste, zipName, bytes: [...PNG] });
+}
+
+test.describe("CON-384 composer paste @webkit", () => {
+  const cases: { title: string; paste: FilePaste; attachment?: "zip" | "photo"; kept?: string }[] = [
+    { title: "ZIP available only in items", paste: { source: "items" }, attachment: "zip" },
+    { title: "ZIP in both lists with its name", paste: { source: "both", text: zipName }, attachment: "zip" },
+    { title: "ZIP with its local address", paste: { source: "both", text: "file:///tmp/bot%20icons.zip" }, attachment: "zip" },
+    { title: "ZIP with an actual message", paste: { source: "both", text: zipName + "\nPlease open this." }, attachment: "zip", kept: zipName + "\nPlease open this." },
+    { title: "plain filename", paste: { text: zipName }, kept: zipName },
+    { title: "web link", paste: { text: "https://example.test/bot%20icons.zip", uri: "https://example.test/bot%20icons.zip" }, kept: "https://example.test/bot%20icons.zip" },
+    { title: "screenshot", paste: { source: "photo" }, attachment: "photo" },
+  ];
+  for (const { title, paste, attachment, kept = "" } of cases) {
+    test(title, async ({ page }) => {
+      const names: string[] = [];
+      await page.route("**/console/api/upload**", route => {
+        const name = new URL(route.request().url()).searchParams.get("name")!;
+        names.push(name);
+        return attachment === "photo" ? taken(route) : route.fulfill({ json: { id: "eeeeeeeeeeeeeeee", link: "api/file?id=eeeeeeeeeeeeeeee", name, size: 2, kind: "zip" } });
+      });
+      await openChat(page);
+      await pasteIntoChat(page, paste);
+      await expect(page.locator("#input")).toHaveValue(kept);
+      if (attachment === "zip") {
+        await expect(page.locator("#attach .file-chip")).toHaveText(zipName);
+        expect(names).toEqual([zipName]);
+      } else if (attachment === "photo") {
+        await expect(tile(page).locator("button.photo img")).toBeVisible();
+        expect(names).toEqual([expect.stringMatching(/^paste-.*[.]png$/)]);
+      } else {
+        await expect(page.locator("#attach .file-chip, #attach .tile")).toHaveCount(0);
+        expect(names).toEqual([]);
+      }
+      await calm(page);
+    });
+  }
+
+  for (const { lang, source, message } of [
+    { lang: "en", source: "filesType", message: "Only the file name can be pasted. Attach it with 📎." },
+    { lang: "fa", source: "unreadableItem", message: "فقط نام فایل قابل چسباندن است. با 📎 فایل را پیوست کن." },
+  ] as const) {
+    test(`an unreadable file has one notice (${lang})`, async ({ page }) => {
+      await openChat(page, {}, { lang });
+      await pasteIntoChat(page, { source, text: zipName });
+      await expect(page.locator(".toast.error")).toHaveText([message]);
+      await expect(page.locator("#attach .file-chip, #attach .tile")).toHaveCount(0);
+    });
+  }
 });
 
 test("CON-304 an upload goes on from the console's offset, with smaller pieces after a failure", async ({ page }) => {
