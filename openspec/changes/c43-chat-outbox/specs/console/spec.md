@@ -30,6 +30,18 @@ box and Send for another message, independently of Stop. Until taken, the bubble
 line "Sending" / «در حال ارسال». The console SHALL acknowledge each id. On acceptance the line SHALL disappear
 or become the queue line (CON-617). A refusal SHALL keep the bubble, reason and small Try again button.
 
+#### Scenario: No ack at all
+- **WHEN** a message gets no acknowledgement even on a fresh line
+- **THEN** the bubble keeps its Sending line, retries slow down and the box remains free
+
+#### Scenario: The stream is half dead
+- **WHEN** the owner sends on an open stream that drops messages
+- **THEN** the page reconnects after the configured wait and resends automatically with the original id
+
+#### Scenario: The same message twice
+- **WHEN** the same id arrives again after the chat closes or the console restarts
+- **THEN** it gets another positive acknowledgement and the AI receives it once
+
 #### Scenario: Slow acknowledgement
 - **WHEN** the owner sends three messages during an answer and the first acknowledgement is delayed
 - **THEN** after each press the message is visible, the box is empty and ready, and the messages go in order
@@ -57,11 +69,15 @@ write, during an answer, at a limit, on queue release, after a move and after a 
 which requested ids were taken. The page SHALL read the old single entry and new ordered entries under `unsent`,
 keep outgoing messages in their own chat only and clear them on sign-out.
 
-#### Scenario: The transcript is late
+#### Scenario: Sent during an idle compact, back from a thread
+- **WHEN** the owner sends a photo during compact and visits a thread before Claude writes it
+- **THEN** the photo and text show once on return and once when read again later
+
+#### Scenario: A message sent while Claude answers
 - **WHEN** a taken message is missing from the transcript while the answer runs
 - **THEN** the owner sees it once on return, and still once after it is written, including a Claude queued_command
 
-#### Scenario: No ack before leaving
+#### Scenario: No ack before the thread opened
 - **WHEN** the owner leaves before the acknowledgement and opens another chat
 - **THEN** the message stays out of that chat and resumes under the same id on return unless already taken
 
@@ -106,6 +122,18 @@ still prevent a delayed superseded id from being taken and keep an already taken
 #### Scenario: It had arrived, only its ack was lost
 - **WHEN** the connection returns after the console took a message but the page missed the acknowledgement
 - **THEN** the AI receives it once, the chat shows it once and a newer draft remains intact
+
+#### Scenario: The ack comes late
+- **WHEN** an acknowledgement arrives after the owner has started typing
+- **THEN** the waiting label goes and the next draft is unchanged
+
+#### Scenario: Changed, and the first one never arrived
+- **WHEN** an older page withdraws an unknown id with a changed message
+- **THEN** only the new message reaches the AI, even if the old one arrives later
+
+#### Scenario: Changed, and the first one had arrived
+- **WHEN** an older page withdraws a taken id with a changed message
+- **THEN** both messages remain, each once
 
 #### Scenario: Try again
 - **WHEN** the owner retries a refused message

@@ -1,7 +1,7 @@
 ## 1. Reproduce
 
-- [ ] 1.1 See the phone regressions in Chromium and WebKit in PR checks, including immediate state and navigation.
-- [ ] 1.2 Reproduce missing history with the fake engines and check queue replay.
+- [x] 1.1 See the phone regressions in Chromium and WebKit in PR checks, including immediate state and navigation.
+- [x] 1.2 Reproduce missing history with the fake engines and check queue replay.
 
 ## 2. Delivery
 
