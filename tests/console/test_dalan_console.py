@@ -73,44 +73,6 @@ XRAY = CONSOLE / "network/xray"  # CON-433: the console's own copy
 XRAY_OLDEST, XRAY_OLDEST_SHA = "v26.10.21", "0eec3ed4163c273d8c8bf821f7d219e257921cf584aa3fb970715e458e631978"
 
 TUNNEL_HOSTS = ("www.gstatic.com", "api.anthropic.com", "chatgpt.com")
-# CON-437: a program that carries traffic: it answers in each host's place by tunnel.json (host -> [status, body]); a host
-# that is not in it gets no answer.
-TUNNEL = """#!/usr/bin/env python3
-import json, socket, ssl, sys, threading
-if sys.argv[1] == "version":
-    print("sing-box version 1.14.10")
-    sys.exit()
-d = json.load(sys.stdin)
-if sys.argv[1] != "run":
-    sys.exit()
-tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-tls.load_cert_chain("TMP/tunnel.crt", "TMP/tunnel.key")
-def serve(client):
-    try:
-        client.settimeout(10)
-        head = b""
-        while b"\\r\\n\\r\\n" not in head:
-            head += client.recv(4096) or sys.exit()
-        host = head.split()[1].decode().rsplit(":", 1)[0]
-        answer = json.load(open("TMP/tunnel.json")).get(host)
-        if not answer:
-            return
-        client.sendall(b"HTTP/1.1 200 Connection established\\r\\n\\r\\n")
-        with tls.wrap_socket(client, server_side=True) as s:
-            s.recv(4096)
-            s.sendall(f"HTTP/1.1 {answer[0]} X\\r\\nContent-Length: {len(answer[1])}\\r\\n\\r\\n{answer[1]}".encode())
-    except (OSError, ValueError) as e:
-        with open("TMP/tunnel.err", "a") as f:
-            f.write(f"{type(e).__name__} {e}\\n")
-    finally:
-        client.close()
-sock = socket.socket()
-sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-sock.bind(("127.0.0.1", d["inbounds"][0]["listen_port"]))
-sock.listen()
-while True:
-    threading.Thread(target=serve, args=(sock.accept()[0],), daemon=True).start()
-""".replace("TMP/", str(TMP) + "/")
 
 
 def cli(*args, stdin=""):
@@ -403,7 +365,7 @@ class Console(unittest.TestCase):
         self.assertNotEqual(cli("network", "profiles", "-1")[0], 0)
         self.assertNotEqual(cli("network", "direct", "bad host")[0], 0)
         self.assertNotEqual(cli("network", "probe_ai", "http://api.anthropic.com/")[0], 0)
-        self.assertNotEqual(cli("network", "dead", "0")[0], 0)
+        self.assertNotEqual(cli("network", "dead", "5")[0], 0)  # CON-373: no limit of the tries any more
         self.assertNotEqual(cli("network", "stall_timeout", "1")[0], 0)
         self.assertEqual(cli("network", "interval", "10")[0], 0)
         self.assertNotEqual(cli("network", "retry", "2,0")[0], 0)
@@ -652,36 +614,32 @@ if sys.stdin.readline().strip() == "apply":
                 self.assertLessEqual(running, 1, line)
             elif any(w in line for w in (" stopped by the console", " exited with code", " start that is no longer wanted", " did not start")):
                 running = max(0, running - 1)
-        # CON-366: a sing-box that ends at once stops the route after `network_crashes` starts, with its reason
-        self.assertEqual(cli("network", "crashes", "2")[0], 0)
-        self.addCleanup(cli, "network", "crashes", "5")
+        # CON-366: a sing-box that ends at each start is tried again and again, and the status has its last words
+        for key, value in (("retry", "1"), ("failures", "1"), ("interval", "1"), ("timeout", "1")):
+            self.assertEqual(cli("network", key, value)[0], 0)
+        self.addCleanup(lambda: [cli("network", k, v) for k, v in (("retry", "2,5,10,30,60"), ("failures", "3"), ("interval", "10"), ("timeout", "5"))])
         code, info = call("save", name="Crash", type="v2ray", profile=f"trojan://{marker}@crash.example.org:443")
         self.assertEqual(code, 200)
         crash = info["active"]
         deadline = time.time() + 30
-        while status()["state"] != "failed" and time.time() < deadline:
+        while status()["attempt"] < 6 and time.time() < deadline:
             time.sleep(0.3)
         info = status()
-        self.assertEqual((info["state"], info["reason"]["count"], info["reason"]["code"]), ("failed", 2, 3))
-        self.assertIn("cr***.org", info["reason"]["line"])
+        self.assertEqual(info["state"], "retrying")
+        self.assertGreaterEqual(info["attempt"], 6)
+        self.assertRegex(info["why"], r"^sing-box ended with code 3: .*cr\*\*\*\.org")
         self.assertNotIn("crash.example.org", str(info))
-        time.sleep(3)
-        self.assertEqual(status()["state"], "failed")  # no more tries until Reset
-        self.assertNotEqual(call("reset")[1]["state"], "failed")
         self.assertEqual(call("delete", id=crash)[1]["mode"], "off")
-        # CON-373: a sing-box that runs but never carries traffic stops after `network_dead` tries, with the reason
-        for key, value in (("dead", "1"), ("retry", "1"), ("failures", "1"), ("interval", "1"), ("timeout", "1")):
-            self.assertEqual(cli("network", key, value)[0], 0)
-        self.addCleanup(lambda: [cli("network", k, v) for k, v in (("dead", "5"), ("retry", "2,5,10,30,60"), ("failures", "3"), ("interval", "10"), ("timeout", "5"))])
+        # CON-373: a sing-box that runs but never carries traffic is never Connected, and is tried again until the owner stops it
         self.assertEqual(call("use", id=office["id"])[0], 200)
         deadline = time.time() + 40
-        while status()["state"] != "failed" and time.time() < deadline:
+        while status()["attempt"] < 6 and time.time() < deadline:
             self.assertNotEqual(status()["state"], "green")
             time.sleep(0.3)
         info = status()
-        self.assertEqual((info["state"], info["reason"]["dead"], info["reason"]["count"]), ("failed", True, 1))
-        self.assertRegex(info["reason"]["line"], r"^(www\.gstatic\.com|api\.anthropic\.com|chatgpt\.com): ")
-        self.assertTrue(any("no traffic passed the tunnel after 1 tries" in line for line in call("log")[1]["lines"]))
+        self.assertEqual(info["state"], "retrying")
+        self.assertRegex(info["why"], r"^(www\.gstatic\.com|api\.anthropic\.com|chatgpt\.com): ")
+        self.assertTrue(any(" retry attempt 6 " in line for line in call("log")[1]["lines"]))
         self.assertNotIn(marker, "\n".join(call("log")[1]["lines"]))
         self.assertEqual(call("use", id="")[1]["mode"], "off")
         # CON-364: Stop answers while a server install runs; another setup waits its turn
@@ -710,7 +668,7 @@ if sys.stdin.readline().strip() == "apply":
         self.assertEqual(code, 200)
         text = "\n".join(log["lines"])
         for step in ("action use", "sing-box start type=trojan host=ex***.org port=443", "sing-box exited with code 3",
-                     "route stopped after 2 failed starts", "steps failed remote_download HTTPError 403", "check "):
+                     "steps failed remote_download HTTPError 403", "check "):
             self.assertIn(step, text)
         self.assertNotRegex(text, r"\[\d+m|\x1b")  # CON-428
         self.assertIn("FATAL[0000] start outbound", text)
@@ -811,7 +769,7 @@ if sys.stdin.readline().strip() == "apply":
         return [x for x in codex_log() if x.get("prompt") and text in x["prompt"]][-1]["proxy"]
 
     def tunnel(self, **answers):
-        """A connection on the fake TUNNEL; (call, wait, answer). `wait` gives the first status in one of the named states."""
+        """A connection on the fake-tunnel; (call, wait, answer). `wait` gives the first status in one of the named states."""
         call, _, status = self.network()
         def answer(**hosts):
             new = TMP / "tunnel.new"
@@ -826,7 +784,7 @@ if sys.stdin.readline().strip() == "apply":
             return info
         answer(**answers)
         program = TMP / "bin/sing-box"
-        program.write_text(TUNNEL)
+        shutil.copy(Path(__file__).with_name("fake-tunnel"), program)
         program.chmod(0o755)
         self.addCleanup(program.unlink, missing_ok=True)
         self.assertEqual(cli("network", "interval", "1")[0], 0)
@@ -857,12 +815,12 @@ if sys.stdin.readline().strip() == "apply":
             time.sleep(0.2)
         self.assertEqual((info["state"], [x["state"] for x in info["ai"]]), ("partial", ["none", "ok"]))
         # CON-373: a tunnel that carries traffic is never restarted or stopped because of an AI address
-        for key, value in (("dead", "1"), ("retry", "1"), ("failures", "1")):
+        for key, value in (("retry", "1"), ("failures", "1")):
             self.assertEqual(cli("network", key, value)[0], 0)
-        self.addCleanup(lambda: [cli("network", k, v) for k, v in (("dead", "5"), ("retry", "2,5,10,30,60"), ("failures", "3"))])
+        self.addCleanup(lambda: [cli("network", k, v) for k, v in (("retry", "2,5,10,30,60"), ("failures", "3"))])
         time.sleep(4)
         info = wait("partial")
-        self.assertEqual((info["state"], info["attempt"], info["reason"]), ("partial", 0, None))
+        self.assertEqual((info["state"], info["attempt"]), ("partial", 0))
         answer(google=[204, ""], claude=[405, ""], codex=[405, ""])
         info = wait("green")
         self.assertEqual((info["state"], [x["state"] for x in info["ai"]]), ("green", ["ok", "ok"]))

@@ -301,6 +301,16 @@ for line in incoming():
              "error": "authentication_failed", "isApiErrorMessage": True, "session_id": sid})
         out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": said})
         continue
+    try:  # CON-620: <the log's folder>/claude-net: the words of an API error that ends this turn in the middle of its work
+        broken = open(os.path.join(os.path.dirname(os.environ["FAKE_LOG"]), "claude-net")).read()
+    except OSError:
+        broken = ""
+    if broken:
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "I start with it."}]}})
+        out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": broken}]},
+             "error": "server_error", "isApiErrorMessage": True, "session_id": sid})
+        out({"type": "result", "subtype": "success", "session_id": sid, "is_error": True, "result": broken})
+        continue
     words = text if isinstance(text, str) else "\n".join(b.get("text", "") for b in text or [])
     if (turn := lead(words, sid, "FAKE_LOG")) is not None:  # CON-585..CON-589
         if busy(turn.get("wait", 0)):

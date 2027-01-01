@@ -267,6 +267,10 @@ except OSError:
 if (os.path.basename(home) if "/codex/" in home + "/" and home else "pc") in refused:
     print(json.dumps({"type": "turn.failed", "error": {"message": "unexpected status 401 Unauthorized: your sign-in has expired"}}), flush=True)
     sys.exit(1)
+if "[Console thread]" in prompt and "The thread" not in prompt and os.path.exists(os.path.join(os.path.dirname(os.environ["FAKE_CODEX_LOG"]), "codex-net")):
+    # CON-620: a worker's turn that loses its server, in Codex's own words
+    print(json.dumps({"type": "turn.failed", "error": {"message": "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"}}), flush=True)
+    sys.exit(1)
 if (turn := lead(prompt, thread, "FAKE_CODEX_LOG")) is not None:  # CON-585..CON-589
     time.sleep(turn.get("wait", 0))
     if turn.get("error"):
