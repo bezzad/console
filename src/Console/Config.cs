@@ -122,7 +122,8 @@ sealed class Cfg(JsonObject raw)
         ["ollama"] = "",
         ["switch_wait"] = 5,               // CON-95: seconds the page waits for the console to confirm an account switch
         ["send_wait"] = 2,                 // CON-113: seconds the page waits for the console to take a message before it sends it again
-        ["send_retry_max"] = 30,           // CON-61: seconds between retries on a long outage, at most
+        ["send_retry_max"] = 5,            // CON-61: seconds between retries on a long outage, at most
+        ["speech_wait"] = 10,              // CON-548, CON-556: seconds the page waits for a sign of life of the microphone or the speech files
         ["sends_kept"] = 500,              // CON-113: the last message ids kept, so one that is sent again is taken once
         ["history_messages"] = 20,         // CON-600: messages of the owner and the assistant in one page of a chat
         ["history_items"] = 200,           // CON-600: messages, tool steps, results and notices in one page at most
@@ -261,7 +262,8 @@ sealed class Cfg(JsonObject raw)
     }
     public int SwitchWait => (int)Math.Clamp(Raw.Long("switch_wait", 5), 1, 120);
     public int SendWait => (int)Math.Clamp(Raw.Long("send_wait", 2), 2, 120);
-    public int SendRetryMax => (int)Math.Clamp(Raw.Long("send_retry_max", 30), SendWait, 3600);
+    public int SpeechWait => (int)Math.Clamp(Raw.Long("speech_wait", 10), 2, 120);
+    public int SendRetryMax => (int)Math.Clamp(Raw.Long("send_retry_max", 5), SendWait, 3600);
     public int HistoryMessages => (int)Math.Clamp(Raw.Long("history_messages", 20), 1, 1000);
     public int HistoryItems => (int)Math.Clamp(Raw.Long("history_items", 200), 10, 10000);
     public long HistoryRead => Math.Clamp(Raw.Long("history_read_mb", 16), 1, 1024) << 20;

@@ -736,7 +736,8 @@ Defaults:
 | `gh` | gh | GitHub's CLI; not on PATH: the usual install folders |
 | `switch_wait` | 5 s | How long the page waits for the console to confirm an account switch before it sends it again once (CON-95) |
 | `send_wait` | 2 s | How long to wait for an acknowledgement before reconnecting (CON-113) |
-| `send_retry_max` | 30 s | Maximum delay between automatic send retries (CON-61) |
+| `send_retry_max` | 5 s | Maximum delay between automatic reconnects and send retries (CON-61) |
+| `speech_wait` | 10 s | How long dictation waits for a sign of life of the microphone or its files (CON-548, CON-556) |
 | `sends_kept` | 500 | How many of the last message ids the console keeps, so a message that is sent again is taken once (CON-113) |
 | `time_gap` | 10 min | Not used by the chat page since CON-186 (the day line shows only where a day starts) |
 | `history_messages` | 20 | Messages of you and the assistant in one page of a chat; older pages load when you scroll up (CON-600) |

@@ -289,7 +289,7 @@ static partial class Api
                 try { page = Sessions.Page(id, before, cfg.HistoryMessages, cfg.HistoryItems, cfg.HistoryRead); }
                 catch (ArgumentException e) { r.Error(400, e.Message); return; }
                 if (page == null) { r.Reply(409, new JsonObject { ["error"] = "the transcript changed: open the chat again", ["code"] = "changed" }); return; }
-                Sends.Fill(receipts, id, page, before == null);  // CON-317: includes messages accepted before a restart
+                Sends.Fill(receipts, id, page);  // CON-317: includes messages accepted before a restart
                 open?.WithUnrecorded(page, before == null);
                 Files.Annotate(id, page.Items, page.Holds);  // CON-382
                 var reply = new JsonObject { ["session"] = s, ["items"] = page.Items };
@@ -1008,7 +1008,7 @@ static partial class Api
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
             ["working"] = Idle.Work(),  // CON-134: what keeps an automatic update from restarting now ("" when nothing)
             ["switch_wait"] = cfg.SwitchWait,
-            ["send_wait"] = cfg.SendWait, ["send_retry_max"] = cfg.SendRetryMax,
+            ["send_wait"] = cfg.SendWait, ["send_retry_max"] = cfg.SendRetryMax, ["speech_wait"] = cfg.SpeechWait,
             ["account_order"] = cfg.AccountOrder(),  // CON-303
             ["plan_warn_days"] = cfg.PlanWarnDays,  // CON-449
             ["plan_pages"] = new JsonObject { ["claude"] = cfg.PlanPage("claude"), ["codex"] = cfg.PlanPage("codex") },  // CON-451

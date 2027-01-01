@@ -50,8 +50,9 @@ static class Sends
         });
     }
 
-    /// <summary>Only match original transcript rows and use each at most once. Two identical sends are two messages.</summary>
-    public static void Fill(JsonObject snapshot, string sid, Sessions.HistoryPage page, bool last)
+    /// <summary>Only match original transcript rows and use each at most once. Two identical sends are two messages.
+    /// A missing row stands at its own time: the AI may never have written it, and the chat went on.</summary>
+    public static void Fill(JsonObject snapshot, string sid, Sessions.HistoryPage page)
     {
         var chain = Sessions.Chain(sid).ToHashSet();
         var original = page.Items.OfType<JsonObject>().Where(i => i.Str("kind") == "user").ToList();
@@ -73,7 +74,7 @@ static class Sends
             var item = (JsonObject)row.DeepClone();
             item.Remove("sid");
             item["qid"] = id;
-            var place = last ? page.Items.Count : page.Items.ToList().FindLastIndex(i => i.Num("at") > 0 && i.Num("at") <= at) + 1;
+            var place = page.Items.ToList().FindLastIndex(i => i.Num("at") > 0 && i.Num("at") <= at) + 1;
             page.Items.Insert(place, (JsonNode)item);
         }
         // Keep a match while the same words are still in flight, or the next read could match the older row again.

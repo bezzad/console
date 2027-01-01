@@ -183,7 +183,8 @@ class History(GatewayTest):
                 page = self.history(old, w=w)  # the page still knows the id from before the move
                 self.assertEqual(self.words(page["items"])[-5:], late)
                 self.assertEqual(page["session"]["id"], CARRIED)
-                self.assertEqual(page["items"], self.history(CARRIED, w=w)["items"])
+                rows = lambda got: [{k: v for k, v in i.items() if k != "qid"} for i in got["items"]]  # the send's id comes only until the transcript has it
+                self.assertEqual(rows(page), rows(self.history(CARRIED, w=w)))
                 self.assertEqual([i for i in page["items"] if i["kind"] == "notice"], [notice])
                 self.assertEqual(w.page("/api/threads?sid=" + page["session"]["id"])[1]["main"], CARRIED)
                 words = self.words(page["items"])
@@ -191,6 +192,39 @@ class History(GatewayTest):
                     page = self.history(old, w=w, before=page["older"])
                     words = self.words(page["items"]) + words
                 self.assertEqual(words, whole)  # every message once, in its order
+
+    def owner_rows(self, sid, w):
+        """What a page that opens the chat shows: the history, then only the events of the stream after it."""
+        page = self.history(sid, w=w)
+        rows = [i["text"] for i in page["items"] if i["kind"] == "user"]
+        c = w.chat(sid=sid, account="a1")
+        try:
+            _, events = c.until(lambda e: e.get("t") == "state" and not e.get("n"))
+            return rows + [e["text"] for e in events if e.get("t") == "user" and (not e.get("n") or e["n"] > page.get("seq", 0))]
+        finally:
+            c.close()
+
+    # Rules: CON-317, CON-492
+    def test_a_message_not_in_the_transcript_yet_shows_in_its_place_also_after_a_restart(self):
+        w = self.world("sent_rows")
+        sid, text = self.write(turns(0, 2), w=w), "plain before the transcript"
+        w.start(on=False)
+        c = w.chat(sid=sid, account="a1")
+        c.until(lambda e: e.get("t") == "state")
+        c.send(t="send", id="c43slow", text="slow work")
+        c.until(lambda e: e.get("t") == "ack" and e["id"] == "c43slow")
+        c.send(t="send", id="c43late", text=text)
+        ack, _ = c.until(lambda e: e.get("t") == "ack" and e["id"] == "c43late")
+        self.assertTrue(ack["ok"])
+        self.assertEqual(self.owner_rows(sid, w).count(text), 1)
+        c.until(lambda e: e.get("t") == "done")
+        c.close()
+        w.end()
+        w.start(on=False)
+        self.assertEqual(self.owner_rows(sid, w).count(text), 1)
+        self.write([said("user", "a later question", int(time.time()) + 60)], sid=sid, w=w)
+        words = self.words(self.history(sid, w=w)["items"])
+        self.assertEqual(words[-2:], [text, "a later question"])  # where it was sent, never under what came later
 
     # Rules: CON-137, CON-601
     def test_a_chat_that_moved_thirteen_times_opens_complete(self):

@@ -324,7 +324,7 @@ test("CON-548 a refused microphone gets the steps of CON-46", async ({ page }) =
 });
 
 test("CON-548 no support, no microphone, no sound, no memory and a silent end each say so and end", async ({ page }) => {
-  await page.route("**/console/api/state", async route => { const st = await (await route.fetch()).json(); await route.fulfill({ json: { ...st, send_wait: 1 } }); });
+  await page.route("**/console/api/state", async route => { const st = await (await route.fetch()).json(); await route.fulfill({ json: { ...st, speech_wait: 1 } }); });
   await open(page, { lang: "en" });
   const says = async (words: string) => { await expect(page.locator(".toast", { hasText: words })).toHaveCount(1); await page.evaluate(() => document.querySelector("#toasts")!.replaceChildren()); await expect(mic(page)).toHaveAttribute("aria-pressed", "false"); await expect(mic(page)).not.toHaveAttribute("aria-busy", "true"); };
   await listening(page);

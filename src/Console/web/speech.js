@@ -136,7 +136,7 @@ const Speech = (() => {
   /** CON-556: the service worker brings the files, so they also come on while the page is away. With none that answers in
       time, this returns at once and the speech worker brings them itself. */
   async function brought(files, still, reset, rest) {
-    const wait = (S.st?.send_wait || 10) * 1000;
+    const wait = (S.st?.speech_wait || 10) * 1000;
     rest();  // the handshake has its own limit
     const reg = await (S.sw ?? navigator.serviceWorker?.getRegistration().catch(() => {}));
     const sw = reg && (await Promise.race([navigator.serviceWorker.ready, new Promise((next) => setTimeout(next, wait))]))?.active;
@@ -192,7 +192,7 @@ const Speech = (() => {
       if (run !== me) return;
       if (me.stopped || (me.open && me.sound)) broke(new Fault("other", "timeout"));
       else { drop(); explain(new Fault("mic")); }
-    }, (S.st?.send_wait || 10) * 1000);
+    }, (S.st?.speech_wait || 10) * 1000);
   }
   function send(me, m) { if (me.open) worker.postMessage(m); else me.queue.push(m); }
   async function listen(me) {
