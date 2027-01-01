@@ -20,6 +20,12 @@ fi
 [ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] || fail "the history is not whole: the list of changes needs all of it (git fetch --unshallow)"
 mkdir -p "$root/src/Console/obj"
 bash "$root/deploy/version.sh" "$root" HEAD --list | node "$root/deploy/changelog.mjs" "$root/docs/OLD-CHANGES.md" > "$root/src/Console/obj/changelog.json"
+# CI-10: an old default Xcode cannot link the program.
+case "$rid" in osx-*)
+  xcode=$(bash "$root/scripts/xcode.sh")
+  [ -z "$xcode" ] || export DEVELOPER_DIR="$xcode"
+  echo "Linked with $(xcodebuild -version 2> /dev/null | head -n 1 || true)" ;;
+esac
 dotnet publish "$root/src/Console/Console.csproj" -c Release -r "$rid" -o "$out" -p:CopyOutputSymbolsToPublishDirectory=false ${versioned[@]+"${versioned[@]}"}
 file=console; case "$rid" in win-*) file=console.exe ;; esac
 [ -f "$out/$file" ] || fail "no console file"
