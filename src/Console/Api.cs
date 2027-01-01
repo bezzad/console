@@ -284,18 +284,20 @@ static partial class Api
                 // CON-77: a running session: the event the transcript ends at (read first: a repeat, never a gap)
                 var open = Chat.OpenOrMoving(id);
                 var mark = before == null ? open?.Mark() : null;
+                var receipts = Store.Doc;  // same snapshot for rows and ids, even if another reader retires a row
                 Sessions.HistoryPage? page;
                 try { page = Sessions.Page(id, before, cfg.HistoryMessages, cfg.HistoryItems, cfg.HistoryRead); }
                 catch (ArgumentException e) { r.Error(400, e.Message); return; }
                 if (page == null) { r.Reply(409, new JsonObject { ["error"] = "the transcript changed: open the chat again", ["code"] = "changed" }); return; }
-                open?.WithUnrecorded(page, before == null);  // CON-317: a message Claude Code has not written yet
+                Sends.Fill(receipts, id, page, before == null);  // CON-317: includes messages accepted before a restart
+                open?.WithUnrecorded(page, before == null);
                 Files.Annotate(id, page.Items, page.Holds);  // CON-382
                 var reply = new JsonObject { ["session"] = s, ["items"] = page.Items };
                 if (page.Older != null) reply["older"] = page.Older;
                 if (before == null)
                 {
                     reply["reactions"] = Reactions.ForSession(id);
-                    reply["taken"] = J.Arr(r.Q1("sent").Split(',', StringSplitOptions.RemoveEmptyEntries).Where(Sends.Taken));  // CON-317
+                    reply["taken"] = J.Arr(r.Q1("sent").Split(',', StringSplitOptions.RemoveEmptyEntries).Where(key => Sends.Taken(key, receipts)));  // CON-317
                 }
                 if (mark is (long seq, string run))
                 {
@@ -1006,7 +1008,7 @@ static partial class Api
             ["can_update"] = ConsoleCommand.Update != null, ["auto_update"] = cfg.AutoUpdate,
             ["working"] = Idle.Work(),  // CON-134: what keeps an automatic update from restarting now ("" when nothing)
             ["switch_wait"] = cfg.SwitchWait,
-            ["send_wait"] = cfg.SendWait,
+            ["send_wait"] = cfg.SendWait, ["send_retry_max"] = cfg.SendRetryMax,
             ["account_order"] = cfg.AccountOrder(),  // CON-303
             ["plan_warn_days"] = cfg.PlanWarnDays,  // CON-449
             ["plan_pages"] = new JsonObject { ["claude"] = cfg.PlanPage("claude"), ["codex"] = cfg.PlanPage("codex") },  // CON-451
@@ -1083,6 +1085,7 @@ static partial class Api
         Stream(r, sse, m =>
         {
             if (m.Str("t") == "close") { chat.Close("closed by owner"); sse.Close(); }
+            else if (m.Str("t") == "ping") sse.Send(new JsonObject { ["t"] = "pong" });  // CON-61: only this stream
             else chat.OnClient(m);
         }, chat);
     }
