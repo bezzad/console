@@ -1503,7 +1503,8 @@ let drawAt = null;  // CON-603: while an older page is drawn: the first line of 
 function add(html, cls) {
   const box = $("#messages"); $(".empty", box)?.remove();
   const el = document.createElement("div"); el.className = cls; el.innerHTML = html;
-  if (drawAt) drawAt.before(el); else box.append(el);
+  const next = drawAt || $(".msg.user.held", box);  // CON-617: the waiting messages stay at the end
+  if (next) next.before(el); else box.append(el);
   msgHead(el);
   return el;
 }
@@ -1746,8 +1747,10 @@ function takeEvent(ev) {
       else switchAnswered(ev);
       chatBar(); break; }
     case "init": if (ev.sid) newId(ev.sid); break;
-    case "user": { if (ev.qid && $$(".msg.user").some((x) => x.dataset.qid === ev.qid)) break;  // CON-277: a held message, seen already
-      queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from, ev.files); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
+    case "user": { const seen = ev.qid && $$(".msg.user").find((x) => x.dataset.qid === ev.qid);
+      if (seen) { if (ev.queued) markHeld(seen, ev.qid, ev.why); break; }  // CON-277: a held message, seen already; CON-617: why it waits now
+      queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from, ev.files);
+      if (ev.queued) { markHeld(el, ev.qid, ev.why); el._head?.remove(); el._head = null; $("#messages").append(el); } else stamp(el, ev.at);  // its heading comes when it goes
       if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
       if (!ev.queued) chatScroll.turnStart();
       if (ev.from !== "console") chatScroll.toEnd();  // CON-441: the owner's own message; a thread's report moves nothing
@@ -2368,16 +2371,19 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !msgMenu
 /** CON-101, CON-420: where a chat went: the model and the account. */
 const movedName = (m) => [m.model && m.model !== "default" && shortModel(m.model), m.engine === "codex" ? codexLabel(m.account) : acctLabel(m.account)].filter(Boolean).join(" · ");
 const movedText = (m) => "↪ " + t(m.why === "limit" ? "movedLimit" : "movedNear", { name: `${ENGINE_NAME[m.engine] || m.engine} · ${movedName(m)}` });
-/* ---- CON-277: Delete. A message held while the account is at its limit (it has not run) leaves the queue: Claude never gets
-   it. One that already ran is only taken out of this chat, in this browser; the session's history keeps it. Both ask first. ---- */
-function markHeld(el, qid) {
+/* ---- CON-277: Delete. A message that waits (for the answer or for the account's limit, CON-617) leaves the queue: it is never
+   sent. One that already ran is only taken out of this chat, in this browser; the session's history keeps it. Both ask first. ---- */
+function markHeld(el, qid, why) {
   el.dataset.qid = qid; el.classList.add("held");
-  el.append(h("div", { class: "msg-wait" }, icon("clock", 13), h("span", {}, t("heldWait"))));
+  el.querySelector(".msg-wait")?.remove();
+  el.append(h("div", { class: "msg-wait" }, icon("clock", 13), h("span", {}, t(why === "answer" ? "heldAnswer" : "heldWait"))));
 }
 function heldDone(ev) {
   const el = $$(".msg.user").find((x) => x.dataset.qid === ev.qid); if (!el) return;
   if (ev.removed) { dropMsg(el); toast(t("msgDeleted")); return; }
   el.classList.remove("held"); el.querySelector(".msg-wait")?.remove(); delete el.dataset.qid;
+  const next = $("#messages .msg.user.held"); if (next) next.before(el); else $("#messages").append(el);  // CON-617: it goes now: after what was said, before those that still wait
+  msgHead(el); stamp(el, ev.at || Date.now() / 1000);
   if ("removed" in ev) toast(t("heldAlreadySent"), "info");  // it went before the delete arrived
   else if (!ev.sent) el.append(h("div", { class: "msg-wait bad" }, t("heldNotSent")));
 }
@@ -2393,7 +2399,7 @@ const hiddenHere = (el) => !!hiddenKey() && msgRole(el) !== "" && store.get(hidd
 function dropMsg(el) {
   if (msgTools._el === el) { closeMsgMenu(false); hideTools(); }
   const head = el._head, next = el.nextElementSibling;
-  if (head) { if (next && msgRole(next) === msgRole(el) && !next._head) next._head = head; else head.remove(); }
+  if (head) { if (next && msgRole(next) === msgRole(el) && !next._head && !next.matches(".held")) next._head = head; else head.remove(); }
   el.remove();
 }
 async function deleteMsg(el) {
@@ -2436,7 +2442,7 @@ function drawReactions(el, mine = msgRole(el) === "assistant" ? mineOn(el) : [])
 /** CON-286: Claude reacted: the chip goes under the owner's last message before this answer (or the last one, live); true when it is there. */
 function aiReact(emoji, before) {
   if (!emoji) return true;
-  const users = $$("#messages .msg.user:not(.console-note)").filter((u) => !before || (u.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const users = $$("#messages .msg.user:not(.console-note, .held)").filter((u) => !before || (u.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING));
   const u = users.pop(); if (!u) return false;
   u._aiReact = emoji; drawReactions(u);
   return true;

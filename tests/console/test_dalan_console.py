@@ -5137,8 +5137,8 @@ serve(d["inbounds"][0]["port"])
         self.post("/api/codex-accounts/add", {"name": "quota8", "way": "key", "key": "sk-proj-" + "r" * 30})
         self.post("/api/codex-accounts/add", {"name": "quota9", "way": "key", "key": "sk-proj-" + "q" * 30})
         self.post("/api/settings", {"threads": True, "default_codex_account": "quota8", "thread_engine": "codex", "thread_model": "default"})
-        # The fake worker hits the wall on its turn: an account that is full before that gets no thread. quota8 keeps room, so
-        # automatic resume is off: only the switch may start the thread again.
+        # The task is tied to quota8, which keeps room (a full account gets no thread): the owner's pick wins over that tie. The
+        # automatic resume is off here, so only the switch starts it; the next test has both.
         work = {"name": "work", "folders": [str(WORK)]}
         self.post("/api/settings", {"projects": [{**work, "auto_resume": False}]})
         (TMP / "codex.log").write_text("")
@@ -5166,6 +5166,48 @@ serve(d["inbounds"][0]["port"])
                 w.send({"t": "close"}); w.close()
             s.send({"t": "close"}); s.close(); time.sleep(0.3)
             self.post("/api/settings", {"projects": [work], "default_codex_account": "pc", "thread_engine": "claude"})
+            self.post("/api/codex-accounts/remove", {"name": "quota8"})
+            self.post("/api/codex-accounts/remove", {"name": "quota9"})
+
+    # Rule: CON-360
+    def test_a_switch_wins_over_an_automatic_resume_that_waits_in_the_queue(self):
+        main = "a5a5a5a5-1361-cccc-dddd-eeeeeeeeeeee"
+        transcript(main, WORK, "plan the codex work")
+        self.post("/api/projects/main", {"sid": main})
+        self.post("/api/codex-accounts/add", {"name": "quota8", "way": "key", "key": "sk-proj-" + "r" * 30})
+        self.post("/api/codex-accounts/add", {"name": "quota9", "way": "key", "key": "sk-proj-" + "q" * 30})
+        self.post("/api/settings", {"threads": True, "thread_max": 1, "default_codex_account": "quota8", "thread_model": "default",
+                                    "resume_tick": 1, "resume_delay": 0, "resume_backoff": 1, "resume_tries": 5})
+        (TMP / "codex.log").write_text("")
+        go_ons = lambda: [x for x in codex_log() if "Go on with your task" in str(x.get("prompt", ""))]
+        s, h, _ = self.chat(sid=main, account="pc", engine="claude", model="default")
+        w = None
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "id": "cq2", "text": self.say(self.hand("Codex wall", "keep me worker quota wall", engine="codex", account="quota8"),
+                                                               self.hand("Holds the place", "worker hp9 wait 60", engine="claude"))})
+            # quota8 has room, so the automatic resume queues the task again; the other thread holds the only place
+            t = self.wait_threads(main, h, lambda t: t.get("Codex wall", {}).get("sid") and t["Codex wall"]["state"] == "queued"
+                                  and t["Holds the place"]["state"] == "working")
+            self.assertEqual(go_ons(), [])
+            w, _, _ = self.chat(sid=t["Codex wall"]["sid"], engine="codex", model="default", codex_account="quota8")
+            w.until(lambda e: e.get("t") == "state")
+            w.send({"t": "codex_account", "name": "quota9"})
+            w.until(lambda e: e.get("t") == "state" and e.get("codex_account") == "quota9")
+            self.post("/api/threads/control", {"sid": main, "title": "Holds the place", "action": "cancel"})
+            end = time.time() + 30
+            while not go_ons() and time.time() < end:
+                time.sleep(0.2)
+            self.assertTrue(go_ons(), codex_log())
+            self.assertEqual(go_ons()[0]["home"], str(CONSOLE / "codex" / "quota9"))
+        finally:
+            for title in ("Codex wall", "Holds the place"):
+                self.post("/api/threads/control", {"sid": main, "title": title, "action": "cancel"})
+            if w is not None:
+                w.send({"t": "close"}); w.close()
+            s.send({"t": "close"}); s.close(); time.sleep(0.3)
+            self.post("/api/settings", {"thread_max": 3, "default_codex_account": "pc", "resume_tick": 60, "resume_delay": 60,
+                                        "resume_backoff": 60, "resume_tries": 5})
             self.post("/api/codex-accounts/remove", {"name": "quota8"})
             self.post("/api/codex-accounts/remove", {"name": "quota9"})
 

@@ -1705,7 +1705,7 @@ sealed partial class Chat : Hub
     {
         var (before, sidBefore, tid) = (Account, Sid, ThreadId ?? Threads.OfSid(Sid));
         var hand = tid != null && by == "owner" && name != Account;
-        if (hand) Threads.PickedByHand(tid!);  // CON-224: a pick by hand is kept
+        if (hand) Threads.PickedByHand(tid!, "claude", name);  // CON-224: a pick by hand is kept
         // CON-360: a thread's paused or stopped task goes on through its queue, as from its card (CON-327): the switch is plain
         var goOn = hand && Engine == "claude" && !Busy && Threads.CanGoOn(tid!);
         SwitchAccountNow(name, goOn ? "thread_owner" : by);
@@ -1896,7 +1896,7 @@ sealed partial class Chat : Hub
     {
         var tid = ThreadId ?? Threads.OfSid(Sid);
         var hand = tid != null && by == "owner" && name != CodexAccount;
-        if (hand) Threads.PickedByHand(tid!);  // CON-224: a pick by hand is kept
+        if (hand) Threads.PickedByHand(tid!, "codex", name);  // CON-224: a pick by hand is kept
         string? moved = null;
         lock (Gate)
         {

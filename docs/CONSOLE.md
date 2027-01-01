@@ -86,7 +86,12 @@ box with ✕, and the message you send starts with it, so Claude knows what you 
 On a computer, hold the mouse over a message for its small toolbar (Reply, Copy, More), or right-click it for the menu:
 Reply, Copy message, Copy as Markdown, Delete message (CON-276). A message you send while the account is at its usage
 limit waits in the console's queue ("Queued") and goes by itself when the limit resets; Delete takes it out first, so
-Claude never gets it. Delete on a message that already ran only hides it in this browser; the session keeps it (CON-277). A limit holds only the model (and engine) that hit it: on another model the chat sends at once, and a pick of another model sends the held messages now; back on the limited model they wait again until the reset (CON-348, CON-349). A model in `free_models` never waits for a limit (CON-351).
+it is never sent. Delete on a message that already ran only hides it in this browser; the session keeps it (CON-277). A limit holds only the model (and engine) that hit it: on another model the chat sends at once, and a pick of another model sends the held messages now; back on the limited model they wait again until the reset (CON-348, CON-349). A model in `free_models` never waits for a limit (CON-351).
+
+Send works while an answer runs, also in a main chat on Codex, which takes one message per answer (CON-615 to CON-617). What you
+send then waits at the end of the chat ("Queued · sends after this answer") and goes after it, one at a time and in order. A new
+message never cuts the answer. Stop ends only the answer that runs; then the next waiting message goes. At a usage limit the
+label says that it waits for room on the account. On Codex the waiting messages, with their photos and files, are kept over a restart.
 
 On an answer the toolbar starts with a smiley: pick 👍 ❤️ 🎉 👀 🚀 🙏 and a small chip shows under the answer; click the
 chip to take it back. Your reactions are kept with the session on the PC (CON-285). Claude may react to your message the
