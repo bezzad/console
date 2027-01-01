@@ -56,7 +56,11 @@ async function write(page: Page, text: string) {
 }
 
 for (const phone of [true, false]) test.describe(phone ? "phone" : "computer", () => {
-  if (phone) test.use(iphone); else test.use({ viewport: { width: 1280, height: 800 } });
+  // Keep the same touch geometry, but never make Chromium identify as Safari and take the WebKit workaround.
+  if (phone) test.use({ ...iphone, userAgent: async ({ browserName }, use) => {
+    await use(browserName === "webkit" ? iphone.userAgent : devices["Pixel 5"].userAgent);
+  } });
+  else test.use({ viewport: { width: 1280, height: 800 } });
   const press = (page: Page, x: number, y: number) => phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
   for (const lang of ["en", "fa"]) for (const [name, text] of Object.entries(TEXTS)) {
     test(`CON-606 a tap at a line's end stays there: ${name}, ${lang} @webkit`, async ({ page }) => {
@@ -79,34 +83,80 @@ for (const phone of [true, false]) test.describe(phone ? "phone" : "computer", (
     await open(page, "en");
     for (const name of ["English, then long Persian", "Persian, then long English", "English, then lines without letters", "Persian, then lines without letters"]) {
       await write(page, TEXTS[name]);
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
       const before = await box(page).screenshot();
       for (const line of await lines(page)) {
         await press(page, line.at.x, line.y);
         const [from, to] = await caret(page);
         expect(from).toBe(to);
         expect(Math.abs(from - line.at.offset), `${name}: ${from} for ${line.at.offset}`).toBeLessThanOrEqual(1);
-        expect((await box(page).screenshot()).equals(before), `${name}: the words stay where they are`).toBe(true);
+        // Let transient touch feedback clear. The settled pixels must still match exactly, with no second tap.
+        await expect.poll(async () => (await box(page).screenshot()).equals(before), {
+          message: `${name}, offset ${from}: the words stay where they are`,
+        }).toBe(true);
       }
     }
   });
 
-  test("CON-606 the line's end is found in a box that scrolls, and after the page draws it again @webkit", async ({ page }) => {
-    await open(page, "en");
-    const text = "Hello world\n" + Array.from({ length: 30 }, (_, i) => `سطر شماره ${i} این پیام`).join("\n");
-    await write(page, text);
-    const size = page.viewportSize()!;
-    for (const step of ["typed", "scrolled", "resized", "set"]) {
+  // One gesture per page. Two quick taps at the same screen point can form a double tap even if the text scrolled.
+  for (const step of ["typed", "scrolled", "resized", "set"]) {
+    test(`CON-606 the end of a visible line in a long message: ${step} @webkit`, async ({ page }) => {
+      await open(page, "en");
+      const text = "Hello world\n" + Array.from({ length: 30 }, (_, i) => `سطر شماره ${i} این پیام`).join("\n");
+      await write(page, text);
       if (step === "scrolled") await box(page).evaluate((el) => { el.scrollTop = el.scrollHeight / 2; });
-      if (step === "resized") await page.setViewportSize({ width: size.width, height: size.height - 120 });
-      if (step === "set") await box(page).evaluate((el: any, v) => { el.value = v; el.oninput(); }, text + "\nسطر آخر");  // as dictation or a restored text does
-      const top = await box(page).evaluate((el) => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)))));  // a finger taps what is painted
+      if (step === "resized") {
+        const { width, height } = page.viewportSize()!;
+        await page.setViewportSize({ width, height: height - 160 });
+      }
+      if (step === "set") await box(page).evaluate((el: any, v) => { el.value = v; el.oninput(); }, text + "\nسطر آخر");
+      const top = await box(page).evaluate((el) => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)))));
       const r = (await box(page).boundingBox())!, seen = (await lines(page)).filter((l) => l.y > r.y + 24 && l.y < r.y + r.height - 24);
       expect(seen.length, step).toBeGreaterThan(2);
-      const line = seen[Math.floor(seen.length / 2)];
+      const line = seen[Math.floor(seen.length / 2)], value = await box(page).inputValue();
       await press(page, line.far, line.y);
       expect(await box(page).evaluate((el) => el.scrollTop), `${step}: a tap does not scroll`).toBe(top);
       expect(await caret(page), step).toEqual([line.end, line.end]);
-    }
+      await page.keyboard.insertText("!");
+      await expect(box(page)).toHaveValue(value.slice(0, line.end) + "!" + value.slice(line.end));
+    });
+  }
+
+  test("CON-606 first tap after dictation in a project chat, then a redraw and a typed character @webkit", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("ac.speech", "false");
+      class Recognition {
+        start() { (this as any).onresult({ results: [[{ transcript: "سلام دنیا خوبی" }]] }); }
+        stop() { (this as any).onend(); }
+      }
+      Object.defineProperty(window, "SpeechRecognition", { value: Recognition, configurable: true });
+    });
+    await open(page, "en");
+    await page.locator('.tabs [data-view="projects"]').click();
+    await page.locator('#projects .project-row[data-project="ArcaneBot"]').click();
+    await expect(page.locator("#chat-title")).toContainText("ArcaneBot");
+    await write(page, "Hello world\n");
+    const mic = page.locator("#btn-mic");
+    await mic.click();
+    await expect(box(page)).toHaveValue(TEXTS["English, then Persian"]);
+    await mic.click();
+    await box(page).blur();
+    await box(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+    const [, fa] = await lines(page);
+    await press(page, fa.far, fa.y);
+    await expect(box(page)).toBeFocused();
+    expect(await caret(page)).toEqual([fa.end, fa.end]);
+    await page.evaluate("chatBar(); fitKeyboard()");
+    expect(await caret(page)).toEqual([fa.end, fa.end]);
+    await page.keyboard.insertText("!");
+    await expect(box(page)).toHaveValue(TEXTS["English, then Persian"] + "!");
+  });
+
+  test("CON-606 clearing a message restores the empty box's direction @webkit", async ({ page }) => {
+    await open(page, "en");
+    await write(page, TEXTS["English, then Persian"]);
+    const [, fa] = await lines(page);
+    await press(page, fa.far, fa.y);
     const dir = () => box(page).evaluate((el) => getComputedStyle(el).direction);
     await box(page).evaluate((el: any) => { el.value = ""; el.oninput(); });  // as after a send: the empty box is what it was
     const empty = await dir(); await page.reload(); await expect(box(page)).toBeVisible();
