@@ -537,6 +537,49 @@ class Tasks(GatewayTest):
         self.edit(t, text="AI text, and mine")
         self.assertEqual([undo(), undo()], ["marked-a fake-rewrite<<AI text>>", "AI text, and mine"])
 
+    # Rule: CON-581
+    def test_only_a_fresh_rewrite_offers_undo(self):
+        self.start(main=False)
+        t = self.add("marked-own fake-rewrite<<Better>>")
+        self.assertIs(t.get("can_undo"), False)
+        changed = self.rewrite(t)
+        self.assertIs(changed["can_undo"], True)
+        back = self.ok("undo", task=t["id"], rev=changed["rev"])
+        self.assertEqual((back["text"], back["can_undo"]), (t["text"], False))
+        self.rewrite(t)
+        self.assertIs(self.edit(t, text="My new words")["can_undo"], False)
+
+    # Rule: CON-591
+    # Rule: CON-596
+    def test_cancelled_and_archived_are_owner_choices(self):
+        self.start(main=False)
+        t = self.add("Keep this")
+        t = self.edit(t, status="cancelled")
+        self.again()
+        self.assertEqual(self.get(t)["status"], "cancelled")
+        kept = self.ok("archive", task=t["id"], rev=t["rev"])
+        self.assertEqual((kept["archived"], kept["status"]), (True, "cancelled"))
+        self.assertFalse(self.edit(t, status="done")["archived"])
+        self.assertEqual(self.engines(), [])
+
+    # Rule: CON-582
+    # Rule: CON-586
+    # Rule: CON-588
+    # Rule: CON-596
+    def test_ai_work_and_the_manual_tick_are_independent(self):
+        self.start(on("marked-manual", hand("Part", "part")), on(done("Part"), end()))
+        t = self.add("marked-manual", project="work", status="done")
+        self.assertEqual(t["can_run"], {"ok": True, "why": ""})
+        self.assertEqual(self.go(t)["status"], "done")
+        self.assertEqual(self.wait(t, "done")["status"], "done")
+        again = self.edit(t, status="todo")
+        self.assertEqual(again["runs"][0]["state"], "done")
+        self.play(on("marked-manual", hand("Second", "second")), on(done("Second"), end()))
+        self.assertEqual(self.go(again)["status"], "todo")
+        self.assertEqual(self.wait(again, "done")["status"], "todo")
+        self.again()
+        self.assertEqual(self.get(again)["status"], "todo")
+
     # ---- the runs
     # Rule: CON-582
     def test_a_run_needs_a_linked_project_and_a_yes(self):

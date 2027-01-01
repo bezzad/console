@@ -35,7 +35,7 @@ const ALL = () => [
   task(5, "Asks", { state: "question", ask: ASK }), task(6, "Broke", { state: "failed", why: "interrupted" }), task(7, "Ready", DONE), task(8, "Old one", { status: "done", archived: true }), task(9, "Ticked", { status: "done" }),
 ];
 
-type Fake = { tasks: any[]; posts: [string, any][]; fail: number; refuse?: string };
+type Fake = { tasks: any[]; posts: [string, any][]; fail: number; loseAddReply?: boolean; refuse?: string };
 /** The page with these tasks. Every POST is noted in `posts`; while `fail` is over 0 a POST is lost (the line drops). */
 async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390, theme = "light", path = "#tasks", mic = false, draft = null as [string, object] | null } = {}) {
   const fake: Fake = { tasks, posts: [], fail: 0 };
@@ -68,7 +68,9 @@ async function open(page: Page, tasks: any[], { lang = "en" as Lang, width = 390
     const now = fake.tasks.find(x => x.id === body.task), code = fake.refuse ?? (now && body.rev !== undefined && body.rev !== now.rev ? "changed" : "");
     fake.refuse = undefined;
     if (code) return route.fulfill({ status: 409, json: { error: code, code, task: now } });
-    return route.fulfill({ json: answer(fake, what, body) });
+    const json = answer(fake, what, body);
+    if (what === "add" && fake.loseAddReply) { fake.loseAddReply = false; return route.abort("failed"); }
+    return route.fulfill({ json });
   });
   await page.goto("/console/" + path);
   return fake;
@@ -86,7 +88,7 @@ function answer(fake: Fake, what: string, body: any) {
     if (body.files) t.files = files(body.files, t.files);
     Object.assign(t, body.title !== undefined && { title: body.title }, body.project !== undefined && { project: body.project || null }, body.status && { status: body.status, state: "open" }, body.status && body.status !== "done" && { archived: false });
   }
-  if (what === "undo") [t.text, t.other] = [t.other, t.text];
+  if (what === "undo") { [t.text, t.other] = [t.other, t.text]; t.can_undo = false; }
   if (what === "rewrite") t.rewriting = true;
   if (what === "rewrite/cancel") t.rewriting = false;
   if (what === "run") Object.assign(t, { state: "queued", status: "doing", wait: { why: "main_busy", ahead: 0 }, runs: [run("queued")] });
@@ -748,3 +750,125 @@ for (const lang of ["en", "fa"] as const) {
     expect(await fits(page)).toBe(true);
   });
 }
+
+// c35. Exercise the visible controls and real route. The node stays the same throughout entry.
+test("CON-576 CON-593 twenty titles from the list keep focus and each gets its own key @webkit", async ({ page }) => {
+  const fake = await open(page, [], { mic: true });
+  await expect(page.locator("#view-tasks")).toBeVisible();
+  const bar = page.locator("form.composer:visible"), input = bar.locator("textarea");
+  await expect(bar).toHaveCount(1);
+  await expect(input).toHaveAttribute("placeholder", "New task title…");
+  await expect(bar.locator("#btn-task-attach, #btn-task-mic")).toHaveCount(2);
+  await expect(bar.locator(".model-chip, .ctx-btn")).toHaveCount(0);
+  const first = await input.elementHandle();
+  const add = bar.locator('button[type="submit"]');
+  await input.focus();
+  for (let n = 1; n <= 20; n++) {
+    await page.keyboard.type("Task " + n);
+    await add.click();
+    await expect(input).toHaveValue("");
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((el, old) => el === old, first)).toBe(true);
+    await expect(page).toHaveURL(/#tasks$/);
+  }
+  await expect(page.locator("#tasks .task-item")).toHaveCount(20);
+  expect(fake.tasks.map(t => t.title)).toEqual(Array.from({ length: 20 }, (_, i) => "Task " + (i + 1)));
+  expect(new Set(of(fake, "add").map(b => b.new)).size).toBe(20);
+  expect(fake.posts).toHaveLength(20);
+});
+
+test("CON-592 CON-596 native status and check are independent of opening the title", async ({ page }) => {
+  const fake = await open(page, [task(1, "Order")]);
+  await expect(row(page, 1)).toBeVisible();
+  const picker = row(page, 1).locator("select");
+  const names = ["To do", "In progress", "Done", "Cancelled", "Archive"];
+  await expect(picker.locator("option")).toHaveText(names);
+  await picker.selectOption({ label: "Cancelled" });
+  await expect.poll(() => fake.tasks[0].status).toBe("cancelled");
+  await expect(page).toHaveURL(/#tasks$/);
+  await check(page, 1).click();
+  await expect.poll(() => fake.tasks[0].status).toBe("done");
+  await check(page, 1).click();
+  await expect.poll(() => fake.tasks[0].status).toBe("todo");
+  await row(page, 1).locator(".task-open").click();
+  const detail = page.locator("#view-task select").filter({ has: page.locator('option[value="doing"]') });
+  await expect(detail.locator("option")).toHaveText(names);
+  await detail.selectOption({ label: "In progress" });
+  await expect.poll(() => fake.tasks[0].status).toBe("doing");
+  expect(of(fake, "run")).toEqual([]);
+});
+
+test("CON-593 CON-598 only the bottom composer edits, cancel never commits and reload keeps the draft", async ({ page }) => {
+  const fake = await open(page, [task(1, "Login")], { path: "#tasks/" + id(1) });
+  const title = page.locator("#task-title"), text = page.locator("#task-text");
+  await expect(title).toBeVisible();
+  await expect(page.locator("#view-task :is(input[type=text],textarea):visible:not(.composer *)")).toHaveCount(0);
+  const bar = page.locator("form.composer:visible"), input = bar.locator("textarea");
+  await expect(input).toHaveAttribute("placeholder", "Tap the title or text to edit");
+  await title.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Login");
+  await input.fill("Wrong title");
+  await page.locator("#btn-task-cancel").click();
+  await expect(title).toHaveText("Login");
+  await text.click({ position: { x: 8, y: 8 } });
+  await expect(input).toHaveValue("The words of Login");
+  await input.fill("A new description");
+  await page.reload();
+  await expect(input).toHaveValue("A new description");
+  expect(fake.posts).toEqual([]);
+  await bar.locator('button[type="submit"]').click();
+  await expect(text).toContainText("A new description");
+  expect(of(fake, "edit")).toMatchObject([{ text: "A new description" }]);
+});
+
+test("CON-581 CON-593 rewrite asks and the same place offers Undo once", async ({ page }) => {
+  const one = task(1, "Login", { files: [file(1, "plan.txt"), file(2, "order.png")] });
+  const fake = await open(page, [one], { path: "#tasks/" + id(1) });
+  const rewrite = page.locator("#btn-rewrite");
+  await expect(rewrite).toBeVisible();
+  await expect(page.getByRole("button", { name: /Undo|Previous text/ })).toHaveCount(0);
+  await rewrite.click();
+  const ask = page.locator("dialog[open]");
+  await expect(ask).toContainText("Rewrite this task with AI?");
+  await expect(ask).toContainText("2 files");
+  expect(fake.posts).toEqual([]);
+  await ask.getByRole("button", { name: "Rewrite", exact: true }).click();
+  await expect.poll(() => of(fake, "rewrite").length).toBe(1);
+  Object.assign(one, { rev: one.rev + 1, rewriting: false, other: one.text, text: "Clearer", previous: true, can_undo: true });
+  one.can_run = canRun(one);
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
+  await expect(page.getByRole("button", { name: "Rewrite with AI" })).toHaveCount(0);
+  await undo.click();
+  await expect(page.locator("#task-text")).toContainText("The words of Login");
+  await expect(undo).toHaveCount(0);
+  await expect(rewrite).toBeVisible();
+  expect(of(fake, "run")).toEqual([]);
+});
+
+test("CON-576 CON-577 CON-593 a lost add reply keeps the attachment and the same key across reload", async ({ page }) => {
+  const fake = await open(page, []);
+  const bar = page.locator("form.composer:visible"), input = bar.locator("textarea");
+  await expect(bar).toHaveCount(1);
+  await input.fill("With photo");
+  await page.locator("#task-file").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: PNG });
+  await expect(bar.locator(".attach .tile img")).toBeVisible();
+  await expect(bar.locator(".tile .pct")).toHaveCount(0);
+  const add = bar.locator('button[type="submit"]');
+  fake.loseAddReply = true;
+  await add.click();
+  await expect.poll(() => fake.loseAddReply).toBe(false);
+  await expect(add).toBeEnabled();
+  await page.reload();
+  await expect(input).toHaveValue("With photo");
+  await expect(bar.locator(".attach .tile")).toHaveCount(1);
+  await add.click();
+  await expect(input).toHaveValue("");
+  await expect(bar.locator(".attach .tile")).toHaveCount(0);
+  const sent = of(fake, "add");
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(fake.tasks).toHaveLength(1);
+  expect(fake.tasks[0].files).toHaveLength(1);
+});
