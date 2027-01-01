@@ -5176,6 +5176,8 @@ serve(d["inbounds"][0]["port"])
         self.post("/api/projects/main", {"sid": main})
         self.post("/api/codex-accounts/add", {"name": "quota8", "way": "key", "key": "sk-proj-" + "r" * 30})
         self.post("/api/codex-accounts/add", {"name": "quota9", "way": "key", "key": "sk-proj-" + "q" * 30})
+        for name in ("quota8", "quota9"):  # known room: without it the automatic resume never queues the task (CON-226)
+            self.quota(name, {"result": {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 0, "resetsAt": int(time.time()) + 18000}}}})
         self.post("/api/settings", {"threads": True, "thread_max": 1, "default_codex_account": "quota8", "thread_model": "default",
                                     "resume_tick": 1, "resume_delay": 0, "resume_backoff": 1, "resume_tries": 5})
         (TMP / "codex.log").write_text("")
