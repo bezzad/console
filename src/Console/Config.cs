@@ -97,14 +97,12 @@ sealed class Cfg(JsonObject raw)
         ["network_probe"] = "https://www.gstatic.com/generate_204",
         // CON-437: the programs' own API addresses; each must answer through the route and not refuse it (403, 451)
         ["network_probe_ai"] = NetworkCheck.Defaults,
-        ["network_dead"] = 5,              // CON-373: failed retries with no passed check before the route stops
         ["network_interval"] = 10, ["network_timeout"] = 5, ["network_failures"] = 3, ["network_retry"] = "2,5,10,30,60",
         ["network_download_mb"] = 128, ["network_install_timeout"] = 120, ["network_stall_timeout"] = 30, ["network_confirm"] = 120,
         ["network_reality_host"] = "www.microsoft.com", ["network_reality_port"] = 443,
         ["network_profiles"] = 0,          // CON-424: unlimited unless explicitly capped
         ["network_direct"] = "dalanet.ir,dalans.ir",  // CON-345: hosts (and subdomains) that never use the route
         ["network_extra_kb"] = 16, ["network_extra_decodes"] = 2,  // CON-432: an XHTTP link's `extra`: its size; the URL decodes after the first
-        ["network_crashes"] = 5,           // CON-366: sing-box or Xray exits in a row (no passed check) before the route stops
         ["audit_page_lines"] = 60, ["audit_refresh"] = 2, ["audit_window"] = 300,  // CON-483: page, seconds, visible history
         ["network_log_kb"] = 512, ["network_log_files"] = 3,  // CON-363: the network report turns over at this size, this many files
         ["network_log_lines"] = 200,       // CON-363: the last lines the network page shows

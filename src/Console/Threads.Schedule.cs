@@ -277,6 +277,8 @@ static partial class Threads
                     continue;
                 }
                 var (c, account, model, reason) = match;
+                if (!model.Id.StartsWith(Accounts.Local, StringComparison.Ordinal) && !ConsoleNetwork.Carries(c.Engine, k.ContainsKey("net_tries")))
+                { Hold(new("retry", "no network connection")); continue; }  // CON-622
                 if (!model.Free && paidCount >= pool.Limit && pool.Limit < cfg.ThreadSlots) { Hold(new("room", pool.Describe(), pool.NextReset()) { By = Holders(active, paid: true) }); continue; }
                 if (Conflicts(t, k, Ready(k) ? active : active.Concat(ready)) is { Count: > 0 } same) { Hold(new("conflict") { By = same }); continue; }
                 if (count >= cfg.ThreadSlots || (!model.Free && paidCount >= pool.Limit)) { Hold(new("slots") { By = Holders(active) }); continue; }

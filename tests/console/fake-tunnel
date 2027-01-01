@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""A fake `sing-box` (CON-437), copied to <folder>/bin/sing-box: it answers in each host's place by <folder>/tunnel.json (host -> [status, body]);
+a host that is not in it gets no answer. With <folder>/tunnel.crash it ends at once, as with a server it cannot hold (CON-366). <folder>/tunnel.crt
+and .key are its certificate; each start and its process go to <folder>/tunnel.starts."""
+import json
+import os
+import socket
+import ssl
+import sys
+import threading
+
+HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/"
+if sys.argv[1] == "version":
+    print("sing-box version 1.14.10")
+    sys.exit()
+d = json.load(sys.stdin)
+if sys.argv[1] != "run":
+    sys.exit()
+with open(HOME + "tunnel.starts", "a") as f:
+    f.write(f"{os.getpid()}\n")
+if os.path.exists(HOME + "tunnel.crash"):
+    print("FATAL[0000] start outbound: dial tcp example.org:443: i/o timeout", file=sys.stderr)
+    sys.exit(3)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(HOME + "tunnel.crt", HOME + "tunnel.key")
+
+
+def serve(client):
+    try:
+        client.settimeout(10)
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += client.recv(4096) or sys.exit()
+        host = head.split()[1].decode().rsplit(":", 1)[0]
+        answer = json.load(open(HOME + "tunnel.json")).get(host)
+        if not answer:
+            return
+        client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        with tls.wrap_socket(client, server_side=True) as s:
+            s.recv(4096)
+            s.sendall(f"HTTP/1.1 {answer[0]} X\r\nContent-Length: {len(answer[1])}\r\n\r\n{answer[1]}".encode())
+    except (OSError, ValueError) as e:
+        with open(HOME + "tunnel.err", "a") as f:
+            f.write(f"{type(e).__name__} {e}\n")
+    finally:
+        client.close()
+
+
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(("127.0.0.1", d["inbounds"][0]["listen_port"]))
+sock.listen()
+while True:
+    threading.Thread(target=serve, args=(sock.accept()[0],), daemon=True).start()

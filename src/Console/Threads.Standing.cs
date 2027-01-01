@@ -105,7 +105,7 @@ static partial class Threads
             "refused" => "no fitting model is on: " + k.Str("wait_why"),
             "account" => k.Str("wait_why"),  // CON-560, CON-562
             "conflict" => names.Length > 0 ? "changes the same files as " + names : "another task changes the same files",
-            "retry" => "is tried again" + (Time(k.Str("reset")) is { } at ? " at " + At(at) : ""),
+            "retry" => (k.Str("wait_why") is { Length: > 0 } net ? net + ", it " : "") + "is tried again" + (Time(k.Str("reset")) is { } at ? " at " + At(at) : k.Str("wait_why").Length > 0 ? " when it is back" : ""),
             "chat" => "its own chat answers a message now",
             _ => "",
         };

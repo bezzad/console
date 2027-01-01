@@ -9,7 +9,7 @@ sealed partial class Chat
     int handing;            // answers whose work goes to threads this moment
     bool mainTurn;          // a turn of this main session runs: its end is news
     bool ownerStop;         // the owner stopped it
-    bool cut;               // a limit cut the last turn: the next one goes on with it
+    bool cut;               // a limit or the network cut the last turn: the next one goes on with it
     string startRun = "", nextRun = "";  // the run this turn starts: its threads belong to it
     readonly List<OwnerTaskRules.Word> runWords = new();
 
@@ -23,12 +23,12 @@ sealed partial class Chat
         OwnerTasks.Tell(new(Sid, parent, false, owner));
     }
 
-    /// <summary>A limit is no error: the turn goes on after the reset, or on another account.</summary>
+    /// <summary>A limit is no error: the turn goes on after the reset, or on another account. So does one the network cut (CON-623).</summary>
     void MainTurnOver(bool error)
     {
         if (!mainTurn) return;
         mainTurn = false;
-        cut = LimitHere;
+        cut = LimitHere || Offline(Sid);
         OwnerTasks.Tell(new(Sid, parent, true, false, runWords.ToList(), lastReply, error && !cut && !ownerStop, ownerStop));
         runWords.Clear();
     }
@@ -76,7 +76,7 @@ sealed partial class Chat
             MoveIfNear();  // CON-420
             if (SuspendedWhy().Length > 0) return "account";
             if (IsLimited) return "limit";
-            if (Occupied) return "main_busy";
+            if (Occupied || Resume.Offline(Sid ?? "")) return "main_busy";
             if (!commit()) return "main_busy";
             nextRun = run;
             var sent = Send(text, [], "console");

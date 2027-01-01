@@ -40,8 +40,9 @@ public sealed class NetworkRecovery
         return parts.Select(int.Parse).ToArray();
     }
 
-    /// <summary>True when a new try is due now.</summary>
-    public bool Record(bool ok, double now, int threshold, IReadOnlyList<int> waits)
+    /// <summary>True when a new try is due now. `began`: when this check began. One that began before the wait was over met a
+    /// program that had only just started: late as it ends, it never stops that one; the next check does.</summary>
+    public bool Record(bool ok, double now, int threshold, IReadOnlyList<int> waits, double? began = null)
     {
         first = waits[0];
         if (ok)
@@ -57,7 +58,7 @@ public sealed class NetworkRecovery
             else State = "blocked";   // CON-371: sing-box may run, but no traffic passed
             return false;
         }
-        if (now < next) return false;
+        if ((began ?? now) < next) return false;
         Attempt++;
         next = now + waits[Math.Min(Attempt, waits.Count - 1)];
         return true;
@@ -99,10 +100,9 @@ static class ConsoleNetwork
     static long childStarted;
     static volatile string? address;
     static int revision;
-    // CON-366: sing-box exits (or fails to start) in a row with no passed check; at `network_crashes` the route stops
-    static int crashes;
-    static JsonObject? stopped;
-    static volatile string lastLine = "";
+    static volatile string lastLine = "", crash = "";   // CON-366: how the program ended, until a check passes
+    static volatile bool up;   // CON-622: a check passed since the route was started or lost
+    static double lostAt;      // CON-620: when a check last failed, or the route was started
     static NetworkEngine engine = NetworkEngine.SingBox;   // CON-431: the program of `child`, or of the last one
     static readonly Dictionary<string, (string File, DateTime Stamp, string Version)> known = [];
     static JsonObject Saved => Store.Doc.O("network");
@@ -111,6 +111,14 @@ static class ConsoleNetwork
     static JsonObject? Active => Find(Saved, Saved.Str("active"));
     static string Mode => Active?.Str("type") ?? "off";
     public static string? Address => address;
+
+    /// <summary>CON-622: may work of this engine start? `cut`: a lost connection cut it before, so it never goes around the
+    /// connection, and this engine's own address must answer too.</summary>
+    public static bool Carries(string engine, bool cut) => address == null ? !cut
+        : up && !(cut && last?.Ai.Any(x => x.Name == engine && x.Answer.State == "none") == true);
+
+    /// <summary>CON-620: was the route started, or did a check fail, since then?</summary>
+    public static bool LostSince(double at) => Volatile.Read(ref lostAt) >= at;
 
     public static IEnumerable<KeyValuePair<string, string>> Variables()
     {
@@ -135,9 +143,9 @@ static class ConsoleNetwork
             "interval" => (1, 3600), "timeout" => (1, 60), "failures" => (1, 100),
             "confirm" => (15, 600), "download_mb" => (1, 512),
             "install_timeout" => (10, 900), "stall_timeout" => (5, 300), "reality_port" => (1, 65535), "profiles" => (0, int.MaxValue),
-            "crashes" => (1, 100), "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
+            "log_kb" => (16, 10240), "log_files" => (1, 20), "log_lines" => (10, 2000),
             "ping_timeout" => (1, 30), "ping_parallel" => (1, 20), "ping_good" => (1, 10000), "ping_slow" => (1, 60000),
-            "stop_timeout" => (1, 120), "dead" => (1, 100), "extra_kb" => (1, 256), "extra_decodes" => (0, 5),
+            "stop_timeout" => (1, 120), "extra_kb" => (1, 256), "extra_decodes" => (0, 5),
             "probe_ai" when value.Length == 0 || NetworkCheck.Addresses(value).Length > 0 => (0, 0),
             "probe" when Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == "https" &&
                 u.UserInfo.Length == 0 && u.Fragment.Length == 0 && u.Query.Length == 0 => (0, 0),
@@ -176,7 +184,6 @@ static class ConsoleNetwork
     static bool Old(NetworkEngine program) => System.Version.TryParse(Version(program), out var version) && version < program.Oldest;
 
     static int Max => (int)Math.Clamp(Cfg.Load().Raw.Long("network_profiles", 0), 0, int.MaxValue);
-    static int MaxDead => (int)Math.Clamp(Cfg.Load().Raw.Long("network_dead", 5), 1, 100);
     static string[] Direct => Cfg.Load().Raw.Str("network_direct", "dalanet.ir,dalans.ir")
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Where(x => Uri.CheckHostName(x) == UriHostNameType.Dns).ToArray();
     // CON-371: the last passed check's ms, and the last failed check's host and reason
@@ -184,9 +191,8 @@ static class ConsoleNetwork
     static volatile NetworkCheck.Result? last;   // CON-437: what Claude's and Codex's addresses said
     static volatile bool vpn;                    // CON-438: a system VPN answers for every address
     static long lastMs;
-    static int MaxCrashes => (int)Math.Clamp(Cfg.Load().Raw.Long("network_crashes", 5), 1, 100);
 
-    static string State => Mode == "off" ? "off" : stopped != null ? "failed" : recovery.State != "green" ? recovery.State : last?.State ?? "orange";
+    static string State => Mode == "off" ? "off" : recovery.State != "green" ? recovery.State : last?.State ?? "orange";
 
     static JsonObject Status() => new()
     {
@@ -196,11 +202,10 @@ static class ConsoleNetwork
         ["old"] = J.Arr(NetworkEngine.All.Where(Old).Select(e => e.Id)),
         ["own"] = J.Arr(NetworkEngine.All.Where(e => e.Own).Select(e => e.Id)), ["program"] = Busy ? jobProgram : "",
         ["attempt"] = Mode == "off" ? 0 : recovery.Attempt,
-        ["reason"] = Mode == "off" ? null : stopped?.DeepClone(),
         ["ms"] = Mode == "off" || recovery.State != "green" ? null : Interlocked.Read(ref lastMs),
         ["why"] = Mode == "off" || recovery.State == "green" ? "" : lastWhy,
         // CON-440: each program's answer, only while the tunnel carries traffic; CON-438: the system VPN
-        ["ai"] = new JsonArray((Mode == "off" || stopped != null || recovery.State != "green" ? [] : last?.Ai ?? []).Select(x => (JsonNode)new JsonObject
+        ["ai"] = new JsonArray((Mode == "off" || recovery.State != "green" ? [] : last?.Ai ?? []).Select(x => (JsonNode)new JsonObject
             { ["name"] = x.Name, ["state"] = x.Answer.State, ["host"] = x.Answer.Host, ["code"] = x.Answer.Code }).ToArray()),
         ["vpn"] = Mode != "off" && vpn,
         ["active"] = Active?.Str("id") ?? "", ["profiles"] = NetworkProfiles.Public(Saved), ["max"] = Max,
@@ -549,9 +554,9 @@ static class ConsoleNetwork
     {
         revision++;
         recovery = new();
-        crashes = 0;
-        stopped = null;
-        lastLine = "";
+        up = false;
+        Volatile.Write(ref lostAt, Sessions.Now);
+        lastLine = crash = "";
         lastWhy = "";
         last = null;
         vpn = false;
@@ -597,7 +602,7 @@ static class ConsoleNetwork
             child = null;
             if (proxy != null) proxy.Target = null;
             mode = Mode;
-            run = !paused && stopped == null && mode != "off";
+            run = !paused && mode != "off";
             if (run && mode != "system")
             {
                 outbound = Outbound(Active!).DeepClone().AsObject();
@@ -616,9 +621,7 @@ static class ConsoleNetwork
             {
                 if (want != wanted) return true;
                 done = want;
-                lastLine = $"the old {engine.Id} did not end";
-                crashes = MaxCrashes - 1;
-                Crashed(-1);
+                Crashed($"the old {engine.Id} did not end");
             }
             return false;
         }
@@ -659,8 +662,7 @@ static class ConsoleNetwork
                 if (want == wanted)
                 {
                     done = want;
-                    lastLine = "did not start: " + why;
-                    Crashed(-1);
+                    Crashed($"{engine.Id} did not start: {why}");
                 }
             return true;
         }
@@ -709,22 +711,18 @@ static class ConsoleNetwork
             NetworkEngine.Stop(process);   // it has ended: no wait
             if (proxy != null) proxy.Target = null;
             NetworkLog.Write(engine.Id, $"exited with code {code} after {(Environment.TickCount64 - childStarted) / 1000d:0.#} s");
-            Crashed(code);
+            Crashed($"{engine.Id} ended with code {code}" + (lastLine.Length > 0 ? ": " + lastLine : ""));
         }
     }
 
-    /// <summary>Under `Gate`. CON-359: a lost route retries at once; CON-366: at `network_crashes` exits in a row with no
-    /// passed check the route stops, closed, with the reason, until Reset, Use or a restart.</summary>
-    static void Crashed(int code)
+    /// <summary>Under `Gate`. CON-359: a lost route retries at once, with no wait for misses; CON-366: `why` stays its reason
+    /// until a check passes.</summary>
+    static void Crashed(string why)
     {
-        crashes++;
-        if (crashes >= MaxCrashes)
-        {
-            stopped = new JsonObject { ["count"] = crashes, ["code"] = code, ["line"] = lastLine };
-            Request();   // the worker makes sure nothing runs
-            NetworkLog.Write("route", $"stopped after {crashes} failed starts of {engine.Id} in a row");
-        }
-        else recovery.Lost(Environment.TickCount64 / 1000d, Retry()); // CON-359: no wait for misses
+        lastWhy = crash = why;
+        up = false;
+        Volatile.Write(ref lostAt, Sessions.Now);
+        recovery.Lost(Environment.TickCount64 / 1000d, Retry());
         Changed.Set();
     }
 
@@ -760,7 +758,7 @@ static class ConsoleNetwork
         while (true)
         {
             // CON-370: no check while the worker moves the route
-            if (address == null || stopped != null || Volatile.Read(ref done) != Volatile.Read(ref wanted)) { Changed.WaitOne(); continue; }
+            if (address == null || Volatile.Read(ref done) != Volatile.Read(ref wanted)) { Changed.WaitOne(); continue; }
             Changed.Reset();
             var cfg = Cfg.Load().Raw;
             var interval = (int)Math.Clamp(cfg.Long("network_interval", 10), 1, 3600);
@@ -768,7 +766,7 @@ static class ConsoleNetwork
             string route;
             lock (Gate)
             {
-                if (address is not { } endpoint || stopped != null || done != wanted) continue;
+                if (address is not { } endpoint || done != wanted) continue;
                 current = revision;
                 route = endpoint;
             }
@@ -782,37 +780,33 @@ static class ConsoleNetwork
             try { result = NetworkCheck.Run(route, cfg.Str("network_probe"), ai, (int)Math.Clamp(cfg.Long("network_timeout", 5), 1, 60)); }
             catch (Exception e) { result = new(false, 0, e.GetType().Name, []); }
             var inside = behind.GetAwaiter().GetResult();
-            var ok = result.Passes;   // CON-373: only the tunnel itself is retried or stopped, never for an AI's answer
+            var ok = result.Passes;   // CON-373: only the tunnel itself is retried, never for an AI's answer
             var why = result.Why;
             var deadline = started + interval * 1000d;
             lock (Gate)
             {
                 var now = Environment.TickCount64 / 1000d;
-                if (current == revision && stopped == null)
+                if (current == revision)
                 {
-                    var before = (State, last?.Programs, vpn);
-                    var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry());
+                    var before = (State, last?.Programs, vpn, lastWhy);
+                    var carried = (up, last?.Programs);
+                    var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry(), started / 1000d);
                     if (ok)
                     {
-                        crashes = 0;
                         Interlocked.Exchange(ref lastMs, result.Ms);
-                        lastWhy = "";
+                        lastWhy = crash = "";
                     }
-                    else lastWhy = why;
+                    else lastWhy = crash.Length > 0 ? crash : why;
+                    if (!result.Ok) Volatile.Write(ref lostAt, Sessions.Now);
+                    up = ok || up && !recovery.Retrying;   // one miss holds nothing
                     var settled = last is not { Ok: true };
                     (last, vpn) = (result, inside);
-                    if (before != (State, result.Programs, vpn) || !ok)
+                    if (up && carried != (up, result.Programs)) Resume.Poke();   // CON-621: what waits for the connection looks now
+                    if (before != (State, result.Programs, vpn, lastWhy))   // CON-373: an outage of hours fills no log
                         NetworkLog.Write("check", $"{(ok ? "passed" : "failed (" + why + ")")} in {Environment.TickCount64 - started} ms, state {State}; {result.Programs}{(vpn ? "; inside a system VPN" : "")}");
-                    if (retry && recovery.Attempt > MaxDead)
+                    if (retry)   // CON-373: with no last try
                     {
-                        // CON-373: the tunnel carried nothing after `network_dead` tries: stop, closed, with the reason
-                        stopped = new JsonObject { ["count"] = MaxDead, ["dead"] = true, ["line"] = why };
-                        NetworkLog.Write("route", $"stopped: no traffic passed the tunnel after {MaxDead} tries ({why})");
-                        Request();   // the worker ends sing-box; no lock is held while it waits
-                    }
-                    else if (retry)
-                    {
-                        NetworkLog.Write("retry", $"attempt {recovery.Attempt} ({why})");
+                        NetworkLog.Write("retry", $"attempt {recovery.Attempt} ({lastWhy})");
                         Request();
                     }
                     deadline = Math.Min(deadline, Environment.TickCount64 + recovery.Wait(now, interval) * 1000);

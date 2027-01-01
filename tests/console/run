@@ -11,7 +11,8 @@ python3 tests/console/profile_test.py
 python3 tests/console/models_test.py
 python3 tests/console/accounts_test.py
 tasks=0
-python3 tests/console/tasks_test.py || tasks=$?  # the big suite runs also when one of these is red
+python3 tests/console/recovery_test.py || tasks=$?  # the big suite runs also when one of these is red
+python3 tests/console/tasks_test.py || tasks=$?
 python3 tests/console/history_test.py || tasks=$?
 python3 -m unittest discover -s tests/console -v "$@"
 exit "$tasks"

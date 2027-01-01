@@ -140,6 +140,37 @@ public class ConsoleNetworkTests
 
     [Fact]
     [Trait("Rule", "CON-359")]
+    public void A_slow_check_of_a_program_that_just_started_never_stops_it()
+    {
+        int[] waits = [2, 5];
+        var r = new NetworkRecovery();
+        r.Lost(0, waits);
+        Assert.True(r.Record(false, 2, 3, waits, 2));        // the first try; the next is due at 7
+        Assert.False(r.Record(false, 7.5, 3, waits, 2.1));   // began as the program started, ended after 7
+        Assert.Equal(1, r.Attempt);
+        Assert.Equal(0.2, r.Wait(7.5, 10));                  // so it is looked at again at once
+        Assert.True(r.Record(false, 8, 3, waits, 7.7));
+        Assert.False(r.Record(true, 15, 3, waits, 8.1));
+        Assert.Equal("green", r.State);
+    }
+
+    [Theory]
+    [Trait("Rule", "CON-620")]
+    [InlineData("API Error: Connection dropped (ECONNRESET). Check the proxy set in https_proxy, then try again.", true)]
+    [InlineData("API Error: Connection lost mid-response. The response above may be incomplete.", true)]
+    [InlineData("API Error: Unable to connect to API (ConnectionRefused)", true)]
+    [InlineData("stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)", true)]
+    [InlineData("API Error: 500 Internal server error. This is not a network connection error.", false)]
+    [InlineData("API Error: 529 Overloaded", false)]
+    [InlineData("unexpected status 502 Bad Gateway: connection closed", false)]
+    [InlineData("error sending request for url (http://127.0.0.1:11434/v1/responses)", false)]
+    [InlineData("You've hit your usage limit · the network is fine", false)]
+    [InlineData("Not logged in · Please run /login", false)]
+    [InlineData("The model is not supported", false)]
+    public void Only_a_lost_connection_cuts_a_turn(string words, bool cut) => Assert.Equal(cut, TextOnly.Cut(words));
+
+    [Fact]
+    [Trait("Rule", "CON-359")]
     public void A_sing_box_exit_starts_the_retries_at_once()
     {
         int[] waits = [2, 5];
