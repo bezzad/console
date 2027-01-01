@@ -36,7 +36,9 @@ class Chat {
 }
 async function ready(page: Page, chats: Record<string, Chat>, lang = "en", theme = "light") {
   await page.addInitScript(([l, t]) => { localStorage.setItem("dalan.lang", l); localStorage.setItem("dalan.theme", t); }, [lang, theme]);
-  await page.route("**/console/api/state", async (route) => { const st = await (await route.fetch()).json(); st.projects = projects; await route.fulfill({ json: st }); });
+  // A handoff refreshes the project again just before the page closes. Read the fixture once, before opening it.
+  const state = await (await page.request.get("/console/api/state")).json();
+  await page.route("**/console/api/state", route => route.fulfill({ json: { ...state, projects } }));
   await page.route("**/console/api/history*", (route) => {
     const chat = chats[new URL(route.request().url()).searchParams.get("sid")!];
     return chat ? chat.handle(route) : route.fulfill({ json: { session: {}, items: [] } });
