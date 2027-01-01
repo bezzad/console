@@ -239,13 +239,12 @@ static partial class Api
             }
             case "/api/history":
             {
-                var s = Sessions.Find(cfg, r.Q1("sid"), quick: true);
+                var s = Sessions.Find(cfg, Sessions.Latest(r.Q1("sid")), quick: true);  // CON-137: the page may know an old id
                 if (s == null || !s.Bool("allowed")) { r.Error(403, "session outside the allowed workspace folders"); return; }
                 var id = s.Str("id");
                 var before = r.Q1("before") is { Length: > 0 } cursor ? cursor : null;  // CON-601: an older page
                 // CON-77: a running session: the event the transcript ends at (read first: a repeat, never a gap)
-                Chat? open;
-                lock (Chat.All) Chat.All.TryGetValue(id, out open);
+                var open = Chat.OpenOrMoving(id);
                 var mark = before == null ? open?.Mark() : null;
                 Sessions.HistoryPage? page;
                 try { page = Sessions.Page(id, before, cfg.HistoryMessages, cfg.HistoryItems, cfg.HistoryRead); }
