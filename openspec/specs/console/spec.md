@@ -1469,11 +1469,9 @@ Code's own `custom-title` line, sends nothing to the AI and shows the new title 
 - **THEN** the title becomes "Login work" on the chat and the Sessions page, and nothing is sent to Claude
 
 ### Requirement: CON-137 A carried session is one session
-A session carried to new ids (CON-101) SHALL be one session, however often it was carried: the title of its first id (CON-136),
-a history that goes back to its first id (CON-601), and a console message (a thread's report, a new task) or an open of one of
-its old ids SHALL go to its newest id, never to an old copy that knows nothing newer. A session of the chain whose transcript is
-gone SHALL not end it, and a loop in what the store says SHALL do no harm. A long chain SHALL cost an opening no more than its
-newest page (CON-602).
+After any number of moves (CON-101), a session SHALL keep its first title (CON-136) and full history (CON-601).
+Opening any old ID or sending it a console message, including a thread report or new task, SHALL reach the newest ID.
+Missing transcripts SHALL be skipped and loops SHALL stop safely. Opening a long chain SHALL read only the newest page (CON-602).
 
 #### Scenario: A report after a carry
 - **GIVEN** a main session carried to a new id, its chat closed
