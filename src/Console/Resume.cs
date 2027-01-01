@@ -159,7 +159,7 @@ static class Resume
     }
 
     /// <summary>CON-314: the kept pause of this main session: its reset time ("" when unknown), or null when none is kept.</summary>
-    public static string? PausedUntil(string sid) => Doc[sid] is JsonObject r ? && !r.Bool("net") ? r.Str("until") : null;
+    public static string? PausedUntil(string sid) => Doc[sid] is JsonObject r && !r.Bool("net") ? r.Str("until") : null;
 
     /// <summary>CON-623: the lost network cut the last turn of this main session, and it goes on by itself.</summary>
     public static bool Offline(string sid) => Doc[sid].Bool("net");
