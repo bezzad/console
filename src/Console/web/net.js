@@ -38,7 +38,7 @@ function prefsMove() {
 const rel = (path) => path.replace(/^\//, "");
 
 const loginGone = (r, path) => r.status === 401 || (r.redirected && new URL(r.url).pathname !== new URL(rel(path).split("?")[0], location.href).pathname);
-const callError = (r, data) => Object.assign(new Error(data.error || `HTTP ${r.status}`), { detail: data.detail, program: data.program, code: data.code, data });  // CON-365, CON-431: a reason's detail and its program
+const callError = (r, data) => Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status, detail: data.detail, program: data.program, code: data.code, data });  // CON-365, CON-431: a reason's detail and its program
 /** again: the second and last try, after a new sign-in cookie or csrf token. */
 async function api(path, body, again = false) {
   const r = await fetch(rel(path), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF": S.st?.csrf || "" }, body: JSON.stringify(body) }
@@ -76,6 +76,7 @@ async function askSignIn() {
 /** To the passkey page and back to this view (else the page loads itself again). Never a second load while one is on its way,
     and never from the background: a phone stops it half way. */
 async function leave(passkey) {
+  S.mainList = null;  // CON-624
   if (PANE) { parent.leave?.(passkey); return; }  // CON-153: the whole page goes, not the thread's frame
   if (document.hidden || Date.now() - left < LEAVE_MS) return;
   left = Date.now();

@@ -1,10 +1,11 @@
-// Rules: CON-137, CON-573, CON-600, CON-601, CON-603, CON-604, CON-605
+// Rules: CON-137, CON-573, CON-600, CON-601, CON-603, CON-604, CON-605, CON-624, CON-625
 // c31: a chat opens at its last message, older pages come in above on scrolling up, and nothing grows under the reader. The
 // history is a made-up chat behind the console's own answers: pages of 20 with a cursor, slow when a test asks for it.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { projects } from "./session-fixture";
 
 const SID = "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee", OTHER = "aaaaaaa1-bbbb-cccc-dddd-eeeeeeeeeeee", PAGE = 20;
+const THREAD = "aaaaaaa2-bbbb-cccc-dddd-eeeeeeeeeeee";
 const T0 = Date.parse("2026-12-01T08:00:00Z") / 1000;
 type Item = Record<string, unknown>;
 const list = (page: Page) => page.locator("#messages");
@@ -20,16 +21,22 @@ const message = (n: number, name = "M"): Item[] => {
 /** What the page asked and how it is answered. */
 class Chat {
   asked: string[] = []; wait: (n: number, before: string) => number = () => 0; fail = 0; more: Item = {};
+  held: Promise<void> | null = null; release = () => {}; bad: number[] = [];  // bad: the statuses of the next answers
   constructor(public size: number, public name = "M") {}
   answer(before: string | null) {
     const end = before ? Number(before.slice(1)) : this.size, from = Math.max(0, end - PAGE);
     const items = Array.from({ length: end - from }, (_, i) => message(from + i, this.name)).flat();
     return { session: {}, items, ...(before ? {} : { reactions: {}, taken: [], seq: 100, run: "r1", ...this.more }), ...(from ? { older: "c" + from } : {}) };
   }
+  /** From now on no answer goes before release(). */
+  hold() { this.held = new Promise((ok) => { this.release = () => { this.held = null; ok(); }; }); }
   async handle(route: Route) {
     const before = new URL(route.request().url()).searchParams.get("before"), n = this.asked.push(before || "");
     const json = this.answer(before), ms = this.wait(n, before || "");
     if (ms) await new Promise((r) => setTimeout(r, ms));
+    if (this.held) await this.held;
+    const bad = this.bad.shift();
+    if (bad) { await route.fulfill({ status: bad, json: { error: "refused " + bad } }).catch(() => {}); return; }
     if (before && this.fail > 0) { this.fail--; await route.fulfill({ status: 500, json: { error: "down" } }).catch(() => {}); return; }
     await route.fulfill({ json }).catch(() => {});
   }
@@ -68,6 +75,12 @@ async function hand(page: Page, touch: boolean, px: number) {
   await page.waitForTimeout(120);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
+/** What is read at the top of the view, and where it is. */
+const read = (page: Page) => page.evaluate(() => {
+  const top = document.querySelector("#messages")!.getBoundingClientRect().top;
+  const el = [...document.querySelectorAll("#messages .msg.user, #messages .msg.assistant")].find((e) => e.getBoundingClientRect().top >= top)!;
+  return { text: el.textContent!.slice(0, 12), y: el.getBoundingClientRect().top };
+});
 async function rested(page: Page) {
   let last = -1;
   await expect.poll(async () => { const now = await list(page).evaluate((b) => b.scrollTop), same = Math.abs(now - last) < 1; last = now; return same; }, { intervals: [150] }).toBe(true);
@@ -289,17 +302,12 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     await ready(page, { [SID]: chat }); await start(page);
     await expect.poll(() => numbers(page)).toEqual(range(80, 100)); await onEnd(page);
     await ev(page, { t: "state", busy: true });
-    const read = () => page.evaluate(() => {
-      const top = document.querySelector("#messages")!.getBoundingClientRect().top;
-      const el = [...document.querySelectorAll("#messages .msg.user, #messages .msg.assistant")].find((e) => e.getBoundingClientRect().top >= top)!;
-      return { text: el.textContent!.slice(0, 12), y: el.getBoundingClientRect().top };
-    });
-    const onOlder = async () => Number(/M(\d+)\. /.exec((await read()).text)?.[1] ?? 99) < 78;
+    const onOlder = async () => Number(/M(\d+)\. /.exec((await read(page)).text)?.[1] ?? 99) < 78;
     // the hand rests between two moves: an older page goes in only while nothing moves (CON-441)
     for (let i = 0; i < 40 && !await onOlder(); i++) { await hand(page, touch, -500); await page.waitForTimeout(300); }
     await rested(page); await page.waitForTimeout(300);
     expect(await onOlder(), "the reader is on an older page").toBe(true);
-    const was = await read();
+    const was = await read(page);
     chat.more = { seq: 900, run: "r1" }; chat.wait = () => 200;
     const empty = page.evaluate(() => new Promise<boolean>((ok) => {  // the old list stays until the new one is there
       const box = document.querySelector("#messages")!, end = performance.now() + 1500;
@@ -308,7 +316,7 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     }));
     await ev(page, { t: "hello", last: 900, lost: 800, run: "r1", back: 0 });
     expect(await empty).toBe(false);
-    await expect.poll(async () => { const now = await read(); return now.text === was.text && Math.abs(now.y - was.y) <= 2; }).toBe(true);
+    await expect.poll(async () => { const now = await read(page); return now.text === was.text && Math.abs(now.y - was.y) <= 2; }).toBe(true);
     const all = await numbers(page);
     expect(all).toEqual(range(all[0], 100));
   });
@@ -325,5 +333,131 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     });
     else await page.evaluate(() => { (window as any).show("settings"); (window as any).show("chat"); });
     await onEnd(page);
+  });
+
+  /* ---- CON-624, CON-625: back from a thread that was open in the place of its main chat. The history answers only when a test says so. ---- */
+  /** The main chat with one thread; main: its id as the console says it now. */
+  async function withThread(page: Page, chat: Chat, { lang = "en", main = () => SID, more = {} as Record<string, Chat> } = {}) {
+    if (!touch) await page.setViewportSize({ width: 1000, height: 800 });  // a wider screen has the thread beside its main chat
+    await page.route("**/console/api/threads*", (route) => route.fulfill({ json: { main: main(), main_title: "A long chat 0", threads: [{ id: "t1", title: "Fix login", state: "working", sid: THREAD, tasks: [] }] } }));
+    await ready(page, { [SID]: chat, [THREAD]: new Chat(30, "T"), ...more }, lang);
+    await start(page);
+    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+  }
+  async function toThread(page: Page) {
+    await expect.poll(() => page.evaluate(() => (window as any).eval("S").threads.length)).toBe(1);
+    await page.evaluate(() => { (window as any).openThread("t1"); });
+    await expect.poll(() => numbers(page, "T")).toEqual(range(10, 30));
+    await expect(page.locator("#btn-main")).toBeVisible();
+  }
+  const back = (page: Page) => page.locator("#btn-main").click();
+  const last = (page: Page) => list(page).locator(".msg.user, .msg.assistant").last();
+  /** Every frame from the moment the main chat is back: how often its last message was not in view. */
+  const watchLast = (page: Page, sid = SID) => page.evaluate((id) => {
+    const w = window as any, s = w.eval("S"), box = document.querySelector("#messages")!; w.__away = 0; w.__seen = 0;
+    const look = () => {
+      if (s.sid === id) {
+        const el = [...box.querySelectorAll(".msg.user, .msg.assistant")].at(-1)?.getBoundingClientRect(), view = box.getBoundingClientRect();
+        w.__seen++; if (!el || el.top >= view.bottom || el.bottom > view.bottom + 60 || el.bottom <= view.top) w.__away++;
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  }, sid);
+  const away = (page: Page) => page.evaluate(() => { const w = window as any; return [w.__seen > 5, w.__away]; });
+
+  for (const lang of ["en", "fa"]) test(`CON-624 CON-625 back from a thread the last messages show before a slow history answers, ${lang} @webkit`, async ({ page, browserName }) => {
+    const chat = new Chat(60);
+    await withThread(page, chat, { lang });
+    await ev(page, { t: "user", n: 101, text: "M60. said live" });  // newer than what the page read
+    await page.locator("#input").fill("not sent yet");
+    await toThread(page);
+    chat.size = 64; chat.more = { seq: 200, run: "r1" }; chat.hold();
+    await watchLast(page);
+    await back(page);
+    await expect.poll(() => chat.asked.length).toBe(2);
+    await expect(last(page)).toContainText("M60. said live"); await expect(last(page)).toBeInViewport();
+    expect(await numbers(page)).toEqual(range(40, 61)); await onEnd(page);
+    expect(await numbers(page, "T").then((x) => x.filter((n) => n >= 0))).toEqual([]);
+    await page.waitForTimeout(400);
+    expect(chat.held, "the history has not answered yet").not.toBeNull();
+    chat.release();
+    await expect.poll(() => numbers(page)).toEqual(range(44, 64)); await onEnd(page);
+    await page.waitForTimeout(300);
+    expect(await away(page)).toEqual([true, 0]);
+    expect(await numbers(page)).toEqual(range(44, 64));
+    await expect(page.locator("#input")).toHaveValue("not sent yet");
+    if (browserName === "webkit" && touch) return;  // a finger is sent through Chromium's own tools
+    for (let i = 0; i < 40 && chat.asked.length < 3; i++) await hand(page, touch, -500);
+    await expect.poll(() => numbers(page)).toEqual(range(24, 64));
+    expect(chat.asked).toEqual(["", "", "c44"]);
+  });
+
+  for (const far of [false, true]) test(`CON-625 what is read before the history answers keeps its place, ${far ? "on an older page" : "on the last page"}`, async ({ page }) => {
+    const chat = new Chat(60);
+    await withThread(page, chat); await toThread(page);
+    chat.size = 64; chat.more = { seq: 200, run: "r1" }; chat.hold();
+    await back(page);
+    await expect(last(page)).toContainText("M59.");
+    for (let i = 0; i < (far ? 30 : 1); i++) await hand(page, touch, -500);
+    await rested(page); await page.waitForTimeout(300);
+    const was = await read(page), n = Number(/M(\d+)\. /.exec(was.text)![1]);
+    if (far) expect(n).toBeLessThan(44); else expect(n).toBeGreaterThan(44);
+    chat.release();
+    await expect.poll(async () => (await numbers(page)).at(-1)).toBe(63);
+    await page.waitForTimeout(300);
+    const now = await read(page);
+    expect(now.text).toBe(was.text); expect(Math.abs(now.y - was.y)).toBeLessThanOrEqual(2);
+    expect(await numbers(page)).toEqual(range(far ? 24 : 44, 64));
+  });
+
+  for (const known of [true, false]) test(`CON-625 CON-137 the main chat moved meanwhile, ${known ? "and the thread knows its new id" : "and only the history knows it"}`, async ({ page }) => {
+    const chat = new Chat(60); let id = SID;
+    await withThread(page, chat, { main: () => id, more: { [OTHER]: chat } });
+    if (known) id = OTHER;
+    await toThread(page);
+    chat.size = 66; chat.more = { session: { id: OTHER }, seq: 200, run: "r1" }; chat.hold();
+    await back(page);
+    await expect(last(page)).toContainText("M59."); await expect(last(page)).toBeInViewport();
+    chat.release();
+    await expect.poll(() => numbers(page)).toEqual(range(46, 66)); await onEnd(page);
+    await expect(last(page)).toBeInViewport();
+    expect(await kept(page)).toEqual([OTHER, OTHER]);
+  });
+
+  test("CON-624 CON-625 a history that fails is asked again, and one that is refused takes the kept messages away", async ({ page }) => {
+    const chat = new Chat(60);
+    await withThread(page, chat); await toThread(page);
+    chat.size = 64; chat.more = { seq: 200, run: "r2" }; chat.bad = [500];
+    await back(page);
+    await expect.poll(() => chat.bad.length).toBe(0);
+    expect(await numbers(page)).toEqual(range(40, 60));
+    await ev(page, { t: "hello", last: 200, lost: 0, run: "r2" });  // the line is there again
+    await expect.poll(() => numbers(page)).toEqual(range(44, 64)); await onEnd(page);
+    await toThread(page);
+    chat.bad = [403];
+    await back(page);
+    await expect(list(page)).toContainText("refused 403");
+    expect((await numbers(page)).filter((n) => n >= 0)).toEqual([]);
+  });
+
+  test("CON-624 CON-474 the end of the sign-in forgets the kept messages, and no other chat gets them", async ({ page }) => {
+    const chat = new Chat(60), other = new Chat(60, "B");
+    await withThread(page, chat, { more: { [OTHER]: other } }); await toThread(page);
+    other.hold(); await start(page, OTHER);
+    await expect.poll(() => other.asked.length).toBe(1);
+    expect(await list(page).textContent()).toBe("");
+    other.release(); await expect.poll(() => numbers(page, "B")).toEqual(range(40, 60));
+    await start(page); await expect.poll(() => numbers(page)).toEqual(range(40, 60));
+    await toThread(page);
+    await page.evaluate(() => {  // in the background the page waits with the login, but what it keeps goes at once
+      const hide = (on: boolean) => { for (const [k, v] of [["hidden", on], ["visibilityState", on ? "hidden" : "visible"]] as const) Object.defineProperty(document, k, { configurable: true, get: () => v }); };
+      hide(true); (window as any).leave(true); hide(false);
+    });
+    chat.hold(); const asked = chat.asked.length;
+    await back(page);
+    await expect.poll(() => chat.asked.length).toBe(asked + 1);
+    expect(await list(page).textContent()).toBe("");
+    chat.release(); await expect.poll(() => numbers(page)).toEqual(range(40, 60));
   });
 });

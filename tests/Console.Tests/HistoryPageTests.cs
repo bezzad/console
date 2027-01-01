@@ -30,12 +30,14 @@ public sealed class HistoryPageTests : IDisposable
         Directory.CreateDirectory(Path.Combine(root, "projects", "work"));
         Directory.CreateDirectory(Path.Combine(root, "codex", "sessions", "2026", "12", "15"));
         Sessions.RolloutsChanged();
+        Store.Reset();  // each test has its own store and the key of it
     }
 
     public void Dispose()
     {
         foreach (var (name, value) in was) Environment.SetEnvironmentVariable(name, value);
         Sessions.RolloutsChanged();
+        Store.Reset();
         Directory.Delete(root, true);
     }
 
@@ -174,6 +176,69 @@ public sealed class HistoryPageTests : IDisposable
         Assert.Equal(4, full.Count(i => i.Contains("\"moved\"")));
         Assert.Equal(2, full.Count(i => i.Contains("\"carried\"")));
         Assert.Equal(full, Joined(Id(3), messages, most));
+    }
+
+    /// <summary>A chat carried from Id(1) to Id(last), two turns in each.</summary>
+    void Carried(int last)
+    {
+        string Turn() => User($"question {++said}.") + Says($"m{said}", Text($"answer {said}."), "end_turn");
+        for (var n = 1; n <= last; n++)
+        {
+            File.WriteAllText(Claude(Id(n)), Turn() + Turn());
+            if (n > 1) Sessions.SetParent(Id(n), Id(n - 1));
+        }
+    }
+
+    [Theory, Trait("Rule", "CON-137"), Trait("Rule", "CON-601")]
+    [InlineData(11)]
+    [InlineData(12)]
+    [InlineData(60)]
+    public void A_chat_carried_many_times_is_one_chat(int last)
+    {
+        Carried(last);
+        foreach (var restarted in new[] { false, true })
+        {
+            if (restarted) Store.Reset();
+            foreach (var n in new[] { 1, 2, last / 2, last }) Assert.Equal(Id(last), Sessions.Latest(Id(n)));
+            var full = Full(Id(last));
+            Assert.Equal(last - 1, full.Count(i => i.Contains("\"carried\"")));
+            for (var n = 1; n <= said; n++) Assert.Single(full, i => i.Contains($"answer {n}."));
+            Assert.Equal(full, Joined(Id(last), 20, 200));
+            Assert.Equal(full, Joined(Id(last), 3, 10));
+            Assert.Equal(full[^40..], Sessions.History(Id(last), 40).Select(i => J.Dump(i)));
+            string Title(int n) => Sessions.Find(Cfg.Load(), Id(n), quick: true).Str("title");
+            Assert.Equal(Title(1), Title(last));
+        }
+        // the newest page reads the newest sessions only
+        Assert.InRange(Sessions.Page(Id(last), null, 2, 200, Plenty)!.Read, 1, Enumerable.Range(last - 2, 3).Sum(n => new FileInfo(Claude(Id(n))).Length));
+    }
+
+    [Fact, Trait("Rule", "CON-137")]
+    public void A_transcript_that_is_gone_does_not_end_the_chain()
+    {
+        Carried(14);
+        foreach (var n in new[] { 1, 6, 7 }) File.Delete(Claude(Id(n)));
+        foreach (var n in new[] { 1, 3, 6, 13 }) Assert.Equal(Id(14), Sessions.Latest(Id(n)));
+        var left = Full(Id(14));
+        Assert.Equal(22, left.Count(i => i.Contains("answer ")));  // two in each of the eleven that are left
+        Assert.Equal(left, Joined(Id(14), 3, 10));
+        // one that never wrote a transcript is not the newest; a chat of Codex is
+        Sessions.SetParent(Id(15), Id(14));
+        Assert.Equal(Id(14), Sessions.Latest(Id(1)));
+        File.WriteAllText(Codex(Id(15)), CodexTurn());
+        Sessions.RolloutsChanged();
+        Assert.Equal(Id(15), Sessions.Latest(Id(1)));
+    }
+
+    [Fact, Trait("Rule", "CON-137")]
+    public void A_loop_in_the_chain_ends()
+    {
+        Carried(12);
+        Sessions.SetParent(Id(1), Id(12));
+        Assert.Contains(Sessions.Latest(Id(5)), Enumerable.Range(1, 12).Select(Id));
+        Assert.Equal(Full(Id(12)), Joined(Id(12), 20, 200));
+        Sessions.SetParent(Id(20), Id(20));
+        Assert.Equal(Id(20), Sessions.Latest(Id(20)));
     }
 
     [Theory, Trait("Rule", "CON-601")]

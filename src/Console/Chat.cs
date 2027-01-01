@@ -2442,7 +2442,9 @@ sealed partial class Chat : Hub
     public static Chat? OpenOrMoving(string sid)
     {
         if (OpenOf(sid) is { } open) return open;
-        lock (Live) return Live.FirstOrDefault(c => !c.Closed && c.parent == sid);
+        List<Chat> live;
+        lock (Live) live = Live.ToList();
+        return live.Find(c => !c.Closed && Sessions.Chain(c.parent).Contains(sid));
     }
 
     /// <summary>CON-140: the open chat of a session, or null.</summary>

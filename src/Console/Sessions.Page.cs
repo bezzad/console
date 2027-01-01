@@ -231,8 +231,7 @@ static partial class Sessions
     /// file changed under it.</summary>
     internal static HistoryPage? Page(string sid, string? before, int messages, int most, long read)
     {
-        var chain = new List<string>();  // CON-101: the chat and the ones it was carried from
-        for (string? at = sid; at != null && !chain.Contains(at) && chain.Count < 10; at = ParentOf(at)) chain.Add(at);
+        var chain = Chain(sid).ToList();  // CON-101: the chat and the ones it was carried from
         var part = 0;
         long? claudeEnd = null, codexEnd = null;
         var until = double.PositiveInfinity;

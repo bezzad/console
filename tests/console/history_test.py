@@ -192,6 +192,41 @@ class History(GatewayTest):
                     words = self.words(page["items"]) + words
                 self.assertEqual(words, whole)  # every message once, in its order
 
+    # Rules: CON-137, CON-601
+    def test_a_chat_that_moved_thirteen_times_opens_complete(self):
+        w = self.world("many_moves", FAKE_CARRY_NEW="1")
+        ids = [self.write(turns(0, 5), w=w)]
+        w.start(on=False)
+        c = self.carry(w, ids[0])
+        for n in range(13):
+            if n:
+                c.send(t="account", name=("a2", "a1")[n % 2])
+                c.until(lambda e: e.get("t") == "carried")
+            sid = c.until(lambda e: e.get("t") == "init" and e.get("sid") not in ids)["sid"]
+            c.until(lambda e: e.get("t") == "done")
+            ids.append(self.write(turns(5 + 2 * n, 7 + 2 * n), sid=sid, w=w))
+        self.assertEqual(len(set(ids)), 14)
+        whole = [x for n in range(31) for x in (f"question {n}", f"answer {n}")]
+        for restart in (False, True):
+            if restart:
+                c.close()
+                w.end()
+                w.start(on=False)
+            for sid in (ids[0], ids[3], ids[-1]):
+                with self.subTest(restart=restart, sid=ids.index(sid)):
+                    page = self.history(sid, w=w)
+                    self.assertEqual(page["session"]["id"], ids[-1])
+                    self.assertEqual(self.words(page["items"])[-2:], whole[-2:])
+                    words, moves = self.words(page["items"]), sum(i["kind"] == "carried" for i in page["items"])
+                    while page.get("older"):
+                        page = self.history(sid, w=w, before=page["older"])
+                        words, moves = self.words(page["items"]) + words, moves + sum(i["kind"] == "carried" for i in page["items"])
+                    self.assertEqual(words, whole)  # every message once, in its order
+                    self.assertEqual(moves, 13)
+        again = w.chat(sid=ids[0])  # and its stream is the newest one's
+        self.assertEqual(again.until(lambda e: e.get("t") == "state" and e.get("sid"))["sid"], ids[-1])
+        again.close()
+
     # Rule: CON-137
     def test_an_old_id_joins_the_chat_that_has_no_new_id_yet(self):
         w = self.world("moving", FAKE_CARRY_WAIT="4")
