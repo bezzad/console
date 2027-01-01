@@ -42,7 +42,7 @@ static class Resume
     }
 
     /// <summary>CON-226: wait after the n-th try that did not work: `resume_backoff`, doubled each time, at most 15 minutes.</summary>
-    static TimeSpan Backoff(Cfg cfg, long n) => TimeSpan.FromSeconds(Math.Min(cfg.ResumeBackoff * Math.Pow(2, Math.Max(0, Math.Min(n, 20) - 1)), 900));
+    public static TimeSpan Backoff(Cfg cfg, long n) => TimeSpan.FromSeconds(Math.Min(cfg.ResumeBackoff * Math.Pow(2, Math.Max(0, Math.Min(n, 20) - 1)), 900));
 
     /// <summary>CON-226, CON-228: should this item go on now? Returns the item as it should be kept (a new wake-up, a new reset
     /// time, a count, or given up). Pure but for the one usage read (`cap`), asked only when its time has come.</summary>
@@ -85,6 +85,20 @@ static class Resume
             }
             bool Off(string account) => account.StartsWith("codex:", StringComparison.Ordinal)  // CON-497: it waits for a resume
                 ? Accounts.Blocked(cfg, "codex", account[6..]).Length > 0 : Accounts.Blocked(cfg, "claude", account).Length > 0;
+            foreach (var (sid, r) in Doc.Where(kv => kv.Value.Bool("net")).Select(kv => (kv.Key, (JsonObject)kv.Value!.DeepClone())).ToList())  // CON-623
+            {
+                if (projects.FirstOrDefault(p => p.Name == r.Str("project")) is not { AutoResume: true } || now < Time(r.Str("next"))
+                    || !ConsoleNetwork.Carries(r.Str("engine"), true) || Chat.OpenOf(sid) is { Busy: true }) continue;
+                var n = r.Long("tries") + 1;
+                if (n > cfg.ResumeTries) { Clear(sid); Audit.Write("main_resume_failed", ("sid", sid)); continue; }
+                Store.Update(d =>
+                {
+                    if (((JsonObject)d["resume"]!)[sid] is JsonObject x) (x["tries"], x["next"]) = (n, Iso(now + Backoff(cfg, n)));
+                });
+                Audit.Write("main_resumed", ("sid", sid), ("project", r.Str("project")), ("why", "network"), ("try", n), ("by", "scheduler"));
+                if (!Chat.Tell(cfg, sid, $"{Tag} The network connection is back. Go on where you stopped, and look at the threads of this project:" + Threads.QueueText(cfg, sid)))
+                    Audit.Write("main_resume_failed", ("sid", sid));
+            }
             foreach (var m in Mains())
             {
                 if (Off(m.Account)) continue;
@@ -136,7 +150,7 @@ static class Resume
         Store.Update(d =>
         {
             var all = (JsonObject)d["resume"]!;
-            if (all[sid] is not JsonObject r) all[sid] = r = new JsonObject { ["since"] = Sessions.Now };
+            if (all[sid] is not JsonObject r || r.Bool("net")) all[sid] = r = new JsonObject { ["since"] = Sessions.Now };
             r["project"] = project; r["account"] = account;
             if (!string.IsNullOrEmpty(until)) r["until"] = until; else r.Remove("until");
             if (window.Length > 0) r["window"] = window;
@@ -145,7 +159,25 @@ static class Resume
     }
 
     /// <summary>CON-314: the kept pause of this main session: its reset time ("" when unknown), or null when none is kept.</summary>
-    public static string? PausedUntil(string sid) => Doc[sid] is JsonObject r ? r.Str("until") : null;
+    public static string? PausedUntil(string sid) => Doc[sid] is JsonObject r ? && !r.Bool("net") ? r.Str("until") : null;
+
+    /// <summary>CON-623: the lost network cut the last turn of this main session, and it goes on by itself.</summary>
+    public static bool Offline(string sid) => Doc[sid].Bool("net");
+
+    /// <summary>CON-623: keep that the network cut a turn of this main session. The count starts again when the connection was
+    /// really lost since the last cut. False: it was cut `resume_tries` times on a good connection; that is an error.</summary>
+    public static bool Cut(Cfg cfg, string sid, string project, string engine)
+    {
+        var was = Doc[sid] as JsonObject;
+        var n = was == null || !was.Bool("net") || ConsoleNetwork.LostSince(was.Num("at")) ? 0 : was.Long("tries");
+        if (n >= cfg.ResumeTries) return false;
+        Store.Update(d => ((JsonObject)d["resume"]!)[sid] = new JsonObject
+        {
+            ["net"] = true, ["project"] = project, ["engine"] = engine, ["at"] = Sessions.Now, ["tries"] = n, ["next"] = Iso(DateTimeOffset.Now + Backoff(cfg, n + 1)),
+        });
+        Audit.Write("main_paused", ("sid", sid), ("project", project), ("why", "network"));
+        return true;
+    }
 
     /// <summary>CON-228: the main session went on, was ended or moved by the owner: nothing waits for it.</summary>
     public static void Clear(string sid)
@@ -154,7 +186,7 @@ static class Resume
         Store.Update(d => ((JsonObject)d["resume"]!).Remove(sid));
     }
 
-    static List<ResumeItem> Mains() => Doc.Where(kv => kv.Value is JsonObject).Select(kv =>
+    static List<ResumeItem> Mains() => Doc.Where(kv => kv.Value is JsonObject && !kv.Value.Bool("net")).Select(kv =>
     {
         var r = (JsonObject)kv.Value!;
         return new ResumeItem("main", kv.Key, r.Str("project"), r.Str("account", "pc"), Time(r.Str("until")), Time(r.Str("next")),

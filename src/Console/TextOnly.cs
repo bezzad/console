@@ -224,12 +224,18 @@ static partial class TextOnly
     [GeneratedRegex(@"/login|not logged in|unauthorized|\b401\b|invalid (api|x-api)[ -]?key|authentication|OAuth token|sign in again|log in again", RegexOptions.IgnoreCase)]
     private static partial Regex SignedOut();
 
-    [GeneratedRegex(@"unable to connect|connection (failed|error|refused|reset)|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|waiting for network|error sending request|stream disconnected|timed out|\bnetwork\b|fetch failed", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"unable to connect|connection (failed|error|refused|reset|lost|dropped|closed)|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|waiting for network|error sending request|stream disconnected|timed out|\bnetwork\b|fetch failed", RegexOptions.IgnoreCase)]
     private static partial Regex Offline();
 
     /// <summary>The end code of an error an engine reported. The words themselves go nowhere: they may hold a part of the prompt (CON-517).</summary>
     public static string CodeOf(string words) => Sessions.LimitText().IsMatch(words) || words.Contains("usage limit", StringComparison.OrdinalIgnoreCase) ? "usage_limit"
         : SignedOut().IsMatch(words) ? "not_signed_in" : Offline().IsMatch(words) ? "network_error" : "engine_error";
+
+    [GeneratedRegex(@"\b(API Error:|status) *[1-5]\d\d\b|https?://(127\.|localhost|\[::1\])", RegexOptions.IgnoreCase)]
+    private static partial Regex Answered();
+
+    /// <summary>CON-620: the engine lost its way to its server: no answer with a status, and no server of this computer.</summary>
+    public static bool Cut(string words) => CodeOf(words) == "network_error" && !Answered().IsMatch(words);
 
     public static string CodeOf(Exception e) => e is TextOnlyRefused r ? r.Code : e is System.ComponentModel.Win32Exception ? "engine_not_found" : "engine_error";
 

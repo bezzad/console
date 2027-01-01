@@ -568,7 +568,7 @@ static partial class Threads
         return true;
     }
 
-    /// <summary>CON-228, CON-446: the owner ended the thread's chat: a task a limit paused is stopped, and no later limit pauses it.</summary>
+    /// <summary>CON-228, CON-446: the owner ended the thread's chat: a task that a limit paused or the network cut is stopped, and no later limit pauses it.</summary>
     public static void Ended(string id)
     {
         const string why = "the owner ended its chat";
@@ -576,12 +576,16 @@ static partial class Threads
         {
             if (Get(id) is not { } t) return;
             Save(id, x => x["closed"] = true);
-            if ((t.Str("state") != "limited" && !Resting(t)) || TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") is not { } run) return;
+            var run = t.Str("state") == "limited" || Resting(t) ? TasksOf(t).FirstOrDefault(k => k.Str("state") == "running") : CutTask(t);
+            if (run == null) return;
             SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; k["reason"] = why; k["by"] = "owner"; });
         }
         Changed(id);
         ThreadPool.QueueUserWorkItem(_ => ReportStopped(Cfg.Load(), id, why));
     }
+
+    /// <summary>CON-621: the task that waits for the connection that cut it.</summary>
+    static JsonObject? CutTask(JsonObject t) => TasksOf(t).FirstOrDefault(k => k.Str("state") == "queued" && k.ContainsKey("net_tries"));
 
     /// <summary>CON-333: a stop from the worker's chat or the loss of the chat itself.</summary>
     public static void StopTask(string id, string lease, bool interrupted = false)
@@ -752,6 +756,10 @@ static partial class Threads
                     res = $"\"{title}\" goes one step up (effort, then model) from its next turn.";
                     break;
                 }
+                case "stop" when run == null && CutTask(t) is { } waits:  // CON-621
+                    SaveTask(id, waits.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; k["by"] = by; k.Remove("net_tries"); });
+                    res = $"\"{title}\" was stopped; its history stays. Continue goes on with it.";
+                    break;
                 case "stop" when run == null:
                     res = $"\"{title}\" runs no task: nothing to stop.";
                     break;
@@ -788,10 +796,10 @@ static partial class Threads
                 case "close":
                     chat = Live(id, t.Str("sid"));
                     Save(id, x => x["closed"] = true);  // CON-446: a done thread has no other trace of it
-                    if (run != null)
+                    if ((run ?? CutTask(t)) is { } open)
                     {
-                        SaveTask(id, run.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; k["by"] = by; });
-                        Save(id, x => x["quiet"] = true);
+                        SaveTask(id, open.Str("id"), k => { k["state"] = "stopped"; k["ended"] = Sessions.Now; k["by"] = by; });
+                        if (run != null) Save(id, x => x["quiet"] = true);
                     }
                     res = chat == null ? $"\"{title}\" was already closed; its history stays." : $"\"{title}\" was closed; its history stays. It takes no new task: a new task on its topic gets a new thread.";
                     break;

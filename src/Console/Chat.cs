@@ -346,8 +346,8 @@ sealed partial class Chat : Hub
         var (dispatch, seen, given) = (lease, marks, string.Join("\n", handed));
         var message = turnText.StartsWith(Threads.Tag, StringComparison.Ordinal) ? "" : turnText;  // CON-446: a task is sent again anyway
         var rejected = refused.Count == 0 ? "" : "its file: " + string.Join(", ", refused.Select(r => $"{r.Key} ({r.Value})"));  // CON-430
-        var (end, live, signIn) = (ended, background, signInRefused);
-        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message, end, live, signIn));
+        var (end, live, signIn, net) = (ended, background, signInRefused, offline);
+        ThreadPool.QueueUserWorkItem(_ => Threads.TurnEnded(c, id, reply, q, error, dispatch, until, reason, worker, tokens, seen, given, rejected, message, end, live, signIn, net));
     }
 
     /// <summary>CON-227: a turn of the project's main session ended: a usage limit pauses it (kept in the store for the resume
@@ -356,12 +356,22 @@ sealed partial class Chat : Hub
     {
         if (ThreadId != null || Project is not { } project || Sid is not { } sid) return;
         var (limit, until, account) = (IsLimited && orchestrator, limitedUntil, Engine == "codex" ? "codex:" + CodexAccount : Account);  // CON-350: a Codex quota is read on its Codex account
+        if (Offline(sid)) return;
         ThreadPool.QueueUserWorkItem(_ =>
         {
             if (!limit) { Resume.Clear(sid); return; }
             Resume.Pause(sid, project, account, until);
             MoveOnLimit();  // CON-420: another account may have room now; else it waits
         });
+    }
+
+    /// <summary>CON-623: the network cut this turn of the project's main session: kept for the resume loop. In order, under
+    /// this chat's lock: a later turn that ends well clears it.</summary>
+    bool Offline(string? sid)
+    {
+        if (!offline || ownerStop || ThreadId != null || sid == null || Project is not { } project || ConsoleNetwork.Address == null || !Threads.MayLead(cfg, project, sid)
+            || Cfg.Load().Projects().FirstOrDefault(p => p.Name == project) is not { AutoResume: true }) return false;
+        return Resume.Cut(cfg, sid, project, Engine);
     }
 
     /// <summary>CON-145: stop the turn that runs now (the owner's Stop, or the main session's stop of a thread). The
@@ -427,6 +437,7 @@ sealed partial class Chat : Hub
     string? networkAtStart;
     string signIn = "";  // CON-558: the stamp of the sign-in this process, or this Codex turn, started with
     bool signInRefused;  // the engine refused it in this turn
+    bool offline;  // CON-620: the last thing this turn said is that its connection was lost
 
     /// <summary>CON-558: the engine says that it does not take this account's sign-in.</summary>
     void SignInRefused(string engine, string account)
@@ -695,6 +706,7 @@ sealed partial class Chat : Hub
                 var limit = o.Str("error") == "rate_limit" || Sessions.LimitText().IsMatch(said);
                 if (limit) Limit(limitedUntil ?? Usage.FullResetOf(Account));
                 else if (IsSignIn(o, said)) SignInRefused("claude", Account);
+                offline = !limit && !signInRefused && !Model.StartsWith(Accounts.Local, StringComparison.Ordinal) && TextOnly.Cut(said);
                 noticed = true;
                 Audit.Write("notice", ("sid", Sid), ("account", Account), ("kind", limit ? "limit" : "error"), ("text", said.Length > 200 ? said[..200] : said));
                 Notice(said, limit);
@@ -703,7 +715,7 @@ sealed partial class Chat : Hub
             case "assistant":
             {
                 if (o.Str("parent_tool_use_id").Length > 0) return;
-                (pendingDelta, privateDelta) = ("", false);
+                (pendingDelta, privateDelta, offline) = ("", false, false);
                 var msg = o.O("message");
                 if (msg["usage"] is JsonObject u && Sessions.UsageTokens(u) is var n && n > 0 && n != ctx[0])  // the prompt of the last call
                 {
@@ -817,7 +829,7 @@ sealed partial class Chat : Hub
             ctx[1] = w;
             Emit(new JsonObject { ["t"] = "ctx", ["used"] = ctx[0], ["max"] = w });
         }
-        var isError = o.Bool("is_error");
+        var isError = o.Bool("is_error") || offline;  // CON-620: an answer that was cut is not one
         untouched &= limited || apiCode == "usage_limit";  // a result string alone is not proof of refusal
         if (isError && Sessions.LimitText().IsMatch(o["result"]?.ToString() ?? ""))
         {
@@ -847,7 +859,7 @@ sealed partial class Chat : Hub
         noticed = false;
         if (GatewayTurn)  // CON-511, CON-541: no second turn in this chat
         {
-            signInRefused = false;
+            signInRefused = offline = false;
             if (!api)
             {
                 if (edited) Plugins.AfterTurn(cfg, Cwd, Project);
@@ -873,6 +885,7 @@ sealed partial class Chat : Hub
         signInRefused = false;
         MainTurnOver(isError);
         MainTurnEnded();
+        offline = false;
         if (clearAt > 0) ClearEnded();
         if (endAfter != null) End(endAfter == "archive", "Claude");
         else if (nextAccount != null)
@@ -1313,6 +1326,7 @@ sealed partial class Chat : Hub
         if (Busy) return NotSent("still answering: wait, or stop it (■) first");
         Audit.Write("prompt", ("sid", Sid), ("account", Account), ("engine", Engine), ("model", Model), ("text", head), ("photos", pics.Count), ("from", from));
         (Busy, compacted) = (true, false);
+        offline = false;
         if (limitedModel == Engine + "/" + Model) (limited, limitedUntil) = (false, null);  // CON-348: another model's limit is kept for it
         (pendingDelta, privateDelta) = ("", false);
         attachmentReceipt = receipt;
@@ -1598,7 +1612,7 @@ sealed partial class Chat : Hub
             if (by == "limit") Moved(LimitHere);  // CON-420
             var resume = !plain && LimitHere && Engine == "claude";
             (limited, limitedUntil, lastTurn) = (false, null, 0);  // CON-100: the new account's cache is not warm
-            if (Sid != null) Resume.Clear(Sid);  // CON-228: the owner moved it to another account (and it goes on there)
+            if (Sid != null && !Resume.Offline(Sid)) Resume.Clear(Sid);  // CON-228: the owner moved it to another account (and it goes on there)
             if (Engine == "claude" && (running || resume))
             {
                 try { Start(); }
@@ -1946,7 +1960,7 @@ sealed partial class Chat : Hub
         var errTask = p.StandardError.ReadToEndAsync();
         var reply = "";
         string? failed = null;
-        var (quota, badSignIn) = (false, false);
+        var (quota, badSignIn, net) = (false, false, false);
         var (untouched, refused) = (gateway, false);
         long tokens = 0;
         DateTimeOffset? reset = null;
@@ -2047,6 +2061,7 @@ sealed partial class Chat : Hub
                 if (quota) reset ??= CodexReset(o.O("error")) ?? CodexReset(o);
                 if (apiCode.Length == 0) apiCode = quota ? "usage_limit" : TextOnly.CodeOf(m);
                 badSignIn |= t == "turn.failed" && TextOnly.CodeOf(m) == "not_signed_in";  // CON-558: a warning on the way is no refusal
+                net |= t == "turn.failed" && TextOnly.Cut(m);  // CON-620: an error before it may still be got over
                 var said = $"Codex: {Cut(CodexShort(m), 400)}";
                 if (said != failed) Emit(new JsonObject { ["t"] = "error", ["text"] = said });
                 failed = said;
@@ -2068,6 +2083,7 @@ sealed partial class Chat : Hub
             if (badSignIn) SignInRefused("codex", account);
             else if (code == 0 && failed == null) AccountGate.Works("codex", account, Sessions.Now);
             if (quota) Limit(reset?.ToString("o"));
+            offline = net && !quota && !badSignIn;
             if (turns.Count > 0 && turns[^1].Engine == "codex") turns[^1] = turns[^1] with { Reply = reply };
             codex = null;
             Busy = false;
@@ -2078,7 +2094,7 @@ sealed partial class Chat : Hub
             Emit(State(false));
             if (gateway)
             {
-                signInRefused = false;
+                signInRefused = offline = false;
                 if (!api) Mode = cfg.MainMode;
                 if (!api && edited) Plugins.AfterTurn(cfg, Cwd, Project);
                 edited = false;
@@ -2098,6 +2114,8 @@ sealed partial class Chat : Hub
                 ThreadTurnEnded(code != 0 || failed != null, reason, account, tokens);
                 MainTurnOver(code != 0 || failed != null);
                 signInRefused = false;
+                if (ThreadId == null && Sid is { } own && Resume.Offline(own) && !Offline(own)) Resume.Clear(own);
+                offline = false;
                 if (quota && ThreadId == null) ThreadPool.QueueUserWorkItem(_ => MoveOnLimit());  // CON-420
                 FlushTells();  // CON-94
             }

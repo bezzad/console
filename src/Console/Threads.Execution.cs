@@ -42,7 +42,7 @@ static partial class Threads
         }
         if (k.Str("retry") is { Length: > 0 } retry) lines.Add(retry);
         if (k.Strings("missed") is { Count: > 0 } missed)  // CON-446
-            lines.Add("These messages came while the usage limit was reached and got no answer. Do now what they ask:\n" + string.Join("\n\n", missed));
+            lines.Add("These messages got no answer: a usage limit or a lost network connection stopped the turn. Do now what they ask:\n" + string.Join("\n\n", missed));
         if (spec.Tdd) lines.Add(TddRule);
         lines.Add(EndRule);  // CON-478
         if (spec.Touches.Count > 0) lines.Add("Change only these paths: " + string.Join(", ", spec.Touches) + ".");
@@ -170,6 +170,33 @@ static partial class Threads
         return true;
     }
 
+    /// <summary>CON-620: a lost connection cut this turn of a task: the number of this cut, or 0 when it is judged as a failure. The
+    /// count starts again when the connection was really lost since the cut before. Under the lock.</summary>
+    static long NetworkCut(Cfg cfg, JsonObject t, JsonObject k)
+    {
+        if (ConsoleNetwork.Address == null || cfg.Projects().FirstOrDefault(p => p.Name == t.Str("project")) is { AutoResume: false }) return 0;
+        var n = !k.ContainsKey("net_tries") || ConsoleNetwork.LostSince(k.Num("net_at")) ? 1 : k.Long("net_tries") + 1;
+        return n >= cfg.ResumeTries ? 0 : n;
+    }
+
+    /// <summary>CON-620, CON-621: the cut task goes back to the queue and goes on in its own session when a check passed. What the
+    /// turn was sent (`message`, or a wake's notices) is sent again. Under the lock.</summary>
+    static void WaitForNetwork(Cfg cfg, string id, string key, long n, string message)
+    {
+        if (message.Length > 0) Missed(id, key, message);
+        Save(id, x =>
+        {
+            var task = TasksOf(x).First(a => a.Str("id") == key);
+            task["state"] = "queued"; task["resume"] = true;
+            (task["net_tries"], task["net_at"]) = (n, Sessions.Now);
+            task["retry_at"] = Iso(DateTimeOffset.Now + Resume.Backoff(cfg, n));
+            task["retry"] = "The network connection was lost and broke your last turn. It works again.";
+            x["state"] = "queued";
+            foreach (var name in ResumeKeys) x.Remove(name);
+        });
+        Audit.Write("thread_network_cut", ("id", id), ("try", n));
+    }
+
     /// <summary>A start failed (no turn ran): the task waits `route_cooldown` seconds and is tried again, at most
     /// `route_start_tries` times; then it fails with the reason.</summary>
     static void Retry(Cfg cfg, string id, string lease, string why)
@@ -281,23 +308,25 @@ static partial class Threads
                 all.Insert(at, (JsonNode)next);  // before the tasks that wait
             });
         }
-        if (message.Length > 0)
-            SaveTask(id, key, x =>
-            {
-                if (x["missed"] is not JsonArray missed) x["missed"] = missed = [];
-                missed.Add((JsonNode?)Cut(message, 4000));
-                while (missed.Count > 5) missed.RemoveAt(0);
-            });
+        if (message.Length > 0) Missed(id, key, message);
         return TasksOf(Get(id)).First(x => x.Str("id") == key);
     }
+
+    /// <summary>CON-446: a message that got no answer, kept for the turn that goes on.</summary>
+    static void Missed(string id, string key, string message) => SaveTask(id, key, x =>
+    {
+        if (x["missed"] is not JsonArray missed) x["missed"] = missed = [];
+        missed.Add((JsonNode?)Cut(message, 4000));
+        while (missed.Count > 5) missed.RemoveAt(0);
+    });
 
     /// <summary>CON-123, CON-139, CON-333: one report per turn, outside the chat lock. `lease` is the dispatch the turn
     /// belonged to ("" for the owner's own turn in a thread's chat with no task); `marks` are the console lines of the whole
     /// turn (a TDD red may come before the last reply); `refused` are the files the console did not accept (CON-430);
     /// `message` is what the turn answered, when it was not its task (CON-446); `end` is what its last reply said about its end
-    /// and `background` its session's live background tasks (CON-478, CON-479).</summary>
+    /// and `background` its session's live background tasks (CON-478, CON-479); `offline`: its connection was lost (CON-620).</summary>
     public static void TurnEnded(Cfg cfg, string id, string reply, bool asked, bool error, string lease,
-        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "", TaskEnd.Ending end = default, IReadOnlyList<string>? background = null, bool signInRefused = false)
+        string? until = null, string? reason = null, (string Engine, string Account)? worker = null, long tokens = 0, string marks = "", string files = "", string refused = "", string message = "", TaskEnd.Ending end = default, IReadOnlyList<string>? background = null, bool signInRefused = false, bool offline = false)
     {
         if (ShuttingDown) return;
         lock (Gate) Judging.Add(id);
@@ -305,7 +334,7 @@ static partial class Threads
         {
             // CON-478: its own pull requests as they are now, not as the watch saw them (off the lock: gh takes a while)
             if (!error && !asked && until == null && lease.Length > 0 && Current(id, lease) && RunningTask(id) is { } own) PrWatch.Refresh(cfg, own);
-            Judge(cfg, id, reply, asked, error, lease, until, reason, worker, tokens, marks, files, refused, message, end, background ?? [], signInRefused);
+            Judge(cfg, id, reply, asked, error, lease, until, reason, worker, tokens, marks, files, refused, message, end, background ?? [], signInRefused, offline);
         }
         finally
         {
@@ -315,7 +344,7 @@ static partial class Threads
     }
 
     static void Judge(Cfg cfg, string id, string reply, bool asked, bool error, string lease, string? until, string? reason,
-        (string Engine, string Account)? worker, long tokens, string marks, string files, string refused, string message, TaskEnd.Ending end, IReadOnlyList<string> background, bool signInRefused)
+        (string Engine, string Account)? worker, long tokens, string marks, string files, string refused, string message, TaskEnd.Ending end, IReadOnlyList<string> background, bool signInRefused, bool offline)
     {
         string parent, title, result = "", pause = "", state = "", ask = "", sid;
         bool first = false, retry = false, escalated = false, quiet = false;
@@ -335,6 +364,7 @@ static partial class Threads
             var k = lease.Length > 0 ? TasksOf(t).First(x => x.Str("lease") == lease) : run?.Long("dispatch") == 0 ? run : null;
             if (k == null && run != null) return;  // the owner's turn; a task waits for its own
             if (!error && !asked && until == null && lease.Length > 0 && Live(id, sid)?.OnTask(lease) == true) return;  // a next turn of it runs already: that one is judged
+            var cuts = offline && error && !asked && until == null && !signInRefused && k != null ? NetworkCut(cfg, t, k) : 0;
             if (k != null)
                 SaveTask(id, k.Str("id"), task =>
                 {
@@ -344,7 +374,8 @@ static partial class Threads
                     task["started"] = Sessions.Now;
                     if (reply.Length > 0) task["checkpoint"] = Cut(reply, 2000);
                     if (!error && !asked && until == null) task["result"] = Cut(reply, 2000);
-                    if (until == null)
+                    if (cuts == 0) { task.Remove("net_tries"); task.Remove("net_at"); }
+                    if (until == null && cuts == 0)
                     {
                         task.Remove("missed");
                         task.Remove("wake");
@@ -353,6 +384,11 @@ static partial class Threads
                 });
             if (signInRefused && error && until == null && k != null && worker is { } at && SignInRefused(cfg, id, k, at.Engine + "/" + at.Account))
                 state = "signed_out";
+            else if (cuts > 0)
+            {
+                WaitForNetwork(cfg, id, k!.Str("id"), cuts, k!.ContainsKey("wake") ? "" : message);
+                state = "offline";
+            }
             else if (until != null)
             {
                 // A failed wake already has its notices saved for the retry.
@@ -426,6 +462,12 @@ static partial class Threads
             Schedule(cfg);
             if (RunningTask(id) != null && worker is { } was)
                 Report(cfg, parent, $"The thread \"{title}\" could not go on: {AccountGate.Words(was.Engine, was.Account, "signed_out")}. It goes on where it stopped on another account, and checks first what was already done.");
+            return;
+        }
+        if (state == "offline")  // CON-620: no failure, so nobody is told
+        {
+            Changed(id);
+            Schedule(cfg);
             return;
         }
         if (ask.Length > 0)  // CON-480: once, in the same session

@@ -203,7 +203,7 @@ static partial class OwnerTasks
         // CON-588: a done that was said while a thread still works does not count: more work may follow, and what is said after it does
         if (ear.Word == "done" && threads.Any(x => x.Works && x.Last != "done")) (ear.Word, ear.Text) = ("", "");
         var ask = AskOf(run, sid, chat.Ask, threads);
-        var paused = chat.Limited || Resume.PausedUntil(sid) != null;
+        var paused = chat.Limited || Resume.PausedUntil(sid) != null || Resume.Offline(sid);
         var facts = new Facts(chat.Handing, ear.Word, threads.Count, threads.All(x => x.Last == "done" && !x.Works), threads.All(x => x.Last == "cancelled"), ask != null,
             threads.Any(x => x.Works), chat.Busy, paused, ear.Restarted, ear.Stopped, ear.Error, !chat.Open && (Sessions.Transcript(sid) ?? Sessions.Rollout(sid)) == null, run.Bool("asked_end"));
         if (facts.Handing || facts.Works || facts.Busy || facts.Paused || facts.Asks) ear.Quiet = 0;

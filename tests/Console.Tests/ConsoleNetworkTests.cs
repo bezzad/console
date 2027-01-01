@@ -138,6 +138,21 @@ public class ConsoleNetworkTests
         Assert.Equal(10, r.Wait(at, 10));
     }
 
+    [Theory]
+    [Trait("Rule", "CON-620")]
+    [InlineData("API Error: Connection dropped (ECONNRESET). Check the proxy set in https_proxy, then try again.", true)]
+    [InlineData("API Error: Connection lost mid-response. The response above may be incomplete.", true)]
+    [InlineData("API Error: Unable to connect to API (ConnectionRefused)", true)]
+    [InlineData("stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)", true)]
+    [InlineData("API Error: 500 Internal server error. This is not a network connection error.", false)]
+    [InlineData("API Error: 529 Overloaded", false)]
+    [InlineData("unexpected status 502 Bad Gateway: connection closed", false)]
+    [InlineData("error sending request for url (http://127.0.0.1:11434/v1/responses)", false)]
+    [InlineData("You've hit your usage limit · the network is fine", false)]
+    [InlineData("Not logged in · Please run /login", false)]
+    [InlineData("The model is not supported", false)]
+    public void Only_a_lost_connection_cuts_a_turn(string words, bool cut) => Assert.Equal(cut, TextOnly.Cut(words));
+
     [Fact]
     [Trait("Rule", "CON-359")]
     public void A_sing_box_exit_starts_the_retries_at_once()
