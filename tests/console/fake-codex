@@ -240,6 +240,7 @@ if "--ephemeral" in argv:  # CON-315: no rollout, even if the quoted chat contai
     print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": summary}}), flush=True)
     print(json.dumps({"type": "turn.completed"}), flush=True)
     sys.exit(1 if "failed summary" in prompt else 0)
+delayed = []
 thread = "th-1"
 if "keep me" in prompt or "resume" in argv:  # CON-296: a real Codex thread id, and its rollout file as Codex writes it
     cwd = argv[argv.index("-C") + 1]
@@ -257,6 +258,8 @@ if "keep me" in prompt or "resume" in argv:  # CON-296: a real Codex thread id, 
              {"timestamp": stamp, "type": "response_item", "payload": {"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": "ls"}},
              {"timestamp": stamp, "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": "a.txt"}},
              msg("assistant", "output_text", "codex ok")]
+    if "defer rollout" in prompt:  # CON-317: a running turn whose row is still buffered
+        rows, delayed = rows[:-4], rows[-4:]
     with open(path, "a") as f:
         f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 print(json.dumps({"type": "thread.started", "thread_id": thread}), flush=True)
@@ -306,6 +309,9 @@ if "network down" in prompt:  # CON-292: what Codex says when no server answers 
     sys.exit(1)
 if "slow work" in prompt:  # CON-134: a turn that works a while
     time.sleep(4)
+if delayed:
+    with open(path, "a") as f:
+        f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in delayed))
 said = re.findall(r"(?m)^say (.*)$", prompt)  # CON-311: "say a\\nb" answers those lines, as the fake claude does
 text = said[-1].replace("\\n", "\n") if said else give_over(prompt) or "codex ok"
 if "[Console thread]" in prompt and "The thread" not in prompt and not re.search(r"\[\[console:(question|blocked|done|waiting)", text):

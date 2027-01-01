@@ -3206,6 +3206,62 @@ serve(d["inbounds"][0]["port"])
         self.assertEqual([(e["queued"], e.get("why")) for e in shown], [(True, "answer")], seen)
         return shown[0]
 
+    def owner_rows_on_return(self, sid):
+        """CON-317: read the history, then only what a page actually uses from Join after that mark."""
+        h, _ = self.login()
+        status, _, raw = self.req("GET", f"/api/history?sid={sid}", h)
+        self.assertEqual(status, 200, raw[:200])
+        page = json.loads(raw)
+        rows = [i["text"] for i in page["items"] if i["kind"] == "user"]
+        stream, _, _ = self.chat(sid=sid, account="pc")
+        try:
+            _, events = stream.until(lambda e: e.get("t") == "state" and not e.get("n"))
+            rows.extend(e["text"] for e in events if e.get("t") == "user"
+                        and (not e.get("n") or e["n"] > page.get("seq", 0)))
+            return rows
+        finally:
+            stream.close()
+
+    # Rule: CON-317, CON-615
+    def test_return_during_codex_before_rollout_and_on_queue_release(self):
+        first = "slow work keep me defer rollout first"
+        second = "slow work defer rollout second"
+        s, sid = self.busy_codex(first)
+        try:
+            self.queue_up(s, "return-c43", second)
+            with self.subTest(stage="answer and queue"):
+                rows = self.owner_rows_on_return(sid)
+                self.assertEqual([x for x in rows if x in (first, second)], [first, second], rows)
+            s.until(lambda e: e.get("t") == "unqueued" and e.get("qid") == "return-c43", timeout=30)
+            with self.subTest(stage="released before transcript"):
+                rows = self.owner_rows_on_return(sid)
+                self.assertEqual([x for x in rows if x in (first, second)], [first, second], rows)
+            s.until(lambda e: e.get("t") == "done", timeout=30)
+            rows = self.owner_rows_on_return(sid)
+            self.assertEqual([x for x in rows if x in (first, second)], [first, second], rows)
+        finally:
+            s.send({"t": "close"}); s.close()
+
+    # Rule: CON-317, CON-492
+    def test_return_during_claude_then_restart_before_transcript(self):
+        sid = "abababab-4317-cccc-dddd-eeeeeeeeeeee"
+        transcript(sid, WORK, "start")
+        s, _, _ = self.chat(sid=sid, account="pc")
+        text = "plain before the transcript"
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "id": "c43slow", "text": "slow work"})
+            s.until(lambda e: e.get("t") == "ack" and e["id"] == "c43slow")
+            s.send({"t": "send", "id": "c43late", "text": text})
+            ack, _ = s.until(lambda e: e.get("t") == "ack" and e["id"] == "c43late")
+            self.assertTrue(ack["ok"])
+            self.assertEqual(self.owner_rows_on_return(sid).count(text), 1)
+            s.until(lambda e: e.get("t") == "done")
+        finally:
+            s.close()
+        self.restart_server()
+        self.assertEqual(self.owner_rows_on_return(sid).count(text), 1)
+
     # Rule: CON-615
     def test_messages_sent_while_codex_answers_wait_and_go_one_at_a_time_in_order(self):
         h, csrf = self.login()
