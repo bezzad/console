@@ -7,12 +7,19 @@ import { join } from "node:path";
 import { CHAT, MAIN, NOW, OPUS, PHOTO, TASK, chat, codexUsage, history, mainChat, network, sessions, state, taskRow, tasks, terminal, threads, usage, type Lang } from "./console-shots-fixture";
 
 type Theme = "light" | "dark";
-type Shot = { name: string; device: "phone" | "desktop"; width: number; height: number };
+type Shot = { name: string; device: "phone" | "iphone" | "desktop"; width: number; height: number };
 const shots: Shot[] = JSON.parse(readFileSync(new URL("./fixtures/shots.json", import.meta.url), "utf8"));
 const output = process.env.SHOTS ?? "console-shots";
 const qr = readFileSync(new URL("./fixtures/qr-site.svg", import.meta.url), "utf8");
 
-async function demo(page: Page, lang: Lang) {
+async function demo(page: Page, lang: Lang, screen: string) {
+  const data = tasks(lang), ready = data.find(t => t.id === TASK.ready)!;
+  if (screen === "task-undo") Object.assign(ready, { previous: true, can_undo: true, text: lang === "fa"
+    ? "وقتی صفحه‌کلید گوشی باز است، دکمهٔ پرداخت پنهان می‌شود و کاربر نمی‌تواند سفارش را تکمیل کند.\n\nدکمه در همهٔ اندازه‌ها بالای صفحه‌کلید بماند."
+    : "On phones, the open keyboard covers the Pay button, so people cannot finish an order.\n\nKeep the button fixed above the keyboard, on every screen size. It is done when the button stays in sight while a card number is typed." });
+  if (["task-text", "task-editing", "task-empty", "task-undo"].includes(screen)) ready.files = [];
+  if (screen === "task-empty") ready.text = "";
+  if (screen === "task-photo") await page.addInitScript(() => Object.defineProperty(navigator, "share", { value: async () => {} }));
   const json = (path: string, body: () => unknown) => page.route(path, route => route.fulfill({ json: body() }));
   await page.route("**/console/api/state", async route => route.fulfill({ json: state(await (await route.fetch()).json(), lang) }));
   await json("**/console/api/sessions", () => sessions(lang));
@@ -23,10 +30,14 @@ async function demo(page: Page, lang: Lang) {
   await json("**/console/api/network", () => network(lang));
   await page.route("**/console/api/history?*", route => route.fulfill({ json: route.request().url().includes(MAIN) ? mainChat(lang) : chat(lang) }));
   await page.route("**/console/api/threads?*", route => route.fulfill({ json: route.request().url().includes(MAIN) ? threads(lang) : { main: null, threads: [] } }));
-  await json("**/console/api/tasks", () => ({ refresh: 60, max: 500, tasks: tasks(lang).map(taskRow) }));
-  await page.route("**/console/api/tasks/edit", route => { const body = route.request().postDataJSON(); return route.fulfill({ json: { task: { ...tasks(lang).find(t => t.id === body.task), ...body } } }); });
-  await page.route("**/console/api/task?*", route => route.fulfill({ json: { task: tasks(lang).find(t => route.request().url().includes(t.id)) } }));
-  await page.route("**/console/api/file?*", route => route.fulfill({ body: PHOTO, contentType: "image/svg+xml" }));
+  await json("**/console/api/tasks", () => ({ refresh: 60, max: 500, tasks: data.map(taskRow) }));
+  await page.route("**/console/api/tasks/edit", route => { const body = route.request().postDataJSON(); return route.fulfill({ json: { task: { ...data.find(t => t.id === body.task), ...body } } }); });
+  await page.route("**/console/api/task?*", route => route.fulfill({ json: { task: data.find(t => route.request().url().includes(t.id)) } }));
+  await page.route("**/console/api/file?*", route => {
+    const n = new URL(route.request().url()).searchParams.get("id")?.at(-1);
+    const art = n === "2" ? PHOTO.replace("#d9b26a", "#b9dbe3") : n === "3" ? PHOTO.replace("#d9b26a", "#9d86bd") : PHOTO;
+    return route.fulfill({ body: art, contentType: "image/svg+xml" });
+  });
   await json("**/.dalan/passkey/devices", () => ({ devices: [{ id: 1, name: "Windows", created_at: "2026-11-20T09:00:00Z", last_used_at: "2026-12-03T16:50:00Z", current: true }] }));
   await json("**/.dalan/passkey/device", () => ({ url: "https://mypc.dalans.ir/.dalan/passkey/register", svg: qr, expires_at: new Date((NOW + 300) * 1000).toISOString() }));
 }
@@ -116,10 +127,16 @@ const screens: Record<string, (page: Page, lang: Lang) => Promise<void>> = {
   },
   tasks: async page => { await page.goto("/console/#tasks"); await expect(page.locator("#tasks .task-item")).toHaveCount(7); },
   "tasks-ticked": async page => { await screens.tasks(page, "en"); await page.locator(`#tasks [data-task="${TASK.call}"] .task-check`).click(); await expect(page.locator('#tasks [aria-checked="true"]')).toHaveCount(2); },
-  "tasks-new": async (page, lang) => { await page.goto("/console/#tasks"); await page.locator("#btn-new-task").click(); await page.locator("#task-title").fill(lang === "fa" ? "تمدید دامنه‌ی سایت" : "Renew the domain of the site"); await page.locator("#task-text").fill(lang === "fa" ? "تا آخر ماه وقت دارد." : "It ends this month."); },
+  "tasks-new": async (page, lang) => { await screens.tasks(page, lang); await page.locator("#task-input").fill(lang === "fa" ? "بررسی پیامک سفارش" : "Check the order SMS"); },
   "task": page => openTask(page, TASK.ready, "#task-files .task-file"),
-  "task-text": page => openTask(page, TASK.loose, "#task-text"),
-  "task-ask": async page => { await openTask(page, TASK.ready, "#task-files .task-file"); await page.locator("#btn-run").click(); await expect(page.locator("dialog.task-sheet")).toBeVisible(); },
+  "task-text": page => openTask(page, TASK.ready, "#task-text"),
+  "task-editing": async page => { await openTask(page, TASK.ready, "#task-text"); await page.locator("#task-text").click(); await expect(page.locator("#task-input")).toBeFocused(); },
+  "task-empty": async page => { await openTask(page, TASK.ready, "#task-text"); await page.locator("#task-text").click(); await expect(page.locator("#task-input")).toBeFocused(); },
+  "task-rewrite": async page => { await openTask(page, TASK.ready, "#task-files .task-file"); await page.locator("#btn-rewrite").click(); await expect(page.locator("dialog[open]")).toBeVisible(); },
+  "task-undo": page => openTask(page, TASK.ready, "#task-text"),
+  "task-more": async page => { await openTask(page, TASK.ready, "#task-files .task-file"); await page.locator("#btn-task-more").click(); await expect(page.locator("#btn-run")).toBeVisible(); },
+  "task-photo": async page => { await openTask(page, TASK.ready, "#task-files img"); await page.locator("#task-files img").first().click(); await expect(page.locator("dialog[open] img")).toBeVisible(); },
+  "task-ask": async (page, lang) => { await screens["task-more"](page, lang); await page.locator("#btn-run").click(); await expect(page.locator("dialog.task-sheet")).toBeVisible(); },
   "task-running": page => openTask(page, TASK.works, ".task-run"),
   "task-question": page => openTask(page, TASK.asks, ".task-run"),
   "task-failed": page => openTask(page, TASK.broke, ".task-run"),
@@ -153,9 +170,12 @@ for (const shot of shots) for (const lang of ["en", "fa"] as const) for (const t
       localStorage.setItem("dalan.lang", l); localStorage.setItem("dalan.theme", th); localStorage.setItem("dalan.consent", "required");
     }, [lang, theme]);
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-    await demo(page, lang);
+    await demo(page, lang, shot.name);
     await screens[shot.name](page, lang);
-    await page.evaluate(async () => { (document.activeElement as HTMLElement | null)?.blur(); await document.fonts.ready; });
+    await page.evaluate(async keepFocus => {
+      if (!keepFocus) (document.activeElement as HTMLElement | null)?.blur();
+      await document.fonts.ready;
+    }, ["tasks-new", "task-editing", "task-empty", "task-more"].includes(shot.name));
     await page.mouse.move(0, 0);  // no button looks hovered
     await expect(page.locator(".toast")).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("dir", lang === "en" ? "ltr" : "rtl");

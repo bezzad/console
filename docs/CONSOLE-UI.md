@@ -77,17 +77,19 @@ Places and reasons (CON-563 to CON-569): `threadPlaces()` in `chat.js` is the fi
 
 Thread references (CON-148): in the main chat a thread is a card right under the message that handed it a task, and under the console's report of its result (the report's raw text is then hidden: the card alone stands for it, CON-215), never a card at the end of the chat. `threadRefs()` in `chat.js` draws one `.thread-ref-group` per kind: the owner-approved curved arrow (`threadArrow()`, viewBox 64×40, stroke 1.7, round caps; frozen paths in `ARROWS`, never redraw them; `--brand` bowing down for a new thread or a result, `--muted` bowing up for a thread named before; mirrored in LTR; it stays inside its own message), then one `.thread-ref` button per thread (44px, 42px on a phone; `--line` border on `--thread-ref-bg`; the state's icon on a 24px tile, the title in its own direction, the state in `--muted`, a chevron; state words hidden under 350px). Sizes are the `--thread-*` tokens in `console-tokens.css`. The kind comes from the transcript (the markers stay there), so the cards come back in place after a reload. The gallery shows both arrows.
 
-Tasks (CON-574 to CON-598, `tasks.js`): a plain todo list. `#view-tasks` is the list, `#view-task` the page of one task (`#tasks/<id>`); on a
-computer the list is the column beside the page. The list: search, a `segments` row (All, To do, In progress, Done, Archive), then the tasks to do and,
-under them, the done ones. A `.task-item` is a light row with a hairline: a round check box (`.task-check`, `role="checkbox"`, a 44px target, dashed and
-`aria-disabled` while a run works) that ticks and never opens, then the title, which opens the task. Under a title only what exists: the state of a run,
-the project, the number of files. A done row is ticked, muted and struck through; a row just ticked keeps its place until the list opens again. The page is
-one column of at most 640px: Title, Status (three `segments` as a radio group, the chosen one on `--brand`), Description (a text area that grows, the
-microphone at the end of its label's line). Under a line and quieter: files, project, Rewrite with AI, Previous text, Run. The page saves by itself and says so
-in the header (`#task-saved`); a description that another device changed too gives a `.task-conflict` box with both and two buttons. A new task is the same
-page, empty, with one primary button, Add, always in sight. A run at work is a `.tr-card` on top (the state, one line, the main action) and closes the
-fields; one that ended is at the end of the page with its result, threads and pull request. Run opens a sheet with the task, its project and what will happen;
-the focus starts on Cancel. Shown in the console gallery.
+Tasks (CON-574 to CON-598, `tasks.js`) has two places, `#tasks` and `#tasks/<id>`. A computer keeps the list beside the open task.
+One `.composer-zone` at the bottom uses the console message box with attachments, dictation and a single main action.
+
+- On the list, + adds a title and keeps focus for the next one. Search and the filters stay above the rows. The Done group
+  follows the other tasks. Ticking a row keeps it in place until the list opens again. The title opens the task. The native
+  status selector in the row and detail header includes Cancelled and Archive. The status and run state are independent.
+- In details, the title and the whole description load their text into the composer. The pencil sits at the top inline end
+  of the description. Highlight the selected field and show the editing label and Cancel above the composer. The check saves
+  one field. Keep drafts per task and ask before replacing a description changed on another device.
+- Under the title, the project button and Rewrite sit at opposite ends. Rewrite asks first and turns into Undo on success.
+  Below the description, photos form a grid and each file has a row with an icon, name, kind and size. Open an item to remove it.
+- The header menu offers Run and Delete. Both ask first. The run sheet names the project and starts with focus on Cancel.
+  Active work locks changes and shows progress and the way to the chat. The result, threads and pull requests stay below the task.
 
 Navigation (CON-154): `nav.tabs` has Projects, Chat, Tasks, Terminal and Settings, in that order; the current one has `aria-current="page"`. On a phone it is a bar docked to the bottom edge (CON-188: edge to edge, a line on top, blurred, its buttons in a centred row of at most 380px, the current tab on `--brand-soft`; CON-201: its background reaches the very bottom, under an iPhone's home bar, and the inset is padding inside it, `--console-home-bar`, so the buttons stay above the home indicator; never a margin under it; in the iPhone home-screen app WebKit opens a viewport the status bar shorter than the screen and paints nothing under it, so `#app` is never laid out past the viewport; an installed app's root is `100vh` (iOS then grows the viewport to the screen) and has the bar's colour), kept in the page flow; at 50em or more it is a 76px dock at the inline start (`--brand-soft` on the current tab, Settings at its foot). Projects (`#view-projects`, `renderProjects()` in `sessions.js`) is its `.panel-head` title over a search field over one `.project-row` per project (no frame until hover; the open one on `--brand-soft`): the project's icon on a 40px tile of its colour, its name over its active threads in `--muted`, its gear; then a plain New project row that opens Settings › Projects. A row opens the project's main session (CON-152). Chat shows the chat list (`#view-sessions`), or the open chat when the list shows. In a chat that is not a thread, `#btn-list` (Back) at the start of the bar goes to the list it was opened from. Back, the browser's back and a swipe from the back edge (24px at the inline start, then at least 60px inward, mostly sideways; `goBack()` in `app.js`) walk thread → main session → list, and settings page → settings list; a tab switch replaces the address, so Back never lands on the Terminal. On a phone a swipe to the right on an empty place (CON-206, `swipe-back.js`; right in both languages, so it never meets the reply pull) is Back too: at least 70px, quick (0.3px/ms) or a third of the screen, mostly sideways; never on a message, the message box, a control, a part that scrolls sideways, the terminal, selected text or the left 24px (the browser's own back). The page follows the finger (40%, at most 96px), still with reduced motion. None on a computer.
 
@@ -164,4 +166,5 @@ Files (CON-386, CON-387; `web/files.js`): a message's files are `.files` under i
 Pictures of the console for a web page are made from the real page with made-up data, never drawn by hand and never taken from a real console.
 
 - `tests/browser/console-shots.capture.ts` opens the pages and `console-shots-fixture.ts` has the data (projects `mysite` and `shop`). A new picture is one entry in `tests/browser/fixtures/shots.json` and one line in `screens`.
+- Task pictures use a 390×844 iPhone viewport at 3× in Chromium with sample tasks and files.
 - `ui-test` makes them by itself on a pull request that changes the page: the artifact `console-shots`, as `<name>-<en|fa>-<light|dark>.webp`.
