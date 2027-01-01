@@ -1720,6 +1720,14 @@ sealed partial class Chat : Hub
         }
     }
 
+    void BeginMove(string old)
+    {
+        parent = old;  // OpenOrMoving must see the handoff before the old id is released
+        lock (All) if (All.TryGetValue(old, out var me) && me == this) All.Remove(old);
+        Sessions.Release(old);
+        (Sid, Fork) = (null, null);
+    }
+
     /// <summary>CON-101: go on in a new session on another account with the chat as plain text (no tool output); the
     /// two show as one thread. False when there is nothing to carry (the switch then resumes as usual).</summary>
     bool Carry(string name, string by)
@@ -1731,10 +1739,9 @@ sealed partial class Chat : Hub
         Stop();
         var resume = LimitHere;
         Audit.Write("account_switch", ("sid", old), ("old", Account), ("new", name), ("by", by), ("resumed", resume), ("carried", text.Length));
-        lock (All) if (All.TryGetValue(old, out var me) && me == this) All.Remove(old);
-        Sessions.Release(old);
+        BeginMove(old);
         Resume.Clear(old);  // CON-228: the carry moves it to a new session on the new account
-        (Account, Sid, Fork, parent, carrying, limited, limitedUntil, ctx[0], lastTurn) = (name, null, null, old, true, false, null, 0, 0);
+        (Account, carrying, limited, limitedUntil, ctx[0], lastTurn) = (name, true, false, null, 0, 0);
         if (by == "limit") Audit.Write("main_moved", ("sid", old), ("engine", Engine), ("account", name), ("model", Model), ("why", by));  // CON-420: the line under it says where
         Emit(new JsonObject { ["t"] = "carried", ["from"] = old, ["account"] = name, ["model"] = Model, ["chars"] = text.Length });
         try { Start(); }
@@ -1808,9 +1815,7 @@ sealed partial class Chat : Hub
     void LeaveCodex()
     {
         var old = Sid!;
-        lock (All) if (All.TryGetValue(old, out var me) && me == this) All.Remove(old);
-        Sessions.Release(old);
-        (Sid, Fork, parent) = (null, null, old);
+        BeginMove(old);
         Audit.Write("codex_to_claude", ("sid", old));
     }
 
@@ -2149,7 +2154,7 @@ sealed partial class Chat : Hub
     public static (Chat?, string) Open(Cfg cfg, string? sid, string account, string codexAccount, string? cwd, string who, JsonObject setup, bool fork, string? project, string? thread = null, ApiRequest? request = null)
     {
         if (sid != null && !fork) sid = Sessions.Latest(sid);  // CON-137: a carried session opens its newest id
-        if (sid != null && !fork) lock (All) if (All.TryGetValue(sid, out var open)) return (open, "");
+        if (sid != null && !fork && OpenOrMoving(sid) is { } open) return (open, "");
         string? source = null;
         if (sid != null && fork)
         {
@@ -2261,6 +2266,14 @@ sealed partial class Chat : Hub
     public static void Renamed(string from, string to)
     {
         lock (All) foreach (var c in All.Values.Where(c => c.Project == from)) c.Project = to;
+    }
+
+    /// <summary>CON-137: the open chat that goes on from this session while the new one has no id or no transcript yet: opening
+    /// the old one now would make two chats of one.</summary>
+    public static Chat? OpenOrMoving(string sid)
+    {
+        if (OpenOf(sid) is { } open) return open;
+        lock (Live) return Live.FirstOrDefault(c => !c.Closed && c.parent == sid);
     }
 
     /// <summary>CON-140: the open chat of a session, or null.</summary>

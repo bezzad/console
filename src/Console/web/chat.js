@@ -12,7 +12,7 @@ const WS = matchMedia("(min-width: 56.3125em)"), desk = () => WS.matches && !PAN
 const listOn = (v) => S.view === v || (desk() && (S.view === "chat" ? S.list === v : S.view === "task" && v === "tasks"));
 /** The threads column: a wide screen, the chat of a project whose parent has threads, not hidden by the owner. */
 const threadsCol = () => WIDE.matches && !PANE && inChat() && !!shownThreads().length && !store.get("ws.threadsOff", false);
-const chatQuery = (extra) => ({ sid: S.sid || "", new: S.sid ? "" : S.newChat || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
+const chatQuery = (extra) => ({ sid: S.sid || S.movedFrom || "", new: S.sid || S.movedFrom ? "" : S.newChat || "", account: S.account, codex_account: S.codexAccount, cwd: S.cwd, project: S.project || "", engine: S.engine, model: S.model, effort: S.effort, mode: S.mode, ...extra });
 
 function modelLabel(m) {
   if (m.startsWith("ollama:")) return "💻 " + m.slice(7) + " (local)";
@@ -1691,6 +1691,24 @@ function takeMissed() {
   S.missed = null;
   chatScroll.missed(() => list.forEach(takeEvent));
 }
+/** The open chat has an id now, or a newer one (CON-137: it was carried on): the page keeps this one from here on. */
+function newId(id) {
+  if (id === S.sid) return;
+  const old = S.sid || S.movedFrom;
+  Object.assign(S, { sid: id, movedFrom: null });
+  store.set("last", { id, cwd: S.cwd, title: S.title });
+  if (old) keepWaiting(old, id);
+  if (S.pending) S.pending.key = id;
+  if (S.lost?.key.startsWith("new:")) S.lost.key = id;
+  loadThreads();
+  if (S.project) readMains();  // CON-200: the PC may have made it the project's main session
+}
+/** What waits for a chat's old id (a message on its way, the text of its box) waits for its new one. */
+function keepWaiting(old, id) {
+  for (const p of [S.pending, S.parked, S.lost, S.held]) if (p?.key === old) p.key = id;
+  const u = store.get("unsent"); if (u?.key === old) store.set("unsent", { ...u, key: id });
+  if (store.get("home.chat") === old) store.set("home.chat", id);  // CON-191
+}
 function takeEvent(ev) {
   if (ev.n && ev.n <= S.lastSeq) return;
   if (ev.n) S.lastSeq = ev.n;
@@ -1699,7 +1717,7 @@ function takeEvent(ev) {
       if (S.fresh) S.lastSeq = ev.last; else if (ev.run !== S.run) S.lastSeq = 0;
       S.run = ev.run; S.fresh = false;
       S.missed = null;
-      if (ev.lost > S.lastSeq && S.sid) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
+      if (ev.lost > S.lastSeq && (S.sid || S.movedFrom)) { reloadChat(); return; }  // CON-77: the backlog dropped events this page had not seen
       if (ev.back && ev.last > S.lastSeq) S.missed = { left: ev.back, list: [] };
       break;
     case "activity": if (!S.thinking) { S.thinking = true; chatBar(); } break;
@@ -1712,7 +1730,7 @@ function takeEvent(ev) {
       }
       S.busy = ev.busy;
       if (ev.busy) chatScroll.turnStart(); else if (!ev.n) chatScroll.turnEnd();  // CON-441: a numbered "not busy" also comes while Claude starts for this answer
-      if (!ev.busy) S.thinking = false; if (ev.sid) S.sid = ev.sid; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project;
+      if (!ev.busy) S.thinking = false; S.cwd = ev.cwd || S.cwd; S.project = ev.project || S.project; if (ev.sid) newId(ev.sid);
       if (ev.model) S.liveModel = ev.model;  // CON-75: the chat's own setup; the app's stored default stays as it is
       if ("real_model" in ev) S.realModel = ev.real_model || null;  // CON-133: the model Claude says it runs
       if (ev.effort) S.liveEffort = ev.effort;
@@ -1727,10 +1745,7 @@ function takeEvent(ev) {
       if (ev.account && ev.account !== S.account) { const said = switchAnswered(ev); S.account = ev.account; usageRing(); if (S.sid && !said) toast(t("acctSwitched", { name: acctLabel(ev.account) })); }
       else switchAnswered(ev);
       chatBar(); break; }
-    case "init": if (ev.sid && !S.sid) { S.sid = ev.sid; store.set("last", { id: ev.sid, cwd: S.cwd, title: S.title }); loadThreads();
-      if (S.pending) S.pending.key = ev.sid;
-      if (S.lost?.key.startsWith("new:")) S.lost.key = ev.sid;
-      if (S.project) readMains(); } break;  // CON-200: the PC may have made it the project's main session
+    case "init": if (ev.sid) newId(ev.sid); break;
     case "user": { if (ev.qid && $$(".msg.user").some((x) => x.dataset.qid === ev.qid)) break;  // CON-277: a held message, seen already
       queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from, ev.files); if (ev.queued) markHeld(el, ev.qid); stamp(el, ev.at);
       if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
@@ -1758,7 +1773,7 @@ function takeEvent(ev) {
     case "clear": clearEvent(ev); break;  // CON-272
     case "title": S.title = ev.title; if (S.sid) store.set("last", { id: S.sid, cwd: S.cwd, title: S.title }); chatBar(); toast(t("renamed"), "ok"); break;  // CON-136
     case "notice": chatNotice(ev); break;
-    case "carried": S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
+    case "carried": S.movedFrom = S.sid || ev.from; S.sid = null; S.account = ev.account; S.ctx = null; usageRing(); chatBar();  // CON-101: a new session; its id comes with init
       note("↪ " + t("carried", { name: movedName(ev), n: L.num(ev.chars) })); break;
     case "moved": note(movedText(ev)); break;  // CON-420: the main session's own move; its state follows
     case "permission": addPerm(ev); break;
@@ -1857,7 +1872,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch(); opens++;
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, cwd: null, project: null, title: "", ...emptyList(), prs: [], clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, movedFrom: null, cwd: null, project: null, title: "", ...emptyList(), prs: [], clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   apiChatState({ api: false });
   $("#messages").innerHTML = ""; chatScroll.reset(); store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
@@ -1865,7 +1880,7 @@ function goHome(view) {
 }
 $("#btn-home").onclick = () => goHome();
 /** CON-77: open the session again from its transcript (the page missed events the backlog no longer has). */
-const reloadChat = () => openSession({ id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine, api: S.apiChat, api_name: S.apiName, api_open: S.apiOpen, api_status: S.apiStatus }, chatScroll.save());
+const reloadChat = () => openSession({ id: S.sid || S.movedFrom, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine, api: S.apiChat, api_name: S.apiName, api_open: S.apiOpen, api_status: S.apiStatus }, chatScroll.save());
 let opens = 0;  // CON-604: only the newest opening draws
 /** What belongs to the list as it is drawn now. older: the cursor of the page before it. */
 const emptyList = () => ({ tools: {}, results: {}, loose: [], perms: {}, stream: null, compactEl: null, clearEl: null, lastAt: 0, spent: null, seen: new Set(), older: null, olderLine: null, olderBad: false, missed: null, loading: false });
@@ -1965,7 +1980,7 @@ async function openSession(s, place) {
   const draft = !s.id && !S.cwd;
   if (!s.id && !draft) S.engine = prefs.get("engine", "claude");
   if (!kept) Object.assign(S, { threads: [], mainSid: null, mainTitle: "", lastSeq: 0, ...emptyList() });
-  Object.assign(S, { realModel: null, missed: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, cwd: s.cwd, project: s.project || null, title: s.title, prs: s.prs || [], clearing: false, queued: null, busy: false, ctx: null, ...(kept ? {} : { reactions: {} }),
+  Object.assign(S, { realModel: null, missed: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, movedFrom: null, cwd: s.cwd, project: s.project || null, title: s.title, prs: s.prs || [], clearing: false, queued: null, busy: false, ctx: null, ...(kept ? {} : { reactions: {} }),
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   S.apiName = "";
@@ -1979,12 +1994,19 @@ async function openSession(s, place) {
     S.loading = true;  // CON-217: no empty state while the history comes
     try {
       const hist = await historyPage(s.id, { sent: unanswered() });
+      const id = hist.session?.id || s.id;  // CON-137: the chat may have moved while this page was away
       // CON-604: the place held is on an older page: that one too, before anything changes
       while (place?.at && hist.older && mine === opens && !(Math.min(...hist.items.map((it) => it.at || Infinity)) < place.at)) {
-        const page = await historyPage(s.id, { before: hist.older });
+        const page = await historyPage(id, { before: hist.older });
         Object.assign(hist, { items: [...page.items, ...hist.items], older: page.older });
       }
       if (mine !== opens) return;
+      if (id !== s.id) {
+        keepWaiting(s.id, id);
+        S.sid = id;
+        s = { ...s, id };
+        if (s.project) readMains();
+      }
       if (hist.session) apiChatState(hist.session);
       $("#messages").replaceChildren();
       // CON-77: a running session: follow from the event the transcript ends at, so nothing between the two is lost
@@ -2540,7 +2562,7 @@ async function upAgain(p) {
 }
 
 /* ---- CON-113: a message stays in the box until the console has it ---- */
-const unsentKey = (s) => s.id || s.sid || "new:" + s.cwd;
+const unsentKey = (s) => s.id || s.sid || s.movedFrom || "new:" + s.cwd;
 /** The text and photos stay; the send button waits for the console's ack. The typed text is kept in the browser too. */
 function sendMessage(text, images) {
   // CON-492: the message that was "not sent", sent again, is the same one; changed, it is a new one that withdraws it

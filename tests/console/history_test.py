@@ -1,5 +1,6 @@
 """c31, CON-600 to CON-602 and CON-605 on the server, and CON-137, one chat under several ids: a chat opens with the end of its transcript, page by page. The real
 program, a fake engine and made-up transcripts in temp folders only."""
+import calendar
 import json
 import re
 import shutil
@@ -146,15 +147,26 @@ class History(GatewayTest):
         c.until(lambda e: e.get("t") == "carried")
         return c
 
-    # Rules: CON-137, CON-601, CON-313
+    # Rules: CON-137, CON-601, CON-313, CON-573
     def test_an_old_id_shows_the_chat_as_it_went_on(self):
         w = self.world("went_on")
-        old = self.write(turns(0, 30), w=w)
+        # 18:39 in Tehran. This was the last event the phone could see at 23:07.
+        at = calendar.timegm((2026, 12, 29, 15, 9, 0))
+        limit = said("assistant", "You've hit your 5-hour limit · resets 10:10pm (Asia/Tehran)", at,
+                     isApiErrorMessage=True, error="rate_limit")
+        limit["message"]["model"] = "<synthetic>"
+        old = self.write([*turns(0, 30), limit], w=w)
         w.start(on=False)
+        before = self.history(old, w=w)
+        notice, = [i for i in before["items"] if i["kind"] == "notice"]
+        self.assertEqual((notice["at"], notice["limit"], notice["reset"]), (at, True, at + 3 * 3600 + 31 * 60))
+        self.assertEqual(self.words(before["items"])[-1], "answer 29")
         c = self.carry(w, old)
         c.until(lambda e: e.get("t") == "init" and e.get("sid") == CARRIED)
         c.until(lambda e: e.get("t") == "done")
-        self.write([said("user", "<console-carry>\nthe chat so far", 1_790_010_000), said("assistant", "I have the context.", 1_790_010_001)], sid=CARRIED, w=w)
+        moved = at + 4 * 3600 + 23 * 60  # 23:02
+        self.write([said("user", "<console-carry>\nthe chat so far", moved),
+                    said("assistant", "I have the context.", moved + 1)], sid=CARRIED, w=w)
         c.send(t="config", engine="codex", model="default", effort="default", mode="default")
         c.until(lambda e: e.get("t") == "state" and e.get("engine") == "codex")
         for n, text in enumerate(("ادامه بده keep me", "چخبر")):
@@ -162,31 +174,37 @@ class History(GatewayTest):
             c.until(lambda e: e.get("t") == "done")
         late = ["I have the context.", "ادامه بده keep me", "codex ok", "چخبر", "codex ok"]
         whole = [x for n in range(30) for x in (f"question {n}", f"answer {n}")] + late
-        for when in ("while the chat is open", "after a restart of the console"):
-            with self.subTest(when):
+        for restart in (False, True):
+            if restart:
+                c.close()
+                w.end()
+                w.start(on=False)
+            with self.subTest(restart=restart):
                 page = self.history(old, w=w)  # the page still knows the id from before the move
                 self.assertEqual(self.words(page["items"])[-5:], late)
                 self.assertEqual(page["session"]["id"], CARRIED)
                 self.assertEqual(page["items"], self.history(CARRIED, w=w)["items"])
+                self.assertEqual([i for i in page["items"] if i["kind"] == "notice"], [notice])
+                self.assertEqual(w.page("/api/threads?sid=" + old)[1]["main"], CARRIED)
                 words = self.words(page["items"])
                 while page.get("older"):
                     page = self.history(old, w=w, before=page["older"])
                     words = self.words(page["items"]) + words
                 self.assertEqual(words, whole)  # every message once, in its order
-                self.assertEqual(w.page("/api/threads?sid=" + old)[1]["main"], CARRIED)
-            c.close()
-            w.end()
-            w.start(on=False)
 
     # Rule: CON-137
     def test_an_old_id_joins_the_chat_that_has_no_new_id_yet(self):
         w = self.world("moving", FAKE_CARRY_WAIT="4")
         old = self.write(turns(0, 3), w=w)
         w.start(on=False)
-        self.carry(w, old)
-        self.assertEqual(self.words(self.history(old, w=w)["items"])[-1], "answer 2")
+        c = self.carry(w, old)
+        page = self.history(old, w=w)
+        self.assertEqual(self.words(page["items"])[-1], "answer 2")
+        self.assertEqual(page["run"], next(e["run"] for e in c.seen if e["t"] == "hello"))
         again = w.chat(sid=old, account="a1")  # the phone comes back in the middle of the move
         again.until(lambda e: e.get("t") == "init" and e.get("sid") == CARRIED)  # the same chat, not a second one on the old session
+        c.close()
+        again.close()
         runs = [x["argv"] for x in map(json.loads, (w.home / "fake.log").read_text().splitlines()) if "argv" in x]
         self.assertEqual(len([a for a in runs if "--resume" in a and a[a.index("--resume") + 1] == old]), 1, "only the first opening resumed the old session")
 
