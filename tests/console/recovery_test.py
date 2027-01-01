@@ -228,7 +228,7 @@ class Recovery(GatewayTest):
 
     # Rule: CON-621
     def test_a_connection_that_comes_and_goes(self):
-        self.start(resume_tries=2)
+        self.start(resume_tries=3)
         self.main()
         self.seed("one")
         self.cut(CUT)

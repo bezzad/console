@@ -138,6 +138,22 @@ public class ConsoleNetworkTests
         Assert.Equal(10, r.Wait(at, 10));
     }
 
+    [Fact]
+    [Trait("Rule", "CON-359")]
+    public void A_slow_check_of_a_program_that_just_started_never_stops_it()
+    {
+        int[] waits = [2, 5];
+        var r = new NetworkRecovery();
+        r.Lost(0, waits);
+        Assert.True(r.Record(false, 2, 3, waits, 2));        // the first try; the next is due at 7
+        Assert.False(r.Record(false, 7.5, 3, waits, 2.1));   // began as the program started, ended after 7
+        Assert.Equal(1, r.Attempt);
+        Assert.Equal(0.2, r.Wait(7.5, 10));                  // so it is looked at again at once
+        Assert.True(r.Record(false, 8, 3, waits, 7.7));
+        Assert.False(r.Record(true, 15, 3, waits, 8.1));
+        Assert.Equal("green", r.State);
+    }
+
     [Theory]
     [Trait("Rule", "CON-620")]
     [InlineData("API Error: Connection dropped (ECONNRESET). Check the proxy set in https_proxy, then try again.", true)]

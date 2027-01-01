@@ -11,6 +11,8 @@
 When the active route is lost (its checks fail `network_failures` times, or sing-box exits), the console SHALL start
 it again by itself after the waits in `network_retry` (2, 5, 10, 30, then 60 seconds each time) until a check passes or the
 owner stops it. Checks SHALL go on between two starts, so a server that answers again is seen within `network_interval`.
+A check that began before the wait was over SHALL never cause the next start, however late it ends: the program had only
+just started.
 The page SHALL show "Retrying (attempt N)" in the status pill and the header's signal.
 
 #### Scenario: A miss
@@ -28,6 +30,10 @@ The page SHALL show "Retrying (attempt N)" in the status pill and the header's s
 #### Scenario: Hours later
 - **WHEN** the server answers again after many failed tries
 - **THEN** the route turns green without a press, and one tunnel program runs
+
+#### Scenario: A slow check right after a start
+- **WHEN** a check begins as the tunnel program starts, fails, and ends after the next try is due
+- **THEN** the program is checked again before it is started again
 
 #### Scenario: Stop
 - **WHEN** the owner presses the button (CON-444) while it is retrying

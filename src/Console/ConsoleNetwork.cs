@@ -40,8 +40,9 @@ public sealed class NetworkRecovery
         return parts.Select(int.Parse).ToArray();
     }
 
-    /// <summary>True when a new try is due now.</summary>
-    public bool Record(bool ok, double now, int threshold, IReadOnlyList<int> waits)
+    /// <summary>True when a new try is due now. `began`: when this check began. One that began before the wait was over met a
+    /// program that had only just started: late as it ends, it never stops that one; the next check does.</summary>
+    public bool Record(bool ok, double now, int threshold, IReadOnlyList<int> waits, double? began = null)
     {
         first = waits[0];
         if (ok)
@@ -57,7 +58,7 @@ public sealed class NetworkRecovery
             else State = "blocked";   // CON-371: sing-box may run, but no traffic passed
             return false;
         }
-        if (now < next) return false;
+        if ((began ?? now) < next) return false;
         Attempt++;
         next = now + waits[Math.Min(Attempt, waits.Count - 1)];
         return true;
@@ -789,7 +790,7 @@ static class ConsoleNetwork
                 {
                     var before = (State, last?.Programs, vpn, lastWhy);
                     var carried = (up, last?.Programs);
-                    var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry());
+                    var retry = recovery.Record(ok, now, (int)Math.Clamp(cfg.Long("network_failures", 3), 1, 100), Retry(), started / 1000d);
                     if (ok)
                     {
                         Interlocked.Exchange(ref lastMs, result.Ms);
