@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -32,11 +34,12 @@ static partial class Api
     }
 
     // ---- the page's build, name, manifest ---------------------------------------------------------------------------
-    static readonly string BuildId = Convert.ToHexStringLower(SHA256.HashData(Web.Where(kv => kv.Key == "index.html" || kv.Key == "sw.js" ||
-            (!kv.Key.Contains('/') && (kv.Key.EndsWith(".js") || kv.Key.EndsWith(".css")))).OrderBy(kv => kv.Key, StringComparer.Ordinal)
-        .SelectMany(kv => kv.Value).ToArray()))[..7];
+    static readonly Dictionary<string, string> Sums = Web.ToDictionary(kv => kv.Key, kv => Convert.ToHexStringLower(SHA256.HashData(kv.Value)));
     static readonly string BuildDate = File.GetLastWriteTime(Environment.ProcessPath ?? "").ToString("yyyy-MM-dd HH:mm");
     public static readonly string Version = typeof(Api).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
+    /// <summary>CON-626: of every file and the version, so a page that a device keeps is never the one of another release.</summary>
+    static readonly string BuildId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+        string.Join('\n', Sums.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key} {kv.Value}").Prepend(Version)))))[..7];
     /// <summary>CON-187: the commit the console was built from (after the version's `+`), for its Source row; "" when unknown.</summary>
     public static readonly string Commit = CommitOf(typeof(Api).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
     static string CommitOf(string? v) => v is { } s && s.IndexOf('+') is var i and >= 0 ? s[(i + 1)..] : "";
@@ -47,6 +50,38 @@ static partial class Api
         ".png" => "image/png", ".woff2" => "font/woff2", ".webmanifest" => "application/manifest+json", ".txt" => "text/plain; charset=utf-8", ".json" => "application/json; charset=utf-8",
         _ => "application/octet-stream",
     };
+
+    // ---- CON-629: small on the line --------------------------------------------------------------------------------
+    /// <summary>static/files.json: the files a device keeps with the page (sw.js), to fetch only what changed and to check each one.</summary>
+    static byte[] FileList()
+    {
+        var files = new JsonObject();
+        foreach (var (name, body) in Web.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            if (Path.GetExtension(name) is ".js" or ".css" or ".woff2" or ".svg" && name != "sw.js")
+                files[name] = new JsonObject { ["size"] = body.Length, ["v"] = Sums[name] };
+        return Encoding.UTF8.GetBytes(J.Dump(new JsonObject { ["build"] = BuildId, ["files"] = files }));
+    }
+
+    static readonly ConcurrentDictionary<string, byte[]> Packed = new();
+    static byte[] Pack(byte[] body)
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.Optimal)) gz.Write(body);
+        return ms.ToArray();
+    }
+
+    static bool TakesGzip(Request r) => r.H("Accept-Encoding").Split(',', StringSplitOptions.TrimEntries).Contains("gzip", StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>An embedded file: 304 when the browser has it, else packed when it is text and the browser takes that.</summary>
+    static void Static(Request r, string rel, byte[] body)
+    {
+        var tag = $"W/\"{Sums[rel][..16]}\"";
+        (string, string)[] headers = [("Cache-Control", "no-cache"), ("ETag", tag), ("Vary", "Accept-Encoding")];
+        if (r.H("If-None-Match").Split(',', StringSplitOptions.TrimEntries).Contains(tag)) { r.Reply(304, [], Mime(rel), headers); return; }
+        if (TakesGzip(r) && Path.GetExtension(rel) is ".js" or ".css" or ".svg" or ".json" or ".txt")
+            r.Reply(200, Packed.GetOrAdd(rel, _ => Pack(body)), Mime(rel), [.. headers, ("Content-Encoding", "gzip")]);
+        else r.Reply(200, body, Mime(rel), headers);
+    }
 
     static string IconUri(string rel) => $"data:{Mime(rel)};base64,{Convert.ToBase64String(Web[rel])}";
 
@@ -150,7 +185,9 @@ static partial class Api
         var html = Encoding.UTF8.GetString(Web["index.html"]).Replace("{{NAME}}", Esc(cfg.AppName)).Replace("{{V}}", BuildId)
             .Replace("{{BUILD}}", $"{BuildId} · {BuildDate}").Replace("{{VERSION}}", Version).Replace("{{TOUCH_ICON}}", IconUri("apple-touch-icon.png"))
             .Replace("{{MANIFEST}}", Esc(ManifestUri(cfg, r.H("Host") is { Length: > 0 } h ? h : "localhost")));
-        r.Reply(200, Encoding.UTF8.GetBytes(html), "text/html; charset=utf-8", set);
+        var body = Encoding.UTF8.GetBytes(html);
+        if (TakesGzip(r)) r.Reply(200, Pack(body), "text/html; charset=utf-8", set, ("Vary", "Accept-Encoding"), ("Content-Encoding", "gzip"));
+        else r.Reply(200, body, "text/html; charset=utf-8", set, ("Vary", "Accept-Encoding"));
     }
 
     // ---- routes --------------------------------------------------------------------------------------------------
@@ -184,11 +221,12 @@ static partial class Api
                 r.Reply(200, Encoding.UTF8.GetBytes(J.Dump(Manifest(r.Cfg))), "application/manifest+json", ("Cache-Control", "no-cache"));
                 return;
             }
+            if (path == "/static/files.json") { r.Reply(200, FileList(), Mime(path), ("Cache-Control", "no-cache")); return; }  // CON-629
             var rel = path.StartsWith("/static/") ? path["/static/".Length..] : path[1..];
             // only the embedded files by exact name: no path is ever opened, so nothing can escape web/
             if (rel == "index.html" || !Web.TryGetValue(rel, out var body)) { r.Error(404, "not found"); return; }
             if (rel == "speech-worker.js") r.Policy = Request.SpeechCsp;  // CON-549
-            r.Reply(200, body, Mime(rel), ("Cache-Control", "no-cache"));
+            Static(r, rel, body);
             return;
         }
         if (!Gate(r)) return;

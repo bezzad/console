@@ -257,7 +257,7 @@ sealed class Request
 
     static string Reason(int code) => code switch
     {
-        200 => "OK", 202 => "Accepted", 303 => "See Other", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
+        200 => "OK", 202 => "Accepted", 303 => "See Other", 304 => "Not Modified", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
         405 => "Method Not Allowed", 409 => "Conflict", 410 => "Gone", 411 => "Length Required", 413 => "Payload Too Large",
         415 => "Unsupported Media Type", 422 => "Unprocessable Content", 429 => "Too Many Requests", 500 => "Internal Server Error", 503 => "Service Unavailable",
         _ => "Status",

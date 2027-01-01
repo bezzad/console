@@ -40,8 +40,14 @@ test("CON-66 console CSS gets pixel lengths and colors from tokens", () => {
     assert.doesNotMatch(values.replace(/"[^"]*"|'[^']*'/g, ""), namedColor, file);
     assert.doesNotMatch(values, /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i, file);
   }
-  assert.match(read("app.css"), /@import url\("console-tokens\.css"\)/);
-  assert.match(read("app.css"), /@import url\("controls\.css"\)/);
+  for (const file of files.filter(file => file.endsWith(".css"))) assert.doesNotMatch(read(file), /@import/, file);  // CON-626: an import has no build
+});
+
+test("CON-626 the page asks for every script and style sheet of its own build", () => {
+  const html = read("index.html");
+  for (const [, file] of html.matchAll(/(?:src|href)="(static\/[^"]+\.(?:js|css)[^"]*)"/g)) assert.match(file!, /\?v=\{\{V\}\}$/, file);
+  for (const file of files.filter(file => file.endsWith(".js") && file !== "sw.js"))
+    assert.doesNotMatch(read(file), /static\/[\w/-]+\.(?:js|css)\b(?!\?v=)/, file);
 });
 
 test("CON-66 console actions use the shared Button", () => {

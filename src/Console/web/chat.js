@@ -2566,6 +2566,7 @@ takesFiles(chatBox, $("#btn-attach"), $("#file"), $("#file-camera"), $("#view-ch
 $("#composer").onsubmit = (e) => { e.preventDefault(); submitMessage(); };
 async function submitMessage() {
   if (S.apiOpen) return;
+  if (!S.st) { toast(t("connWait"), "info"); return; }  // CON-627: the text stays in the box
   const text = input.value.trim();
   if (S.pending || S.held?.here) return;  // CON-113: one message at a time, until the console has it
   if (S.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }  // CON-304: never without a file the owner attached

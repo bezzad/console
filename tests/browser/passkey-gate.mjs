@@ -4,13 +4,17 @@
 // routed request never meets a redirect, and the service worker's requests pass a route by.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const worlds = new Map();
-const nameOf = request => /(?:^|; )gate=([\w-]+)/.exec(request.headers.cookie ?? "")?.[1];
+export const nameOf = request => /(?:^|; )gate=([\w-]+)/.exec(request.headers.cookie ?? "")?.[1];
 /** out: the passkey session is over; old: only the console's own cookie is; status: every answer is this; slow: ms before the
  *  passkey page; alone: a console with no Dalan (401 for all); mute: a message is taken but its events are lost, until the page
  *  connects again (the console's backlog) or sends again; lose: a message never arrives; echo: a taken message shows in the chat;
- *  stuck: uploads fail; hang: a request is never answered, not even later, like one a phone left behind when it slept. */
-function worldOf(name) {
+ *  stuck: uploads fail; hang: a request is never answered, not even later, like one a phone left behind when it slept.
+ *  CON-626: sw: the service worker and files as the console sends them (plain: as it sent them before); build: the console's build;
+ *  turn {at, build}: it changes as the file `at` is asked; cutAt: the line drops at that file; bad: a file that is not the one of
+ *  the list; down: no request gets through; other: another page answers in the console's place; asked: the files sent; homes: page loads. */
+export function worldOf(name) {
   if (!worlds.has(name)) worlds.set(name, { out: false, old: false, status: 0, slow: 0, alone: false, mute: false, lose: false, echo: false, stuck: false, hang: false,
+    sw: false, plain: false, build: "test", turn: null, cutAt: "", bad: "", down: false, other: false, asked: [], homes: 0,
     csrf: "c1", taken: [], got: [], sends: [], missed: [], chats: [], pages: 0, logins: 0, uploads: 0, returns: [], streams: new Set() });
   return worlds.get(name);
 }
@@ -45,6 +49,7 @@ export function gateAnswer(request, response, path, state) {
     });
   }
   if (w.hang) return true;
+  if (w.down) { request.socket.destroy(); return true; }
   if (path === "/.dalan/passkey" && get) {
     if (request.headers["sec-fetch-mode"] === "navigate") { w.pages++; w.returns.push(new URL(request.url, "http://x").searchParams.get("r")); }
     setTimeout(() => response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(LOGIN), w.slow);
@@ -62,12 +67,17 @@ export function gateAnswer(request, response, path, state) {
     response.writeHead(302, { Location: "/.dalan/passkey?r=" + encodeURIComponent(request.url), "Cache-Control": "no-store" }).end();
     return true;
   }
-  if (path === "/console/" && w.old) { w.old = false; w.csrf = "c2"; }  // the page's answer renews the console's cookie
+  if (path === "/console/" || path === "/console/index.html") {
+    w.homes++;
+    if (w.old) { w.old = false; w.csrf = "c2"; }  // the page's answer renews the console's cookie
+    if (w.other) { response.writeHead(200, { "Content-Type": "text/html" }).end("<title>Log in</title>"); return true; }
+  }
   if (!/^\/console\/(api|sse)\//.test(path)) return false;
   if (w.old) return json(response, { error: "session expired: reload the page", reload: true }, 401);
   if (!get && request.headers["x-csrf"] !== w.csrf) return json(response, { error: "bad csrf token" }, 403);
   if (path === "/console/api/state") return json(response, { ...state, csrf: w.csrf, send_wait: 3,
     upload: { chunk_kb: 256, tries: 5, backoff: 0.2, backoff_max: 0.5, wait: 90, max_files: 10, max_mb: 20 } });
+  if (path === "/console/api/build" && w.sw) return json(response, { build: w.build });
   const asked = new URL(request.url, "http://x").searchParams;
   if (path === "/console/api/history") return json(response, { session: {}, reactions: {}, taken: (asked.get("sent") ?? "").split(",").filter(id => w.taken.some(m => m.id === id)), items: [{ kind: "user", text: "the first question", at: 1764700000 },
     { kind: "assistant", text: "the first answer", at: 1764700010 }, ...w.taken.map(m => ({ kind: "user", text: m.text, images: m.images, at: 1764700020 }))] });

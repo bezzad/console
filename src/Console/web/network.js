@@ -464,7 +464,7 @@ async function networkLogin(address, name) {
 let netQrLib = null;
 const netJsQr = () => netQrLib ||= new Promise((done, fail) => {
   if (window.jsQR) return done(window.jsQR);
-  const script = h("script", { src: "static/vendor/jsQR.js" });
+  const script = h("script", { src: "static/vendor/jsQR.js?v=" + BUILD });
   script.onload = () => window.jsQR ? done(window.jsQR) : fail(new Error("netQr_failed"));
   script.onerror = () => { netQrLib = null; fail(new Error("netQr_failed")); };
   document.head.append(script);
