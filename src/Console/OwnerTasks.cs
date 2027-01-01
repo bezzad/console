@@ -94,14 +94,21 @@ static partial class OwnerTasks
     static string StateOf(JsonNode? t) => Runs(t).LastOrDefault() is { } r && r.Str("state") is { Length: > 0 } s and not "withdrawn"
         && (IsOpen(r) || t.Str("status").Length == 0) ? s : "open";
 
-    /// <summary>CON-596: `todo`, `doing` or `done`: the owner's word, else the end of the last run: done, or the status from before it.</summary>
-    static string StatusOf(JsonNode? t) => Runs(t).LastOrDefault() switch
+    /// <summary>CON-596: `todo`, `doing`, `done` or `cancelled`: the owner's word, the one the page shows. A run takes `status` away, so
+    /// <see cref="Touch"/> keeps it in `manual_status`. With neither, an older console wrote the task: there its last run set the status.</summary>
+    static string ManualStatusOf(JsonNode? t)
     {
-        { } r when IsOpen(r) => "doing",
-        var _ when t.Str("status") is { Length: > 0 } own => own,
-        { } r when r.Str("state") == "done" => "done",
-        var r => r.Str("was") is { Length: > 0 } was ? was : "todo",
-    };
+        if (t.Str("status") is { Length: > 0 } own) return own;
+        if (t.Str("manual_status") is { Length: > 0 } kept) return kept;
+        var run = Runs(t).LastOrDefault();
+        if (IsOpen(run)) return "doing";
+        if (run.Str("state") == "done") return "done";
+        return run.Str("was") is { Length: > 0 } was ? was : "todo";
+    }
+
+    /// <summary>CON-582: the status a run goes by, never shown: `done` is an archived task, which cannot run; every other task can, whatever the
+    /// owner's word. A run keeps it in `was`, in the words an older console knows.</summary>
+    static string StatusOf(JsonNode? t) => t.Bool("archived") ? "done" : ManualStatusOf(t) == "doing" ? "doing" : "todo";
 
     static bool IsOpen(JsonNode? run) => run.Str("state") is "queued" or "running" or "question";
 
@@ -126,6 +133,16 @@ static partial class OwnerTasks
         return all;
     }
 
+    /// <summary>CON-581: the description is a rewrite that the owner did not change since: also the prompt of an older console (`prompted`).</summary>
+    static bool CanUndo(JsonNode? t) => t.Bool("ai") || t.Bool("prompted") || InUse(t);
+
+    /// <summary>A new description; `ai`: by a rewrite.</summary>
+    static void SetText(JsonObject t, JsonObject one, string text, bool ai)
+    {
+        (one["text"], t["ai"]) = (text, ai);
+        t.Remove("prompted");
+    }
+
     /// <summary>The one entry of a task that is being changed; an older task becomes one description here.</summary>
     static JsonObject One(JsonObject t)
     {
@@ -137,6 +154,7 @@ static partial class OwnerTasks
             ["files"] = new JsonArray(old.SelectMany(e => e.A("files")).Select(f => f?.DeepClone()).ToArray()),
         };
         t["before"] = J.Arr(Before(t));
+        if (InUse(t)) t["prompted"] = true;  // not `ai`: the next rewrite must keep these words too
         (t["titled"], t["entries"]) = (true, new JsonArray(one));
         t.Remove("prompt");
         return one;
@@ -162,9 +180,11 @@ static partial class OwnerTasks
         if (rev != t.Long("rev")) throw new TaskRefused(409, "changed", "this task was changed on another device");
     }
 
-    /// <summary>The owner changed the task: a new revision, and the last rewrite's error is over.</summary>
+    /// <summary>The owner changed the task: a new revision, and the last rewrite's error is over. The status it shows is kept as the owner's:
+    /// from here on no run sets it (CON-596).</summary>
     static void Touch(string id, JsonObject t)
     {
+        t["manual_status"] = ManualStatusOf(t);
         t["rev"] = t.Long("rev") + 1;
         t["updated"] = Sessions.Now;
         ForgetError(id);
@@ -202,7 +222,7 @@ static partial class OwnerTasks
     }
 
     static string? MaybeStatus(JsonObject b) => MaybeText(b, "status") is not { } s ? null
-        : s is "todo" or "doing" or "done" ? s : throw Bad("status: todo, doing or done");
+        : s is "todo" or "doing" or "done" or "cancelled" ? s : throw Bad("status: todo, doing, done or cancelled");
 
     static HashSet<string> Uploads(IEnumerable<string> ids) => ids.Where(id => Files.Get(id) is { } m && m.Str("dir") == "in" && m.A("sids").Count == 0).ToHashSet();
 
@@ -278,10 +298,9 @@ static partial class OwnerTasks
             var one = One(t);
             if (files != null) one["files"] = files;
             if (title != null) t["title"] = title;
-            if (text != null && text != one.Str("text")) (one["text"], t["ai"]) = (text, false);
+            if (text != null && text != one.Str("text")) SetText(t, one, text, false);
             if (project != null) t["project"] = project;
-            if (status != null) t["status"] = status;
-            if (status is "todo" or "doing") t["archived"] = false;  // CON-591
+            if (status != null) (t["status"], t["archived"]) = (status, false);  // CON-591
             Touch(id, t);
         });
         Release(had);
@@ -300,21 +319,21 @@ static partial class OwnerTasks
             var before = Before(t);
             if (before.Count == 0) throw new TaskRefused(409, "no_previous", "this task has no earlier text");
             t["before"] = J.Arr(before.SkipLast(1).Prepend(one.Str("text")));
-            (one["text"], t["ai"]) = (before[^1], false);
+            SetText(t, one, before[^1], false);
             Touch(id, t);
         });
         return id;
     }
 
-    /// <summary>CON-591: only a done task, and only by the owner. A second press changes nothing.</summary>
+    /// <summary>CON-591: any task that is not at work, and only by the owner; its status stays. A second press changes nothing. An older page sends no `rev`.</summary>
     static string Archive(JsonObject b)
     {
-        var id = Name(b, "task", TaskIdRe());
+        var (id, rev) = (Name(b, "task", TaskIdRe()), b.ContainsKey("rev") ? Rev(b) : (long?)null);
         Store.Update(d =>
         {
             var t = Of(d, id);
-            if (StatusOf(t) != "done") throw new TaskRefused(409, "not_done", "only a done task can be archived");
             if (t.Bool("archived")) return;
+            Check(id, t, rev ?? t.Long("rev"));
             t["archived"] = true;
             Touch(id, t);
         });
@@ -359,12 +378,12 @@ static partial class OwnerTasks
         public bool AtWork(JsonNode? t) => Runs(t).Any(r => atWork.Value.Contains(r.Str("id")));
     }
 
-    /// <summary>CON-582: "" when Run is on, else why not.</summary>
+    /// <summary>CON-582: "" when Run is on, else why not. For `archived` the run itself is refused with the older code `done`.</summary>
     static string RunWhy(Look look, string id, JsonObject t)
     {
         if (IsOpen(Runs(t).LastOrDefault())) return "locked";
         if (look.Rewrites.Running.Contains(id)) return "rewriting";
-        if (StatusOf(t) == "done") return "done";
+        if (t.Bool("archived")) return "archived";
         var project = t.Str("project");
         if (project.Length == 0) return "no_project";
         if (!look.HasProject(project)) return "project_gone";
@@ -380,7 +399,7 @@ static partial class OwnerTasks
         var run = state == "open" ? null : Runs(t).LastOrDefault();
         return new JsonObject
         {
-            ["id"] = id, ["rev"] = t.Long("rev"), ["title"] = t.Str("title"), ["project"] = OrNull(t.Str("project")), ["status"] = StatusOf(t), ["state"] = state,
+            ["id"] = id, ["rev"] = t.Long("rev"), ["title"] = t.Str("title"), ["project"] = OrNull(t.Str("project")), ["status"] = ManualStatusOf(t), ["state"] = state,
             ["why"] = state == "failed" ? run.Str("why") : "", ["wait"] = state == "queued" ? WaitOf(look.Tasks, run!) : null,
             ["ask"] = state == "question" ? run?["ask"]?.DeepClone() : null, ["created"] = t.Num("created"), ["updated"] = t.Num("updated"),
             ["archived"] = t.Bool("archived"), ["file_count"] = FilesOf(t).Count,
@@ -404,7 +423,7 @@ static partial class OwnerTasks
         var o = Summary(look, id, t);
         o["text"] = TextOf(t);
         o["files"] = new JsonArray(Entries(t).SelectMany(e => e.A("files").OfType<JsonObject>()).Select(f => (JsonNode?)FileView(f)).ToArray());
-        o["previous"] = Before(t).Count > 0;
+        (o["previous"], o["can_undo"]) = (Before(t).Count > 0, CanUndo(t));
         o["runs"] = new JsonArray(Runs(t).Where(r => r.Str("state") != "withdrawn").Select(r => (JsonNode?)RunView(r)).ToArray());
         return o;
     }

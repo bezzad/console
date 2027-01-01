@@ -131,7 +131,7 @@ static partial class OwnerTasks
                         while (before.Count > 1 && before.Sum(x => (long)x.Length) > cfg.Tasks("task_text_max")) before.RemoveAt(0);
                         now["before"] = J.Arr(before);
                     }
-                    (one["text"], now["ai"]) = (text, true);
+                    SetText(now, one, text, true);
                     Touch(id, now);
                 });
                 return;

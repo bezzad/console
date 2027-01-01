@@ -15,7 +15,7 @@ import uuid
 from gateway_test import TMP, GatewayTest, alive, listens, until
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-LOCKED = ({"title": "x"}, {"text": "x"}, {"files": []}, {"project": ""}, {"status": "todo"}, {"status": "doing"}, {"status": "done"})
+LOCKED = ({"title": "x"}, {"text": "x"}, {"files": []}, {"project": ""}, {"status": "todo"}, {"status": "doing"}, {"status": "done"}, {"status": "cancelled"})
 
 
 def aes(key, nonce, data, tag=None):
@@ -244,7 +244,7 @@ class Tasks(GatewayTest):
         sessions = len(self.w.sessions())
         t = self.add("marked-one", project="work")
         t = self.edit(t, text="marked-two", title="Other")
-        for status in ("doing", "done", "todo", "done", "doing", "todo"):  # both ways, as often as the owner likes
+        for status in ("doing", "done", "cancelled", "todo", "done", "doing", "cancelled", "todo"):  # both ways, as often as the owner likes
             t = self.edit(t, status=status)
             self.assertEqual((t["status"], [x["status"] for x in self.list()], t["state"]), (status, [status], "open"))
         t = self.edit(self.edit(t, status="done"), text="marked-three", title="A done task is edited too")
@@ -311,14 +311,18 @@ class Tasks(GatewayTest):
         want = [("Fix the login", "and its test", False), (long[:120].rstrip(), long + "\nmore", False), ("Mine", "Mine\ntwo  spaces\n\nlast\n\nsecond", False),
                 ("Own words", "A clear prompt\n\nadded later", True), ("Mine too", "own", True), ("Empty", "", False)]
         self.assertEqual([(t["title"], t["text"], t["previous"]) for t in map(self.get, ids)], want)
+        undo = [False, False, False, True, False, False]  # only a prompt that was in use
+        self.assertEqual([self.get(i)["can_undo"] for i in ids], undo)
         self.assertEqual([x["status"] for x in self.list()], ["todo"] * 6)
         self.assertEqual([(f["n"], f["name"]) for f in self.get(ids[0])["files"]], [(1, "a.txt"), (2, "b.txt")])
         self.assertEqual(self.store()["tasks"], before)  # to look changes nothing
         # the first change makes it one description, and nothing is lost or comes back twice
         self.assertEqual([(t["title"], t["text"], t["previous"]) for t in (self.edit({"id": i}, status="done") for i in ids)], want)
+        self.assertEqual([self.get(i)["can_undo"] for i in ids], undo)  # a status is no change of the description
         t = self.edit({"id": ids[0]}, title="Another name")
         self.assertEqual((t["text"], len(t["files"])), ("and its test", 2))
-        self.assertEqual(self.ok("undo", task=ids[3], rev=self.get(ids[3])["rev"])["text"], "of the owner")
+        t = self.ok("undo", task=ids[3], rev=self.get(ids[3])["rev"])
+        self.assertEqual((t["text"], t["can_undo"], t["previous"]), ("of the owner", False, True))
         self.assertEqual(self.ok("undo", task=ids[3], rev=self.get(ids[3])["rev"])["text"], "A clear prompt\n\nadded later")
         self.assertEqual(self.ok("undo", task=ids[4], rev=self.get(ids[4])["rev"])["text"], "Not in use")
         self.again()
@@ -397,9 +401,9 @@ class Tasks(GatewayTest):
             won, lost = (next(g for g in got if g[1] == s) for s in (200, 409))
             self.assertEqual((lost[2]["code"], lost[2]["task"]["title"], self.get(t)["title"]), ("changed", won[0], won[0]))
             self.assertGreater(self.get(t)["rev"], rev)
-        for what, more in (("edit", {"text": "old"}), ("edit", {"files": []}), ("edit", {"project": "work"}), ("edit", {"status": "done"}), ("undo", {}), ("rewrite", {}), ("remove", {})):
+        for what, more in (("edit", {"text": "old"}), ("edit", {"files": []}), ("edit", {"project": "work"}), ("edit", {"status": "done"}), ("undo", {}), ("rewrite", {}), ("archive", {}), ("remove", {})):
             self.no(409, "changed", what, task=t["id"], rev=t["rev"], **more)
-        self.assertEqual((self.get(t)["text"], self.get(t)["status"]), ("text", "todo"))
+        self.assertEqual((self.get(t)["text"], self.get(t)["status"], self.get(t)["archived"]), ("text", "todo", False))
 
     # Rule: CON-579
     def test_too_much_is_refused_and_never_cut(self):
@@ -479,8 +483,9 @@ class Tasks(GatewayTest):
         self.assertTrue(self.ok("rewrite", task=t["id"], rev=t["rev"])["rewriting"])
         self.assertTrue(until(20, lambda: w.runs("marked-slow")), w.notes()[-2:])
         now = self.get(t)
-        for what, more in (("edit", {"text": "x"}), ("edit", {"title": "x"}), ("edit", {"status": "done"}), ("undo", {}), ("rewrite", {}), ("run", self.run_body(t)), ("remove", {})):
+        for what, more in (("edit", {"text": "x"}), ("edit", {"title": "x"}), ("edit", {"status": "done"}), ("undo", {}), ("rewrite", {}), ("run", self.run_body(t)), ("archive", {}), ("remove", {})):
             self.no(409, "rewriting", what, **{"task": t["id"], "rev": now["rev"], **more})
+        self.no(409, "rewriting", "archive", task=t["id"])  # an older page sends no revision
         self.assertEqual(now["can_run"], {"ok": False, "why": "rewriting"})
         self.assertFalse(self.ok("rewrite/cancel", task=t["id"])["rewriting"])
         self.assertTrue(until(10, lambda: not alive(w.runs("marked-slow")[0]["pid"])))
@@ -572,6 +577,8 @@ class Tasks(GatewayTest):
         self.assertEqual(t["can_run"], {"ok": True, "why": ""})
         self.assertEqual(self.go(t)["status"], "done")
         self.assertEqual(self.wait(t, "done")["status"], "done")
+        kept = self.store()["tasks"][t["id"]]  # the owner's word has its own place; `was` has a word an older console knows
+        self.assertEqual((kept.get("status"), kept["manual_status"], kept["runs"][0]["was"]), (None, "done", "todo"))
         again = self.edit(t, status="todo")
         self.assertEqual(again["runs"][0]["state"], "done")
         self.play(on("marked-manual", hand("Second", "second")), on(done("Second"), end()))
@@ -579,6 +586,36 @@ class Tasks(GatewayTest):
         self.assertEqual(self.wait(again, "done")["status"], "todo")
         self.again()
         self.assertEqual(self.get(again)["status"], "todo")
+
+    # Rule: CON-596
+    def test_a_status_that_an_older_console_gave_by_a_run_stays(self):
+        self.start(on("marked-old", hand("Part", "part")), on(done("Part"), end()))
+        t = self.add("marked-old", project="work")
+        self.go(t)
+        self.assertEqual(self.wait(t, "done")["status"], "todo")
+        # the status, the run's end and its `was`, then what the task shows: its own status is first, then the run says it
+        cases = (("", "done", "todo", "done"), ("", "failed", "doing", "doing"), ("", "withdrawn", "doing", "doing"), ("", "failed", "", "todo"), ("todo", "done", "doing", "todo"))
+        ids = [t["id"], *(self.add(f"older {n}")["id"] for n in range(1, len(cases)))]
+        self.w.end()
+
+        def old(doc):  # as the version before wrote them: it has no `manual_status`, and its run ticked the task
+            run = doc["tasks"][t["id"]]["runs"][0]
+            for n, (id, (status, state, was, _)) in enumerate(zip(ids, cases)):
+                task = doc["tasks"][id]
+                del task["manual_status"]
+                task["status"] = status
+                task["runs"] = [{**run, "id": f"r{n:016x}", "press": f"press-older-{n}", "state": state, "was": was}]
+        before = self.store(old)["tasks"]
+        self.w.start(on=False)
+        want = [c[3] for c in cases]
+        self.assertEqual([self.get(i)["status"] for i in ids], want)
+        self.assertEqual(self.store()["tasks"], before)  # to look changes nothing
+        self.assertEqual([self.edit({"id": i}, title="Another name")["status"] for i in ids], want)
+        self.again()
+        self.assertEqual([self.get(i)["status"] for i in ids], want)
+        after = self.store()["tasks"]
+        self.assertEqual([after[i]["manual_status"] for i in ids], want)
+        self.assertEqual([after[i]["runs"] for i in ids], [before[i]["runs"] for i in ids])  # what the runs were is never written again
 
     # ---- the runs
     # Rule: CON-582
@@ -598,8 +635,12 @@ class Tasks(GatewayTest):
             self.no(400, "not_confirmed", "run", **self.run_body(t, **bad))
         self.no(400, "bad", "run", **self.run_body(t, press=""))
         self.no(409, "changed", "run", **self.run_body(t, rev=t["rev"] - 1))
-        self.assertEqual(self.edit(t, status="done")["can_run"], {"ok": False, "why": "done"})
-        self.no(409, "done", "run", **self.run_body(t))
+        for status in ("todo", "doing", "done", "cancelled"):  # the archive stops a run, the owner's word never does
+            self.assertEqual(self.edit(t, status=status)["can_run"], {"ok": True, "why": ""})
+            kept = self.ok("archive", task=t["id"], rev=self.get(t)["rev"])
+            self.assertEqual((kept["status"], kept["can_run"]), (status, {"ok": False, "why": "archived"}))
+            self.no(409, "done", "run", **self.run_body(t))  # the code an older page knows
+            self.assertEqual(self.get(t), kept)
         self.assertEqual(self.edit(t, status="todo")["can_run"], {"ok": True, "why": ""})
         time.sleep(2)
         self.assertEqual((self.get(t)["runs"], self.engines(), self.heard(), len(w.sessions())), ([], [], [], 1))
@@ -657,7 +698,7 @@ class Tasks(GatewayTest):
         self.again()
         got = self.wait(cut, "failed")
         self.assertEqual((got["why"], len(got["runs"]), got["can_run"]["ok"], got["text"], got["status"]), ("interrupted", 1, True, cut["text"], "doing"))
-        self.assertEqual(self.wait(after, "done")["status"], "done")
+        self.assertEqual(self.wait(after, "done")["status"], "todo")
         time.sleep(3)
         self.assertEqual([len(self.sent(x)) for x in ("marked-cut", "marked-next")], [1, 1])  # nothing was sent again by itself
         # the owner runs it again: a new run
@@ -699,7 +740,7 @@ class Tasks(GatewayTest):
         t = self.add(title="marked-only a title", project="work")
         self.assertTrue(t["can_run"]["ok"])
         self.go(t)
-        self.assertEqual(self.wait(t, "done")["status"], "done")
+        self.assertEqual(self.wait(t, "done")["status"], "todo")
         [sent] = self.sent("marked-only")
         self.assertEqual(sent.count("marked-only a title"), 1)
         self.assertIn("no description", sent)
@@ -724,10 +765,10 @@ class Tasks(GatewayTest):
     def locked(self, task):
         """No door changes this task."""
         t = self.get(task)
-        self.assertEqual(t["status"], "doing")
-        for what, more in (*(("edit", x) for x in LOCKED), ("undo", {}), ("rewrite", {}), ("run", self.run_body(t)), ("remove", {})):
+        self.assertEqual(t["status"], "todo")  # the owner's, not the run's
+        for what, more in (*(("edit", x) for x in LOCKED), ("undo", {}), ("rewrite", {}), ("run", self.run_body(t)), ("archive", {}), ("remove", {})):
             self.no(409, "locked", what, **{"task": t["id"], "rev": t["rev"], **more})
-        self.no(409, "not_done", "archive", task=t["id"])
+        self.no(409, "locked", "archive", task=t["id"])  # an older page sends no revision
         self.assertEqual(self.get(t)["can_run"], {"ok": False, "why": "locked"})
         same = ("rev", "title", "project", "text", "files", "status", "archived")
         self.assertEqual({k: self.get(t)[k] for k in same}, {k: t[k] for k in same})
@@ -750,10 +791,12 @@ class Tasks(GatewayTest):
         self.locked(t)
         self.say(self.chat(), "answer green")
         got = self.wait(t, "done")
-        self.assertEqual((got["ask"], got["status"]), (None, "done"))
+        self.assertEqual((got["ask"], got["status"]), (None, "todo"))
         # over: the owner changes all of it, and the result stays
         got = self.edit(t, title="after it", text="marked-new")
-        self.assertEqual((got["status"], got["state"], got["title"], got["text"], got["runs"][0]["result"]["text"]), ("done", "done", "after it", "marked-new", "All of it is there"))
+        self.assertEqual((got["status"], got["state"], got["title"], got["text"], got["runs"][0]["result"]["text"]), ("todo", "done", "after it", "marked-new", "All of it is there"))
+        got = self.edit(t, status="done")
+        self.assertEqual((got["status"], got["state"], got["can_run"]["ok"], got["runs"][0]["state"]), ("done", "open", True, "done"))
         got = self.edit(t, status="todo")
         self.assertEqual((got["status"], got["state"], got["can_run"]["ok"], got["runs"][0]["state"]), ("todo", "open", True, "done"))
         self.again()
@@ -801,8 +844,10 @@ class Tasks(GatewayTest):
         self.assertEqual((self.get(t)["runs"], [x["archived"] for x in self.list()]), (got["runs"], [True]))
         back = self.edit(t, status="doing")
         self.assertEqual((back["archived"], back["status"], back["runs"]), (False, "doing", got["runs"]))
-        self.no(409, "not_done", "archive", task=t["id"])
-        self.ok("remove", task=t["id"], rev=self.get(t)["rev"])
+        kept = self.ok("archive", task=t["id"], rev=back["rev"])
+        self.assertEqual((kept["archived"], kept["status"], kept["runs"]), (True, "doing", got["runs"]))
+        self.assertEqual(self.ok("archive", task=t["id"], rev=back["rev"]), kept)  # the same press again
+        self.ok("remove", task=t["id"], rev=kept["rev"])
         self.assertEqual((self.list(), self.threads()["Part"]["state"]), ([], "done"))
         self.assertIn(self.main, [s["id"] for s in w.sessions()])
 
@@ -852,8 +897,9 @@ class Tasks(GatewayTest):
                 c.send(t="interrupt")
             got = self.wait(t, "failed")
             self.assertEqual((got["why"], got["runs"][0]["state"], got["can_run"]["ok"]), (why, "failed", True))
-            self.no(409, "not_done", "archive", task=t["id"])
-            self.ok("edit", task=t["id"], rev=got["rev"], title="editable")
+            kept = self.ok("archive", task=t["id"], rev=got["rev"])
+            self.assertEqual((kept["archived"], kept["status"], kept["state"], kept["runs"]), (True, "todo", "failed", got["runs"]))
+            self.assertFalse(self.edit(t, title="editable", status="todo")["archived"])
         self.assertEqual(self.get(t)["runs"][0]["result"]["text"], "It cannot be done")
         time.sleep(3)
         self.assertEqual([len(self.sent(m)) for m in ("marked-stop", "marked-error", "marked-no")], [1, 1, 1])
@@ -873,15 +919,17 @@ class Tasks(GatewayTest):
         self.assertEqual((got["state"], got["title"], got["can_run"]["ok"], len(got["runs"])), ("failed", "edited since", True, 1))
 
     # Rule: CON-591
-    def test_what_is_not_done_is_not_archived_but_can_go(self):
+    def test_what_is_not_at_work_is_archived_and_can_go(self):
         self.start(on("marked-run", hand("Part", "part wait 60")))
         draft, ticked = self.add("a draft", [self.upload("d.txt", b"d")]), self.add("by hand", status="done")
         running = self.add("marked-run", project="work")
         self.go(running)
         self.wait(running, "running")
-        for t in (draft, running):
-            self.no(409, "not_done", "archive", task=t["id"])
-        for t in (draft, ticked):
+        self.no(409, "locked", "archive", task=running["id"])
+        self.no(409, "locked", "remove", task=running["id"], rev=self.get(running)["rev"])
+        kept = self.ok("archive", task=draft["id"])
+        self.assertEqual((kept["archived"], kept["status"]), (True, "todo"))
+        for t in (kept, ticked):
             self.ok("remove", task=t["id"], rev=t["rev"])
         self.assertEqual([x["id"] for x in self.list()], [running["id"]])
         self.assertEqual(self.download(draft["files"][0]["id"])[0], 404)
