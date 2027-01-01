@@ -3222,6 +3222,49 @@ serve(d["inbounds"][0]["port"])
         finally:
             stream.close()
 
+    # Rule: CON-61, CON-113
+    def test_chat_checks_its_own_stream_and_acknowledges_after_a_slow_write(self):
+        sid = "abababab-4361-cccc-dddd-eeeeeeeeeeee"
+        transcript(sid, WORK, "start")
+        s, h, csrf = self.chat(sid=sid, account="pc")
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "ping"})
+            pong, _ = s.until(lambda e: e.get("t") == "pong")
+            self.assertNotIn("n", pong)  # a probe does not enter the chat's backlog
+            # The fake stops reading for two seconds. A second message larger than the pipe cannot be written yet.
+            png = b"\x89PNG\r\n\x1a\n" + os.urandom(262144)
+            photo = json.loads(self.req("POST", "/api/upload?name=pipe.png", {**h, "X-CSRF": csrf}, png)[2])
+            before = time.monotonic()
+            s.send({"t": "send", "id": "c43pipe", "text": "slow work"},
+                   {"t": "send", "id": "c43large", "text": "plain large", "images": [photo["image"]]})
+            ack, events = s.until(lambda e: e.get("t") == "ack" and e.get("id") == "c43large")
+            print("CON-113 two sends, slow reader, seconds to second ack:", round(time.monotonic() - before, 2), flush=True)
+            self.assertTrue(ack["ok"])
+            self.assertEqual([e.get("qid") for e in events if e.get("t") == "user"], ["c43pipe", "c43large"])
+        finally:
+            s.send({"t": "close"}); s.close()
+
+    # Rule: CON-273, CON-317
+    def test_return_during_a_summary_shows_both_waiting_messages(self):
+        s, _, _ = self.chat(cwd=str(WORK), account="pc", engine="codex", model="default", codex_account="pc")
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "text": "keep me delay summary", "id": "c43old"})
+            sid = s.until(lambda e: e.get("t") == "init" and e.get("sid"))[0]["sid"]
+            s.until(lambda e: e.get("t") == "done")
+            words = ["keep me after one", "keep me after two"]
+            s.send({"t": "clear"}, *[{"t": "send", "text": word, "id": f"c43sum{i}"} for i, word in enumerate(words)])
+            s.until(lambda e: e.get("t") == "ack" and e.get("id") == "c43sum1" and e.get("queued"))
+            self.assertEqual(self.owner_rows_on_return(sid)[-2:], words)
+            s.until(lambda e: e.get("t") == "clear" and e.get("state") == "done")
+            for _ in words:
+                s.until(lambda e: e.get("t") == "done")
+            self.assertEqual(self.owner_rows_on_return(sid), words)
+        finally:
+            s.send({"t": "close"}); s.close()
+            self.post("/api/settings", {"main_engine": "claude"})
+
     # Rule: CON-317, CON-615
     def test_return_during_codex_before_rollout_and_on_queue_release(self):
         first = "slow work keep me defer rollout first"
