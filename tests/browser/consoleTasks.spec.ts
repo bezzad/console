@@ -872,3 +872,55 @@ test("CON-576 CON-577 CON-593 a lost add reply keeps the attachment and the same
   expect(fake.tasks).toHaveLength(1);
   expect(fake.tasks[0].files).toHaveLength(1);
 });
+
+test("CON-576 CON-593 a slow add cannot double submit or clear the next title", async ({ page }) => {
+  const fake = await open(page, []);
+  const bar = page.locator("form.composer:visible"), input = bar.locator("textarea");
+  await expect(bar).toHaveCount(1);
+  const add = bar.locator('button[type="submit"]');
+  await input.fill("   ");
+  await expect(add).toBeDisabled();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  await page.route("**/console/api/tasks/add", async route => {
+    calls++;
+    await gate;
+    await route.fallback();
+  });
+  await input.fill("First title");
+  await add.click();
+  await expect.poll(() => calls).toBe(1);
+  await bar.evaluate(form => { (form as HTMLFormElement).requestSubmit(); });
+  await expect(input).toBeFocused();
+  await expect(input).toBeEditable();
+  await input.fill("Second title");
+  release();
+  await expect(page.locator("#tasks .task-item")).toHaveCount(1);
+  await expect(input).toHaveValue("Second title");
+  expect(calls).toBe(1);
+  await add.click();
+  await expect(page.locator("#tasks .task-item")).toHaveCount(2);
+  expect(fake.tasks.map(t => t.title)).toEqual(["First title", "Second title"]);
+});
+
+test("CON-577 CON-593 photos and long file names open with their own removal action at 320px", async ({ page }) => {
+  const files = [file(1, "a.png"), file(2, "b.png"), file(3, "c.png"), file(4, "orders-" + "review".repeat(18) + ".txt"), file(5, "notes.txt")];
+  const fake = await open(page, [task(1, "Docs", { files })], { path: "#tasks/" + id(1), width: 320 });
+  const pics = page.locator("#task-files img");
+  await expect(pics).toHaveCount(3);
+  const tops = await pics.evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  expect(await fits(page)).toBe(true);
+  await pics.nth(1).click();
+  const viewer = page.locator("dialog[open]");
+  await expect(viewer.getByText("Download", { exact: true })).toBeVisible();
+  await viewer.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator("dialog[open] .danger")).toBeVisible();
+  expect(of(fake, "edit")).toHaveLength(0);
+  await page.locator("dialog[open] .danger").click();
+  await expect(pics).toHaveCount(2);
+  expect(fake.tasks[0].files.map((f: any) => f.id)).toEqual(files.filter(f => f.n !== 2).map(f => f.id));
+  await page.getByText(files[3].name, { exact: true }).click();
+  await expect(viewer.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+});
