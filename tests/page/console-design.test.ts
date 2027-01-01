@@ -47,7 +47,7 @@ test("CON-626 the page asks for every script and style sheet of its own build", 
   const html = read("index.html");
   for (const [, file] of html.matchAll(/(?:src|href)="(static\/[^"]+\.(?:js|css)[^"]*)"/g)) assert.match(file!, /\?v=\{\{V\}\}$/, file);
   for (const file of files.filter(file => file.endsWith(".js") && file !== "sw.js"))
-    assert.doesNotMatch(read(file), /static\/[\w/-]+\.(?:js|css)(?!\?v=)/, file);
+    assert.doesNotMatch(read(file), /static\/[\w/-]+\.(?:js|css)\b(?!\?v=)/, file);
 });
 
 test("CON-66 console actions use the shared Button", () => {
