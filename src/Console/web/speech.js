@@ -117,7 +117,7 @@ const Speech = (() => {
     const files = { engine: file(WebAssembly.validate(RELAXED) ? "relaxed" : "plain"), vad: file("vad"), model: file("model") };
     await brought(files, still, reset, rest);
     still(); reset(); coming();
-    const own = worker = new Worker("static/speech-worker.js");
+    const own = worker = new Worker("static/speech-worker.js?v=" + BUILD);
     await new Promise((done, fail) => {
       own.onerror = (e) => { e.preventDefault(); fail(new Fault("other", e.message)); };
       own.onmessage = ({ data: m }) => {
@@ -205,7 +205,7 @@ const Speech = (() => {
     for (const track of stream.getTracks()) track.onended = () => { if (run === me) stop(); };  // a call, or the owner took it back
     const ctx = me.ctx = new AudioContext();
     alive(me);
-    try { await ctx.audioWorklet.addModule("static/speech-mic.js"); }
+    try { await ctx.audioWorklet.addModule("static/speech-mic.js?v=" + BUILD); }
     catch (e) { if (me.ctx !== ctx) return; throw new Fault("mic", e.message); }
     if (me.ctx !== ctx) return;  // stopped meanwhile
     const node = new AudioWorkletNode(ctx, "speech-mic");

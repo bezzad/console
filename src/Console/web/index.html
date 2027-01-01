@@ -15,7 +15,11 @@
 <link rel="icon" href="static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="{{TOUCH_ICON}}">
 <script src="static/i18n.js?v={{V}}"></script>
-<link rel="stylesheet" href="static/vendor/xterm.css">
+<link rel="stylesheet" href="static/vendor/xterm.css?v={{V}}">
+<link rel="stylesheet" href="static/tokens.css?v={{V}}">
+<link rel="stylesheet" href="static/controls.css?v={{V}}">
+<link rel="stylesheet" href="static/console-tokens.css?v={{V}}">
+<link rel="stylesheet" href="static/console-controls.css?v={{V}}">
 <link rel="stylesheet" href="static/app.css?v={{V}}">
 </head>
 <body>
@@ -268,7 +272,7 @@
 </div>
 <p id="task-live" class="sr-only" role="status"></p>
 <div id="toasts" class="toasts" aria-live="polite"></div>
-<script src="static/vendor/xterm.js"></script>
+<script src="static/vendor/xterm.js?v={{V}}"></script>
 <script src="static/ui.js?v={{V}}"></script>
 <script src="static/markdown.js?v={{V}}"></script>
 <script src="static/net.js?v={{V}}"></script>
