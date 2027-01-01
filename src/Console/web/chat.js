@@ -2054,16 +2054,40 @@ function caretInSight(input) {
   const end = input.selectionEnd ?? input.value.length;
   if (input.scrollHeight <= input.clientHeight + 1) return;
   if (end >= input.value.length) { input.scrollTop = input.scrollHeight; return; }
-  const cs = getComputedStyle(input), copy = document.createElement("div"), mark = document.createElement("span");
-  for (const k of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "direction"]) copy.style[k] = cs[k];
-  const pad = parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd);
-  Object.assign(copy.style, { position: "absolute", visibility: "hidden", insetBlockStart: "0", insetInlineStart: "0", inlineSize: input.clientWidth - pad + "px",
-    whiteSpace: "pre-wrap", overflowWrap: "break-word" });
-  copy.textContent = input.value.slice(0, end); mark.textContent = "\u200b"; copy.append(mark); document.body.append(copy);
+  const cs = getComputedStyle(input), mark = h("span", {}, "\u200b"), copy = boxCopy(input, input.value.slice(0, end), mark);
   const y = mark.offsetTop + parseFloat(cs.paddingTop), lineH = parseFloat(cs.lineHeight) || mark.offsetHeight; copy.remove();
   const bottom = y + lineH + parseFloat(cs.paddingBottom);
   if (y - parseFloat(cs.paddingTop) < input.scrollTop) input.scrollTop = y - parseFloat(cs.paddingTop);
   else if (bottom > input.scrollTop + input.clientHeight) input.scrollTop = bottom - input.clientHeight;
+}
+/** A hidden copy of a message box's text area to measure in; the caller removes it. */
+function boxCopy(input, ...parts) {
+  const cs = getComputedStyle(input), copy = h("div", {}, ...parts);
+  for (const k of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "direction"]) copy.style[k] = cs[k];
+  const pad = parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd);
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", insetBlockStart: "0", insetInlineStart: "0", inlineSize: input.clientWidth - pad + "px",
+    whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  document.body.append(copy); return copy;
+}
+/* CON-606: dir="auto" follows the first strong letter, while unicode-bidi: plaintext gives each paragraph its own direction.
+   When they disagree WebKit places a tap beyond the paragraph's end at its start. Match the paragraph for native hit testing
+   only. Leaving the override in place after the tap changes how WebKit paints wrapped text. */
+function lineDirection(input, y) {
+  const lines = input.value.split("\n").map((text) => h("div", { dir: "auto" }, text || "\u200b"));
+  lines.forEach((line) => { line.style.fontFamily = "inherit"; });
+  const copy = boxCopy(input, ...lines), at = y - input.getBoundingClientRect().top + input.scrollTop - parseFloat(getComputedStyle(input).paddingTop);
+  const line = lines.find((el) => el.offsetTop + el.offsetHeight > at) || lines.at(-1);
+  input.style.direction = line.textContent === "\u200b" ? "" : getComputedStyle(line).direction;
+  copy.remove();
+}
+if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent)) {
+  const restore = () => { input.style.direction = ""; };
+  for (const kind of ["pointerdown", "pointermove"]) input.addEventListener(kind, (e) => {
+    if (e.buttons && input.value.includes("\n")) lineDirection(input, e.clientY);
+  });
+  // A touch's pointerup precedes the synthetic mouse press that places the caret. Wait for the click in that case.
+  window.addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") restore(); });
+  for (const kind of ["click", "pointercancel", "blur", "input"]) input.addEventListener(kind, restore);
 }
 const enterSends = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } };
 input.onkeydown = enterSends;
