@@ -2501,16 +2501,50 @@ async function sendUp(f, box = chatBox) {
   if (box.files.includes(f)) { renderAttach(box); box.changed(); }
 }
 const uploadAll = (files, box = chatBox) => [...files].forEach((x) => upload(x, box));
+/** The label of a pasted file can also arrive as a name, local path or file URL. */
+function pastedFileLabel(text) {
+  if (/[\r\n]/.test(text)) return null;
+  if (/^file:/i.test(text)) {
+    try { return decodeURIComponent(new URL(text).pathname.split("/").pop()); } catch { return null; }
+  }
+  if (/^(\/[^/]|[a-z]:[\\/]|\\\\)/i.test(text)) return text.split(/[\\/]/).pop();
+  return text;
+}
+
+/** CON-384: use both file lists, counting matching entries across them only once. */
+function pasteFiles(event, box) {
+  const data = event.clipboardData;
+  if (!data) return;
+  const files = [...data.files];
+  const fileKey = (file) => JSON.stringify([file.name, file.size, file.type, file.lastModified]);
+  const listed = new Map();
+  for (const file of files) {
+    const key = fileKey(file);
+    listed.set(key, (listed.get(key) || 0) + 1);
+  }
+  const items = [...(data.items || [])].filter((item) => item.kind === "file");
+  for (const item of items) {
+    const file = item.getAsFile();
+    if (!file) continue;
+    const key = fileKey(file), overlap = listed.get(key);
+    if (overlap) listed.set(key, overlap - 1);
+    else files.push(file);
+  }
+  if (!files.length) {
+    if (items.length || data.types.includes("Files")) toast(t("pasteFileUnavailable"), "error");
+    return;
+  }
+  const text = data.getData("text/plain");
+  const label = pastedFileLabel(text.trim());
+  if (!text || files.some((file) => file.name === text || file.name === label)) event.preventDefault();
+  uploadAll(files.map((file, i) => file.name && !file.type.startsWith("image/") ? file : pasteName(file, i)), box);
+}
+
 /** The ways a file comes into a box: its button (with a choice on a phone, or when `more` has one), paste, and drop on its view. */
 function takesFiles(box, attach, picker, camera, view, more = () => false) {
   attach.onclick = () => pickFiles(picker, camera, more());
   for (const el of [picker, camera]) el.onchange = () => { uploadAll(el.files, box); el.value = ""; };
-  box.input.addEventListener("paste", (e) => {  // a pasted photo or file (a screenshot): sent as a file
-    const files = [...(e.clipboardData?.files || [])];
-    if (!files.length) return;
-    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
-    uploadAll(files.map(pasteName), box);
-  });
+  box.input.addEventListener("paste", (e) => pasteFiles(e, box));
   const open = () => !box.input.form.hidden;
   view.addEventListener("dragover", (e) => { if (open() && e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); view.classList.add("drop"); } });
   view.addEventListener("dragleave", (e) => { if (e.target === view || !view.contains(e.relatedTarget)) view.classList.remove("drop"); });
