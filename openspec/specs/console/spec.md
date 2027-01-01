@@ -7329,25 +7329,32 @@ Each task SHALL have a revision `rev` that grows with every change. A change tha
 - **THEN** the task has its old description, `rewrite_error` is `limit`, and it can be edited
 
 ### Requirement: CON-581 A rewrite can be undone
-A finished rewrite SHALL change the description itself, never the title or the files. The description from before it SHALL be kept, and one press SHALL bring it back word for word; the text it replaces SHALL be kept in the same way. A second rewrite of a text that the owner did not change SHALL still keep the owner's own text.
+A successful rewrite SHALL replace only the single description. The page SHALL offer one action in one place. It starts as Rewrite, asks first with the file count and account usage, and becomes Undo after success. Undo SHALL restore the original words, including an empty description, also after repeated rewrites without an edit between them. After Undo or a saved change to the description, the action SHALL be Rewrite again.
+
+#### Scenario: Older pages
+- **WHEN** an older page asks for the earlier text of a rewritten task
+- **THEN** the console still has it
+
+#### Scenario: Confirm or cancel
+- **WHEN** the owner opens Rewrite for a task with files
+- **THEN** the dialog explains replacement, Undo, the files and usage, and Cancel sends nothing
 
 #### Scenario: Restore
-- **GIVEN** a task whose description was rewritten twice
-- **WHEN** the owner presses Previous text
-- **THEN** the owner's own description is back, word for word, and the files are the same
+- **GIVEN** a rewritten task
+- **WHEN** the owner opens it again and presses Undo
+- **THEN** the original description and files are there and the only rewrite action is Rewrite
+
+#### Scenario: Edited after the rewrite
+- **WHEN** the owner changes and saves the rewritten description
+- **THEN** the page offers Rewrite again and no Previous or Undo action
 
 #### Scenario: A file the AI forgot
 - **GIVEN** a task with two files
 - **WHEN** the AI's text names none of them
 - **THEN** the task still has both, and a run sends both
 
-#### Scenario: Edited after the rewrite
-- **GIVEN** a rewritten description that the owner then changed
-- **WHEN** the owner presses Previous text twice
-- **THEN** the own text shows after the first press, and the changed one after the second
-
 ### Requirement: CON-582 Run needs a project and a yes
-Run SHALL be off until the task is linked to an existing project that has a main session, and on a done task. A request to run SHALL name that same project and carry the owner's confirmation; without them it SHALL be refused and change nothing. A run SHALL never choose or link a project, or make a main session. The page SHALL ask first, naming the task and the project.
+Run SHALL be off until the task is linked to an existing project that has a main session, and while archived. A request to run SHALL name that same project and carry the owner's confirmation; without them it SHALL be refused and change nothing. A run SHALL never choose or link a project, or make a main session. The page SHALL ask first, naming the task and the project.
 
 #### Scenario: No project
 - **GIVEN** a task without a project
@@ -7359,8 +7366,9 @@ Run SHALL be off until the task is linked to an existing project that has a main
 - **THEN** it is refused with 400 and nothing is sent
 
 #### Scenario: Done
-- **WHEN** a run of a done task is asked for
-- **THEN** it is refused with `done`, and runs after the owner set it back to To do
+- **GIVEN** a linked task with a main session and no work in progress
+- **WHEN** the owner marks it Done and confirms Run
+- **THEN** the run starts with the task still marked Done, while an archived task cannot run
 
 ### Requirement: CON-583 One press is one run
 A press SHALL start at most one run, also when its request is sent again, comes from two devices at once, or the console restarts. A task SHALL have at most one run that is not over. A message whose delivery is not known SHALL never be sent again by itself.
@@ -7413,7 +7421,7 @@ While a run of a task is queued, running or has a question, the server SHALL ref
 - **THEN** the microphone stops and is off, the words so far stay, and no later word comes into the description
 
 #### Scenario: Done
-- **GIVEN** a task that a run made done
+- **GIVEN** a task whose run finished
 - **WHEN** the owner changes its title, its description and its status
 - **THEN** each change is kept, and the result of the run stays
 
@@ -7427,12 +7435,12 @@ A task SHALL be `running` from the moment its message is sent until the run is o
 - **AND** after the owner's answer in that chat it goes on
 
 ### Requirement: CON-588 Done means done
-A run SHALL make its task `done` only when its main session says this run is done, at least one thread is linked, and the last task of every linked thread is done (CON-478). Words without the marker, the marker of another run or session, a done thread alone, or a done said while a linked thread works SHALL not count. (The owner's own tick: CON-596.)
+A run SHALL become `done` only when its main session says this run is done, at least one thread is linked, and the last task of every linked thread is done (CON-478). Words without the marker, the marker of another run or session, a done thread alone, or a done said while a linked thread works SHALL not count. (The owner's own tick: CON-596.)
 
 #### Scenario: All of it
 - **GIVEN** a run with one done thread
 - **WHEN** the main session says the run is done
-- **THEN** the task is `done` with a check
+- **THEN** the run is `done` and the owner's status is unchanged
 
 #### Scenario: Said while a thread works
 - **GIVEN** a main session that hands out a first part and says done in the same answer
@@ -7469,14 +7477,18 @@ A run SHALL keep its result: the main session's last words about it (`task_resul
 - **THEN** the result, the time and the threads are there, and a thread opens in its project
 
 ### Requirement: CON-591 Only the owner archives and removes
-A done task SHALL stay in the list until the owner archives it. Nothing SHALL archive, remove or reopen it by itself. Only a done task SHALL be archived; it shows under the filter Archive, and comes back when its status is set to To do or In progress. Every task that is not at work SHALL be deletable, after a question. Deleting SHALL leave the chats and threads of its runs alone.
+A done task SHALL stay in the list until the owner archives it. Nothing SHALL archive, remove or reopen it by itself. Archive SHALL be available for any unlocked task. The task shows under Archive and returns to the list when the owner chooses a manual status. Every task that is not at work SHALL be deletable, after a question. Deleting SHALL leave the chats and threads of its runs alone.
 
 #### Scenario: Done and kept
 - **WHEN** a task is done and the console restarts
 - **THEN** it is in the list, not archived
 
 #### Scenario: Not done
-- **WHEN** archiving a task that is to do, in progress or at work, or deleting one at work, is asked for
+- **WHEN** the owner selects Archive on an idle task in progress
+- **THEN** it appears under Archive with its history intact
+
+#### Scenario: Locked
+- **WHEN** archiving or deleting a task at work or being rewritten is asked for
 - **THEN** it is refused with 409
 
 #### Scenario: Back from the archive
@@ -7485,12 +7497,12 @@ A done task SHALL stay in the list until the owner archives it. Nothing SHALL ar
 - **THEN** it is in the list again
 
 ### Requirement: CON-592 The list is a todo list
-The list SHALL have one row per task: a check box with the task's name, then its title. Pressing the check box SHALL set Done, or To do again, at once, keep the list and the row where they are, and never open the task; pressing the rest of the row SHALL open it. The tasks that are not done SHALL come first, newest first, then the done ones, ticked and muted. The check box of a task at work SHALL be off and say why.
+The list SHALL have one row per task: a check box with the task's name, then its title and a native status picker without an arrow. Pressing the check box SHALL set Done, or To do again, at once, keep the list and the row where they are, and never open the task; pressing the title SHALL open it. The tasks that are not done SHALL come first, newest first, then the done ones, ticked and muted. The check box of a task at work SHALL be off and say why.
 
 #### Scenario: One of each
 - **GIVEN** a task to do, a queued, a running, an asking, a failed and a done task
 - **WHEN** the owner opens Tasks
-- **THEN** each has its own word and icon, the one to do has none, and only the done one is ticked and is last
+- **THEN** each has its status and any active run or failure has a separate word and icon, with only the manually done one ticked and last
 
 #### Scenario: Tick
 - **GIVEN** two tasks in the list
@@ -7503,7 +7515,7 @@ The list SHALL have one row per task: a check box with the task's name, then its
 - **THEN** the circle goes back and the page says so
 
 #### Scenario: Small details
-- **WHEN** a task has any of In progress, the state of a run, a project or files
+- **WHEN** a task has any of the state of a run, a project or files
 - **THEN** its row SHALL show only those, the state as a word with an icon and the files as their number
 
 #### Scenario: Search and filters
@@ -7512,34 +7524,58 @@ The list SHALL have one row per task: a check box with the task's name, then its
 
 #### Scenario: Empty
 - **WHEN** there is no task
-- **THEN** the list SHALL say what it is for and have a "New task" button
+- **THEN** the list SHALL say what it is for and keep the bottom composer available
 
 ### Requirement: CON-593 The task page has a title, a description and a status
-The page of a task SHALL have one field for the title, a visible choice of the status with its three values, and one field for the description that grows with its text, takes dictation on this device with words that appear live (CON-547), and may be empty. Files, project, Rewrite with AI and Run SHALL come after them, and SHALL be quieter. There SHALL be no list of notes and no message box.
+The task list and details SHALL use one console composer at the bottom above navigation, with attachments and dictation and no model or chat tools. On the list + SHALL add a title and optional files in place. Details SHALL show a title and a single description as text, and pressing one SHALL load its words into the composer. The page SHALL show a project picker, one Rewrite or Undo icon and a menu with Run and Delete, which both ask first.
+
+#### Scenario: Edit in the composer
+- **WHEN** the owner presses the title, the whole description or its top corner pencil
+- **THEN** the composer has those words, says which field is edited, and has a cross to cancel and a check to save
+
+#### Scenario: Successive titles
+- **WHEN** the owner adds twenty titles in sequence
+- **THEN** twenty separate tasks appear exactly once, with focus in the composer on the list after each add
 
 #### Scenario: Title only
-- **WHEN** the owner presses New task, writes a title and presses Add
-- **THEN** the list has the task once, and its page shows the title once and an empty description
+- **WHEN** the owner types a title in the list and presses +
+- **THEN** one task appears with that title and an empty description
 
 #### Scenario: New task
-- **WHEN** the owner presses "New task"
-- **THEN** the same page SHALL open empty, with the focus on the title and one main button Add
+- **WHEN** the owner attaches photos and files and adds a title
+- **THEN** the files belong only to that task and the list stays open for the next title
 
 #### Scenario: No title
-- **WHEN** Add is pressed without a title
-- **THEN** the page SHALL say that a title is needed
+- **WHEN** the owner enters only spaces
+- **THEN** the add button is disabled and no task is sent
 
 #### Scenario: Not added yet
-- **WHEN** something is typed for a new task and it is not added
-- **THEN** it SHALL stay on the device until it is added
+- **WHEN** the owner leaves the list with a title and uploaded files and comes back
+- **THEN** the title and files are still in the composer
 
 #### Scenario: Dictate
-- **WHEN** the owner presses the microphone on a task and speaks
-- **THEN** the words appear in the description while speaking
+- **WHEN** the owner presses the microphone and speaks a title
+- **THEN** the words appear live in the list composer
 
 #### Scenario: No connection
-- **WHEN** Add fails
-- **THEN** the title, the description and the files stay on the page, and pressing Add again makes one task
+- **WHEN** an add loses its reply and the owner retries
+- **THEN** the title and attachments survive until acknowledged and the same request makes only one task
+
+#### Scenario: Edit and cancel
+- **WHEN** the owner taps the title, types a change and cancels
+- **THEN** the displayed title stays unchanged and no edit was sent
+
+#### Scenario: Empty description
+- **WHEN** the owner taps the empty description and dictates words
+- **THEN** the words appear live in the bottom composer and the check saves the single description
+
+#### Scenario: First project
+- **WHEN** the owner chooses the first project on a task without one
+- **THEN** that task alone is linked to it
+
+#### Scenario: Photos and long file names
+- **WHEN** a task has several photos and files
+- **THEN** a grid of photos and a list of files fit the page, long names are shortened visually and each item opens with download, share where supported and confirmed removal
 
 ### Requirement: CON-594 Tasks are the owner's
 Every endpoint of the tasks SHALL be behind the console's lock, and every change SHALL need the page's own origin and CSRF token. The AI Gateway's port SHALL not have them. The audit log SHALL have the action and the task's id, never its words or file names.
@@ -7549,18 +7585,22 @@ Every endpoint of the tasks SHALL be behind the console's lock, and every change
 - **THEN** each is refused and nothing changes
 
 ### Requirement: CON-595 Tasks work for everyone
-The list, the page of a task and the run sheet SHALL work at 320px, on a phone and on a computer, in Persian (right to left) and English, in both themes, with a keyboard and a screen reader: names on every control, a visible focus, a dialog that keeps the focus and gives it back, Escape to cancel, and a change of state that is said once.
+The list, the page of a task and the run sheet SHALL work at 320px, on a phone in portrait and landscape and on a computer, in Persian (right to left) and English, in both themes, with a keyboard and a screen reader: names on every control, a visible focus, a dialog that keeps the focus and gives it back, Escape to cancel, and a change of state that is said once.
 
 #### Scenario: Keyboard only
 - **WHEN** the owner opens a task, presses Run, then Escape
 - **THEN** nothing runs, and the focus is on the Run button again
 
+#### Scenario: Phone keyboard
+- **WHEN** the keyboard shortens the screen while editing or adding
+- **THEN** the writing line and action stay in view above navigation and the content scrolls separately
+
 ### Requirement: CON-596 The owner sets the status
-A task SHALL have one status: To do, In progress or Done. The owner SHALL be able to set each of them at any time, also back from Done, in the list and on the task's page, except while a run of it is at work. A status set by hand SHALL never start, stop or make a run. A run SHALL make the status In progress while it is at work and Done at its real end (CON-588); a run that did not finish or was taken out of the line SHALL give back the status from before it.
+The owner SHALL be able to choose To do, In progress, Done, Cancelled or Archive on both screens using a native picker. Archive SHALL keep the manual status underneath (CON-591). A status change SHALL never start or stop work. The server SHALL keep the owner's status independent of a run's state, including after success, failure and withdrawal. Real work and rewrites SHALL still lock changes. Existing tasks SHALL retain their displayed status on upgrade.
 
 #### Scenario: Both ways
 - **GIVEN** a task that is to do
-- **WHEN** the owner sets In progress, then Done, then To do
+- **WHEN** the owner chooses In progress, Done, Cancelled and then To do
 - **THEN** each is there on every device and after a restart, and no engine was started
 
 #### Scenario: Two devices
@@ -7569,9 +7609,8 @@ A task SHALL have one status: To do, In progress or Done. The owner SHALL be abl
 - **THEN** one succeeds, and the other gets 409 `changed` with the status that won
 
 #### Scenario: A run
-- **GIVEN** a task In progress
-- **WHEN** it runs, and the run is cut off by a restart
-- **THEN** it was In progress and locked while it ran, and is In progress and free after it
+- **WHEN** a task marked To do runs and finishes
+- **THEN** the task stays To do, locked during the run, with its result and thread links available afterwards
 
 ### Requirement: CON-597 An older task opens with all its words
 A task that an older console kept as several notes SHALL show them as one description, in their order, with all its files. When its title was made from its first line, that line SHALL be left out of the description only when the title holds the whole line. Opening a task SHALL change nothing in the store, and an older console SHALL still start on the store and find the words of each task.
@@ -7589,23 +7628,27 @@ A task that an older console kept as several notes SHALL show them as one descri
 #### Scenario: A ready prompt
 - **GIVEN** an older task whose ready prompt was in use, with one note added after it
 - **WHEN** the owner opens it
-- **THEN** its description is the prompt and that note, and Previous text brings back the notes the prompt was made from
+- **THEN** its description is the prompt and that note, and Undo brings back the notes the prompt was made from
 
 ### Requirement: CON-598 An edit saves by itself and is never lost
-The page of a task SHALL save a changed title, description, status, project and files by itself, and SHALL say whether they are saved. What is not saved yet SHALL stay on the device, also after a reload, and SHALL be sent when the console answers again. When the description was changed on another device meanwhile, the page SHALL keep both texts and ask which one stays. When a run starts meanwhile, the words SHALL wait until it is over.
+The page SHALL save an edit locally as the owner types. The check SHALL commit the title or description to the console and the cross SHALL cancel the edit. The page SHALL save project, status and attachment changes without sending unconfirmed words. It SHALL keep separate drafts across navigation and reloads, retain unacknowledged changes, and never overwrite a conflicting description without asking.
 
 #### Scenario: Reload
-- **WHEN** the owner changes the description and reloads the page at once
-- **THEN** the new words are there and are saved
+- **WHEN** the owner edits a description and reloads before pressing the check
+- **THEN** the draft is still there and no new words were sent
 
 #### Scenario: No connection
-- **WHEN** the console does not answer
-- **THEN** the page says the change is not saved yet, keeps it, and saves it when the console answers
+- **WHEN** a save fails
+- **THEN** the page says so and keeps the words to retry when connected
 
 #### Scenario: Changed on two devices
 - **GIVEN** a description typed on the phone that is not saved yet
 - **WHEN** the computer saved another one
-- **THEN** the phone shows its own words and asks; no text goes before the owner chose
+- **THEN** the phone shows its own words and asks before replacing either text
+
+#### Scenario: Work starts while editing
+- **WHEN** a real run starts before the edit is saved
+- **THEN** the draft waits on the device until the lock clears
 
 ### Requirement: CON-600 A chat opens at its last message
 A chat SHALL open with only its newest part: about `history_messages` (20) messages of the owner and the assistant with the tool cards, results and notices between them, and at most about `history_items` (200) items. It SHALL stand at the last message and stay there while late parts come in, until the reader scrolls up. This SHALL be the same for main chats, threads, general and API chats. It is display only: no transcript changes, and an engine gets the same context as before.
