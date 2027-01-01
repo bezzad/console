@@ -229,7 +229,7 @@ for line in incoming():
     if isinstance(text, str) and "[End of context. My new message:]\n[Console thread]" in text:  # CON-561: a task that came from the other engine
         text = text.split("[End of context. My new message:]\n", 1)[1]
     if isinstance(text, str) and text.startswith("<console-carry>") and "--resume" not in args:
-        sid = CARRIED
+        sid = CARRIED if "FAKE_CARRY_NEW" not in os.environ else f"cccccccc-2222-3333-4444-{os.getpid():012d}"  # CON-137: each move its own session
         time.sleep(float(os.environ.get("FAKE_CARRY_WAIT", "0")))  # CON-137: the new session has no id yet
     if isinstance(text, str) and text.startswith("[Console thread] You are a thread") and "--resume" not in args and re.search(r"worker (\w+)", text):
         h = hashlib.md5(re.search(r"worker (\w+)", text).group(1).encode()).hexdigest()  # CON-143: each worker its own session
