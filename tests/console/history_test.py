@@ -214,7 +214,7 @@ class History(GatewayTest):
         c.send(t="send", id="c43slow", text="slow work")
         c.until(lambda e: e.get("t") == "ack" and e["id"] == "c43slow")
         c.send(t="send", id="c43late", text=text)
-        ack, _ = c.until(lambda e: e.get("t") == "ack" and e["id"] == "c43late")
+        ack = c.until(lambda e: e.get("t") == "ack" and e["id"] == "c43late")
         self.assertTrue(ack["ok"])
         self.assertEqual(self.owner_rows(sid, w).count(text), 1)
         c.until(lambda e: e.get("t") == "done")

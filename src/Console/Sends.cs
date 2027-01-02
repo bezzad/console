@@ -51,7 +51,8 @@ static class Sends
     }
 
     /// <summary>Only match original transcript rows and use each at most once. Two identical sends are two messages.
-    /// A missing row stands at its own time: the AI may never have written it, and the chat went on.</summary>
+    /// A missing row stands at its own time, before the first row that is later: the AI may never have written it, and the chat
+    /// went on. A row with no time of its own stays with the ones before it.</summary>
     public static void Fill(JsonObject snapshot, string sid, Sessions.HistoryPage page)
     {
         var chain = Sessions.Chain(sid).ToHashSet();
@@ -74,8 +75,8 @@ static class Sends
             var item = (JsonObject)row.DeepClone();
             item.Remove("sid");
             item["qid"] = id;
-            var place = page.Items.ToList().FindLastIndex(i => i.Num("at") > 0 && i.Num("at") <= at) + 1;
-            page.Items.Insert(place, (JsonNode)item);
+            var later = page.Items.ToList().FindIndex(i => i.Num("at") > at);
+            page.Items.Insert(later < 0 ? page.Items.Count : later, (JsonNode)item);
         }
         // Keep a match while the same words are still in flight, or the next read could match the older row again.
         Remove(recorded.Where(id => !missing.Contains(snapshot.O("sent_rows")[id].Str("text"))).ToList());
