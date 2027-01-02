@@ -50,6 +50,10 @@ or become the queue line (CON-617). A refusal SHALL keep the bubble, reason and 
 - **WHEN** a photo expired, the account is suspended or the chat ended
 - **THEN** the bubble says Not sent with the reason and Try again, and the text stays
 
+#### Scenario: Its photo is nowhere any more
+- **WHEN** the owner presses Try again and neither the console nor the page has the photo
+- **THEN** nothing goes without it, a toast says so, and the words come back to the box when that is empty
+
 #### Scenario: The page closed before the ack
 - **WHEN** the owner reopens the chat after a reload or closing the page
 - **THEN** the messages return in order, each once, and outstanding sends resume

@@ -2261,9 +2261,10 @@ dialog.modal.folder-dialog:not([open]) { display: none; }
 .msg-menu .menu-sep { block-size: var(--console-border); margin-block: var(--console-size-2); background: var(--line); }
 [dir="rtl"] .msg-menu .icon-reply { transform: scaleX(-1); }
 .msg-measure { position: fixed; inset-block-start: 0; inset-inline-start: -200vw; inline-size: var(--console-size-640); pointer-events: none; }  /* off screen, not hidden: innerText needs it drawn */
-/* CON-277, CON-617: a message that waits for the answer or for the account's limit: a muted line with a clock under its words */
+/* CON-113, CON-277, CON-617: a message on its way, or one that waits: a muted line with a clock under its words; refused: the reason and Try again */
 .msg-wait { display: flex; align-items: center; gap: var(--console-space-xs); margin-block-start: var(--console-space-xs); font-size: var(--console-text-12); color: var(--muted); white-space: normal; }
-.msg-wait.bad { color: var(--bad); }
+.msg-wait.bad { color: var(--bad); flex-wrap: wrap; column-gap: var(--space-m); }
+.msg-wait > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .gallery-messages { padding: var(--space-l) 0 0; overflow: visible; }
 .gallery-messages > * { margin-inline: 0; }
 .gallery-messages .msg-menu { position: static; align-self: flex-start; }

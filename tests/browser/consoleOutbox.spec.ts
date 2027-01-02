@@ -1,4 +1,4 @@
-// Rules: CON-61, CON-113, CON-200, CON-273, CON-317, CON-492, CON-493, CON-617
+// Rules: CON-61, CON-113, CON-200, CON-273, CON-277, CON-317, CON-465, CON-492, CON-493, CON-617
 import { expect, test, type Page } from "@playwright/test";
 
 const sid = "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -220,4 +220,59 @@ test("CON-273 a summary accepts more than one send @webkit", async ({ page }) =>
     await expect(bubble(page, text).locator(".msg-wait")).toContainText("Queued");
   }
   expect(await deliveries(page)).toEqual(["First step", "Next step"]);
+});
+
+test("CON-113 CON-465 a refused message returns after a reload, and its words when its photo is gone @webkit", async ({ page }) => {
+  await start(page, { refusal: "A photo has expired" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.evaluate("S.files = [{ name: 'shot.png', image: 'api/image?id=gone' }]; renderAttach()");
+  await press(page, "Use the attached screenshot.");
+  const row = bubble(page, "Use the attached");
+  await expect(row.locator(".msg-wait.bad")).toContainText("Not sent · A photo has expired");
+  expect(await page.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+  await page.evaluate("history.replaceState(null, '', '#sessions')");
+  await page.reload();
+  await expect(page.locator("#sessions")).toContainText("Session one");
+  await page.route("**/console/api/image?id=gone", route => route.fulfill({ status: 404, json: { error: "no such photo" } }));
+  await page.locator('.tabs [data-view="projects"]').click();
+  await page.locator(project).click();
+  await expect(row.locator(".msg-wait.bad")).toContainText("Not sent · A photo has expired");
+  const sends = (await world(page)).sends.length;
+  // what is in the box stays; the refused one waits for an empty one
+  await page.locator("#input").fill("A draft");
+  await row.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("#toasts")).toContainText("Attach it again");
+  await expect(page.locator("#input")).toHaveValue("A draft");
+  await expect(row).toHaveCount(1);
+  await page.locator("#input").fill("");
+  await row.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("#input")).toHaveValue("Use the attached screenshot.");
+  await expect(row).toHaveCount(0);
+  expect((await world(page)).sends).toHaveLength(sends);  // never without its photo
+});
+
+test("CON-61 CON-113 a chat that was closed while idle opens again with the next message @webkit", async ({ page }) => {
+  await start(page);
+  await page.evaluate("onEvent({ t: 'closed', why: 'idle' })");
+  await immediate(page, "Still there?");
+  await expect.poll(() => deliveries(page)).toEqual(["Still there?"]);
+  await expect(bubble(page, "Still there?").locator(".msg-wait")).toHaveCount(0);
+  // one that cannot open here says so on each message, and Try again asks the console anew
+  await page.evaluate("onEvent({ t: 'error', fatal: true, text: 'busy in a terminal' })");
+  await press(page, "And now?");
+  await expect(bubble(page, "And now?")).toContainText("Not sent · busy in a terminal");
+  await bubble(page, "And now?").getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => deliveries(page)).toEqual(["Still there?", "And now?"]);
+});
+
+test("CON-277 a message on its way can be deleted, and never goes @webkit", async ({ page }) => {
+  await start(page, { lose: true });
+  for (const text of ["First", "Second"]) await press(page, text);
+  await page.evaluate("deleteMsg([...document.querySelectorAll('#messages .msg.user')].find(m => m.textContent.includes('Second')))");
+  await page.locator("dialog[open] .danger").click();
+  await expect(bubble(page, "Second")).toHaveCount(0);
+  await change(page, { lose: false });
+  await expect.poll(() => deliveries(page)).toEqual(["First"]);
+  await page.waitForTimeout(500);
+  expect(await deliveries(page)).toEqual(["First"]);
 });

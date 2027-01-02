@@ -173,7 +173,7 @@ function renderGallery() {
     // CON-132: Claude's question form, with the same factory as a chat
     card(label("Claude's questions", "سؤال‌های Claude"), h("div", { class: "gallery-controls" },
       button({ id: "gallery-ask", onclick: () => questionForm(demoQuestion(label), { demo: true }) }, label("Open the question form", "باز کردن فرم سؤال")))),
-    // CON-276, CON-277: a message's toolbar and menu (the same factories as a chat; still here), and a held message
+    // CON-276, CON-277: a message's toolbar and menu (the same factories as a chat; still here), and messages that wait, go or were refused (CON-113)
     card(label("Message actions", "کارهای پیام"), demoMessageActions(label)),
     // CON-304, CON-465, CON-466: the files of the message box: waiting for the connection with a held message, signed out, refused
     card(label("Files in the message box", "فایل‌ها در جعبهٔ پیام"), h("div", { id: "gallery-attach", class: "program-list", inert: true }, ...demoAttach(label))),
@@ -253,11 +253,16 @@ function demoMessageActions(label) {
   markHeld(held, "gallery", "limit");
   const waits = h("div", { class: "msg user", dir: "auto" }, label("Also make the logo smaller.", "لوگو را هم کوچک‌تر کن."));
   markHeld(waits, "gallery-answer", "answer");
+  // CON-113: on its way, and refused
+  const goes = h("div", { class: "msg user", dir: "auto" }, label("Test the checkout on iOS.", "پرداخت را روی iOS آزمایش کن."));
+  outLine({}, goes);
+  const not = h("div", { class: "msg user", dir: "auto" }, label("Use the attached screenshot.", "از عکس پیوست استفاده کن."));
+  outLine({ refused: label("Photo expired", "مهلت عکس تمام شده") }, not);
   const menu = h("div", { class: "popover msg-menu gallery-menu", role: "menu", "aria-label": t("msgActions") },
     ...[["reply", "replyMsg"], ["copy", "copyMsg"], ["code", "copyMd"]].map(([i, k]) => button({ class: "selection-row", role: "menuitem" }, icon(i, 16), t(k))),
     h("div", { class: "menu-sep", role: "separator" }),
     button({ class: "selection-row danger", role: "menuitem" }, icon("trash", 16), t("deleteMsg")));
-  return h("div", { class: "gallery-messages messages" }, asked, said, picks, waits, held, menu);
+  return h("div", { class: "gallery-messages messages" }, asked, said, picks, waits, held, not, goes, menu);
 }
 
 /** CON-274: a synthetic summary block: three threads (done with its PR and version, working, waiting) and Claude's lists. */

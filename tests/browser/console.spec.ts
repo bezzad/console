@@ -1190,14 +1190,18 @@ test("CON-113 CON-61 with no ack at all the message is kept and goes on trying, 
   expect(await page.evaluate(() => localStorage.getItem("ac.unsent"))).toContain("هیچ‌وقت نرسید");
 });
 
-test("CON-113 the text of a refused message is not lost", async ({ page }) => {
+test("CON-113 a refused message stays in the chat with its reason", async ({ page }) => {
   await openNewSession(page, "en", "light");
   await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));
   await page.locator("#input").fill("too soon");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
   await page.evaluate("onEvent({ t: 'error', text: 'still answering: wait, or stop it (■) first', unsent: true }); onEvent({ t: 'ack', id: S.out[0].id, ok: false })");
-  await expect(page.locator("#toasts .toast.error")).toContainText("still answering");
-  await expect(page.locator("#input")).toHaveValue("too soon");
+  const row = page.locator("#messages .msg.user");
+  await expect(row).toContainText("too soon");
+  await expect(row.locator(".msg-wait.bad")).toContainText("Not sent · still answering");
+  await expect(row.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.locator("#toasts .toast.error")).toHaveCount(0);  // the reason is there once
+  await expect(page.locator("#input")).toHaveValue("");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
 });
 
@@ -1760,13 +1764,16 @@ for (const [lang, theme] of [["en", "light"], ["fa", "dark"]] as const) {
     await expect(row).toContainText(word);
     await expect(row.locator("button.selection-row")).toBeDisabled();
     await page.locator("#acct-pop .pop-close").click();
-    // a message of a chat on it asks, and keeps the text
+    // a message of a chat on it says so under its words, and how to go on
     await page.evaluate('S.account = "friend"');
     await page.locator("#input").fill("go on");
     await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-    await expect(page.locator("dialog[open]")).toContainText("Friend");
-    await page.locator("dialog[open] button", { hasText: lang === "en" ? "Cancel" : "انصراف" }).click();
-    await expect(page.locator("#input")).toHaveValue("go on");
+    const row = page.locator("#messages .msg.user").filter({ hasText: "go on" });
+    await expect(row.locator(".msg-wait.bad")).toContainText("Friend");
+    await expect(row.locator(".msg-wait.bad")).toContainText(lang === "en" ? "Not sent" : "ارسال نشد");
+    await expect(row.locator(".msg-wait button")).toBeVisible();
+    await expect(page.locator("#input")).toHaveValue("");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.goto("/console/#settings/accounts");
     await card.locator("button.suspend-account").click();  // now it says Resume
     await expect.poll(() => sent.at(-1)).toEqual({ name: "friend", suspended: false });

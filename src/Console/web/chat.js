@@ -1349,7 +1349,7 @@ function clearEvent(ev) {
     opens++;  // what an opening or an older page still brings is from before the clear
     Object.assign(S, { clearing: false, ...emptyList(), spent: S.spent });
     $("#messages").replaceChildren();
-    addSummary(ev.summary || {});
+    addSummary(ev.summary || {}); drawOut();
     chatScroll.toEnd();
     toast(t("cleared"), "ok");
   } else {
@@ -1504,13 +1504,14 @@ let drawAt = null;  // CON-603: while an older page is drawn: the first line of 
 function add(html, cls) {
   const box = $("#messages"); $(".empty", box)?.remove();
   const el = document.createElement("div"); el.className = cls; el.innerHTML = html;
-  const next = drawAt || $(".msg.user.held", box);  // CON-617: the waiting messages stay at the end
-  if (next) next.before(el); else box.append(el);
+  box.insertBefore(el, drawAt || topOf($(".msg.user.held", box)));  // CON-617: the waiting messages stay at the end
   msgHead(el);
   return el;
 }
 /* ---- CON-186: the approved design's conversation: a heading (mark, You or Console, the hour) over the first message of each
    turn, the user's words in a framed box, and one "Today" line where a day starts. Copy is only on code (CON-221). ---- */
+/** Where a message begins: its heading, when it has one. */
+const topOf = (el) => el?._head || el || null;
 const msgRole = (el) => el?.matches?.(".msg.user:not(.console-note)") ? "user" : el?.matches?.(".msg.assistant") ? "assistant" : "";
 function msgHead(el) {
   const role = msgRole(el); if (!role) return;
@@ -1747,12 +1748,14 @@ function takeEvent(ev) {
       chatBar(); break; }
     case "init": if (ev.sid) newId(ev.sid); break;
     case "user": { const seen = ev.qid && $$(".msg.user").find((x) => x.dataset.qid === ev.qid);
-      if (seen) { if (ev.queued) markHeld(seen, ev.qid, ev.why); break; }  // CON-277: a held message, seen already; CON-617: why it waits now
+      if (seen && ev.queued) { markHeld(seen, ev.qid, ev.why); break; }  // CON-277: a held message, seen already; CON-617: why it waits now
+      if (seen && !seen._out) break;
+      seen?._head?.remove(); seen?.remove();  // CON-113: on its way until now: the console's own one in its place
       const el = addUser(ev.text, ev.images, ev.from, ev.files); if (ev.qid) el.dataset.qid = ev.qid;
-      if (ev.queued) { markHeld(el, ev.qid, ev.why); el._head?.remove(); el._head = null; $("#messages").append(el); } else stamp(el, ev.at);  // its heading comes when it goes
+      if (ev.queued) { markHeld(el, ev.qid, ev.why); $("#messages").insertBefore(el, topOf($$("#messages .msg.user.held").find((x) => x._out))); } else stamp(el, ev.at);
       if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
       if (!ev.queued) chatScroll.turnStart();
-      if (ev.from !== "console") chatScroll.toEnd();  // CON-441: the owner's own message; a thread's report moves nothing
+      if (ev.from !== "console" && !seen) chatScroll.toEnd();  // CON-441: the owner's own message; a thread's report moves nothing
       break; }
     case "ack": acked(ev); break;  // CON-113
     case "unqueued": heldDone(ev); break;  // CON-277
@@ -1794,9 +1797,11 @@ function takeEvent(ev) {
     case "rate": loadUsage(false); if (S.rateShown === ev.type) break; S.rateShown = ev.type;
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
     case "exit": chatScroll.turnEnd(); S.busy = false; chatBar(); if (ev.code) add(`${esc(t("exited", { code: ev.code }))}<pre dir="ltr">${esc(ev.stderr || "")}</pre>`, "note bad"); break;
-    case "closed": note(t("closedHere")); S.closing = true; break;
-    case "error": if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
-      if (ev.unsent) { toast(ev.text, "error"); break; }  // CON-113: a message was refused; its ack follows
+    case "closed": note(t("closedHere")); S.closing = true;
+      if (["idle", "server stopped"].includes(ev.why)) { if (nextOut()) goOut(); } else noWay();  // CON-61: a message on its way opens it again
+      break;
+    case "error": if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); noWay(); }
+      if (ev.unsent) { S.unsent = ev.text; if (!inChat()) toast(ev.text, "error"); break; }  // CON-113: a message was refused; its ack follows
       if (ev.locked && S.sid) lockBox(ev); else note("⚠ " + ev.text, true); break;
   }
 }
@@ -2081,9 +2086,9 @@ async function openSession(s, place) {
       S.older = hist.older || null;  // the thread cards ask for it
       drawItems(hist.items);
       setOlder(hist.older);
-      if (place) chatScroll.restore(place); else chatScroll.toEnd();  // CON-191: no "Session continues" line, as the approved design (m235 C8)
       for (const p of S.out.filter((x) => hist.taken?.includes(x.id))) dropOut(p);  // CON-317, CON-492: they arrived
-      putBack();
+      drawOut();
+      if (place) chatScroll.restore(place); else chatScroll.toEnd();  // CON-191: no "Session continues" line, as the approved design (m235 C8)
     } catch (e) {
       if (mine !== opens) return;
       S.loading = false;
@@ -2095,9 +2100,9 @@ async function openSession(s, place) {
         setTimeout(() => { if (mine === opens && !S.ws) connectChat(chatQuery(), false); }, 1500);
         return;
       }
-      note("⚠ " + e.message, true);
+      note("⚠ " + e.message, true); drawOut();
     }
-  } else putBack();
+  } else { drawOut(); chatScroll.toEnd(); }
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
   if (s.id && !S.apiChat && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
@@ -2438,16 +2443,26 @@ const movedText = (m) => "↪ " + t(m.why === "limit" ? "movedLimit" : "movedNea
 /* ---- CON-277: Delete. A message that waits (for the answer or for the account's limit, CON-617) leaves the queue: it is never
    sent. One that already ran is only taken out of this chat, in this browser; the session's history keeps it. Both ask first. ---- */
 function markHeld(el, qid, why) {
-  el.dataset.qid = qid; el.classList.add("held");
-  el.querySelector(".msg-wait")?.remove();
-  el.append(h("div", { class: "msg-wait" }, icon("clock", 13), h("span", {}, t({ answer: "heldAnswer", summary: "heldSummary" }[why] || "heldWait"))));
+  el.dataset.qid = qid; el._out = false;
+  waitsWith(el, icon("clock", 13), h("span", {}, t({ answer: "heldAnswer", summary: "heldSummary" }[why] || "heldWait")));
+  el._head?.remove(); el._head = null;  // it comes when it goes
+}
+/** A message that waits at the end, with its line. */
+function waitsWith(el, ...line) {
+  el.classList.add("held"); el.querySelector(".msg-wait")?.remove();
+  el.append(h("div", { class: "msg-wait" }, ...line));
+}
+/** It waits no more: after what was said, before those that still wait (CON-617). */
+function unhold(el, at) {
+  el.classList.remove("held"); el.querySelector(".msg-wait")?.remove(); el._out = false;
+  el._head?.remove(); el._head = null;
+  $("#messages").insertBefore(el, topOf($("#messages .msg.user.held")));
+  msgHead(el); stamp(el, at || Date.now() / 1000);
 }
 function heldDone(ev) {
   const el = $$(".msg.user.held").find((x) => x.dataset.qid === ev.qid); if (!el) return;
   if (ev.removed) { dropMsg(el); toast(t("msgDeleted")); return; }
-  el.classList.remove("held"); el.querySelector(".msg-wait")?.remove(); delete el.dataset.qid;
-  const next = $("#messages .msg.user.held"); if (next) next.before(el); else $("#messages").append(el);  // CON-617: it goes now: after what was said, before those that still wait
-  msgHead(el); stamp(el, ev.at || Date.now() / 1000);
+  unhold(el, ev.at); delete el.dataset.qid;
   if ("removed" in ev) toast(t("heldAlreadySent"), "info");  // it went before the delete arrived
   else if (!ev.sent) el.append(h("div", { class: "msg-wait bad" }, t("heldNotSent")));
 }
@@ -2468,7 +2483,10 @@ function dropMsg(el) {
 }
 async function deleteMsg(el) {
   if (el.classList.contains("held") && el.dataset.qid) {
-    if (await ask(t("deleteHeldAsk"), t("deleteMsg"), true)) send({ t: "unqueue", id: el.dataset.qid });  // the answer (unqueued) removes it
+    if (!await ask(t("deleteHeldAsk"), t("deleteMsg"), true)) return;
+    const p = S.out.find((x) => x.id === el.dataset.qid);
+    if (!p || p.wait && !p.refused) send({ t: "unqueue", id: el.dataset.qid });  // the answer (unqueued) removes it
+    if (p) { dropOut(p); dropMsg(el); deliver(); }  // CON-113: the console has not said that it took it
     return;
   }
   if (!await ask(t("deleteSeenAsk"), t("deleteMsg"), true)) return;
@@ -2604,22 +2622,9 @@ async function submitMessage() {
   if (S.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }  // CON-304: never without a file the owner attached
   if (!text && !S.files.length) return;
   if (noAccount() && !isLocal(S.model)) { askAccount(); return; }  // CON-455
-  const mine = onCodex() ? S.codexAccount : S.account;
-  if (!isLocal(S.model) && isSuspended(onCodex() ? "codex" : "claude", mine)) {  // CON-499: the text stays in the box
-    if (await ask(t("suspendedSend", { name: (onCodex() ? codexLabel : acctLabel)(mine) }), t("manageAccounts"))) openAccounts();
-    return;
-  }
-  if (S.cwd && S.closing) {  // ended or refused: keep the text, it has nowhere to go
-    toast(t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), "error"); return;
-  }
   if (S.files.some((f) => f.busy)) { S.held = {}; hold(true); return; }  // CON-465
   const command = text === "/compact" && !S.reply && !S.files.length;
-  if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
-    await openSession(generalStart());  // CON-181: a general chat, tied to no project
-  } else if (!S.ws || S.ws.readyState !== 1) {  // the stream dropped: reconnect now; send() keeps it until then (CON-61)
-    if (!nextOut()) note(t("reconnecting"));
-    if (!S.ws) connectChat(chatQuery(), false);
-  }
+  if (!S.cwd) await openSession(generalStart());  // the home: the first message starts a general chat, tied to no project (CON-181)
   if (onCodex() && S.sid && command) {  // CON-315
     if (await confirmClear() && input.value.trim() === text) { input.value = ""; input.oninput(); }
     return;
@@ -2651,18 +2656,6 @@ function resumeHeld() {
   S.reply = p.reply; drawReply();
   hold(true); goHeld();
 }
-/** The console refused a message: a file it no longer has (restarted, or after an hour) goes up again from the page, and the
- * message after it. */
-async function upAgain(p) {
-  const gone = [], typed = input.value;
-  for (const f of p.files) {
-    if (!f.file || !S.files.includes(f)) continue;
-    try { const r = await fetch(f.image || f.link, { cache: "no-store" }); r.body?.cancel(); if (r.status === 404) gone.push(f); } catch { /* no connection: the owner sends again */ }
-  }
-  if (!gone.length || S.held || S.back !== p.id || p.key !== unsentKey(S) || input.value !== typed) return;
-  for (const f of gone) { f.image = f.link = null; sendUp(f); }
-  S.held = {}; hold(true);
-}
 
 /* ---- CON-113, CON-317, CON-492: the messages on their way, in order, each with the key of its own chat: one leaves the box at
    once and this list when the console took its id. S.out is this page's list; the browser keeps a copy under `unsent` (as one
@@ -2691,8 +2684,13 @@ function loadOut() {
 }
 function addOut(p) {
   S.out.push(p);
-  const files = p.files.map(({ name, kind, image, link }) => ({ name, kind, image, link }));
+  const files = p.files.map(({ name, kind, image, link, size, file }) => ({ name, kind, image, link, size: size ?? file?.size }));
   saveOut((list) => [...list, { ...p, files }]);
+}
+/** A change of one message, here and in the browser's copy. */
+function setOut(p, to) {
+  Object.assign(p, to);
+  saveOut((list) => list.map((x) => x.id === p.id ? { ...x, ...to } : x));
 }
 function dropOut(p) {
   S.out = S.out.filter((x) => x !== p);
@@ -2707,14 +2705,46 @@ function waitingChat(cwd) {
   const free = !input.value && !S.files.length;  // else what is in the box begins another chat
   return [S.held, ...(free ? S.out : [])].find((p) => p?.cwd === cwd && p.key?.startsWith("new:"))?.key.slice(4);
 }
+/** CON-499: why this chat's account takes nothing now, or "". */
+function suspendedWhy() {
+  const codex = onCodex(), mine = codex ? S.codexAccount : S.account;
+  return !isLocal(S.model) && isSuspended(codex ? "codex" : "claude", mine) ? t("suspendedSend", { name: (codex ? codexLabel : acctLabel)(mine) }) : "";
+}
 /** The box is free at once; the message goes by itself, as often as the line needs, with one id. */
 function sendMessage(text) {
-  const p = { id: uploadId(), key: unsentKey(S), cwd: S.cwd, text: withReply(text), files: S.files };
-  const back = S.out.find((x) => x.id === S.back); if (back) dropOut(back);  // the refused one, sent again
-  Object.assign(S, { back: null, reply: null, files: [] });
+  const p = { id: uploadId(), key: unsentKey(S), cwd: S.cwd, at: Date.now() / 1000, text: withReply(text), files: S.files };
+  Object.assign(S, { reply: null, files: [] });
   input.value = ""; drawReply(); renderAttach();
-  addOut(p);
-  if (nextOut() === p) deliver();
+  addOut(p); drawOut(); chatScroll.toEnd();
+  const why = suspendedWhy() || S.closing && S.why;
+  if (why) refused(p, why); else if (nextOut() === p || !S.ws) goOut();
+}
+/** On the line there is, or on a new one: a chat the console closed opens again. */
+function goOut() { if (S.ws && !S.closing) deliver(); else reconnectChat(); }
+/** The open chat's messages on their way, at the end, each once. */
+function drawOut() {
+  for (const p of S.out) if (p.key === unsentKey(S)) {
+    let el = outEl(p);
+    if (!el) {
+      const src = p.files.map((f) => ({ ...f, name: f.name || t("kindFile"), size: f.size ?? f.file?.size }));
+      el = addUser(p.text, src.filter((f) => f.image).map((f) => f.image), undefined, src.filter((f) => !f.image));
+      el._head?.remove(); el._head = null; $("#messages").append(el); msgHead(el);  // after those that wait already
+      el.dataset.qid = p.id;
+      if (el._head && p.at) el._head.querySelector("time").textContent = hourOf(p.at);
+    }
+    outLine(p, el);
+  }
+}
+const outEl = (p) => $$("#messages .msg.user").find((x) => x.dataset.qid === p.id);
+/** Its line: Sending, or why it was refused and the one thing to press. */
+function outLine(p, el = outEl(p)) {
+  if (!el) return;
+  if (!p.refused) waitsWith(el, icon("clock", 13), h("span", {}, t("sending")));
+  else {
+    waitsWith(el, h("span", { role: "status" }, t("notSent"), ...(p.refused === true ? [] : [" · ", h("bdi", {}, p.refused)])), button({ class: "small", onclick: () => retryOut(p) }, t("tryAgain")));
+    el.querySelector(".msg-wait").classList.add("bad");
+  }
+  el._out = true;
 }
 /** Send the first waiting message and wait for its ack; none: a fresh stream sends it again (onopen), later each time. */
 function deliver() {
@@ -2728,23 +2758,64 @@ function deliver() {
 /** The console's answer. It never touches what the owner typed since. */
 function acked(ev) {
   const p = S.out.find((x) => x.id === ev.id); if (!p) return;
-  if (ev.ok) dropOut(p); else refused(p, ev.why);
+  if (ev.ok) {
+    const el = outEl(p); dropOut(p);
+    if (el?._out) {  // its own event did not come: it came before a break, or there is none
+      if (/^\/rename(\s|$)/.test(p.text)) dropMsg(el); else unhold(el, p.at);
+    }
+  } else refused(p, ev.why || S.unsent);
+  S.unsent = null;
   deliver();
 }
-/** Refused: it never goes again by itself. Its text comes back to the box when that is empty, now or as the chat opens again. */
-function refused(p, why) {
-  p.refused = true;
-  saveOut((list) => list.map((x) => x.id === p.id ? { ...x, refused: true } : x));
-  if (why) toast(why, "error");
-  if (putBack() === p) upAgain(p);  // CON-465
+/** This chat takes nothing any more: its messages on their way say so. */
+function noWay() { for (let p; (p = nextOut());) refused(p, S.why || t("closedHere")); }
+/** Refused: it stays in the chat and goes again only when the owner says so; the others go on. */
+async function refused(p, why) {
+  const lost = !p.again && p.files.some((f) => f.file) && !S.closing;
+  setOut(p, { refused: why || true });
+  if (lost) {  // CON-465: a file the console no longer has goes up again from this page, once, and the message after it
+    p.again = true;
+    const { gone, left } = await filesUp(p);
+    if (gone.length && !left.length && S.out.includes(p)) { resend(p); return; }
+  }
+  outLine(p);
 }
-function putBack() {
-  const p = S.out.find((x) => x.refused && x.key === unsentKey(S));
-  if (!p || input.value || S.files.length || S.held) return null;
-  const { quote, body } = splitQuote(p.text);
-  Object.assign(S, { back: p.id, reply: quote, files: p.files });
-  input.value = body; drawReply(); renderAttach();
-  return p;
+/** Files of a message that the console no longer has go up again. gone: those; left: of them, the ones that could not. */
+async function filesUp(p) {
+  const gone = [];
+  for (const f of p.files) {
+    if (!srcOf(f)) { gone.push(f); continue; }
+    try { const r = await fetch(srcOf(f), { cache: "no-store" }); r.body?.cancel(); if (r.status === 404) gone.push(f); } catch { /* no connection: the message waits for it */ }
+  }
+  for (const f of gone.filter((x) => x.file)) { Object.assign(f, { image: null, link: null, failed: null }); await sendUp(f); }
+  return { gone, left: gone.filter((f) => !f.file || f.failed) };
+}
+/** A refused message goes again, last, as a new one: the console keeps the old id as refused. */
+function resend(p) {
+  outEl(p)?._head?.remove(); outEl(p)?.remove(); dropOut(p);
+  Object.assign(p, { id: uploadId(), refused: null, wait: 0, at: Date.now() / 1000 });
+  addOut(p);
+  if (p.key !== unsentKey(S)) return;  // another chat is open now: it goes as its own opens
+  drawOut();
+  if (nextOut() === p || !S.ws) goOut();
+}
+async function retryOut(p) {
+  const el = outEl(p), b = el?.querySelector(".msg-wait button"); if (!b) return;
+  b.disabled = true;
+  const { left } = await filesUp(p);
+  if (!S.out.includes(p) || outEl(p) !== el) { if (b.isConnected) b.disabled = false; return; }
+  if (left.length) {  // a file is nowhere any more: the words and the other files come back to an empty box
+    toast(t("fileAgain"), "error");
+    if (input.value || S.files.length || S.held) { outLine(p); return; }
+    const { quote, body } = splitQuote(p.text);
+    dropOut(p); dropMsg(el);
+    Object.assign(S, { reply: quote, files: p.files.filter((f) => !left.includes(f)) });
+    input.value = body; drawReply(); renderAttach(); input.focus();
+    return;
+  }
+  const why = suspendedWhy();
+  if (why) { setOut(p, { refused: why }); outLine(p); return; }
+  resend(p); chatScroll.toEnd();
 }
 function sendButton() {
   const b = $("#btn-send"), on = !!S.held?.here;  // CON-465
@@ -2813,7 +2884,7 @@ function packBox(files) {
   const th = S.paneSid && ((S.threads || []).find((x) => x.sid === S.paneSid) || { title: $("#thread-pane iframe")?.title || "" });
   const picks = ["engine", "account", "codexAccount", "model", "effort", "mode"];
   store.set("trips", { ...freshTrips(), [tripName()]: {
-    at: Date.now(), hash: location.hash, list: S.list, from: S.from, files, text: input.value, reply: S.reply, back: S.back, held: !!S.held?.here,
+    at: Date.now(), hash: location.hash, list: S.list, from: S.from, files, text: input.value, reply: S.reply, held: !!S.held?.here,
     chat: S.cwd ? { id: S.sid, newChat: S.newChat, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine } : null,
     picks: S.sid ? null : Object.fromEntries(picks.map((k) => [k, S[k]])),
     pane: th ? { sid: S.paneSid, title: th.title, account: th.account, engine: th.engine } : null } });
@@ -2846,7 +2917,7 @@ async function unpackTrip(trip, chat = trip.chat) {
   S.list = trip.list; S.from = trip.from;
   S.files = trip.files; for (const f of S.files) if (!f.image && !f.link && !f.failed) sendUp(f);
   if (trip.picks) { Object.assign(S, trip.picks); renderPicks(); }
-  input.value = trip.text; S.back = trip.back;
+  input.value = trip.text;
   renderAttach();
   if (chat) await openSession(chat);
   if (trip.reply) { S.reply = trip.reply; drawReply(); }
