@@ -82,7 +82,7 @@ export function gateAnswer(request, response, path, state) {
   if (path === "/console/api/build" && w.sw) return json(response, { build: w.build });
   const asked = new URL(request.url, "http://x").searchParams;
   if (path === "/console/api/history") return json(response, { session: {}, reactions: {}, taken: (asked.get("sent") ?? "").split(",").filter(id => w.taken.some(m => m.id === id)), items: [{ kind: "user", text: "the first question", at: 1764700000 },
-    { kind: "assistant", text: "the first answer", at: 1764700010 }, ...w.taken.map(m => ({ kind: "user", text: m.text, images: m.images, at: 1764700020 }))] });
+    { kind: "assistant", text: "the first answer", at: 1764700010 }, ...w.taken.map(m => ({ kind: "user", text: m.text, images: m.images, at: 1764700020, qid: m.id }))] });
   if (path === "/console/api/image") { response.writeHead(200, { "Content-Type": "image/png" }).end(PNG); return true; }
   if (path === "/console/api/upload") return read(request, () => {
     if (w.stuck) { request.socket.destroy(); return; }

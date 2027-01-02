@@ -1,4 +1,4 @@
-// Rules: CON-113, CON-492, CON-493
+// Rules: CON-61, CON-113, CON-317, CON-492, CON-493
 // c7: a slow or broken line. The test server (passkey-gate.mjs) takes a message and loses its answer (mute), or loses the
 // message itself (lose), as the console behind a bad line; what it took is what the AI would get.
 import { expect, test, type Page } from "@playwright/test";
@@ -10,7 +10,6 @@ const change = (page: Page, to: Record<string, unknown>) => page.context().reque
 const texts = async (page: Page) => (await world(page)).taken.map(m => m.text);
 const submit = (page: Page) => page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
 const mine = (page: Page, text: string) => page.locator("#messages .msg.user").filter({ hasText: text });
-const failed = (page: Page) => page.locator("#toasts .toast.error").filter({ hasText: "was not sent" });
 
 let runs = 0;
 const ONE = "{ id: 'aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee', cwd: '/work/arcane', title: 'Session one', project: 'ArcaneBot', engine: 'claude' }";
@@ -35,135 +34,106 @@ async function reload(page: Page) {
   await expect(page.locator("#sessions")).toContainText("Session one");
   await open(page, ONE);
 }
-/** The owner sends a text on the bad line, and the page gives it up. */
-async function giveUp(page: Page, text: string) {
+/** The owner sends a text on the bad line: the box is free at once. */
+async function say(page: Page, text: string) {
   await page.locator("#input").fill(text);
   await submit(page);
-  await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "true");
-  await expect(failed(page)).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#input")).toHaveValue("");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
-  await expect(page.locator("#input")).toHaveValue(text);
-  await expect(page.locator("#messages")).not.toContainText("was not sent");
-  await expect(page.locator("#messages .note.bad")).toHaveCount(0);
 }
+const SLOW = { timeout: 10_000 };
+const nothingWaits = (page: Page) => expect.poll(() => page.evaluate(() => localStorage.getItem("ac.unsent")), SLOW).toBe("null");
 
 for (const [where, id] of [["main chat", "aaaaaaa0-bbbb-cccc-dddd-eeeeeeeeeeee"], ["thread", "thread-492"]])
   for (const engine of ["claude", "codex"])
-    test(`CON-113 CON-492 it had arrived, only its ack was lost: sent again it is there once (${where}, ${engine})`, async ({ page }) => {
+    test(`CON-113 CON-492 it had arrived, only its ack was lost: it is there once (${where}, ${engine})`, async ({ page }) => {
       await start(page, `{ id: '${id}', cwd: '/work/arcane', title: 'One', project: 'ArcaneBot', engine: '${engine}' }`);
       await change(page, { mute: true });
-      await giveUp(page, "put it first");
-      expect(await texts(page)).toEqual(["put it first"]);
+      await say(page, "put it first");
+      await expect.poll(async () => (await world(page)).sends.length, SLOW).toBeGreaterThan(1);  // it goes again by itself
       await change(page, { mute: false });
-      await submit(page);
-      await expect(page.locator("#input")).toHaveValue("");
-      await expect(mine(page, "put it first")).toHaveCount(1);
-      await page.waitForTimeout(2500);  // send_wait is 1 s: another try would come now
+      await expect(mine(page, "put it first")).toHaveCount(1, SLOW);
+      await nothingWaits(page);
+      await page.waitForTimeout(2500);
       expect(await texts(page)).toEqual(["put it first"]);
       await expect(mine(page, "put it first")).toHaveCount(1);
     });
 
-test("CON-492 an ack that comes late frees the box and takes the toast away", async ({ page }) => {
+test("CON-492 an ack that comes late never touches what the owner typed since", async ({ page }) => {
   await start(page);
   await change(page, { mute: true });
-  await giveUp(page, "slow but there");
-  await change(page, { mute: false, drop: true });  // the line is back: the page connects again and hears what it missed
-  await expect(mine(page, "slow but there")).toHaveCount(1);
-  await expect(page.locator("#input")).toHaveValue("");
-  await expect(failed(page)).toHaveCount(0);
-  expect(await texts(page)).toEqual(["slow but there"]);
-});
-
-test("CON-492 a late ack never clears what the owner typed since", async ({ page }) => {
-  await start(page);
-  await change(page, { mute: true });
-  await giveUp(page, "first words");
+  await say(page, "first words");
+  await expect.poll(async () => (await texts(page)).length).toBe(1);
   await page.locator("#input").fill("first words, and more");
-  await change(page, { mute: false, drop: true });
-  await expect(mine(page, "first words")).toHaveCount(1);
+  await change(page, { mute: false, drop: true });  // the line is back: the page connects again and hears what it missed
+  await expect(mine(page, "first words")).toHaveCount(1, SLOW);
+  await nothingWaits(page);
   await expect(page.locator("#input")).toHaveValue("first words, and more");
   await submit(page);
-  await expect(page.locator("#input")).toHaveValue("");
-  expect(await texts(page)).toEqual(["first words", "first words, and more"]);
+  await expect.poll(() => texts(page)).toEqual(["first words", "first words, and more"]);
 });
 
-test("CON-492 changed after it was lost: only the new text goes, and the old id is withdrawn", async ({ page }) => {
+test("CON-61 CON-113 messages sent on a dead line go in order when it is back, each once", async ({ page }) => {
   await start(page);
   await change(page, { lose: true });
-  await giveUp(page, "fix it");
-  await page.locator("#input").fill("fix it today");
-  await submit(page);
-  await expect(failed(page)).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
+  for (const text of ["fix it", "and test it", "then release it"]) await say(page, text);
+  await expect.poll(async () => (await world(page)).sends.length, SLOW).toBeGreaterThan(1);
+  expect(new Set((await world(page)).sends.map(m => m.text))).toEqual(new Set(["fix it"]));  // the others keep their turn
   await change(page, { lose: false });
-  await page.locator("#input").fill("fix it now");
-  await submit(page);
-  await expect(page.locator("#input")).toHaveValue("");
-  await expect(mine(page, "fix it now")).toHaveCount(1);
-  const { taken, sends } = await world(page), idOf = (text: string) => sends.find(m => m.text === text)!.id;
-  expect(taken.map(m => m.text)).toEqual(["fix it now"]);
-  expect(sends.at(-1)!.instead).toEqual([idOf("fix it"), idOf("fix it today")]);
+  await expect.poll(() => texts(page), SLOW).toEqual(["fix it", "and test it", "then release it"]);
+  await nothingWaits(page);
+  await expect(page.locator("#messages .msg.user").filter({ hasText: /fix it|test it|release it/ })).toHaveText([/fix it/, /and test it/, /then release it/]);
 });
 
-test("CON-492 changed after it had arrived: both are there, each once", async ({ page }) => {
-  await start(page);
-  await change(page, { mute: true });
-  await giveUp(page, "fix it");
-  await page.locator("#input").fill("and test it");
-  await change(page, { mute: false });
-  await submit(page);
-  await expect(page.locator("#input")).toHaveValue("");
-  await expect(mine(page, "and test it")).toHaveCount(1);
-  await expect(mine(page, "fix it")).toHaveCount(1);
-  expect(await texts(page)).toEqual(["fix it", "and test it"]);
-});
-
-test("CON-492 the same text twice on purpose is two messages", async ({ page }) => {
+test("CON-492 the same text twice on purpose is two messages, and a lost one goes after a reload", async ({ page }) => {
   await start(page);
   for (const n of [1, 2]) {
-    await page.locator("#input").fill("go on");
-    await submit(page);
-    await expect(page.locator("#input")).toHaveValue("");
+    await say(page, "go on");
     await expect(mine(page, "go on")).toHaveCount(n);
   }
   expect(await texts(page)).toEqual(["go on", "go on"]);
-  // and a third one that is lost comes back after a reload, although the chat has the same words
   await change(page, { lose: true });
-  await giveUp(page, "go on");
+  await say(page, "go on");
+  await expect.poll(async () => (await world(page)).sends.length).toBeGreaterThan(2);
   await reload(page);
-  await expect(page.locator("#input")).toHaveValue("go on");
-});
-
-test("CON-492 after a reload the same text keeps its id", async ({ page }) => {
-  await start(page);
-  await change(page, { lose: true });
-  await giveUp(page, "over a reload");
-  await reload(page);
-  await expect(page.locator("#input")).toHaveValue("over a reload");
   await change(page, { lose: false });
-  await submit(page);
-  await expect(page.locator("#input")).toHaveValue("");
-  expect(new Set((await world(page)).sends.map(m => m.id)).size).toBe(1);
+  await expect.poll(() => texts(page), SLOW).toEqual(["go on", "go on", "go on"]);
+  await nothingWaits(page);
+  await expect(mine(page, "go on")).toHaveCount(3);
+  expect(new Set((await world(page)).sends.map(m => m.id)).size).toBe(3);
 });
 
-test("CON-492 after 'not sent' nothing goes by itself, and a reply keeps its quote", async ({ page }) => {
+test("CON-61 CON-113 with no connection at all the message goes by itself once it is back, with its quote", async ({ page }) => {
   await start(page);
-  await page.route("**/console/sse/chat**", route => route.abort());  // no connection at all
+  await page.route("**/console/sse/chat**", route => route.abort());
   await change(page, { drop: true });
   await page.evaluate("S.reply = { who: 'Claude', text: 'the first answer' }; drawReply()");
-  await page.locator("#input").fill("why?");
-  await submit(page);
-  await expect(failed(page)).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#reply-bar")).toBeVisible();
-  await page.unroute("**/console/sse/chat**");
-  await expect.poll(async () => (await world(page)).streams, { timeout: 10_000 }).toBeGreaterThan(0);
+  await say(page, "why?");
+  await expect(page.locator("#reply-bar")).toBeHidden();
   await page.waitForTimeout(1500);
   expect((await world(page)).sends).toEqual([]);
-  await expect(page.locator("#input")).toHaveValue("why?");
-  await submit(page);
+  await page.unroute("**/console/sse/chat**");
+  await expect.poll(() => texts(page), SLOW).toEqual(["> Claude: the first answer\n\nwhy?"]);
+  await nothingWaits(page);
+});
+
+test("CON-317 CON-493 the first message of a new chat waits for that chat", async ({ page }) => {
+  await start(page, "{ cwd: '/work/arcane', project: 'ArcaneBot' }");
+  const name = (await world(page)).chats.at(-1)!.new;
+  await change(page, { lose: true });
+  await say(page, "a new idea");
+  await expect.poll(async () => (await world(page)).sends.length).toBeGreaterThan(0);
+  await page.evaluate("goHome()");
   await expect(page.locator("#input")).toHaveValue("");
-  await expect(page.locator("#reply-bar")).toBeHidden();
-  expect(await texts(page)).toEqual(["> Claude: the first answer\n\nwhy?"]);
+  await open(page, ONE);
+  await change(page, { lose: false });
+  await page.waitForTimeout(1500);
+  expect(await texts(page)).toEqual([]);  // never in another chat
+  await page.evaluate("openSession({ cwd: '/work/arcane', project: 'ArcaneBot' })");
+  await expect.poll(() => texts(page), SLOW).toEqual(["a new idea"]);
+  expect((await world(page)).chats.at(-1)!.new).toBe(name);
+  expect(new Set((await world(page)).sends.map(m => m.id)).size).toBe(1);
+  await nothingWaits(page);
 });
 
 test("CON-493 a new chat gives one name with each connection, another new chat another", async ({ page }) => {

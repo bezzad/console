@@ -25,7 +25,8 @@ async function openNewSession(page: Page, language: "en" | "fa", theme: "light" 
   await page.locator("#input").fill("hello");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
   await expect(page.locator("#chat-title")).toContainText("ArcaneBot");  // CON-215: the parent session is titled by its project
-  await expect(page.locator("#input")).toHaveValue("");  // CON-113: the console took "hello" (its ack), so the box is free again
+  await expect(page.locator("#input")).toHaveValue("");
+  await expect.poll(() => page.evaluate("S.out.length")).toBe(0);  // CON-113: the console took "hello"
 }
 
 for (const [language, theme] of [["en", "light"], ["fa", "dark"]] as const) {
@@ -1145,9 +1146,9 @@ test("CON-61 a message sent while the stream is down is sent after it reconnects
   await expect(page.locator("#input")).toHaveValue("");
 });
 
-// CON-113: a stream that looks open but drops what it gets: the text stays and the send button waits; after send_wait the
-// page reconnects and sends the same message (same id) again; only the console's ack clears the box.
-test("CON-113 the text stays until the console has it, and goes again on a fresh stream", async ({ page }) => {
+// CON-113: a stream that looks open but drops what it gets: the box is free at once; after send_wait the page reconnects and
+// sends the same message (same id) again.
+test("CON-113 the box is free at once, and the message goes again on a fresh stream", async ({ page }) => {
   await openNewSession(page, "en", "light");
   await expect(page.locator("#input")).toHaveValue("");
   await page.evaluate("S.st.send_wait = 1");
@@ -1161,62 +1162,77 @@ test("CON-113 the text stays until the console has it, and goes again on a fresh
   });
   await page.locator("#input").fill("half dead");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-  await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "true");
-  await expect(page.locator("#input")).toHaveValue("half dead");
-  await expect.poll(() => ids.length, { timeout: 8000 }).toBe(2);
-  expect(ids[1]).toBe(ids[0]);
   await expect(page.locator("#input")).toHaveValue("");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
+  await page.locator("#input").fill("the next thought");
+  await expect.poll(() => ids.length, { timeout: 8000 }).toBe(2);
+  expect(ids[1]).toBe(ids[0]);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("ac.unsent"))).toBe("null");  // taken
+  await expect(page.locator("#input")).toHaveValue("the next thought");
 });
 
-test("CON-113 with no ack at all the text stays and the page says it was not sent", async ({ page }) => {
+test("CON-113 CON-61 with no ack at all the message is kept and goes on trying, with one id", async ({ page }) => {
   await openNewSession(page, "fa", "dark");
   await page.evaluate("S.st.send_wait = 1");
-  await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));
+  const ids: string[] = [];
+  await page.route("**/console/api/stream", route => {
+    ids.push(...(JSON.parse(route.request().postData() || "{}").msgs ?? []).filter((m: any) => m.t === "send").map((m: any) => m.id));
+    return route.fulfill({ json: { ok: true } });
+  });
   await page.locator("#input").fill("هیچ‌وقت نرسید");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-  await expect(page.locator("#toasts .toast.error")).toContainText("فرستاده نشد", { timeout: 8000 });
-  await expect(page.locator("#messages .note.bad")).toHaveCount(0);  // an error of sending is never a line of the chat
-  await expect(page.locator("#input")).toHaveValue("هیچ‌وقت نرسید");
+  await expect(page.locator("#input")).toHaveValue("");
+  await expect.poll(() => ids.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  expect(new Set(ids).size).toBe(1);
+  await expect(page.locator("#toasts .toast.error")).toHaveCount(0);
+  await expect(page.locator("#messages .note.bad")).toHaveCount(0);
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
+  expect(await page.evaluate(() => localStorage.getItem("ac.unsent"))).toContain("هیچ‌وقت نرسید");
 });
 
-test("CON-113 a refused message stays in the box", async ({ page }) => {
+test("CON-113 the text of a refused message is not lost", async ({ page }) => {
   await openNewSession(page, "en", "light");
   await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));
   await page.locator("#input").fill("too soon");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-  await page.evaluate("onEvent({ t: 'error', text: 'still answering: wait, or stop it (■) first', unsent: true }); onEvent({ t: 'ack', id: S.pending.id, ok: false })");
+  await page.evaluate("onEvent({ t: 'error', text: 'still answering: wait, or stop it (■) first', unsent: true }); onEvent({ t: 'ack', id: S.out[0].id, ok: false })");
   await expect(page.locator("#toasts .toast.error")).toContainText("still answering");
-  await expect(page.locator("#messages")).not.toContainText("still answering");
   await expect(page.locator("#input")).toHaveValue("too soon");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
 });
 
-test("CON-113 text not yet taken comes back when the session opens again, unless the chat has it", async ({ page }) => {
+test("CON-113 CON-317 a message not yet taken goes as the session opens again, unless the console has it", async ({ page }) => {
   let items: any[] = [{ kind: "user", text: "kept across a reload" }];  // an older message with the same words is not this one
   let arrived = false;
+  const ids: string[] = [];
   const taken = (url: string) => arrived ? new URL(url).searchParams.get("sent")!.split(",") : [];
   await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items, taken: taken(route.request().url()) } }));
-  await page.route("**/console/api/stream", route => route.fulfill({ json: { ok: true } }));  // never acked
+  await page.route("**/console/api/stream", route => {  // never acked
+    ids.push(...(JSON.parse(route.request().postData() || "{}").msgs ?? []).filter((m: any) => m.t === "send").map((m: any) => m.id));
+    return route.fulfill({ json: { ok: true } });
+  });
   await page.goto("/console/#sessions");
   await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
   await page.locator("#input").fill("kept across a reload");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("ac.unsent") || "")).toContain("kept across a reload");
+  await expect.poll(() => ids.length).toBe(1);
+  await page.goto("/console/");
   await page.goto("/console/#sessions");
   await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
-  await expect(page.locator("#input")).toHaveValue("kept across a reload");
-  items = [...items, ...items]; arrived = true;  // it had arrived after all: not put back
-  await page.evaluate("input.value = ''");
-  await page.goto("/console/#sessions");
-  await page.locator("#sessions .sess-title", { hasText: "Session one" }).click();
-  await expect(page.locator("#messages .msg.user")).toHaveCount(2);
+  await expect.poll(() => ids.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  expect(new Set(ids).size).toBe(1);
   await expect(page.locator("#input")).toHaveValue("");
+  items = [...items, ...items]; arrived = true;  // it had arrived after all
+  await page.evaluate("reloadChat()");
+  await expect(page.locator("#messages .msg.user")).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("ac.unsent"))).toBe("null");
+  const sent = ids.length;
+  await page.waitForTimeout(2500);  // send_wait is 2 s: another try would come now
+  expect(ids.length).toBe(sent);
 });
 
 // CON-317: the owner sends on a slow line and opens a thread before the ack: on the way back the message goes again
-// (the same id, so the console takes it once) and the box is freed by its ack; when the console says it took it, it is not sent again.
+// (the same id, so the console takes it once); when the console says it took it, it is not sent again.
 test("CON-317 a message with no ack yet survives a visit to a thread", async ({ page }) => {
   let items: any[] = [{ kind: "user", text: "with a photo, on a slow line" }], arrived = false;  // the same words, said before
   await page.route("**/console/api/history**", route => route.fulfill({ json: { session: {}, items,
@@ -1243,7 +1259,8 @@ test("CON-317 a message with no ack yet survives a visit to a thread", async ({ 
   expect(ids[1]).toBe(ids[0]);
   await expect(page.locator("#input")).toHaveValue("");
   await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
-  // it had arrived: the chat shows it, so nothing goes again and the box is freed
+  await expect.poll(() => page.evaluate("S.out.length")).toBe(0);
+  // it had arrived: the chat shows it, so nothing goes again
   drop = true;
   await page.locator("#input").fill("arrived before the ack");
   await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
@@ -4770,15 +4787,15 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     await expect(btn).toHaveAttribute("aria-busy", "true");
     await page.evaluate("onEvent({ t: 'clear', state: 'start' })");
     await expect(page.locator("#messages .note.clearing")).toHaveText(lang === "fa" ? "در حال خلاصه کردن گفت‌وگو…" : "Summarizing the chat…");
-    // CON-273: a message sent meanwhile: the console keeps it; the box keeps its text and the send button waits
+    // CON-273: a message sent meanwhile: the console keeps it and the box is free
     hold = true;
     await page.locator("#input").fill("next step");
     await page.locator("#composer").evaluate(form => (form as HTMLFormElement).requestSubmit());
     await expect.poll(() => sent.some(p => p.includes("next step"))).toBe(true);
     const id = JSON.parse(sent.find(p => p.includes("next step"))!).msgs.find((m: any) => m.t === "send").id;
     await page.evaluate(`onEvent({ t: 'ack', id: '${id}', ok: true, queued: true })`);
-    await expect(page.locator("#input")).toHaveValue("next step");
-    await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator("#input")).toHaveValue("");
+    await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
     // done: only the summary block, on top
     await page.evaluate(`onEvent({ t: 'clear', state: 'done', summary: { kind: 'summary', at: Date.now() / 1000, open: ['Finish the login page'], decisions: [], questions: ['Which colour?'] } })`);
     await expect(page.locator("#messages > *")).toHaveCount(1);
@@ -4794,10 +4811,9 @@ for (const lang of ["en", "fa"] as const) for (const width of [390, 1280]) {
     await expect(lines.first()).toHaveAttribute("data-thread", "t1");  // a press opens that thread
     await expect(block.locator(".sum-list")).toHaveCount(2);  // an empty list is left out
     await expect(block.locator(".sum-list li").first()).toHaveText("Finish the login page");
-    // the waiting message goes: the box is free again
+    // the waiting message goes
     await page.evaluate("onEvent({ t: 'user', text: 'next step' })");
-    await expect(page.locator("#input")).toHaveValue("");
-    await expect(page.locator("#btn-send")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator("#messages .msg.user")).toHaveCount(1);
     await expect(page.locator("#messages > *").first()).toHaveClass(/chat-summary/);
     // over 30 lines: the old done threads fold
     await page.evaluate(`for (let i = 0; i < 38; i++) onEvent({ t: 'thread', id: 'f' + i, title: 'Old thread ' + i, state: 'done', sid: 'y' + i, created: 10 + i })`);

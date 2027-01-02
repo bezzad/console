@@ -1696,19 +1696,17 @@ function takeMissed() {
 /** The open chat has an id now, or a newer one (CON-137: it was carried on): the page keeps this one from here on. */
 function newId(id) {
   if (id === S.sid) return;
-  const old = S.sid || S.movedFrom;
+  const old = unsentKey(S);
   Object.assign(S, { sid: id, movedFrom: null });
   store.set("last", { id, cwd: S.cwd, title: S.title });
-  if (old) keepWaiting(old, id);
-  if (S.pending) S.pending.key = id;
-  if (S.lost?.key.startsWith("new:")) S.lost.key = id;
+  keepWaiting(old, id);
   loadThreads();
   if (S.project) readMains();  // CON-200: the PC may have made it the project's main session
 }
-/** What waits for a chat's old id (a message on its way, the text of its box) waits for its new one. */
+/** What waits for a chat's old id, or for the name of a new chat (messages on their way, the text of its box), waits for its new one. */
 function keepWaiting(old, id) {
-  for (const p of [S.pending, S.parked, S.lost, S.held]) if (p?.key === old) p.key = id;
-  const u = store.get("unsent"); if (u?.key === old) store.set("unsent", { ...u, key: id });
+  for (const p of [...S.out, S.held]) if (p?.key === old) p.key = id;
+  saveOut((list) => list.map((p) => p.key === old ? { ...p, key: id } : p));
   if (store.get("home.chat") === old) store.set("home.chat", id);  // CON-191
 }
 function takeEvent(ev) {
@@ -1740,7 +1738,7 @@ function takeEvent(ev) {
         S.engine = ev.engine; if (ev.mode) S.mode = ev.mode; renderPicks(); }
       if (ev.codex_account) S.codexAccount = ev.codex_account;
       if ("clearing" in ev) {  // CON-272, CON-273: also after a reload while it runs
-        S.clearing = !!ev.clearing; queuedFrom(ev.queued || []);
+        S.clearing = !!ev.clearing;
         if (S.clearing && !S.clearEl) clearEvent({ state: "start" });
       }
       if ("limited" in ev) { S.limited = !!ev.limited; S.limitedUntil = ev.limited_until || null; limitTimer(); }  // CON-98
@@ -1750,7 +1748,7 @@ function takeEvent(ev) {
     case "init": if (ev.sid) newId(ev.sid); break;
     case "user": { const seen = ev.qid && $$(".msg.user").find((x) => x.dataset.qid === ev.qid);
       if (seen) { if (ev.queued) markHeld(seen, ev.qid, ev.why); break; }  // CON-277: a held message, seen already; CON-617: why it waits now
-      queuedSent(ev.text); const el = addUser(ev.text, ev.images, ev.from, ev.files);
+      const el = addUser(ev.text, ev.images, ev.from, ev.files); if (ev.qid) el.dataset.qid = ev.qid;
       if (ev.queued) { markHeld(el, ev.qid, ev.why); el._head?.remove(); el._head = null; $("#messages").append(el); } else stamp(el, ev.at);  // its heading comes when it goes
       if (ev.from === "console") threadRefs(reportedTitles(ev.text), true, el, "");  // CON-148: the thread's result
       if (!ev.queued) chatScroll.turnStart();
@@ -1797,9 +1795,8 @@ function takeEvent(ev) {
       note(`⏳ ${t("rateLimit", { type: ev.type, n: L.num(Math.round((ev.used || 0) * 100)) })}`); break;
     case "exit": chatScroll.turnEnd(); S.busy = false; chatBar(); if (ev.code) add(`${esc(t("exited", { code: ev.code }))}<pre dir="ltr">${esc(ev.stderr || "")}</pre>`, "note bad"); break;
     case "closed": note(t("closedHere")); S.closing = true; break;
-    case "error": if (S.queued) { S.queued = null; sendButton(); }  // CON-273: a waiting message that could not go stays in the box
-      if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
-      if (ev.unsent) { toast(ev.text, "error"); break; }  // CON-113: a message was refused: never a line of the chat
+    case "error": if (ev.fatal) { S.closing = true; S.why = ev.text; S.ws?.close(); }
+      if (ev.unsent) { toast(ev.text, "error"); break; }  // CON-113: a message was refused; its ack follows
       if (ev.locked && S.sid) lockBox(ev); else note("⚠ " + ev.text, true); break;
   }
 }
@@ -1820,11 +1817,8 @@ function wakeChat() {
   if (!S.cwd || S.closing || S.loading || document.hidden || loggedOff()) return;
   const w = S.ws;
   if (w?.probe || w?.readyState === 0) return;
-  if (S.pending?.key === unsentKey(S)) {
-    reconnectChat();
-    sendPending();
-    return;
-  }
+  const p = nextOut();
+  if (p) { p.wait = 0; reconnectChat(); return; }  // it goes as the fresh stream opens
   if (!w) { connectChat(chatQuery(), false); return; }
   w.send(JSON.stringify({ t: "ping" }));
   w.probe = setTimeout(() => {
@@ -1848,7 +1842,7 @@ function connectChat(q, fresh, delay = sendWait()) {
   w.onopen = () => {
     if (S.ws !== w) return;
     clearTimeout(opening); delay = sendWait();
-    S.why = ""; chatBar(); flush(); retryNow();
+    S.why = ""; chatBar(); flush(); deliver(); retryNow();
   };
   w.onclose = () => {
     clearTimeout(opening); clearTimeout(w.probe);
@@ -1916,7 +1910,7 @@ function goHome(view) {
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch(); opens++;
   if (S.ws) { S.closing = true; const old = S.ws; S.ws = null; old.close(); }
-  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, movedFrom: null, cwd: null, project: null, title: "", ...emptyList(), prs: [], clearing: false, queued: null, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
+  Object.assign(S, { threads: [], seen: new Set(), mainSid: null, mainTitle: "", realModel: null, liveModel: null, liveEffort: null, chatCloud: null, engine: prefs.get("engine", "claude"), mode: prefs.get("mode", "auto"), sid: null, movedFrom: null, newChat: null, cwd: null, project: null, title: "", ...emptyList(), prs: [], clearing: false, busy: false, why: "", ctx: null, reactions: {}, account: S.st?.default_account || "pc", codexAccount: S.st?.default_codex_account || "pc" });
   apiChatState({ api: false });
   $("#messages").innerHTML = ""; chatScroll.reset(); store.set("last", null);
   renderPicks(); show(view === "sessions" ? "sessions" : "chat");
@@ -1952,6 +1946,7 @@ function drawItems(items) {
     if (it.kind === "user") {
       const report = !S.apiChat && String(it.text || "").startsWith("[Console thread]");  // a console message (CON-94), not the owner's
       const el = addUser(it.text, it.images, report ? "console" : undefined, it.files); stamp(el, it.at);
+      if (it.qid) el.dataset.qid = it.qid;  // CON-317: its own event may still come
       if (report) threadRefs(reportedTitles(it.text), true, el, "");
     }
     else if (it.kind === "assistant") {  // CON-148: the cards come back under the same answer
@@ -2033,9 +2028,9 @@ async function openSession(s, place) {
   if (s.id !== S.sid) { closePane(); Speech.drop(); }  // CON-153: another chat; the same one again (CON-77) keeps its pane
   S.limited = false; clearTimeout(S.limitTimer);
   stopSwitch();
-  if (S.pending && (!s.id || S.pending.key !== unsentKey(s))) parkPending();  // CON-113: a reload of the same chat (CON-77) keeps waiting for its ack; CON-317: another chat keeps it for the way back
-  S.newChat = s.id ? null : uploadId();  // CON-493: each new chat has its own name
-  if (!s.id) S.lost = null;
+  loadOut();
+  // CON-493: each new chat has its own name; CON-317: one that has no id yet, and a message still on its way, opens again
+  S.newChat = s.id ? null : s.newChat || waitingChat(s.cwd) || uploadId();
   if (S.ws) { const old = S.ws; S.ws = null; old.close(); }
   closeTerm();
   // CON-353: only an unsent draft carries its pick into a new session.
@@ -2046,7 +2041,7 @@ async function openSession(s, place) {
     Object.assign(S, { threads: [], mainSid: null, mainTitle: "", lastSeq: 0, ...emptyList() });
     main = takeMain(s.id); kept = !!main;
   }
-  Object.assign(S, { realModel: null, missed: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, movedFrom: null, cwd: s.cwd, project: s.project || null, title: s.title, prs: s.prs || [], clearing: false, queued: null, busy: false, ctx: null, ...(kept ? {} : { reactions: {} }),
+  Object.assign(S, { realModel: null, missed: null, liveModel: draft ? S.liveModel : null, liveEffort: draft ? S.liveEffort : null, chatCloud: draft ? S.chatCloud : null, sid: s.id, movedFrom: null, cwd: s.cwd, project: s.project || null, title: s.title, prs: s.prs || [], clearing: false, busy: false, ctx: null, ...(kept ? {} : { reactions: {} }),
     account: s.id ? s.account || S.st?.default_account || "pc" : S.account,  // CON-32: a session reopens on its own account
     engine: s.id ? s.engine || "claude" : S.engine });  // CON-97: and on its own engine, never the last chat's
   S.apiName = "";
@@ -2087,10 +2082,8 @@ async function openSession(s, place) {
       drawItems(hist.items);
       setOlder(hist.older);
       if (place) chatScroll.restore(place); else chatScroll.toEnd();  // CON-191: no "Session continues" line, as the approved design (m235 C8)
-      const taken = hist.taken || [];
-      resumeParked(s, taken);  // CON-317
-      if (S.lost && taken.includes(S.lost.id)) acked({ id: S.lost.id, ok: true });  // CON-492
-      putBack(s, taken);
+      for (const p of S.out.filter((x) => hist.taken?.includes(x.id))) dropOut(p);  // CON-317, CON-492: they arrived
+      putBack();
     } catch (e) {
       if (mine !== opens) return;
       S.loading = false;
@@ -2104,11 +2097,10 @@ async function openSession(s, place) {
       }
       note("⚠ " + e.message, true);
     }
-  } else putBack(s, []);
+  } else putBack();
   store.set("last", { id: s.id, cwd: s.cwd, title: s.title });
   if (s.id && !S.apiChat && !s.project && !s.thread_of) store.set("home.chat", s.id);  // CON-191: the Chat tab opens it again
   connectChat(chatQuery({ sid: s.id || "", cwd: s.cwd }), !S.lastSeq);
-  if (S.pending && !S.pending.tries) sendPending();  // CON-317: the parked message goes again (same id) once the stream is open
   chatBar(); drawThreads(); resumeHeld();
   if (s.id && !S.apiChat) loadThreads();  // CON-123: its threads' cards after the conversation, or the way back to its main session
 }
@@ -2448,10 +2440,10 @@ const movedText = (m) => "↪ " + t(m.why === "limit" ? "movedLimit" : "movedNea
 function markHeld(el, qid, why) {
   el.dataset.qid = qid; el.classList.add("held");
   el.querySelector(".msg-wait")?.remove();
-  el.append(h("div", { class: "msg-wait" }, icon("clock", 13), h("span", {}, t(why === "answer" ? "heldAnswer" : "heldWait"))));
+  el.append(h("div", { class: "msg-wait" }, icon("clock", 13), h("span", {}, t({ answer: "heldAnswer", summary: "heldSummary" }[why] || "heldWait"))));
 }
 function heldDone(ev) {
-  const el = $$(".msg.user").find((x) => x.dataset.qid === ev.qid); if (!el) return;
+  const el = $$(".msg.user.held").find((x) => x.dataset.qid === ev.qid); if (!el) return;
   if (ev.removed) { dropMsg(el); toast(t("msgDeleted")); return; }
   el.classList.remove("held"); el.querySelector(".msg-wait")?.remove(); delete el.dataset.qid;
   const next = $("#messages .msg.user.held"); if (next) next.before(el); else $("#messages").append(el);  // CON-617: it goes now: after what was said, before those that still wait
@@ -2608,7 +2600,7 @@ async function submitMessage() {
   if (S.apiOpen) return;
   if (!S.st) { toast(t("connWait"), "info"); return; }  // CON-627: the text stays in the box
   const text = input.value.trim();
-  if (S.pending || S.held?.here) return;  // CON-113: one message at a time, until the console has it
+  if (S.held?.here) return;  // CON-465
   if (S.files.some((f) => f.failed)) { toast(t("removeRefused"), "error"); return; }  // CON-304: never without a file the owner attached
   if (!text && !S.files.length) return;
   if (noAccount() && !isLocal(S.model)) { askAccount(); return; }  // CON-455
@@ -2621,21 +2613,20 @@ async function submitMessage() {
     toast(t("notConnected") + (S.why ? ": " + S.why : "") + " — " + t("textKept"), "error"); return;
   }
   if (S.files.some((f) => f.busy)) { S.held = {}; hold(true); return; }  // CON-465
-  const images = S.files.map((f) => f.image || f.link);  // CON-384: photos and files, in the order they were added
+  const command = text === "/compact" && !S.reply && !S.files.length;
   if (!S.cwd) {  // the home: the first message starts a new session in the picked folder
     await openSession(generalStart());  // CON-181: a general chat, tied to no project
   } else if (!S.ws || S.ws.readyState !== 1) {  // the stream dropped: reconnect now; send() keeps it until then (CON-61)
-    note(t("reconnecting"));
+    if (!nextOut()) note(t("reconnecting"));
     if (!S.ws) connectChat(chatQuery(), false);
   }
-  if (onCodex() && S.sid && !S.reply && !images.length && text === "/compact") {  // CON-315
+  if (onCodex() && S.sid && command) {  // CON-315
     if (await confirmClear() && input.value.trim() === text) { input.value = ""; input.oninput(); }
     return;
   }
   // CON-417: Claude's own /compact costs the same, so it asks too; Cancel keeps the text in the box
-  if (S.sid && !S.reply && !images.length && text === "/compact" && !await clearQuestion(S.ctx?.used)) return;
-  sendMessage(withReply(text), images);
-  S.reply = null; drawReply();  // CON-155: the reply goes with this message only
+  if (S.sid && command && !await clearQuestion(S.ctx?.used)) return;
+  sendMessage(text);
 }
 
 /* ---- CON-465: a message sent while its files go up waits in the box, read-only, and the normal send runs when all are up ---- */
@@ -2652,7 +2643,7 @@ function goHeld() {
 /** Another chat opens: nothing goes there. */
 function leaveHeld() {
   if (!S.held?.here) return;
-  hold(false); Object.assign(S.held, { key: unsentKey(S), text: input.value, files: S.files.slice(), reply: S.reply });
+  hold(false); Object.assign(S.held, { key: unsentKey(S), cwd: S.cwd, text: input.value, files: S.files.slice(), reply: S.reply });
 }
 function resumeHeld() {
   const p = S.held; if (!p || p.here || p.key !== unsentKey(S)) return;
@@ -2663,114 +2654,104 @@ function resumeHeld() {
 /** The console refused a message: a file it no longer has (restarted, or after an hour) goes up again from the page, and the
  * message after it. */
 async function upAgain(p) {
-  const gone = [];
+  const gone = [], typed = input.value;
   for (const f of p.files) {
     if (!f.file || !S.files.includes(f)) continue;
     try { const r = await fetch(f.image || f.link, { cache: "no-store" }); r.body?.cancel(); if (r.status === 404) gone.push(f); } catch { /* no connection: the owner sends again */ }
   }
-  if (!gone.length || S.pending || S.held || p.key !== unsentKey(S) || input.value !== p.typed) return;
+  if (!gone.length || S.held || S.back !== p.id || p.key !== unsentKey(S) || input.value !== typed) return;
   for (const f of gone) { f.image = f.link = null; sendUp(f); }
-  S.reply = p.reply; drawReply();
   S.held = {}; hold(true);
 }
 
-/* ---- CON-113: a message stays in the box until the console has it ---- */
-const unsentKey = (s) => s.id || s.sid || s.movedFrom || "new:" + s.cwd;
-/** The text and photos stay; the send button waits for the console's ack. The typed text is kept in the browser too. */
-function sendMessage(text, images) {
-  // CON-492: the message that was "not sent", sent again, is the same one; changed, it is a new one that withdraws it
-  const was = S.lost?.key === unsentKey(S) ? S.lost : null, same = was?.text === text && was.images.join() === images.join();
-  S.lost = null;
-  const id = same ? was.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-  const instead = same ? was.instead : was && [...(was.instead || []), was.id];
-  S.pending = { id, instead, text, images, typed: input.value, files: S.files.slice(), reply: S.reply, key: unsentKey(S), tries: 0 };
-  if (!loggedOff()) store.set("unsent", { key: S.pending.key, text: input.value, sent: text, id, images });
-  sendPending();
+/* ---- CON-113, CON-317, CON-492: the messages on their way, in order, each with the key of its own chat: one leaves the box at
+   once and this list when the console took its id. S.out is this page's list; the browser keeps a copy under `unsent` (as one
+   message in older versions), changed one message at a time, so the pages of one browser never lose each other's. ---- */
+S.out = [];
+/** A chat in that list: its session id, or the random name of a new chat (CON-493). */
+const unsentKey = (s) => s.sid || s.movedFrom || "new:" + (s.newChat || "");
+const srcOf = (f) => f.image || f.link;
+function readOut() {
+  const u = store.get("unsent");
+  if (!u || Array.isArray(u)) return u || [];
+  const fresh = u.key.startsWith("new:"), id = u.id || uploadId();  // the older form; with no id it was refused
+  return [{ id, key: fresh ? "new:" + id : u.key, cwd: fresh ? u.key.slice(4) : null, text: u.sent || u.text, refused: !u.id,
+    files: (u.images || []).map((src) => ({ name: "", [src.startsWith("api/file") ? "link" : "image"]: src })) }];
 }
-/** Send it and wait send_wait seconds; no ack: a fresh stream and the same message (same id) once more, then give up. */
-function sendPending() {
-  const p = S.pending; if (!p) return;
-  p.tries++;
-  send({ t: "send", id: p.id, text: p.text, images: p.images, instead: p.instead || undefined });
-  clearTimeout(p.timer);
-  p.timer = setTimeout(() => {
-    if (S.pending !== p) return;
-    if (p.tries >= 2 || S.closing) { giveUp(p); return; }
-    reconnectChat();
-    sendPending();
-  }, sendWait());
-  sendButton();
+function saveOut(change) {
+  if (loggedOff()) return;  // CON-475: Sign out leaves nothing
+  const list = change(readOut());
+  store.set("unsent", list.length ? list : null);
 }
-/** CON-492: not sent, as far as the page knows. It stays S.lost with its id: its ack may still come (a fresh stream brings what
- * was missed), and nothing of it goes later by itself. */
-function giveUp(p) {
-  stopPending(); S.lost = p;
-  S.outbox = (S.outbox || []).filter((m) => m.id !== p.id);
-  if (p.reply && !S.reply && input.value === p.typed) { S.reply = p.reply; drawReply(); }
-  p.toast = toast(t("notSent"), "error");
-  if (S.ws?.readyState !== 1 || S.closing) return;
-  const old = S.ws; S.ws = null; old.close();
-  connectChat(chatQuery(), false);
+/** What another page of this browser, or this one before a reload, left. */
+function loadOut() {
+  const kept = readOut();
+  S.out.push(...kept.filter((p) => !S.out.some((x) => x.id === p.id)));
+  if (kept.length) saveOut(() => kept);
 }
-function stopPending() {
-  if (!S.pending) return;
-  clearTimeout(S.pending.timer); S.pending = null; sendButton();
+function addOut(p) {
+  S.out.push(p);
+  const files = p.files.map(({ name, kind, image, link }) => ({ name, kind, image, link }));
+  saveOut((list) => [...list, { ...p, files }]);
+}
+function dropOut(p) {
+  S.out = S.out.filter((x) => x !== p);
+  saveOut((list) => list.filter((x) => x.id !== p.id));
+}
+/** The open chat's message that goes now: the others wait for its ack, so their order holds on any line. */
+const nextOut = () => S.cwd ? S.out.find((p) => p.key === unsentKey(S) && !p.refused) : undefined;
+/** The ids the history is asked about: which of them did the console take (CON-317)? */
+const unanswered = () => S.out.filter((p) => p.key === unsentKey(S)).map((p) => p.id).join();
+/** The name of a new chat in this folder that something still waits for. */
+function waitingChat(cwd) {
+  const free = !input.value && !S.files.length;  // else what is in the box begins another chat
+  return [S.held, ...(free ? S.out : [])].find((p) => p?.cwd === cwd && p.key?.startsWith("new:"))?.key.slice(4);
+}
+/** The box is free at once; the message goes by itself, as often as the line needs, with one id. */
+function sendMessage(text) {
+  const p = { id: uploadId(), key: unsentKey(S), cwd: S.cwd, text: withReply(text), files: S.files };
+  const back = S.out.find((x) => x.id === S.back); if (back) dropOut(back);  // the refused one, sent again
+  Object.assign(S, { back: null, reply: null, files: [] });
+  input.value = ""; drawReply(); renderAttach();
+  addOut(p);
+  if (nextOut() === p) deliver();
+}
+/** Send the first waiting message and wait for its ack; none: a fresh stream sends it again (onopen), later each time. */
+function deliver() {
+  clearTimeout(S.ackTimer);
+  const p = nextOut(), w = S.ws;
+  if (!p || S.closing || w?.readyState !== 1) return;
+  w.send(JSON.stringify({ t: "send", id: p.id, text: p.text, images: p.files.map(srcOf) }));
+  p.wait = p.wait ? nextWait(p.wait) : sendWait();
+  S.ackTimer = setTimeout(() => { if (w === S.ws && !S.closing && !loggedOff()) reconnectChat(); }, p.wait);
+}
+/** The console's answer. It never touches what the owner typed since. */
+function acked(ev) {
+  const p = S.out.find((x) => x.id === ev.id); if (!p) return;
+  if (ev.ok) dropOut(p); else refused(p, ev.why);
+  deliver();
+}
+/** Refused: it never goes again by itself. Its text comes back to the box when that is empty, now or as the chat opens again. */
+function refused(p, why) {
+  p.refused = true;
+  saveOut((list) => list.map((x) => x.id === p.id ? { ...x, refused: true } : x));
+  if (why) toast(why, "error");
+  if (putBack() === p) upAgain(p);  // CON-465
+}
+function putBack() {
+  const p = S.out.find((x) => x.refused && x.key === unsentKey(S));
+  if (!p || input.value || S.files.length || S.held) return null;
+  const { quote, body } = splitQuote(p.text);
+  Object.assign(S, { back: p.id, reply: quote, files: p.files });
+  input.value = body; drawReply(); renderAttach();
+  return p;
 }
 function sendButton() {
-  const b = $("#btn-send");
-  const on = !!(S.pending || S.queued || S.held?.here);  // CON-273: a message that waits for the summary keeps it busy too; CON-465
+  const b = $("#btn-send"), on = !!S.held?.here;  // CON-465
   b.classList.toggle("waiting", on); b.setAttribute("aria-busy", on ? "true" : "false");
 }
-/** CON-273: the console keeps a message sent while the chat is summarized: its text stays in the box until it goes. */
-function queuedFrom(list) {
-  if (!list.length) return;  // sent: its own user event frees the box (queuedSent)
-  if (!S.queued) S.queued = { text: list.at(-1), typed: input.value };
-  sendButton();
-}
-function queuedSent(text) {
-  const q = S.queued; if (!q || text !== q.text) return;
-  S.queued = null;
-  if (input.value === q.typed) { input.value = ""; input.oninput(); }
-  store.set("unsent", null);
-  sendButton();
-}
-/** The console's answer: taken clears what was sent (not what was typed since); refused keeps it, its error says why. */
-function acked(ev, parked) {
-  const p = parked || [S.pending, S.lost].find((x) => x?.id === ev.id); if (!p) return;
-  if (p === S.pending) stopPending();
-  if (p === S.lost) { S.lost = null; p.toast?.remove(); }  // CON-492
-  if (!ev.ok) { forgetId(p); upAgain(p); return; }  // CON-465
-  if (p.reply && S.reply === p.reply && input.value === p.typed) { S.reply = null; drawReply(); }
-  if (ev.queued) { S.queued = { text: p.text, typed: p.typed }; sendButton(); return; }  // CON-273: it goes after the summary
-  if (input.value === p.typed) { input.value = ""; input.oninput(); }
-  S.files = S.files.filter((f) => !p.files.includes(f)); renderAttach();
-  if (!S.pending) store.set("unsent", null);
-}
-/** A refused message goes again only as a new one. */
-function forgetId(p) { const u = store.get("unsent"); if (u?.id === p.id) store.set("unsent", { ...u, id: null }); }
-/** The ids this page has no answer for: the history says which of them the console took (CON-317). */
-const unanswered = () => [...new Set([S.pending, S.parked, S.lost, store.get("unsent")].map((p) => p?.id).filter(Boolean))].join();
-/** CON-317: the owner opens another chat (a thread) before the ack: the message waits, and goes again (same id, so taken
- * once) when its own chat opens again, unless the console says it took it. */
-function parkPending() {
-  clearTimeout(S.pending.timer); S.parked = S.pending; S.pending = null; sendButton();
-}
-function resumeParked(s, taken) {
-  const p = S.parked; if (!p || p.key !== unsentKey(s)) return;
-  S.parked = null;
-  if (taken.includes(p.id)) { acked({ id: p.id, ok: true }, p); return; }  // it arrived: the box is free
-  S.pending = Object.assign(p, { tries: 0 }); sendButton();
-}
-/** Text the console never took comes back to its chat's box, with its id. */
-function putBack(s, taken) {
-  const u = store.get("unsent");
-  if (!u || u.key !== unsentKey(s) || input.value || S.pending) return;
-  if (taken.includes(u.id)) { store.set("unsent", null); return; }
-  input.value = u.text; input.oninput();
-  if (s.id && u.id && S.lost?.id !== u.id) S.lost = { id: u.id, text: u.sent, images: u.images || [], typed: u.text, files: S.files.slice(), key: u.key };  // CON-492
-}
 
-/* ---- CON-475: the trip to the login and back (CON-474). The open chat, the text and the message on its way wait in
+/* ---- CON-475: the trip to the login and back (CON-474). The open chat and the text wait in
    localStorage under this tab's name, so they also come back when the phone closed the app on the passkey page; files wait
    with their bytes in IndexedDB. Both are removed as the page comes back, and by Sign out. ---- */
 const TRIP_LIFE = 24 * 3600 * 1000;
@@ -2829,17 +2810,13 @@ async function packTrip() {
 }
 function packBox(files) {
   if (loggedOff()) return;
-  const p = S.pending || (S.parked?.key === unsentKey(S) ? S.parked : null), u = store.get("unsent"), typed = input.value;
   const th = S.paneSid && ((S.threads || []).find((x) => x.sid === S.paneSid) || { title: $("#thread-pane iframe")?.title || "" });
   const picks = ["engine", "account", "codexAccount", "model", "effort", "mode"];
   store.set("trips", { ...freshTrips(), [tripName()]: {
-    at: Date.now(), hash: location.hash, list: S.list, from: S.from, files, text: typed, reply: S.reply, held: !!S.held?.here,
-    chat: S.cwd ? { id: S.sid, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine } : null,
+    at: Date.now(), hash: location.hash, list: S.list, from: S.from, files, text: input.value, reply: S.reply, back: S.back, held: !!S.held?.here,
+    chat: S.cwd ? { id: S.sid, newChat: S.newChat, cwd: S.cwd, project: S.project, title: S.title, account: S.account, engine: S.engine } : null,
     picks: S.sid ? null : Object.fromEntries(picks.map((k) => [k, S[k]])),
-    pane: th ? { sid: S.paneSid, title: th.title, account: th.account, engine: th.engine } : null,
-    // a chat with no id yet has no history to look in, so its message waits in the box instead (never twice)
-    pending: p && S.sid ? { id: p.id, instead: p.instead, text: p.text, images: p.images, typed: p.typed, reply: p.reply, key: p.key, files: p.files.map((f) => S.files.indexOf(f)) } : null,
-    unsent: !p && !!typed && u?.key === unsentKey(S) && u.text === typed } });
+    pane: th ? { sid: S.paneSid, title: th.title, account: th.account, engine: th.engine } : null } });
 }
 addEventListener("pagehide", () => {  // what was typed while the login page was loading
   if (!left || !S.st) return;
@@ -2863,19 +2840,16 @@ async function takeTrip() {
   delete trips[tripName()]; store.set("trips", trips);
   return { ...trip, files };
 }
-/** The box as it was, and its chat (chat: the pane's own). A message on its way is parked, so the opening chat sends it with
-    its own id, or not at all when its history already has it (CON-317). */
+/** The box as it was, and its chat (chat: the pane's own), which sends what was on its way (CON-317). */
 async function unpackTrip(trip, chat = trip.chat) {
+  if (trip.pending || trip.unsent) Object.assign(trip, { text: "", files: [], reply: null });  // packed by an older version: its message is in the list too
   S.list = trip.list; S.from = trip.from;
   S.files = trip.files; for (const f of S.files) if (!f.image && !f.link && !f.failed) sendUp(f);
-  if (trip.pending) S.parked = { ...trip.pending, files: trip.pending.files.map((i) => S.files[i]).filter(Boolean), tries: 0 };
   if (trip.picks) { Object.assign(S, trip.picks); renderPicks(); }
-  if (!trip.unsent) input.value = trip.text;  // else the opening chat puts it back, unless it was taken (CON-113)
+  input.value = trip.text; S.back = trip.back;
   renderAttach();
   if (chat) await openSession(chat);
-  if (trip.unsent && !store.get("unsent")) { S.files = []; renderAttach(); }
-  else if (trip.unsent && !input.value) input.value = trip.text;
-  S.reply = S.pending || !input.value && !S.files.length ? null : trip.reply; drawReply();
+  if (trip.reply) { S.reply = trip.reply; drawReply(); }
   input.oninput();
   if (trip.held) { S.held = {}; hold(true); goHeld(); }
   if (trip.pane && WIDE.matches && S.sid) openPane(trip.pane);

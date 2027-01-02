@@ -106,12 +106,6 @@ test("CON-474 calls that hang after the phone slept do not keep the page from th
   await change(page, { hang: false });
   await back(page, 25_000);
   await opened(page);
-  // the page may have given the message up before it left (send_wait, twice): then it waits in the box, else it is taken; never both or none
-  const where = async () => [...(await world(page)).taken.map(m => "taken: " + m.text), ...[await page.locator("#input").inputValue()].filter(Boolean).map(text => "box: " + text)];
-  await expect.poll(async () => (await where()).join()).toMatch(/^(taken|box): are you there\?$/);
-  await page.waitForTimeout(4000);
-  expect((await where()).join()).toMatch(/^(taken|box): are you there\?$/);
-  if ((await world(page)).taken.length === 0) await submit(page);
   await takenOnce(page, "are you there?");
 });
 
