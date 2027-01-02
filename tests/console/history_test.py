@@ -199,8 +199,8 @@ class History(GatewayTest):
         rows = [i["text"] for i in page["items"] if i["kind"] == "user"]
         c = w.chat(sid=sid, account="a1")
         try:
-            _, events = c.until(lambda e: e.get("t") == "state" and not e.get("n"))
-            return rows + [e["text"] for e in events if e.get("t") == "user" and (not e.get("n") or e["n"] > page.get("seq", 0))]
+            c.until(lambda e: e.get("t") == "state" and not e.get("n"))  # the last event of the join
+            return rows + [e["text"] for e in c.seen if e.get("t") == "user" and (not e.get("n") or e["n"] > page.get("seq", 0))]
         finally:
             c.close()
 
