@@ -86,7 +86,7 @@ sealed partial class Chat
     }
 
     /// <summary>It answers, or a message or a switch waits for it.</summary>
-    bool Occupied => Busy || pending.Count > 0 || clearAt > 0 || nextAccount != null || tells.Count > 0 || held.Count > 0 || afterClear.Count > 0 || Volatile.Read(ref handing) > 0;
+    bool Occupied => Busy || pending.Count > 0 || clearAt > 0 || nextAccount != null || tells.Count > 0 || held.Count > 0 || Volatile.Read(ref handing) > 0;
 
     /// <summary>The main session `sid` now: its open chat, also while it is carried to a new session (CON-101).</summary>
     public static (bool Open, bool Handing, bool Busy, bool Limited, string Ask) Lead(string sid)

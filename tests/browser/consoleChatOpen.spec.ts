@@ -213,13 +213,14 @@ for (const kind of ["phone", "desktop"] as const) test.describe(kind, () => {
     await ready(page, { [SID]: chat, [OTHER]: chat });
     await page.evaluate((key) => localStorage.setItem("ac.unsent", JSON.stringify({ key, text: "not sent yet", sent: "not sent yet", id: null, images: [] })), SID);
     await start(page);
-    await expect.poll(() => numbers(page)).toEqual(range(40, 60)); await onEnd(page);
+    await expect.poll(() => numbers(page)).toEqual([...range(40, 60), -1]); await onEnd(page);
     await expect.poll(() => joined).toContain(OTHER);
     expect(joined).not.toContain(SID);
     await expect.poll(() => threads).toContain(OTHER);
     expect(threads).not.toContain(SID);
     expect(await kept(page)).toEqual([OTHER, OTHER]);
-    await expect(page.locator("#input")).toHaveValue("not sent yet");  // what waited for the old id is still this chat's
+    await expect(last(page)).toContainText("not sent yet");  // what waited for the old id is still this chat's
+    await expect(last(page).locator(".msg-wait.bad")).toContainText("Not sent");
   });
 
   test("CON-137 CON-573 returning at 23:07 shows the messages after the 18:39 limit on every opening", async ({ page }) => {

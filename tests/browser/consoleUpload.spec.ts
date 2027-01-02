@@ -29,7 +29,7 @@ async function openChat(page: Page, upload: Settings = {}, { lang = "en", theme 
   await expect(page.locator("#input")).toBeVisible();
   await page.locator("#input").fill("hello");
   await submit(page);
-  await expect(page.locator("#input")).toHaveValue("");
+  await expect.poll(() => sent.length).toBe(1);
   sent.length = 0;
   return sent;
 }

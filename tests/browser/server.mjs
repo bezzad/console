@@ -20,7 +20,7 @@ const httpCode = readFileSync(join(uiRoot, "src/Console/Http.cs"), "utf8");
 const policy = name => [...(new RegExp(`const string ${name} =([\\s\\S]*?");`).exec(httpCode)?.[1] ?? "").matchAll(/"([^"]*)"?/g)].map(m => m[1]).join("");
 const consoleAnswers = {
   "/console/api/speech": speechState,
-  "/console/api/state": { user: "test", csrf: "x", accounts: [{ name: "pc", label: "pc", added: "", note: "" }], workspaces: [], projects: [{ name: "ArcaneBot", folders: ["/work/arcane"] }],
+  "/console/api/state": { user: "test", send_wait: 2, send_retry_max: 5, csrf: "x", accounts: [{ name: "pc", label: "pc", added: "", note: "" }], workspaces: [], projects: [{ name: "ArcaneBot", folders: ["/work/arcane"] }],
     shell_enabled: false, default_account: "pc", chats_dir: "/home/test/.local/share/dalan/console-chats", version: { status: "ok", installed: "2.1.0", message: "" }, chats: [], terms: [],
     models: { claude: ["default", "opus", "sonnet"], codex: ["gpt-5"], strong: { claude: "opus", codex: "default" }, efforts: { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"] }, free: ["*instant*"], codex_installed: false },
     main_defaults: { engine: "claude", mode: "auto", "model.claude": "default", "model.codex": "default", "model.cloud": "default", "effort.claude": "default", "effort.codex": "default" }, main_saved: false },  // CON-142

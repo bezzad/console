@@ -1755,7 +1755,9 @@ serve(d["inbounds"][0]["port"])
         self.assertFalse(all_[SID_OUT]["allowed"])
         self.assertEqual(all_[SID]["project"], "work")
         hist = json.loads(self.req("GET", f"/api/history?sid={SID}", h)[2])["items"]
-        self.assertEqual([i["kind"] for i in hist], ["user", "assistant", "tool", "result"])
+        self.assertEqual([i["kind"] for i in hist][:4], ["user", "assistant", "tool", "result"])
+        # CON-317: then what other tests sent here; the fake Claude never writes it in the transcript
+        self.assertEqual({i["kind"] for i in hist[4:]} - {"user"}, set())
         self.assertEqual(self.req("GET", f"/api/history?sid={SID_OUT}", h)[0], 403)
 
     def test_pin_a_session(self):
@@ -3205,6 +3207,85 @@ serve(d["inbounds"][0]["port"])
         shown = [e for e in seen if e.get("t") == "user" and e.get("qid") == qid]
         self.assertEqual([(e["queued"], e.get("why")) for e in shown], [(True, "answer")], seen)
         return shown[0]
+
+    def owner_rows_on_return(self, sid):
+        """CON-317: read the history, then only what a page actually uses from Join after that mark."""
+        h, _ = self.login()
+        status, _, raw = self.req("GET", f"/api/history?sid={sid}", h)
+        self.assertEqual(status, 200, raw[:200])
+        page = json.loads(raw)
+        rows = [i["text"] for i in page["items"] if i["kind"] == "user"]
+        stream, _, _ = self.chat(sid=sid, account="pc")
+        try:
+            _, events = stream.until(lambda e: e.get("t") == "state" and not e.get("n"))
+            rows.extend(e["text"] for e in events if e.get("t") == "user"
+                        and (not e.get("n") or e["n"] > page.get("seq", 0)))
+            return rows
+        finally:
+            stream.close()
+
+    # Rule: CON-61, CON-113
+    def test_chat_checks_its_own_stream_and_acknowledges_after_a_slow_write(self):
+        sid = "abababab-4361-cccc-dddd-eeeeeeeeeeee"
+        transcript(sid, WORK, "start")
+        s, h, csrf = self.chat(sid=sid, account="pc")
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "ping"})
+            pong, _ = s.until(lambda e: e.get("t") == "pong")
+            self.assertNotIn("n", pong)  # a probe does not enter the chat's backlog
+            # The fake stops reading for two seconds. A second message larger than the pipe cannot be written yet.
+            png = b"\x89PNG\r\n\x1a\n" + os.urandom(262144)
+            photo = json.loads(self.req("POST", "/api/upload?name=pipe.png", {**h, "X-CSRF": csrf}, png)[2])
+            before = time.monotonic()
+            s.send({"t": "send", "id": "c43pipe", "text": "slow work"},
+                   {"t": "send", "id": "c43large", "text": "plain large", "images": [photo["image"]]})
+            ack, events = s.until(lambda e: e.get("t") == "ack" and e.get("id") == "c43large")
+            print("CON-113 two sends, slow reader, seconds to second ack:", round(time.monotonic() - before, 2), flush=True)
+            self.assertTrue(ack["ok"])
+            self.assertEqual([e.get("qid") for e in events if e.get("t") == "user"], ["c43pipe", "c43large"])
+        finally:
+            s.send({"t": "close"}); s.close()
+
+    # Rule: CON-273, CON-317
+    def test_return_during_a_summary_shows_both_waiting_messages(self):
+        s, _, _ = self.chat(cwd=str(WORK), account="pc", engine="codex", model="default", codex_account="pc")
+        try:
+            s.until(lambda e: e.get("t") == "state")
+            s.send({"t": "send", "text": "keep me delay summary", "id": "c43old"})
+            sid = s.until(lambda e: e.get("t") == "init" and e.get("sid"))[0]["sid"]
+            s.until(lambda e: e.get("t") == "done")
+            words = ["keep me after one", "keep me after two"]
+            s.send({"t": "clear"}, *[{"t": "send", "text": word, "id": f"c43sum{i}"} for i, word in enumerate(words)])
+            s.until(lambda e: e.get("t") == "ack" and e.get("id") == "c43sum1" and e.get("queued"))
+            self.assertEqual(self.owner_rows_on_return(sid)[-2:], words)
+            s.until(lambda e: e.get("t") == "clear" and e.get("state") == "done")
+            for _ in words:
+                s.until(lambda e: e.get("t") == "done")
+            self.assertEqual(self.owner_rows_on_return(sid), words)
+        finally:
+            s.send({"t": "close"}); s.close()
+            self.post("/api/settings", {"main_engine": "claude"})
+
+    # Rule: CON-317, CON-615
+    def test_return_during_codex_before_rollout_and_on_queue_release(self):
+        first = "slow work keep me defer rollout first"
+        second = "slow work defer rollout second"
+        s, sid = self.busy_codex(first)
+        try:
+            self.queue_up(s, "return-c43", second)
+            with self.subTest(stage="answer and queue"):
+                rows = self.owner_rows_on_return(sid)
+                self.assertEqual([x for x in rows if x in (first, second)], [first, second], rows)
+            s.until(lambda e: e.get("t") == "unqueued" and e.get("qid") == "return-c43", timeout=30)
+            with self.subTest(stage="released before transcript"):
+                rows = self.owner_rows_on_return(sid)
+                self.assertEqual([x for x in rows if x in (first, second)], [first, second], rows)
+            s.until(lambda e: e.get("t") == "done", timeout=30)
+            rows = self.owner_rows_on_return(sid)
+            self.assertEqual([x for x in rows if x in (first, second)], [first, second], rows)
+        finally:
+            s.send({"t": "close"}); s.close()
 
     # Rule: CON-615
     def test_messages_sent_while_codex_answers_wait_and_go_one_at_a_time_in_order(self):

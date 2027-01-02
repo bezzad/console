@@ -403,6 +403,7 @@ static partial class Sessions
         foreach (var d in new[] { p[..^".jsonl".Length], Path.Combine(Paths.Claude, "file-history", sid) })
             if (Directory.Exists(d) && new DirectoryInfo(d).LinkTarget == null) Directory.Delete(d, true);
         if (Archived().Contains(sid)) SetArchived(sid, false);
+        Sends.Forget([sid]);
         Reactions.Forget(sid);  // CON-285
         if (Store.Doc.O("session_api").ContainsKey(sid)) Store.Update(d => ((JsonObject)d["session_api"]!).Remove(sid));
         return "";
@@ -599,11 +600,11 @@ static partial class Sessions
 
     /// <summary>CON-317: the transcript's history has this message the page saw live (`t: user`): a user item said at its
     /// time or later (a few seconds' slack) with the same text (Claude may get context before it), or a photo when it had no text.</summary>
-    internal static bool Recorded(JsonArray items, JsonObject sent)
+    internal static bool Recorded(JsonObject i, JsonObject sent)
     {
         var (text, at) = (sent.Str("text"), sent.Num("at"));
-        return items.OfType<JsonObject>().Any(i => i.Str("kind") == "user" && (at <= 0 || i.Num("at") <= 0 || i.Num("at") >= at - 5)
-            && (text.Length > 0 ? i.Str("text") == text || i.Str("text").EndsWith(text, StringComparison.Ordinal) : i["images"] is JsonArray));
+        return i.Str("kind") == "user" && (at <= 0 || i.Num("at") <= 0 || i.Num("at") >= at - 5)
+            && (text.Length > 0 ? i.Str("text") == text || i.Str("text").EndsWith("\n" + text, StringComparison.Ordinal) : i["images"] is JsonArray);
     }
 
     /// <summary>CON-317: the owner's message that Claude Code read while it worked (or compacted): an attachment row of type

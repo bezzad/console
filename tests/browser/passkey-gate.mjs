@@ -45,7 +45,9 @@ export function gateAnswer(request, response, path, state) {
     return read(request, body => {
       const change = JSON.parse(body);
       if (change.drop) for (const stream of w.streams) stream.end();
-      delete change.drop; Object.assign(w, change); json(response, {});
+      delete change.drop; Object.assign(w, change);
+      if (change.release) catchUp();
+      json(response, {});
     });
   }
   if (w.hang) return true;
@@ -75,12 +77,12 @@ export function gateAnswer(request, response, path, state) {
   if (!/^\/console\/(api|sse)\//.test(path)) return false;
   if (w.old) return json(response, { error: "session expired: reload the page", reload: true }, 401);
   if (!get && request.headers["x-csrf"] !== w.csrf) return json(response, { error: "bad csrf token" }, 403);
-  if (path === "/console/api/state") return json(response, { ...state, csrf: w.csrf, send_wait: 3,
+  if (path === "/console/api/state") return json(response, { ...state, csrf: w.csrf, send_wait: w.sendWait ?? 3, send_retry_max: 4, project_mains: w.mains ?? state.project_mains,
     upload: { chunk_kb: 256, tries: 5, backoff: 0.2, backoff_max: 0.5, wait: 90, max_files: 10, max_mb: 20 } });
   if (path === "/console/api/build" && w.sw) return json(response, { build: w.build });
   const asked = new URL(request.url, "http://x").searchParams;
   if (path === "/console/api/history") return json(response, { session: {}, reactions: {}, taken: (asked.get("sent") ?? "").split(",").filter(id => w.taken.some(m => m.id === id)), items: [{ kind: "user", text: "the first question", at: 1764700000 },
-    { kind: "assistant", text: "the first answer", at: 1764700010 }, ...w.taken.map(m => ({ kind: "user", text: m.text, images: m.images, at: 1764700020 }))] });
+    { kind: "assistant", text: "the first answer", at: 1764700010 }, ...w.taken.map(m => ({ kind: "user", text: m.text, images: m.images, at: 1764700020, qid: m.id }))] });
   if (path === "/console/api/image") { response.writeHead(200, { "Content-Type": "image/png" }).end(PNG); return true; }
   if (path === "/console/api/upload") return read(request, () => {
     if (w.stuck) { request.socket.destroy(); return; }
@@ -96,12 +98,19 @@ export function gateAnswer(request, response, path, state) {
   if (path === "/console/api/stream") return read(request, body => {
     for (const m of JSON.parse(body).msgs ?? []) {
       w.got.push(m.t);
+      if (m.t === "ping" && !w.lose) event({ t: "pong" });
       if (m.t !== "send") continue;
       w.sends.push(m);
       if (w.lose) continue;
+      if (w.refusal) {
+        event({ t: "error", unsent: true, text: w.refusal });
+        event({ t: "ack", id: m.id, ok: false, why: w.refusal });
+        continue;
+      }
       if (!w.taken.some(x => x.id === m.id)) {  // CON-113: an id is taken once
         w.taken.push({ id: m.id, text: m.text, images: m.images });
-        if (w.echo) w.missed.push({ t: "user", text: m.text, images: m.images });
+        if (w.echo) w.missed.push({ t: "user", text: m.text, images: m.images, qid: m.id,
+          ...(w.queue ? { queued: true, why: w.queue } : {}) });
       }
       w.missed.push({ t: "ack", id: m.id, ok: true }); catchUp();
     }
