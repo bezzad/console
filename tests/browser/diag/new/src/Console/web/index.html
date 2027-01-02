@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0c0c14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="{{NAME}}">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="application-name" content="{{NAME}}">
+<meta name="build" content="{{V}}">
+<title>{{NAME}}</title>
+<link rel="manifest" href="{{MANIFEST}}">
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="{{TOUCH_ICON}}">
+<script src="static/i18n.js?v={{V}}"></script>
+<link rel="stylesheet" href="static/vendor/xterm.css?v={{V}}">
+<link rel="stylesheet" href="static/tokens.css?v={{V}}">
+<link rel="stylesheet" href="static/controls.css?v={{V}}">
+<link rel="stylesheet" href="static/console-tokens.css?v={{V}}">
+<link rel="stylesheet" href="static/console-controls.css?v={{V}}">
+<link rel="stylesheet" href="static/app.css?v={{V}}">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <a class="brand" href="#chat" dir="ltr" translate="no"><span class="brand-mark" aria-hidden="true"><span class="brand-turn"><svg class="brand-face" viewBox="0 0 64 64" focusable="false"><rect class="brand-tile" x="2" y="2" width="60" height="60" rx="19"/><path class="brand-c" d="M45 17H32a15 15 0 0 0 0 30h13"/></svg><svg class="brand-face brand-back" viewBox="0 0 64 64" focusable="false"><circle cx="32" cy="32" r="32" fill="#0b7a61"/><path d="M20 47V29a12 12 0 0 1 24 0v18" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/><path d="M27 47V33a5 5 0 0 1 10 0v14z" fill="#fff" opacity=".55"/></svg></span><span id="network-indicator" class="net-signal" role="img" hidden></span></span><strong data-t="appName">Console</strong><small class="build" title="{{BUILD}}">v{{VERSION}}</small></a>
+    <span id="top-setup" class="top-setup" dir="ltr"></span>
+    <div class="anchor" id="usage-anchor">
+      <button id="btn-usage" class="button usage-btn" type="button" aria-controls="usage-pop" aria-expanded="false" data-t-title="usage"></button>
+      <section id="usage-pop" class="popover app-panel" role="dialog" aria-modal="false" aria-labelledby="app-account-title" hidden></section>
+      <section id="acct-pop" class="popover app-panel" role="dialog" aria-modal="false" aria-labelledby="chat-account-title" hidden></section>
+    </div>
+  </header>
+  <div id="banner" class="banner" role="alert" hidden></div>
+  <div id="reset-notices" class="reset-notices" role="status" hidden></div>
+
+  <main>
+    <section id="view-chat" class="view">
+      <header class="chat-bar">
+        <button id="btn-list" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="back" hidden></button>
+        <button id="btn-main" class="button icon-btn thread-back" type="button" data-icon="back" data-t-title="mainSession" hidden></button>
+        <button id="btn-list-on" class="button icon-btn" type="button" data-icon="panel-left" data-t-title="showList" hidden></button>
+        <span id="chat-mark" class="chat-mark" aria-hidden="true" hidden></span>
+        <div class="chat-head">
+          <h1 id="chat-title" class="chat-title"></h1>
+          <p class="chat-sub">
+            <span id="chat-state" class="chat-state" role="status"><span id="chat-state-text" class="sr-only"></span></span>
+            <span id="chat-project" class="chat-project"></span>
+            <span id="gateway-chat-status" class="note" role="status" hidden></span>
+            <span id="chat-prs" class="chat-prs"></span>
+          </p>
+        </div>
+        <span id="chat-thread-state" class="thread-badge" role="status" hidden></span>
+        <div class="chat-actions">
+          <div class="anchor" id="threads-anchor" hidden>
+            <section id="threads-pop" class="popover app-panel" aria-labelledby="threads-title" hidden></section>
+          </div>
+          <button id="btn-gear" class="button icon-btn" type="button" data-icon="cog" data-t-title="projectSettings" hidden></button>
+          <button id="btn-archive-head" class="button icon-btn" type="button" data-icon="archive" data-t-title="archiveChat" hidden></button>
+          <div class="anchor" id="more-anchor" hidden>
+            <button id="btn-more" class="button icon-btn" type="button" data-icon="more" data-t-title="chatOptions" aria-controls="more-pop" aria-expanded="false" aria-haspopup="menu"></button>
+            <div id="more-pop" class="popover more-menu" role="menu" hidden>
+              <button id="btn-home" class="button menu-row" type="button" role="menuitem" data-icon="plus"><span data-t="newSession"></span></button>
+              <button id="btn-files" class="button menu-row" type="button" role="menuitem" data-icon="file"><span data-t="filesTitle"></span></button>
+              <button id="btn-archive" class="button menu-row" type="button" role="menuitem" data-icon="archive"><span data-t="archiveSession"></span></button>
+              <button id="btn-end" class="button menu-row danger-text" type="button" role="menuitem" data-icon="exit"><span data-t="endSession"></span></button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div id="thread-steps" class="thread-steps" hidden></div>
+      <div id="home" class="home scroll">
+        <div class="time-sep"><span data-t="today"></span></div>
+        <div class="chat-empty">
+          <span class="chat-empty-icon" data-icon="chat" aria-hidden="true"></span>
+          <h1 data-t="roomToThink"></h1>
+          <p class="note" data-t="generalHint"></p>
+        </div>
+        <div id="welcome" class="welcome" hidden></div>
+        <div id="home-account" class="home-account" hidden></div>
+        <div id="home-programs" class="home-programs" hidden></div>
+      </div>
+      <div id="messages" class="messages scroll" hidden></div>
+      <div class="composer-zone">
+        <div id="task-strip" class="task-strip" hidden></div>
+        <div id="reply-bar" class="reply-bar" hidden></div>
+        <form id="composer" class="composer">
+          <div id="attach" class="attach" hidden></div>
+          <p id="attach-say" class="sr-only" role="status"></p>
+          <textarea id="input" dir="auto" rows="1" enterkeyhint="send"></textarea>
+          <div class="composer-tools">
+            <div class="composer-start">
+              <input type="file" id="file" multiple hidden>
+              <input type="file" id="file-camera" accept="image/*" capture="environment" hidden>
+              <button type="button" id="btn-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
+              <div class="anchor" id="mic-anchor" hidden>
+                <span id="speech-progress" class="speech-progress" role="progressbar" hidden></span>
+                <button type="button" id="btn-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"></button>
+                <div id="mic-menu" class="popover mic-menu" role="menu" hidden></div>
+                <p id="mic-note" class="popover mic-menu mic-note" role="status" hidden></p>
+              </div>
+            </div>
+            <div class="composer-end">
+              <div class="anchor" id="ctx-anchor" hidden>
+                <button type="button" id="btn-ctx" class="button ctx-btn" aria-controls="ctx-pop" aria-expanded="false"></button>
+                <section id="ctx-pop" class="popover ctx-pop" role="dialog" aria-modal="false" aria-labelledby="ctx-title" hidden></section>
+              </div>
+              <button type="button" id="btn-clear" class="button ctx-btn clear-btn" data-icon="sweep" data-t-title="clearChat" aria-busy="false" hidden></button>
+              <button type="button" id="btn-effort" class="button ctx-btn" aria-controls="effort-pop" aria-expanded="false" aria-haspopup="dialog" hidden></button>
+              <section id="effort-pop" class="popover" role="dialog" data-t-label="reasoningEffort" hidden></section>
+              <div class="anchor" id="model-anchor">
+                <button id="chat-model" class="button model-chip" type="button" aria-controls="model-pop" aria-expanded="false"></button>
+                <section id="model-pop" class="popover model-pop" aria-labelledby="model-title" hidden></section>
+              </div>
+              <button type="button" id="btn-stop" class="button send-btn stop" data-icon="stop" data-t-title="stop" hidden></button>
+              <button type="submit" id="btn-send" class="button send-btn send" data-icon="arrow-up" data-t-title="send" aria-busy="false"></button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <aside id="thread-pane" class="thread-pane" hidden></aside>
+
+    <aside id="threads-col" class="threads-col" aria-labelledby="threads-col-title" hidden></aside>
+
+    <section id="view-term" class="view" hidden>
+      <div class="term-card">
+        <div class="term-head">
+          <button id="btn-term-new" class="button icon-btn square brand" type="button" data-icon="plus" data-t-title="newTerminal"></button>
+          <div id="term-tabs" class="term-tabs" role="tablist" data-t-label="terminalTabs"></div>
+        </div>
+        <div class="term-sub">
+          <span class="term-where"><span data-icon="folder"></span><span id="term-where"></span></span>
+          <div class="term-tools">
+            <button id="term-rename" class="button icon-btn" type="button" data-icon="edit" data-t-title="termRename" data-t-label="termRename"></button>
+            <button id="term-find" class="button icon-btn" type="button" data-icon="search" data-t-title="termSearch" data-t-label="termSearch"></button>
+            <button id="term-copy" class="button icon-btn" type="button" data-icon="copy" data-t-title="termCopy" data-t-label="termCopy"></button>
+            <button id="term-clear" class="button icon-btn" type="button" data-icon="trash" data-t-title="termClear" data-t-label="termClear"></button>
+          </div>
+        </div>
+        <div id="term-search" class="term-search" hidden>
+          <input id="term-search-input" type="search" dir="auto" data-t-ph="termFind" data-t-label="termSearch">
+          <span id="term-search-count" class="note"></span>
+          <button id="term-search-close" class="button icon-btn" type="button" data-icon="x" data-t-title="close" data-t-label="close"></button>
+        </div>
+        <div id="term" class="term" dir="ltr"></div>
+        <div id="term-note" class="term-note"></div>
+        <div class="keys" dir="ltr">
+          <div class="kgrid"><button class="button" data-k="esc">Esc</button><button class="button" data-k="tab">Tab</button><button data-k="shift" class="button sticky">Shift</button><button data-k="ctrl" class="button sticky">Ctrl</button><button data-k="up" class="button arrow">↑</button><button data-k="down" class="button arrow">↓</button>
+            <button class="button" data-k="enter">Enter</button><button class="button" data-k="cc">^C</button><button class="button" data-k="paste" data-icon="paste" data-t-title="paste"></button><button class="button" data-k="photo" data-icon="image" data-t-title="photo"></button><button data-k="left" class="button arrow">←</button><button data-k="right" class="button arrow">→</button></div>
+          <input type="file" id="term-file" multiple hidden>
+        </div>
+        <footer class="term-status"><span id="term-conn" class="term-conn"></span><span id="term-count"></span></footer>
+      </div>
+    </section>
+
+    <section id="view-projects" class="view list-col" hidden>
+      <div class="panel-head"><h2 data-t="projects"></h2><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></div>
+      <div class="list-head">
+        <label class="search-wrap" data-icon="search"><input id="project-search" type="search" dir="auto" data-t-ph="searchProjects" data-t-label="searchProjects"></label>
+      </div>
+      <div id="project-filters" class="segments" role="group" data-t-label="projectFilters"></div>
+      <div id="projects" class="projects scroll"></div>
+      <div class="list-foot"><button id="btn-new-project" class="button project-new" type="button" data-icon="plus"><span data-t="newProject"></span></button></div>
+      <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
+    </section>
+
+    <section id="view-sessions" class="view list-col" hidden>
+      <div class="panel-head"><h2 data-t="chatTab"></h2><span class="panel-acts"><button id="btn-select" class="button icon-btn" type="button" data-icon="check" data-t-title="select" aria-pressed="false"></button><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></span></div>
+      <div class="list-head">
+        <label class="search-wrap" data-icon="search"><input id="search" type="search" dir="auto" data-t-ph="searchSessions" data-t-label="searchSessions"></label>
+        <select id="source-filter" class="source-filter" data-t-label="sourceFilter"></select>
+      </div>
+      <div id="sess-filters" class="segments" role="group" data-t-label="chatFilters"></div>
+      <div id="sel-bar" class="sel-bar" hidden></div>
+      <div id="sessions" class="sessions scroll"></div>
+      <div class="list-foot"><button id="btn-new" class="button project-new" type="button" data-icon="plus"><span data-t="newChat"></span></button></div>
+      <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
+    </section>
+
+    <section id="view-tasks" class="view list-col" hidden>
+      <div class="panel-head"><h2 data-t="tasks"></h2><span class="panel-acts"><button id="btn-task-search" class="button icon-btn" type="button" data-icon="search" data-t-title="searchTasks" data-t-label="searchTasks" aria-controls="task-find" aria-expanded="false"></button><button class="button icon-btn list-off" type="button" data-icon="panel-left" data-t-title="hideList"></button></span></div>
+      <div id="task-find" class="list-head" hidden>
+        <label class="search-wrap" data-icon="search"><input id="task-search" type="search" dir="auto" data-t-ph="searchTasks" data-t-label="searchTasks"></label>
+      </div>
+      <div id="task-filters" class="segments" role="group" data-t-label="taskFilters"></div>
+      <div id="tasks" class="tasks scroll"></div>
+      <div class="ws-handle" data-resize="list" role="separator" aria-orientation="vertical" tabindex="0" data-t-label="resizeList"></div>
+    </section>
+
+    <section id="view-task" class="view" hidden>
+      <header class="chat-bar task-bar">
+        <button id="btn-task-back" class="button" type="button" data-icon="back"><span data-t="tasks"></span></button>
+        <div id="task-acts" class="task-bar-acts">
+          <select id="task-status" class="task-status" data-t-label="taskStatus"></select>
+          <div class="anchor">
+            <button id="btn-task-more" class="button icon-btn" type="button" data-icon="more" data-t-title="taskOptions" data-t-label="taskOptions" aria-controls="task-more" aria-expanded="false" aria-haspopup="menu"></button>
+            <div id="task-more" class="popover more-menu" role="menu" hidden></div>
+          </div>
+        </div>
+      </header>
+      <div id="task-scroll" class="task-scroll scroll">
+        <div id="task-load"></div>
+        <div id="task-page" class="task-page">
+          <div id="task-now" class="task-part" hidden></div>
+          <h2 class="task-name"><button id="task-title" class="button" type="button" dir="auto"></button></h2>
+          <div class="task-line">
+            <button id="task-project" class="button small task-proj" type="button"></button>
+            <button id="btn-rewrite" class="button icon-btn" type="button"></button>
+          </div>
+          <div id="task-steps" class="task-steps" hidden></div>
+          <button id="task-text" class="button" type="button"></button>
+          <div id="task-conflict" class="task-conflict" role="alert" hidden></div>
+          <div id="task-files" class="task-files"></div>
+          <div id="task-runs" class="task-part"></div>
+        </div>
+      </div>
+      <div id="task-zone" class="composer-zone">
+        <div id="task-editing" class="task-editing" hidden>
+          <span data-icon="edit"></span><span id="task-editing-name"></span>
+          <button id="btn-task-cancel" class="button icon-btn" type="button" data-icon="x" data-t-title="cancel" data-t-label="cancel"></button>
+        </div>
+        <form id="task-composer" class="composer" novalidate>
+          <div id="task-attach" class="attach" hidden></div>
+          <p id="task-attach-say" class="sr-only" role="status"></p>
+          <textarea id="task-input" dir="auto" rows="1" autocomplete="off"></textarea>
+          <div class="composer-tools">
+            <div class="composer-start">
+              <input type="file" id="task-file" multiple hidden>
+              <input type="file" id="task-camera" accept="image/*" capture="environment" hidden>
+              <button type="button" id="btn-task-attach" class="button icon-btn" data-icon="clip" data-t-title="attach"></button>
+              <div class="anchor" id="task-mic-anchor" hidden>
+                <span id="task-speech-progress" class="speech-progress" role="progressbar" hidden></span>
+                <button type="button" id="btn-task-mic" class="button icon-btn mic" data-icon="mic" aria-pressed="false" aria-haspopup="menu"></button>
+                <div id="task-mic-menu" class="popover mic-menu" role="menu" hidden></div>
+                <p id="task-mic-note" class="popover mic-menu mic-note" role="status" hidden></p>
+              </div>
+            </div>
+            <div class="composer-end"><button type="submit" id="btn-task-add" class="button send-btn send"></button></div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="view-gallery" class="view gallery scroll" hidden><div class="page"></div></section>
+
+    <section id="view-settings" class="view scroll" hidden>
+      <div class="page">
+        <button id="set-expand" class="button icon-btn" type="button" data-icon="panel-left" data-t-title="setExpand" data-t-label="setExpand"></button>
+        <div class="set-bar">
+          <button id="set-back" class="button set-back" type="button" data-icon="back" hidden><span data-t="settings"></span></button>
+          <header class="set-head">
+            <div class="set-head-title"><span id="set-icon" class="set-head-icon" aria-hidden="true" hidden></span><div class="set-head-name"><h1 id="set-title" data-t="settings"></h1><span id="network-status" role="status" hidden></span></div></div>
+            <p id="set-desc" class="set-head-desc" hidden></p>
+          </header>
+        </div>
+        <div id="settings" class="cols"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" data-t-label="navigation">
+    <button class="button" type="button" data-view="projects" data-icon="folder" data-t-title="projects"><span data-t="projects"></span></button>
+    <button class="button" type="button" data-view="chat" data-icon="chat" data-t-title="chatTab"><span data-t="chatTab"></span></button>
+    <button class="button" type="button" data-view="tasks" data-icon="tasks" data-t-title="tasks"><span data-t="tasks"></span></button>
+    <button class="button" type="button" data-view="term" data-icon="terminal" data-t-title="terminal"><span data-t="terminal"></span></button>
+    <button class="button" type="button" data-view="settings" data-icon="cog" data-t-title="settings"><span data-t="settings"></span></button>
+  </nav>
+</div>
+<p id="task-live" class="sr-only" role="status"></p>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="static/vendor/xterm.js?v={{V}}"></script>
+<script src="static/ui.js?v={{V}}"></script>
+<script src="static/markdown.js?v={{V}}"></script>
+<script src="static/net.js?v={{V}}"></script>
+<script src="static/files.js?v={{V}}"></script>
+<script src="static/scroll.js?v={{V}}"></script>
+<script src="static/chat.js?v={{V}}"></script>
+<script src="static/effort.js?v={{V}}"></script>
+<script src="static/speech.js?v={{V}}"></script>
+<script src="static/voice.js?v={{V}}"></script>
+<script src="static/sessions.js?v={{V}}"></script>
+<script src="static/tasks.js?v={{V}}"></script>
+<script src="static/term.js?v={{V}}"></script>
+<script src="static/settings.js?v={{V}}"></script>
+<script src="static/first.js?v={{V}}"></script>
+<script src="static/network.js?v={{V}}"></script>
+<script src="static/project.js?v={{V}}"></script>
+<script src="static/history.js?v={{V}}"></script>
+<script src="static/gallery.js?v={{V}}"></script>
+<script src="static/app.js?v={{V}}"></script>
+<script src="static/swipe-back.js?v={{V}}"></script>
+</body>
+</html>
